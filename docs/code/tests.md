@@ -1780,6 +1780,10 @@ hoisted base is not verified, or a PLT stub counts as computed.
   the constants a register holds at an address, following adrp/add/adr and register copies, or None if one is not
   constant (a definition already being evaluated, a cycle of copies, adds no value of its own).
 - `FunctionCheck` is the resolver's final tables and blocks for one function, with reaching definitions on demand.
+  `FunctionCheck.facts` runs the resolver's must-analysis (`_facts()`) over those blocks with a work cap of its own,
+  `MAX_STEPS` again: the resolver keeps one cap per function (`_function()`) and stops it with `_Exhausted`, so the
+  check started with what the resolution left over. On 1.1.1 the br at main+0x1d3fc74, in a function of 58,041
+  instructions, left 80,077 units, and the analysis takes 177,217.
   `table_load()` is the last register-offset load in [s, br): the table read of a dispatch block.
 - `hoisted_base()` returns the base register, its single constant at the dispatch block or None, and a verdict:
   `local` when the dispatch block writes the base; `verified` when every definition reaching the block (over the

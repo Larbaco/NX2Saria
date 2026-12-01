@@ -329,6 +329,7 @@ class FunctionCheck:
     @property
     def facts(self):
         if self._facts is None:
+            jumptables._budget[0] = jumptables.MAX_STEPS
             self._facts = jumptables._facts(self.cfg) or {}
         return self._facts
 
