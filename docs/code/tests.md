@@ -1780,6 +1780,10 @@ hoisted base is not verified, or a PLT stub counts as computed.
   the constants a register holds at an address, following adrp/add/adr and register copies, or None if one is not
   constant (a definition already being evaluated, a cycle of copies, adds no value of its own).
 - `FunctionCheck` is the resolver's final tables and blocks for one function, with reaching definitions on demand.
+  `FunctionCheck.facts` runs the resolver's must-analysis (`_facts()`) over those blocks with a work cap of its own,
+  `MAX_STEPS` again: the resolver keeps one cap per function (`_function()`) and stops it with `_Exhausted`, so the
+  check started with what the resolution left over. On 1.1.1 the br at main+0x1d3fc74, in a function of 58,041
+  instructions, left 80,077 units, and the analysis takes 177,217.
   `table_load()` is the last register-offset load in [s, br): the table read of a dispatch block.
 - `hoisted_base()` returns the base register, its single constant at the dispatch block or None, and a verdict:
   `local` when the dispatch block writes the base; `verified` when every definition reaching the block (over the
@@ -2546,6 +2550,9 @@ code in (`tools/make_game.py`, `tools/mod_files.py`).
   cannot be kept under its name on Windows: unpacked anyway it is lost, renamed or a hidden stream of another file,
   and the game misses it without a word. The archive is refused with the file's name, nothing of it unpacked, by Add a
   Mod too; on Linux, whose game reads such names, it passes. Leaving the folder is refused everywhere.
+  On Linux it passes only where the disk keeps the name (`keeps_name()`): an NTFS partition mounted with
+  `windows_names` refuses it (EINVAL), and the archive is then left whole, not unpacked, with the file's name in
+  the note.
 - A picked archive or folder is added; the player's download stays where it was and nothing stays beside the mods
   folder. A copy that stops halfway (a full disk, the launcher closed) or an archive that cannot be unpacked leaves no
   folder in the mods folder, which the game would load as a mod, and none beside it; the same mod goes in whole
