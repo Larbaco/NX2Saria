@@ -142,8 +142,8 @@ last lines and Cancel, and after a failure Try Again and Copy Report; home (Play
 Mods, Rebuild the Game, Customize Launcher, Settings); mods (Open Mods Folder, Add a Mod, Add a Mod Folder, one On/Off
 row for each mod, More Mods when they fill more than a page, Load Order, Back); load order (each mod with its place,
 left and right to move it); customize (Color Scheme, with Custom Background Color, Panel Color and
-Button Color, Background, with a picture set Background Dimming and Remove Background, Animations, Sounds, Add to Steam on
-Windows, Back); the colour picker (Hue, Saturation, Brightness, Hex Code, Reset, Done); saves (Export Save, Add Log and Settings, Export To, Import a Save, Import a Save Folder,
+Button Color, Background, with a picture set Background Dimming and Remove Background, Animations, Sounds, Add to Steam
+(Windows; on Linux with the AppImage's install and native Steam), Back); the colour picker (Hue, Saturation, Brightness, Hex Code, Reset, Done); saves (Export Save, Add Log and Settings, Export To, Import a Save, Import a Save Folder,
 Open Saves Folder, Back); settings (update check, Install Updates Automatically, Hide Launcher While Playing, Keep
 Build Cache, Update Channel, Session Reports, the folders, Open Logs Folder, Uninstall, Back); session reports
 (Session Reports: Not Asked Yet, On or Off; See What Is Sent; Send a Comment; Ask After a Crash;
@@ -478,7 +478,7 @@ The stub swaps `python.next` in while no Python runs, then starts the new versio
    (`prepare_shaders.py --no-run`, seconds) and compares (`make_game.py` `seed_changed`); a list from before it
    recorded its seed is prepared again once. Another translator alone does not prepare again. The step then asks
    the graphics driver's cache whether it still has the prepared shaders (`make_game.py` `warm_driver_cache`,
-   `nx2saria.exe --warm-shaders`: a sample of twelve, as the game checks at every start) and builds them all into it
+   `ocarina.exe --warm-shaders`: a sample of twelve, as the game checks at every start) and builds them all into it
    again only when it does not: nothing more while the driver has them, 6 to 20 minutes on a player's PC after a
    driver update or an update that changed what they are built with. Its bar
    follows that count from 0 to 100 %, and the Updates row says an update takes from a few minutes to half an hour
@@ -801,8 +801,11 @@ to ask whether the step must run again on every install.
 
 ## Requirements and limits
 
-- Windows 10 or 11, x86-64; the build's own requirements (README-BuildKit.md): 16 GB of RAM, about 34 GB free for
-  the game and 1.5 GB for the launcher and its tools, a Vulkan 1.3 GPU.
-- The programs are not signed: SmartScreen warns on the first start of the setup.
+- Windows 10 or 11, or Linux with kernel 6.7 or later installed from the AppImage, x86-64; the build's own
+  requirements (README-BuildKit.md): 16 GB of RAM, about 34 GB free for the game and, on Windows, 1.5 GB for the
+  launcher and its tools, a Vulkan 1.3 GPU.
+- The programs are not signed: on Windows, SmartScreen warns on the first start of the setup.
 - English only for now.
-- The launcher builds the Windows game only; Linux builds use `docs/building.md`.
+- The launcher builds the game on Windows, with the build tools it downloads, and on Linux, with the compiler and
+  libraries of the distribution (`launcher/platform/linux.py` `toolchain_missing()` names the missing ones);
+  `docs/building.md` builds from a checkout.

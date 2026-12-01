@@ -190,7 +190,7 @@ movie, title) were counted as frames without depth and motion.
 The bench cannot run AMD's libraries. This is the check for a Windows PC, for example an RTX 3050 Laptop, where
 NVIDIA's frame generation does not run and AMD's is the one to use. Each step is one game session.
 
-1. Close the game. In `nx2saria.ini` (next to `nx2saria.exe`), set:
+1. Close the game. In `nx2saria.ini` (next to `ocarina.exe`), set:
 
    ```
    framegen = fsr3

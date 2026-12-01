@@ -97,6 +97,13 @@
 # holds, exactly one 60 Hz frame at a 60 fps limit) and makes up for a late frame over the next second; 0 is the mean
 # of the last five frame times, which changes with every frame.
 # step_steady = 1
+# Fixes of the game at frame rates above 60 (game 1.1.1), each 1 (default) or 0, read at start: Epona's jump at a
+# fence, Gohma's movement on the ceiling, Zoras frozen in one pose, and the battle music's changes. The startup
+# "patches:" line says whether each is on (ohorse, ogohma, ozora, obgm).
+# horse_jump_fix = 1
+# gohma_turn_fix = 1
+# frozen_zora_fix = 1
+# battle_music_fix = 1
 
 [performance]
 # The keys of this section and of [diagnostics] are for testing and troubleshooting, and take effect at the next start.
@@ -594,10 +601,13 @@
 # vk_validation = 0
 # A thread of its own makes the Vulkan calls of each frame, 0 or 1. Default: on, except on AMD GPUs.
 # vk_recorder = 1
-# Dynamic vertex input, 0 or 1. Default: on, except on Intel's older integrated GPU drivers (Vulkan 1.3.215 and older).
+# Dynamic vertex input, 0 or 1. Default: on, except on Intel's older integrated GPU drivers (Vulkan 1.3.215 and older)
+# and on AMD's driver that compiles pipelines with it again at every start (the one whose shader compiler the log does
+# not name "AMD proprietary shader compiler").
 # vk_dyn_vertex = 1
-# Dynamic alpha to coverage, 0 or 1. Default: on, except on AMD's driver for RDNA 2 and older (RX 400 to RX 6000),
-# which applies alpha to coverage while the dynamic state says off and draws the characters black.
+# Dynamic alpha to coverage, 0 or 1. Off while the texture pool marks are on (tex_disuse 1 or 2; 1 is the default),
+# whatever this says. Otherwise on by default, except on AMD's driver for RDNA 2 and older (RX 400 to RX 6000), which
+# applies alpha to coverage while the dynamic state says off and draws the characters black.
 # vk_dyn_a2c = 1
 # Pin the shader subgroup size to 32 when the GPU allows it.
 # vk_subgroup_pin = 1
@@ -655,7 +665,7 @@
 # window_size = 1920x1080
 # fullscreen = 0
 # Which monitor the game window opens on, centred in its work area; fullscreen covers that monitor. auto (default): the
-# system places the window. primary; a number, counting from 1 in the order `nx2navi.exe --list-monitors` prints; or part
+# system places the window. primary; a number, counting from 1 in the order `ocarina.exe --list-monitors` prints; or part
 # of the monitor's name, ignoring case (on Windows also of a GDI device name, display3; on Linux the name carries the
 # connector, such as dp-2). For a virtual display that may not exist yet, use its name: when nothing matches, the log
 # lists the monitors and the window is placed as with auto. The command line `--monitor <value>` overrides this for one
@@ -704,6 +714,13 @@
 # their share of this picture. Read at start.
 # game_aspect = 16:9
 # game_res = 1440
+# Field of view of the gameplay camera, in percent of the game's own (70 to 140; game 1.1.1). The default, 100, leaves
+# the game's. Cutscenes, the pause and map cameras and first-person aiming keep the game's. The Screen tab has the row;
+# changes while the game runs take effect at once.
+# fov = 100
+# Speech balloons stay over their speaker when the wide HUD keeps the interface in the middle 16:9 (game 1.1.1): 1
+# (default) or 0. Read at start.
+# balloon_anchor_fix = 1
 # The HUD on a picture wider than 16:9 (Ocarina of Time): center keeps it in the middle 16:9, as the game lays it out;
 # edges puts its corner elements at the picture's sides: the hearts and magic top left, the item slot top right, the
 # minimap with its key counter and the rupee count on the right. Read at start.
@@ -723,8 +740,9 @@
 # 2: the next Rebuild the Game compiles the game's code at -O2 instead of -O1 (faster game threads on a slower CPU, a
 # build several times longer). Read by tools/make_game.py; the environment variable NX2SARIA_GUEST_OPT wins.
 # guest_opt = 1
-# GPUs without mesh shaders (VK_EXT_mesh_shader: AMD before RDNA 2, NVIDIA before Turing): 1 runs the game's mesh
-# and task shaders (grass and other foliage) as compute shaders and draws what they make; 0 skips those draws. The
+# GPUs without mesh shaders (VK_EXT_mesh_shader: AMD before RDNA 2, NVIDIA before Turing, Intel before Arc): 1 runs the
+# game's mesh and task shaders (grass and other foliage) as compute shaders and draws what they make, in place of the
+# mesh fallback; an NVIDIA card keeps the fallback whatever this says. 0 (default) leaves them to mesh_fallback. The
 # arena for their vertices and triangles is mesh_emu_mb MiB of video memory, with mesh_emu_tasks task records (3 KiB
 # each) per submission; with trace = perf the log says how much a submission used. Read at start.
 # mesh_emulation = 0
@@ -807,7 +825,7 @@
 # shadow_pcf = 0
 
 # NVIDIA DLSS / DLAA for the 3D scene, on NVIDIA RTX GPUs with the DLSS model from NVIDIA's DLSS SDK next to the
-# executable (Windows: nvngx_dlss.dll next to nx2navi.exe; Linux: libnvidia-ngx-dlss.so.<version> next to nx2navi, with the
+# executable (Windows: nvngx_dlss.dll next to ocarina.exe; Linux: libnvidia-ngx-dlss.so.<version> next to ocarina, with the
 # NVIDIA driver's libnvidia-ngx.so.1 installed); elsewhere the setting does nothing. The HUD is drawn after it and is not touched.
 # Read at start.
 # dlaa = 0
@@ -995,7 +1013,8 @@
 # hdr_grade = 100
 
 [language]
-# Language: a Windows locale such as de-DE, or a Switch code (en-US, ja, zh-Hant, ...). Default: the Windows locale.
+# Language: a Windows locale such as de-DE, or a Switch code (en-US, ja, zh-Hant, ...). Default: the system's locale
+# (on Linux LC_ALL, LC_TIME or LANG); en-US when it has none or it is no language of the game.
 # locale = en-US
 # lang = en-US
 # System mode reported to the game: docked or handheld.
@@ -1006,8 +1025,11 @@
 # Messages the game does not let you hurry, such as text timed against a cutscene or a voice, keep their speed.
 # Needs a game built with this version (the launcher's Rebuild the Game); the menu row shows once it is.
 # text_speed = normal
-# Language of the settings menu and the overlay: en, ru, pt-BR or zh-Hans. Default: the Windows display language, English if
-# it is none of them.
+# The voice language after a restart: the game sometimes misses the saved choice at start, and this asks for its voices
+# again when the choice changed (game 1.1.1). 1 (default) or 0; read at start.
+# voice_language_fix = 1
+# Language of the settings menu and the overlay: en, ru, pt-BR or zh-Hans. Default: the system's display language (on
+# Linux LC_ALL, LC_MESSAGES or LANG), English if it is none of them.
 # menu_lang = en
 
 [discord]
@@ -1036,6 +1058,7 @@
 # none mixes without opening an audio device.
 # audio = default
 # Audio the output queues before it starts, in ms (0 to 500; above about 170, half the output ring, it is held there).
+# Default: 20 on Windows, 60 on Linux.
 # audio_prefill_ms = 20
 # Log where gaps in the sound come from (1 = on): output underruns, late passes of the audio render thread, late
 # audio updates from the game and voices that ran out of queued sound, with the game frame of each.
@@ -1059,6 +1082,9 @@
 # audio_strict = 0
 # Volume in percent (0 to 100), on top of the game's own. Changes while the game runs take effect at once.
 # volume = 100
+# Volume of the settings menu's own sounds in percent (0 to 100, default 80), on top of volume; 0 silences them. The
+# Sound tab has the row; changes while the game runs take effect at once.
+# menu_sound_volume = 80
 # 1: the game is silent while its window does not have the focus (another program in front), and the sound comes back
 # with the focus. Default 0. No menu row; changes while the game runs take effect at once.
 # background_mute = 0
@@ -1067,7 +1093,7 @@
 # told its output device changed, as on a console, and mixes for the new count.
 # audio_channels = stereo
 # Which output device the sound plays on. default (the default): the system default device, which the game follows when
-# the Windows default changes. Or a number, counting from 1 in the order `nx2navi.exe --list-audio-devices` prints; or part
+# the Windows default changes. Or a number, counting from 1 in the order `ocarina.exe --list-audio-devices` prints; or part
 # of a device's name, ignoring case (`headphones`). When nothing matches, or the device will not open, the log lists the
 # devices and the game plays on the system default. With audio_channels = auto, the channel count is the chosen device's.
 # The command line `--audio-device <value>` overrides this for one run. Takes effect at the next start.
@@ -1172,7 +1198,7 @@
 # the gamepad are unchanged. The Controls tab sets both. The default stops just above half because a keyboard sample of
 # 32767 times 0.5 is one short of the 16384 the game's stick-direction bits need, and below that the keyboard stick
 # reads as a partial tilt only.
-# walk_key = lalt
+# walk_key = none
 # walk_scale = 0.51
 # Write the input of this run to a file that replays as a script (docs/controls.md, "Scripted input"). Default: off.
 # input_record = input.txt
@@ -1194,6 +1220,15 @@
 # bind_B = pad:east, key:lctrl, key:backspace
 # bind_X = pad:west, key:space
 # bind_Y = pad:north, key:mouse_l
+# Quit Game in the title screen and the pause menu (game 1.1.1): 1 (default) or 0, which leaves the game's menus as on
+# the console. Read at start.
+# quit_menu = 1
+# 1: a fifth tab in the game's pause menu, after System, with the settings menu's rows, for a player with only a
+# gamepad in hand (game 1.1.1, experimental; needs menu_mouse_patch or quit_menu on, as both are by default). Default 0,
+# read at start.
+# pause_settings_tab_name: the tab's name, product ("NX2Saria", the default) or settings (the menu language's word).
+# pause_settings_tab = 0
+# pause_settings_tab_name = product
 
 [amiibo]
 # The Amiibo tab of the settings menu (F1) puts an amiibo dump (a 540-byte .bin or .nfc file) on the game's NFC reader
@@ -1303,7 +1338,7 @@
 # everything in it is freed, so smaller blocks hold less free space after area changes; larger ones need fewer
 # allocations while an area loads. Default: 64.
 # vma_block_mb = 64
-# Flight recorder: keeps the last frames and saves them to a flight folder next to the folder of nx2navi.exe when a frame
+# Flight recorder: keeps the last frames and saves them to a flight folder next to the folder of ocarina.exe when a frame
 # takes longer than flight_spike_ms (0 to 60000).
 # flight = 0
 # flight_spike_ms = 100
@@ -1336,7 +1371,7 @@
 # a mark is written wherever the shaders change, and after the crash the log names the shaders of the draws the GPU had
 # not finished, not only the pass. It costs a little frame rate, so it is off unless a crash is being tracked down.
 # Needs the pass marks above (AMD GPUs). Default: 0.
-# draw_crumbs = 1
+# draw_crumbs = 0
 # A test of how the game ends when the video card stops answering (device lost): the hand-over to the GPU queue with
 # this number is not made and is taken as one the driver refused with a lost device. The log then holds one report and
 # one FATAL line, and the game ends with exit code 72. 0: never. Default: 0.
@@ -1471,12 +1506,14 @@
 # mesh_ahead = 1
 # Graphics cards without mesh shaders (GTX 10 series, RX 500 and 5000 series, many integrated ones): the game's mesh
 # draws, most of the world, are computed in compute passes and drawn as ordinary triangles. auto (default) does that
-# on such a card, on the RX 6000 series with AMD's Windows driver, where the game drawn with mesh shaders lost the
-# graphics card in play ("driver timeout", the game ends with code 72), and on Intel's cards with mesh shaders (Arc),
-# where the fog over the ground showed small holes; there it costs some frame rate, and a place's ground, rocks and
-# plants show a moment late the first time they are drawn in a run. 1 does it on every card (for testing: it is
-# slower than mesh shaders); 0 never: an RX 6000 or Arc card then draws with mesh shaders, and a card without them
-# draws no world.
+# on such a card; on AMD's driver for RDNA 1 and 2 (the one whose shader compiler the log names "AMD proprietary shader
+# compiler"), where the game drawn with mesh shaders lost the graphics card in play ("driver timeout", the game ends
+# with code 72); on Intel's cards with mesh shaders (Arc), where the fog over the ground showed small holes; and on
+# Linux with RADV from Mesa 26.2 and 26.3, whose task shaders lose the graphics card within seconds (no fixed release
+# is known yet; the log's "vk: mesh path:" line says which). There it costs some frame rate, and a place's ground,
+# rocks and plants show a moment late the first time they are drawn in a run. 1 does it on every card (for testing:
+# it is slower than mesh shaders); 0 never: those cards then draw with mesh shaders, and a card without them draws no
+# world.
 # mesh_fallback = auto
 # Video memory in MB for what those compute passes hand to the draws. A draw that needs more loses the geometry that
 # does not fit, and the log says so.
@@ -1491,8 +1528,8 @@
 # With the mesh fallback, the compute passes of the mesh draws of one render pass run before it, and the render pass is
 # not broken for each draw; a draw whose shaders write memory or read textures, or whose size is not settled yet, still
 # breaks it. 1 (default): on. 0: every mesh draw ends the render pass, runs its compute passes and begins it again.
-# auto: on where the fallback is the device's default (AMD's Windows driver for RDNA 1 and 2, Intel, a device without
-# mesh shaders), off where mesh_fallback = 1 forces it. Devices that draw mesh programs natively do not use it.
+# auto: on where the fallback is the device's default (AMD's driver for RDNA 1 and 2, Intel, RADV from Mesa 26.2 and
+# 26.3, a device without mesh shaders), off where mesh_fallback = 1 forces it. Devices that draw mesh programs natively do not use it.
 # mesh_fallback_batch = 1
 # Windows, 1 (experimental): the game's heap is committed a 64 KiB run at a time where it is first used, instead of
 # all of it when the game sizes it. Windows counts committed memory against RAM plus the page file whether it is used
