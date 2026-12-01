@@ -4981,11 +4981,12 @@ The stages, each one line of PASS or FAIL with its reason:
 | `cli` | The installed `launcher/cli.py`, run as a script without `-I` as an older launcher runs it after an update, starts: `check` and `tools` end with code 0 |
 | `build` | `launcher.cli install` of the installed version builds the game from the dump; the build state names that version |
 | `run` | The game reaches the boot map's area: its `version:` line names the tag, the session ends `end normal`, no `FATAL` line, and the log has the lines the notes promise |
-| `window` | The installed window draws every screen of its selftest, each PNG kept and checked, and the real window opens on the home screen with the game found and closes cleanly |
+| `window` | The installed window draws every screen of its selftest, each PNG kept and checked, and the real window opens on the home screen with the game found (on the first-run screen with the test's folder and dump when no game is built) and closes cleanly |
 | `crash` | A `SIGSEGV` sent to the game in the area ends it with code 71; the `FATAL` line is whole, and the summary the launcher makes from it has the hardware (0.27.0 on) |
 | `update` | The previous stable release, installed and built the same way, updates to the tag through `launcher.cli update`: the rollback is kept, the game is rebuilt only as far as the notes say, and it runs |
 | `window-update` | The previous stable release, installed and built the same way, updates to the tag through its window: the window stages the tag in the background, the next start installs it and restarts through `nx2saria-launcher`, the new window rebuilds the game; the rollback is kept and the game runs |
-| `privacy` | No `launcher.log` of the throwaway roots says a session report, crash log or comment was sent |
+| `kept-update` | Only with `--only` and `--keep DIR`: a game built once and kept outside the throwaway root updates to the tag through `launcher.cli update`, rebuilds only what changed, and runs to the area with the promised lines |
+| `privacy` | No `launcher.log` of the throwaway roots (and of the kept game's) says a session report, crash log or comment was sent |
 
 `--quick` runs all but `update` and `window-update` (one build); the full run builds three times, about 75 minutes. `--only` and `--skip` take a comma-separated list of stages; a stage
 reuses the throwaway root an earlier run left, so a one-minute stage does not cost a new build when `--keep-game` kept
@@ -5069,6 +5070,10 @@ default), under `SDL_VIDEODRIVER=offscreen`, `SDL_AUDIO_DRIVER=dummy`, `NX2SARIA
   closed with `WM_DELETE_WINDOW` (`X_CLOSE`, sent through Xlib, since Xvfb has no window manager), the way a player's
   close button closes it, so the log's `window closed by the player on the home screen` line is the proof. A
   `first run:` line means the installed game was not found.
+- Without a built game in the clean root (the `build` stage ran neither in this run nor in an earlier one that left
+  the root), the first-run screen is the right one: `window_problems()` then asks for the `first run:` line with the
+  install folder the test chose and, when the test was given one, its dump, and for the close on the `first_run`
+  screen. So `--only install,cli,window,privacy` proves a release without a build.
 
 ### `Smoke.stage_crash()`
 
@@ -5086,6 +5091,32 @@ default), under `SDL_VIDEODRIVER=offscreen`, `SDL_AUDIO_DRIVER=dummy`, `NX2SARIA
   the new one, switches to it, and the new launcher's `continue-update` rebuilds the game. The old `cli.py` is run as
   a script without `-I`, as `docs/launcher.md` ("Command line") tells a player to run it, and it starts the new one
   the same way.
+
+### `Smoke.stage_kept_update()`
+
+A release proven without building it from nothing: one game is built once and kept, and every new release is an
+update of it, as most players get it. `--keep DIR` is where it lives, outside the throwaway root, on a disk with room:
+`DIR/home` (the launcher's `HOME`), `DIR/game`, `DIR/tmp` and `DIR/keep.json`, the record.
+
+- `keep_plan()` decides from the record, the installed launcher and the game's build state. With no record, a record
+  not `ok`, a launcher or build that is not the version the record names, no game, or a kept version newer than the
+  tag, the game is built again from nothing: the release of `--from` (or the newest stable one older than the tag) is
+  installed from its AppImage and built, about half an hour. A kept version equal to the tag only runs the game.
+  Otherwise the kept launcher updates to the tag, as the `update` stage does, and the game runs.
+- The record says `seeding` or `updating` while that work runs, `ok` when it ends, and `broken` with the reason when
+  the update or the run fails: a run stopped half way (a power cut, the owner's pause) and a failed one leave a record
+  that is not `ok`, and the next run builds the game again instead of updating a folder in an unknown state.
+- Disk held between runs: one built game, about 32,300 MiB (31.6 GiB, measured), and the launcher's folder, under
+  1.5 GB with two versions installed. An update adds about 4.6 GB for a moment while the translated shaders are folded
+  into their pack; a seed build is a full build's peak, about 36,500 MiB of game folder. `build()` and the update wait
+  for 45 GB free on the kept game's own disk and stop the build under 5 GB.
+- A release with a new shader translator (its identity is in the shader step's key, `step_key()` of
+  `tools/make_game.py`) prepares every shader again, 42,142 variants, about 4 minutes measured, and the pack holds the
+  old and the new translations side by side for a while: a player's pack of two translators' translations held 8,290
+  MiB. A release that changes the lifted code translates and compiles the whole game again, about as long as a build.
+  Either way the update still runs in place; `rebuild_facts()` puts what the launcher logged in the stage's line
+  (`lift: done before` or not, the files compiled, the shaders prepared, the prompts drawn), so the summary shows
+  which it was.
 
 ### `Smoke.stage_window_update()`
 
