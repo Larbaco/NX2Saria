@@ -20,6 +20,7 @@
 #include "vk_exec.h"
 #include "vk_gpa.h"
 #include "vk_mem_heap.h"
+#include "vk_span_cap.h"
 #include "wb_lazy_choice.h"
 #include "wb_merge_spv.h"
 #include "wb_diffcopy_spv.h"
@@ -130,6 +131,7 @@ static pidx pool_index;
 static PoolRec **phys_list;
 static int nphys, cap_phys;
 static int32_t n_imports, n_import_failures;
+static uint64_t ub_pool_bytes;
 static PFN_vkGetMemoryHostPointerPropertiesEXT p_host_props;
 
 static VkBufferUsageFlags pool_usage(const VkCtx *c) {
@@ -157,7 +159,7 @@ typedef struct Span { uint64_t lo, hi; VkDeviceMemory mem; int32_t refs; uint64_
 #define SPAN_KEEP 600
 static int dmabuf_on;
 static int dmabuf_exts;
-static uint64_t dmabuf_limit;
+static uint64_t dmabuf_limit, udmabuf_limit;
 static uint64_t span_size = 64ull << 20;
 static PlatMutex span_lock = PLAT_MUTEX_INIT;
 static Span **spans;
@@ -600,8 +602,13 @@ static int pool_init(pool_t *p) {
         if (!ok && vk_texture_host_room(p->size)) ok = import_pool(c, r, (uintptr_t)p->mem, p->size);
         if (!ok) {
             long n = plat_inc32(&n_import_failures);
-            if (n <= 8) rt_log("vk: pool %p (flags %#x, %#llx bytes) has no GPU buffer (%ld so far)", (void *)p->mem,
-                               p->flags, (unsigned long long)p->size, n);
+            __atomic_add_fetch(&ub_pool_bytes, p->size, __ATOMIC_RELAXED);
+            if (n <= 8) {
+                char why[200];
+                vk_unbacked_why(why, sizeof why, dmabuf_on, p->size, dmabuf_limit, udmabuf_limit);
+                rt_log("vk: pool %p (flags %#x, %#llx bytes) has no GPU buffer (%ld so far): %s", (void *)p->mem, p->flags,
+                       (unsigned long long)p->size, n, why);
+            }
             r->buf = VK_NULL_HANDLE;
             ok = 1;
         }
@@ -772,7 +779,23 @@ static int resolve_check_on(void) {
 static int resolve_locked(uint64_t addr, uint64_t size, VkMemSpan *out, int touch);
 
 static _Thread_local int resolve_off;
+static _Thread_local uint64_t ub_miss, ub_miss_size;
+static volatile int64_t ub_lookups, ub_vertex;
 static int tex_pool_back(uint64_t addr);
+
+static void ub_note(int vertex, uint64_t addr) {
+    int64_t n = __atomic_add_fetch(vertex ? &ub_vertex : &ub_lookups, 1, __ATOMIC_RELAXED);
+    if (n != 1) return;
+    rt_log("vk: %s %#llx lies in pool %#llx (%.0f MiB), which has no GPU buffer: %s (frame %llu; the session's count is in "
+           "the line `mem: pools without a GPU buffer` at the end)", vertex ? "a vertex binding at" : "a lookup of",
+           (unsigned long long)addr, (unsigned long long)ub_miss, ub_miss_size / 1048576.0,
+           vertex ? "the binding is left out" : "the binding, copy or argument that needed it is left out",
+           (unsigned long long)__atomic_load_n(&span_frame, __ATOMIC_RELAXED));
+}
+
+void vk_mem_unbacked_vertex(uint64_t addr) {
+    if (ub_miss) ub_note(1, addr);
+}
 
 static int mem_resolve(uint64_t addr, uint64_t size, VkMemSpan *out, int touch) {
     memset(out, 0, sizeof *out);
@@ -796,6 +819,7 @@ static int mem_resolve(uint64_t addr, uint64_t size, VkMemSpan *out, int touch) 
     }
     int ok = resolve_locked(addr, size, out, touch);
     if (!ok && resolve_off && tex_pool_back(addr)) ok = resolve_locked(addr, size, out, touch);
+    if (!ok && ub_miss && touch) ub_note(0, addr);
     return ok;
 }
 
@@ -809,6 +833,8 @@ static int resolve_locked(uint64_t addr, uint64_t size, VkMemSpan *out, int touc
     PoolRec *r = e ? e->buf : NULL;
     int ok = 0;
     resolve_off = r && r->kind == POOL_IMPORT && r->tex_off;
+    ub_miss = r && r->kind == POOL_IMPORT && !r->buf && !r->tex_off ? r->lo : 0;
+    ub_miss_size = ub_miss ? r->size : 0;
     if (r && (r->kind == POOL_IMPORT ? r->buf != VK_NULL_HANDLE : r->kind == POOL_PHYS)) {
         int i = (int)(e - pool_index.e);
         if ((i == 0 || pool_index.maxhi[i - 1] <= e->lo) && (i + 1 == pool_index.n || pool_index.e[i + 1].lo >= e->hi)) {
@@ -2235,7 +2261,8 @@ static void mirror_mode(int discrete, int nvidia_own) {
                      "(/sys/module/udmabuf/parameters/size_limit_mb)", (unsigned long long)(lim >> 20));
         dmabuf_on = dmabuf_exts && !forced && lim >= (1ull << 30);
         shadow_on = !dmabuf_on;
-        dmabuf_limit = lim;
+        udmabuf_limit = lim;
+        dmabuf_limit = vk_span_cap(lim);
         const char *mbs = cfg_get("NX2SARIA_DMABUF_MB");
         int mb = mbs && *mbs ? atoi(mbs) : 64;
         span_size = (uint64_t)(mb > 0 ? mb : 64) << 20;
@@ -2243,8 +2270,10 @@ static void mirror_mode(int discrete, int nvidia_own) {
         if (span_size < (2ull << 20)) span_size = 2ull << 20;
         if (dmabuf_on)
             rt_log("mem: guest memory is a memfd's: CPU-visible pools are imported as dma-bufs of it, in spans of %llu MiB "
-                   "(NX2SARIA_DMABUF_MB; udmabuf's limit %llu MiB)", (unsigned long long)(span_size >> 20),
-                   (unsigned long long)(dmabuf_limit >> 20));
+                   "(NX2SARIA_DMABUF_MB; udmabuf's limit %llu MiB); a pool over %llu MiB gets no GPU buffer (the least of "
+                   "udmabuf's limit and %llu MiB)", (unsigned long long)(span_size >> 20),
+                   (unsigned long long)(udmabuf_limit >> 20), (unsigned long long)(dmabuf_limit >> 20),
+                   (unsigned long long)(VK_SPAN_CAP >> 20));
         else
             rt_log("mem: guest memory is a memfd's, but its pools get shadow copies: %s",
                    forced ? "NX2SARIA_SHADOW asks for them"
@@ -5394,6 +5423,16 @@ void vk_mem_exit_log(void) {
     char when[48];
     snprintf(when, sizeof when, "at exit (frame %llu)", (unsigned long long)__atomic_load_n(&span_frame, __ATOMIC_RELAXED));
     span_report(when, 200);
+    vk_mem_unbacked_log("at exit");
+}
+
+void vk_mem_unbacked_log(const char *when) {
+    rt_log("mem: pools without a GPU buffer %s: %d made (%.0f MiB); lookups that met one %lld, of them vertex bindings "
+           "%lld; reads through the device address table are the GPU's and not counted", when,
+           (int)__atomic_load_n(&n_import_failures, __ATOMIC_RELAXED),
+           __atomic_load_n(&ub_pool_bytes, __ATOMIC_RELAXED) / 1048576.0,
+           (long long)__atomic_load_n(&ub_lookups, __ATOMIC_RELAXED),
+           (long long)__atomic_load_n(&ub_vertex, __ATOMIC_RELAXED));
 }
 
 void vk_mem_rank_log(const char *when) {

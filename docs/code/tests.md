@@ -5206,6 +5206,12 @@ The levels: 4096 x 1024 (4 MiB, split); 1000 x 1300 (partial GOBs, split, 1.2 Mi
 the split size); 16384 x 512 (8 MiB, wide); 256 x 64 x 8 (a 3D level under the split size); 2048 x 128 x 16 (3D,
 split); 64 x 8 (one GOB); 48 x 3 (less than a GOB).
 
+## `tests/span_cap_check.py`
+
+Builds and runs `tests/span_cap_check.c` on `runtime/vk/vk_span_cap.h`: the largest dma-buf span is the least of
+udmabuf's limit and 1 GiB, so the 2,432 MiB pool of 1.1.1 gets no span where udmabuf has no limit, as where it has
+1,024 MiB; the reason the log gives for a pool with no GPU buffer. No GPU, no game files, any Python.
+
 ## `tests/tex_detail_check.py`
 
 Builds and runs `tests/tex_detail_check.c` on `runtime/vk/vk_tex_detail.h`: the level `texture_detail` = auto picks

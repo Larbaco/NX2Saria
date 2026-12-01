@@ -4509,7 +4509,8 @@ A stream whose range is the one its bound buffer was resolved from, with no pool
 read before any resolve), resolves to that buffer again: most draws change one stream or none. Most draws change no
 stream at all: with every range as it was bound and no pool or mirror change, the loop would take each buffer from
 `DrawCtx.B` again and return at the compare after it, so that case returns first. An unbound stream, and the zero
-binding (`VK_PIPE_ZERO_BINDING`), read the zero buffer.
+binding (`VK_PIPE_ZERO_BINDING`), read the zero buffer. So does a stream in a pool with no GPU buffer, which
+`vk_mem_unbacked_vertex()` counts (`runtime/vk/vk_memory.c` `ub_note()`).
 
 ### `foliage_shadow_cull()`
 

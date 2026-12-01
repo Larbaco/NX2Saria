@@ -3,8 +3,8 @@
 The memory side of the Vulkan back end: the game's memory pools as Vulkan buffers (host memory imports, shadow storage,
 VRAM mirrors and the write-back of what the GPU wrote), the page write generations that decide what is uploaded again,
 the upload batch and the memory report (`vk_memory.c`); the allocator and where its allocations land (`vk_vma.cpp`,
-`vk_vma_budget.c`, `vk_headroom.c`); and three small rules kept in headers so that a test checks them without a device
-(`vk_mem_heap.h`, `vk_scratch_lru.h`, `vk_up_defer.h`). [README.md](README.md#the-pages-of-runtimevk) lists the pages of
+`vk_vma_budget.c`, `vk_headroom.c`); and four small rules kept in headers so that a test checks them without a device
+(`vk_mem_heap.h`, `vk_scratch_lru.h`, `vk_up_defer.h`, `vk_span_cap.h`). [README.md](README.md#the-pages-of-runtimevk) lists the pages of
 `runtime/vk/`.
 
 What the Switch's GPU and NVN do with memory pools that a port must reproduce: [maxwell.md](../maxwell.md). Where the
@@ -138,13 +138,27 @@ count in amdgpu's GTT use (an overlap twice) and stay pinned. A span whose last 
 for the pools the game makes again at the same addresses, then is freed (`span_gc()`); its dma-buf goes with the memory.
 
 A new span pins its pages: about 13 us per MiB the game had touched and 260 us per MiB it had not, which are allocated
-then (the same RX 6800 XT machine), so a 64 MiB span costs 1-17 ms once. A span over udmabuf's size limit
-(/sys/module/udmabuf/parameters/`size_limit_mb`) is not made; such a pool, or one outside the memfd, falls back to a
-host-pointer import, which a shared mapping's pages refuse on RADV: it gets no GPU buffer (logged).
+then (the same RX 6800 XT machine), so a 64 MiB span costs 1-17 ms once. A span over `dmabuf_limit` is not made; such a
+pool, or one outside the memfd, falls back to a host-pointer import, which a shared mapping's pages refuse on RADV: it
+gets no GPU buffer (logged with the reason, `vk_unbacked_why()` in `runtime/vk/vk_span_cap.h`).
+
+`dmabuf_limit` is the least of udmabuf's size limit (/sys/module/udmabuf/parameters/`size_limit_mb`) and 1 GiB
+(`vk_span_cap()`). Every span counts in amdgpu's GTT use, and the GTT is half the RAM: 7,937 MiB with 16 GB. 1.1.1 makes
+one pool of 2,432 MiB (flags 0x24, CPU_CACHED|GPU_CACHED) at boot. Where udmabuf has no limit (Bazzite: 2147483647 MiB)
+it got a span of its own: on a Vega 56 with 16 GB the spans were 6,206 MiB at the title screen, and in the opening
+movie the GTT ran out. The kernel then refused a submission (`-ENOMEM`), and RADV, after retrying it for 1 s, reported
+the device lost. With udmabuf at 1,024 MiB, as on most systems, that pool gets no GPU buffer. An RX 6700 bench ran that
+way in every session (547 logs in 8 areas). None of them has a "not backed", "not one backed span" or "leaves backed
+memory" line from the replay. On machines where the pool was imported (host pointers, before the dma-bufs), the VRAM
+mirrors at frame 1800 came to 687 and 886 MiB in hundreds of pools. So the pool was never used as a vertex, index,
+uniform, storage or indirect buffer: its first such use would have mirrored its whole range. With the pool left out,
+the same opening on the bench peaks at 5,870 MiB of host heap; with it, the Vega 56 machine would have needed about
+8,300 MiB. Reads of the pool through the device address table cannot be counted on the CPU: the GPU makes them.
 
 - `static int dmabuf_on`: `mirror_mode()`.
 - `static int dmabuf_exts`: `vk_mem_dmabuf_caps()`: the device has `VK_KHR_external_memory_fd` and `_dma_buf`.
-- `static uint64_t dmabuf_limit`: udmabuf's size limit, bytes.
+- `static uint64_t dmabuf_limit, udmabuf_limit`: the largest span, `vk_span_cap()` of udmabuf's size limit; that
+  limit itself, bytes.
 - `static PlatMutex span_lock = PLAT_MUTEX_INIT`: after `pool_lock`.
 - `static Span **spans`: `span_lock`.
 - `static uint32_t dmabuf_type = UINT32_MAX`: `span_lock`: the memory type of the imports, asked at the first one.
@@ -252,7 +266,9 @@ Physical pool: device-local memory of the pool size that both buffers and optima
   record for it and does nothing.
 - `mem_thaw((uintptr_t)p->mem, p->size)`: the import may need write access to the pages.
 - The host heap full: what holds only texture storage makes room, and the import is tried once more.
-- Not fatal for the game: the pool works for the CPU, and `vk_mem_resolve()` reports its addresses as unbacked.
+- Not fatal for the game: the pool works for the CPU, and `vk_mem_resolve()` reports its addresses as unbacked. The
+  first 8 such pools are logged with the reason; `ub_pool_bytes` adds up their sizes for
+  `vk_mem_unbacked_log()`.
 - The imported pages, or the shadow that stands for them, go into the device address table: shaders that read a pointer
   from memory reach them there. A shadow in the table is kept up to date for the table's readers whether or not the
   replay resolves it (`vk_mem_shadow_sync()`).
@@ -310,6 +326,17 @@ backs the address. Shaders that reach a pool through the device address table re
 brings every pool of the table up to date (`vk_mem_shadow_sync()`).
 
 - `resolve_off`: `resolve_locked()` met a pool whose import was given back (`tex_pool_back()`).
+- `ub_miss`, `ub_miss_size`: `resolve_locked()` met an imported pool with no GPU buffer (not one given back as
+  texture storage): its address and size, for `ub_note()`. A failed `vk_mem_resolve()` there counts in `ub_lookups`;
+  `vk_mem_lookup()` does not, since its callers read guest memory themselves.
+
+### `ub_note()`
+
+A lookup (`ub_lookups`) or a vertex binding (`ub_vertex`, `vk_mem_unbacked_vertex()`) met a pool with no GPU buffer:
+the first of each kind in the session is logged, with the address, the pool and the frame; the totals go into
+`vk_mem_unbacked_log()`. The vertex bindings are also counted as lookups: `runtime/vk/vk_exec_draw.c`
+`bind_vertex_buffers()` and `mo_vertex_buffers()` call `vk_mem_unbacked_vertex()` after their failed `vk_mem_resolve()`, on the
+same thread, which is what `ub_miss` needs.
 
 ### `resolve_locked()`
 
@@ -2192,6 +2219,13 @@ At the process's end (the window's close, the game's exit, a timed run's end): t
 play, from the figures of the last report; nothing is asked of the device here.
 
 - `char when[48]`: the dma-buf spans of the run's end, which the lines at frames 600 and 1800 leave out.
+- Then `vk_mem_unbacked_log()`.
+
+### `vk_mem_unbacked_log()`
+
+One line: the pools that got no GPU buffer this session and their size, the lookups that met one and how many of them
+were vertex bindings. A session where something used such a pool shows a number other than 0 here, and its first use
+in a line of its own (`ub_note()`).
 
 ### `vk_mem_rank_log()`
 
@@ -2625,3 +2659,17 @@ The highest fence among the entries (0: none named by a submission), for a fallb
 ### `upd_count()`
 
 The entries of kind still waiting, or of every kind for a kind below 0.
+
+## `runtime/vk/vk_span_cap.h`
+
+The largest dma-buf span of guest memory, and the reason a pool gets no GPU buffer (`runtime/vk/vk_memory.c`
+`mirror_mode()`, `pool_init()`; why the cap is 1 GiB: "Dma-buf imports" above). `tests/span_cap_check.py` checks it.
+
+### `vk_span_cap()`
+
+The least of udmabuf's size limit and `VK_SPAN_CAP`, 1 GiB.
+
+### `vk_unbacked_why()`
+
+"larger than the N MiB a dma-buf of guest memory may hold here" for a pool over the cap with dma-bufs on, with udmabuf's
+own limit beside it; "the import failed" otherwise.

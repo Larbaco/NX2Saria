@@ -424,6 +424,8 @@ puts every imported memory object into every submission (about 0.6 us each), and
 pools share their imports: guest addresses are cut into spans of 64 MiB (`NX2SARIA_DMABUF_MB`), and a pool is a buffer
 bound into its span's memory at its offset. A new span is cut back at the spans already there, so spans overlap only
 where a pool itself lies across an older span's edge: amdgpu counts every span's pages in its GTT use, an overlap twice.
+No span is larger than 1 GiB, whatever udmabuf's limit: the GTT is half the RAM, and one pool of 2.4 GiB with a span of
+its own filled it on a 16 GB machine.
 A span pins all of its pages, those the game never touched included, until some frames after its last pool is gone. The
 log reports the spans at frames 600 and 1800 and at the end of the run (`mem: dma-buf spans at exit (frame N): ...`): how
 many are live, their size and the pools in them, and since the line before how many were made, in what time (the longest
