@@ -4871,15 +4871,22 @@ while nobody reads it (`runtime/gfx/gfx_shader.c`, "SPIR-V at rest"). No GPU, no
 
 ## `tests/stderr_log_check.py`
 
-Linux. Builds `tests/stderr_log_check.c`, which compiles `runtime/diag/stderr_log.c` itself over stand-ins for the log,
-the lock and the thread, and runs it:
-- the line rules of `runtime/diag/stderr_lines.h` alone;
-- an error output that is not /dev/null is left alone;
-- at /dev/null:
+Linux. Builds `tests/stderr_log_check.c`, which compiles `runtime/diag/stderr_log.c` and `runtime/log_privacy.c`
+themselves over stand-ins for the log line, the lock and the thread, and runs it. The stand-in for `rt_log()` does what
+`runtime/main.c` `rt_log()` and `rt_log_raw()` do with a line, the personal folders written short; the Python side
+checks that the game's code takes that route (`sl_emit()` → `rt_log()` → `rt_log_raw()` → `log_privacy_rewrite()`).
+- The line rules of `runtime/diag/stderr_lines.h` alone.
+- An error output that is not /dev/null is left alone.
+- At /dev/null:
   - descriptor 2 becomes a non-blocking pipe, not close-on-exec, with the old descriptor kept;
-  - a driver's line and a line written in two parts come into the log;
-  - with the reader held, a full pipe answers EAGAIN instead of blocking the writer;
-  - the end line counts the kept and the cut lines, and nothing is logged after it.
+  - a line written in two parts comes into the log;
+  - a line with a path under the home folder and the account name comes in with `~` and `$USER`, and without the
+    account's name;
+  - in a child process with the lock held, the end comes back within a second, with its line marked "not read to its
+    end";
+  - a driver's line written right before the fatal note is in the log before the end line, which counts it;
+  - with nobody reading, a full pipe answers EAGAIN instead of blocking the writer;
+  - nothing is logged after the end.
 
 No GPU, no game files.
 

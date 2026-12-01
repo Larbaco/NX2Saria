@@ -1852,8 +1852,13 @@ itself goes (`plat_stderr_path()`). It puts the write end of a pipe in descripto
 - The old descriptor is kept (`plat_stderr_keep()`) for the game's own echo of its log, which would otherwise come back
   through the pipe, and for the programs the game starts.
 
-A thread of its own reads the pipe and logs each line as `stderr: `. `rt_fatal_note_add()` makes a fatal error drain it.
-Windows has no such case: the line says "only on Linux".
+A thread of its own (`sl_main()`) waits on the pipe with `poll()` and reads it only with `sl_lock` held, the read end
+non-blocking: bytes leave the pipe only under the lock, so the end, once it has the lock, finds every byte either
+logged or still in the pipe. A chunk read before the end and dropped after it can no longer happen. Each line goes out
+through `rt_log()` as `stderr: ...`, and so through `runtime/main.c` `rt_log_raw()`, which writes the home folder and
+the account name short (`runtime/log_privacy.c`) as in every other line: a driver's path under the home folder comes out
+as `~/...`. `rt_fatal_note_add()` makes a fatal error drain it. Windows has no such case: the line says "only on
+Linux".
 
 - The start line says whether it is on and why not.
 - `plat_stderr_keep()` comes before the `dup2()`: the log thread's echo must never meet the pipe, or its lines would
@@ -1861,14 +1866,19 @@ Windows has no such case: the line says "only on Linux".
 - When the pipe exists but the thread does not, the pipe stays, with its read end open, so a writer gets no SIGPIPE:
   its writes are dropped, as at /dev/null. `sl_fd` stays -1, so `stderr_log_end()` writes no count for a reading that
   never happened.
-- A chunk the reader holds while `stderr_log_end()` drains is dropped (`sl_ended`): after the end line nothing is
-  logged.
+- After the end line nothing is logged (`sl_ended`); the reader returns at its next wake.
 
 ### `stderr_log_end()`
 
-From `runtime/main.c` `log_sync_ending()` and as the fatal note: what is still in the pipe (`sl_drain()`, at most
-64 reads, none of them waiting), the last line without its newline, and a line with how many lines were written and how
-many were left out past the limit. Once. Later bytes are dropped.
+From `runtime/main.c` `exit_hook()` and as the fatal note: what is still in the pipe (`sl_drain()`, at most 64 reads,
+none of them waiting), the last line without its newline, and a line with how many lines were written and how many
+were left out past the limit. Once. Later bytes are dropped.
+
+The fatal notes run in `runtime/dispatch.c` `fatal_end()` on whatever thread failed and in `runtime/main.c`
+`crash_handler()`, which runs inside the signal handler of a crash on any thread, the reader's included, possibly with
+`sl_lock` held. So the end never waits for the lock: `SL_END_TRIES` tries `SL_END_WAIT_MS` apart (100 ms in all, enough
+for a reader in the middle of a drain), then the end line alone with the counts so far, marked "not read to its end".
+The FATAL line is written before the notes in both paths, so it never depends on this.
 
 ## `runtime/diag/stutter_map.h`
 

@@ -5,10 +5,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "../runtime/diag/stderr_log.c"
+#include "log_privacy.h"
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -19,19 +21,50 @@ static int nlogged;
 static int kept_fd = -2;
 static void (*fatal_note)(void);
 
+static void put_line(const char *p, size_t n) {
+    pthread_mutex_lock(&log_m);
+    if (nlogged < 512) {
+        if (n >= sizeof logged[0]) n = sizeof logged[0] - 1;
+        memcpy(logged[nlogged], p, n), logged[nlogged][n] = 0, nlogged++;
+    }
+    pthread_mutex_unlock(&log_m);
+}
+
 void rt_log(const char *fmt, ...) {
+    char buf[2048];
+    int n = snprintf(buf, sizeof buf, "[host] ");
     va_list a;
     va_start(a, fmt);
-    pthread_mutex_lock(&log_m);
-    if (nlogged < 512) vsnprintf(logged[nlogged++], sizeof logged[0], fmt, a);
-    pthread_mutex_unlock(&log_m);
+    int k = vsnprintf(buf + n, sizeof buf - n - 1, fmt, a);
     va_end(a);
+    n = k < 0 ? n : n + k < (int)sizeof buf - 1 ? n + k : (int)sizeof buf - 2;
+    if (log_privacy_find(buf, (size_t)n) == (size_t)n) {
+        put_line(buf, (size_t)n);
+        return;
+    }
+    char out[2560];
+    size_t o = 0;
+    for (size_t at = 0; at < (size_t)n;) o += log_privacy_rewrite(buf, (size_t)n, &at, out + o, sizeof out - o);
+    put_line(out, o);
+}
+int cfg_bool(const char *name) { (void)name; return 1; }
+size_t plat_getenv(const char *name, char *out, size_t cap) {
+    const char *v = getenv(name);
+    size_t n = v ? strlen(v) : 0;
+    if (!n || n >= cap) return 0;
+    memcpy(out, v, n + 1);
+    return n;
 }
 void rt_fatal_note_add(void (*fn)(void)) { fatal_note = fn; }
 void plat_stderr_keep(int fd) { kept_fd = fd; }
 static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
 void plat_mutex_lock(PlatMutex *m) { (void)m, pthread_mutex_lock(&mx); }
 void plat_mutex_unlock(PlatMutex *m) { (void)m, pthread_mutex_unlock(&mx); }
+int plat_mutex_trylock(PlatMutex *m) { (void)m; return !pthread_mutex_trylock(&mx); }
+void plat_sleep_ms(uint32_t ms) {
+    struct timespec t = {ms / 1000, (long)(ms % 1000) * 1000000};
+    nanosleep(&t, NULL);
+}
 typedef struct { PlatThreadFn fn; void *arg; } Start;
 static void *thread_main(void *p) {
     Start s = *(Start *)p;
@@ -47,6 +80,15 @@ int plat_thread_spawn(PlatThreadFn fn, void *arg, const char *name, size_t stack
     if (pthread_create(&t, NULL, thread_main, s)) return 0;
     pthread_detach(t);
     return 1;
+}
+
+static int find(const char *needle) {
+    pthread_mutex_lock(&log_m);
+    int at = -1;
+    for (int i = 0; i < nlogged && at < 0; i++)
+        if (strstr(logged[i], needle)) at = i;
+    pthread_mutex_unlock(&log_m);
+    return at;
 }
 
 static int count(const char *needle) {
@@ -92,12 +134,36 @@ static void lines_alone(void) {
     CHECK(ngot == STDERR_LINES_KEPT && s.cut == 300 - (STDERR_LINES_KEPT - 6) + 1, "a part line past the limit is cut");
 }
 
+static double now_s(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+static int end_with_the_lock_held(void) {
+    pthread_mutex_trylock(&mx);
+    int n0 = nlogged;
+    double t0 = now_s();
+    stderr_log_end();
+    double took = now_s() - t0;
+    int at = find("lines of the error output written here");
+    int ok = took < 1.0 && at >= n0 && strstr(logged[at], "not read to its end");
+    printf("  the lock held by another holder: the end came back in %.0f ms with its line: %s\n", took * 1000,
+           ok ? "ok" : "FAIL");
+    if (at >= 0) printf("    %s\n", logged[at]);
+    return ok ? 0 : 1;
+}
+
 int main(void) {
     int out = dup(1);
     FILE *say = fdopen(out, "w");
     setvbuf(say, NULL, _IONBF, 0);
     stdout = say;
     lines_alone();
+
+    setenv("HOME", "/home/ana-souza", 1);
+    setenv("USER", "ana-souza", 1);
+    log_privacy_start();
 
     int other = open("/dev/zero", O_WRONLY);
     if (other >= 0) {
@@ -119,35 +185,40 @@ int main(void) {
     CHECK(!(fcntl(2, F_GETFD) & FD_CLOEXEC), "descriptor 2 is not close-on-exec");
     CHECK(fatal_note == stderr_log_end, "a fatal error drains it");
 
-    fprintf(stderr, "radv/amdgpu: Not enough memory for command submission.\n");
     fprintf(stderr, "a line in two ");
     fprintf(stderr, "writes\n");
+    fprintf(stderr, "MESA: shader cache at /home/ana-souza/.cache/mesa_shader_cache, lock /var/tmp/ana-souza/mesa.lock\n");
     settle();
-    CHECK(count("stderr: radv/amdgpu: Not enough memory for command submission.") == 1, "the driver's line");
     CHECK(count("stderr: a line in two writes") == 1, "a line written in two parts");
+    int priv = find("shader cache at");
+    CHECK(priv >= 0 && strstr(logged[priv], "at ~/.cache/mesa_shader_cache") &&
+          strstr(logged[priv], "/var/tmp/$USER/mesa.lock") && !strstr(logged[priv], "ana-souza"),
+          "the home folder and the account name written short: %s", priv >= 0 ? logged[priv] : "no line");
+
+    fflush(stdout);
+    pid_t child = fork();
+    if (!child) _exit(end_with_the_lock_held());
+    int st = 0;
+    waitpid(child, &st, 0);
+    CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0, "the end with the lock held (in a child process)");
+
+    fprintf(stderr, "radv/amdgpu: Not enough memory for command submission.\n");
+    fatal_note();
+    int driver = find("stderr: radv/amdgpu: Not enough memory for command submission.");
+    int end = find("lines of the error output written here");
+    CHECK(driver >= 0 && end > driver, "a line written just before the fatal error comes before the end line (%d, %d)",
+          driver, end);
+    unsigned kept = 0, cut = 0;
+    CHECK(end >= 0 && sscanf(strstr(logged[end], "stderr: "), "stderr: %u lines of the error output written here, %u",
+                             &kept, &cut) == 2 && kept == 3 && cut == 0 && !strstr(logged[end], "not read to its end"),
+          "the end line counts 3 kept and 0 cut: %s", end >= 0 ? logged[end] : "-");
 
     char big[65536];
     memset(big, 'y', sizeof big);
     int stalled = 0;
-    pthread_mutex_lock(&mx);
     for (int i = 0; i < 64 && !stalled; i++)
         if (write(2, big, sizeof big) < 0 && errno == EAGAIN) stalled = 1;
-    pthread_mutex_unlock(&mx);
-    CHECK(stalled, "a full pipe returns EAGAIN to the writer instead of blocking it");
-    settle();
-    fprintf(stderr, "\nlast without a newline");
-    settle();
-
-    stderr_log_end();
-    CHECK(count("lines of the error output written here") == 1, "the end line");
-    pthread_mutex_lock(&log_m);
-    const char *end = NULL;
-    for (int i = 0; i < nlogged; i++)
-        if (strstr(logged[i], "lines of the error output written here")) end = logged[i];
-    pthread_mutex_unlock(&log_m);
-    unsigned kept = 0, cut = 0;
-    CHECK(end && sscanf(end, "stderr: %u lines of the error output written here, %u left out", &kept, &cut) == 2 &&
-          kept == STDERR_LINES_KEPT && cut > 0, "the end line counts %u kept and %u cut: %s", kept, cut, end ? end : "-");
+    CHECK(stalled, "with nobody reading, a full pipe returns EAGAIN to the writer instead of blocking it");
     int n0 = nlogged;
     fprintf(stderr, "after the end\n");
     settle();
