@@ -104,7 +104,9 @@ out. `tests/log_cap_check.py` (`stuck`) and `--probe-crash-stuck` (`tests/fatal_
 
 `plat_exit()`'s first step in a game run (`plat_exit_hook()`): the process ends here, so its last lines reach the file.
 With the log privacy on it writes how often `runtime/log_privacy.c` acted (the start's "log: personal folders" line said
-it is on).
+it is on). First the error output read into the log ends (`runtime/diag/stderr_log.c` `stderr_log_end()`), so its last
+lines and its count come before the log's own end. `main()` starts that reading right after `mem_start_note()`,
+before the driver is loaded for the game.
 
 ### `console_closed()`
 

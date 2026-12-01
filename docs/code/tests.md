@@ -4868,6 +4868,20 @@ while nobody reads it (`runtime/gfx/gfx_shader.c`, "SPIR-V at rest"). No GPU, no
   more random than the translator's modules (a frame keeps about 65% of them, against 26% of real SPIR-V), which only
   makes the encoder's work larger.
 
+## `tests/stderr_log_check.py`
+
+Linux. Builds `tests/stderr_log_check.c`, which compiles `runtime/diag/stderr_log.c` itself over stand-ins for the log,
+the lock and the thread, and runs it:
+- the line rules of `runtime/diag/stderr_lines.h` alone;
+- an error output that is not /dev/null is left alone;
+- at /dev/null:
+  - descriptor 2 becomes a non-blocking pipe, not close-on-exec, with the old descriptor kept;
+  - a driver's line and a line written in two parts come into the log;
+  - with the reader held, a full pipe answers EAGAIN instead of blocking the writer;
+  - the end line counts the kept and the cut lines, and nothing is logged after it.
+
+No GPU, no game files.
+
 ## `tests/stutter_hitch_check.py`
 
 Builds and runs `tests/stutter_hitch_check.c`: `runtime/diag/stutter_map.c`'s hitch rule on made-up frame times, with

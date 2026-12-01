@@ -16,6 +16,7 @@
 #include "session_summary.h"
 #include "platform/platform.h"
 #include "sha256.h"
+#include "stderr_log.h"
 
 #define MAX_MODULES 16
 #define CRASH_LINE_MAX 1024
@@ -100,6 +101,7 @@ void rt_log_sync(void) {
 }
 
 static void log_sync_ending(void) {
+    stderr_log_end();
     rt_log_ending();
     if (log_privacy_on())
         rt_log("log: %llu lines and values had a personal folder written short this run", log_privacy_count());
@@ -816,6 +818,7 @@ static int main_run(int argc, char **argv) {
         if (plat_console_setup(console_closed))
             rt_log("console: QuickEdit off; closing the console ends the game as its window does");
         mem_start_note(0);
+        stderr_log_start();
         session_summary_start();
         hang_watch_start();
         cfg.boot = cfg.seconds > 0;

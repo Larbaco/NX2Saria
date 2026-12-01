@@ -287,6 +287,7 @@ Files are under `runtime/`; the first three by number of lines, `...` when there
 | `set-at:` | Settings changed at a frame (vk_crumbs) | `vk_crumbs.c` |
 | `setjmp:` | Guest setjmp buffers | `guest_setjmp.c` |
 | `sprint:` | Sprint button | `sprint.c` |
+| `stderr:` | Lines other code wrote to the error output (the Vulkan driver's), read in where it was /dev/null; the start and end lines | `stderr_log.c` |
 | `stutter` | Stutter map report lines, no colon (the head is "stutter map (...)") | `stutter_map.c` |
 | `stutter:` | One stutter episode | `stutter_map.c` |
 | `stutter map:` | Stutter map report | `stutter_map.c`, `perf.c` |

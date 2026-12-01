@@ -315,6 +315,7 @@ int plat_os_version(char *out, size_t cap);
 int plat_is_wine(void);
 int plat_stderr_path(char *out, size_t cap);
 int plat_stderr_write(const void *p, size_t n);
+void plat_stderr_keep(int fd);
 int plat_console_setup(void (*on_close)(const char *what));
 
 int plat_clipboard_set(const char *utf8);
