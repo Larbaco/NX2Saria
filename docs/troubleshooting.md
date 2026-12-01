@@ -215,8 +215,10 @@ under *Virus & threat protection settings*, *Add or remove exclusions*, *Add an 
 Other security software has its own way to add a folder: see its documentation.
 
 **When files were removed,** restore them from the scanner's quarantine (in Windows Security, *Protection history*)
-after adding the exceptions, then start the game from the launcher. If the launcher says *The game is not built yet*
-or the game does not start, open an issue with `launcher.log`.
+after adding the exceptions, then start the game from the launcher. When the game's executable alone is gone and
+cannot be restored, the launcher opens on its first screen: *Begin Installation* builds the game again from the files
+of the last build (it asks for your dump first when *Game Dump* names none), and `launcher.log` says `compile: the game's executable is missing (ocarina.exe), so it is compiled
+again`. If the game still does not start, open an issue with `launcher.log`.
 
 ## Opening an issue
 

@@ -1,4 +1,4 @@
-<!-- translation: lang=ru source=docs/troubleshooting.md source-hash=e7a2faa0882e10573b719f23ee5bcd75d669bbf4 reviewed=no -->
+<!-- translation: lang=ru source=docs/troubleshooting.md source-hash=ad6b54da35dec245fa546d3a834e9786d158f15e reviewed=no -->
 <!-- languages -->
 [English](../troubleshooting.md) · [Português (Brasil)](../pt-BR/troubleshooting.md) · **Русский** · [简体中文](../zh-Hans/troubleshooting.md)
 
@@ -119,7 +119,7 @@
 
 У других защитных программ свой способ добавить папку: см. их документацию.
 
-**Если файлы были удалены,** восстановите их из карантина антивируса (в «Безопасности Windows» — *Журнал защиты*) после добавления исключений, затем запустите игру из лаунчера. Если лаунчер пишет *The game is not built yet* или игра не запускается, создайте задачу с `launcher.log`.
+**Если файлы были удалены,** восстановите их из карантина антивируса (в «Безопасности Windows» — *Журнал защиты*) после добавления исключений, затем запустите игру из лаунчера. Когда пропал только исполняемый файл игры и восстановить его нельзя, лаунчер открывается на первом экране: *Begin Installation* собирает игру заново из файлов последней сборки (сначала спрашивает дамп, если в *Game Dump* он не указан), а `launcher.log` пишет `compile: the game's executable is missing (ocarina.exe), so it is compiled again`. Если игра всё равно не запускается, создайте задачу с `launcher.log`.
 
 ## Как создать задачу
 

@@ -1115,11 +1115,15 @@ def preflight(msys, jobs, sources=None, work=None):
         (f', and SDL3 {loaded} loads' if sdl and loaded else '') + f', {time.time() - t0:.0f} s')
 
 
+def product_missing(step, out):
+    return step == 'compile' and not (out / EXE_NAME).is_file()
+
+
 def steps_to_run(state, identity, out, until=None):
     runs = []
     for name in STEPS[:STEPS.index('shaders') + 1]:
         if (any((earlier, name) not in UNAFFECTED for earlier in runs)
-                or state['steps'].get(name) != step_key(name, identity, out)):
+                or state['steps'].get(name) != step_key(name, identity, out) or product_missing(name, out)):
             runs.append(name)
         if name == until:
             break
@@ -2724,6 +2728,7 @@ def build_main():
     if reset:
         state = {'version': STATE_VERSION, 'input': src.identity, 'steps': {}}
     state['kit'] = kit_version()
+    exe_gone = product_missing('compile', out) and state['steps'].get('compile') == step_key('compile', src.identity, out)
     if a.rebuild and a.retune and retune_due(cache / 'obj', msys):
         state['steps'].pop('compile', None)
     keep_awake()
@@ -2732,9 +2737,12 @@ def build_main():
                                  a.rebuild and shader_carry(out)))
     if WIN and 'compile' in ahead:
         probe_toolchain(msys, cache / 'toolchain-check')
-    if not WIN and any(state['steps'].get(n) != step_key(n, src.identity, out) for n in STEPS[:STEPS.index('compile') + 1]):
+    if not WIN and (any(state['steps'].get(n) != step_key(n, src.identity, out) for n in STEPS[:STEPS.index('compile') + 1])
+                    or product_missing('compile', out)):
         preflight(msys, a.jobs, work=cache / 'toolchain-check')
     say(jobs_line(a.jobs, jobs_why))
+    if exe_gone and 'compile' in ahead:
+        say(f"compile: the game's executable is missing ({EXE_NAME}), so it is compiled again")
     t0 = time.time()
     romfs_job = None
     runs = {'exefs': lambda: step_exefs(src, out), 'romfs': lambda: step_romfs(src, out, min(a.jobs, 8)),
@@ -2764,7 +2772,8 @@ def build_main():
 
     def lift_gone(name):
         return (name == 'lift' and not (cache / 'lift' / 'layout.json').is_file()
-                and state['steps'].get('compile') != step_key('compile', src.identity, out))
+                and (state['steps'].get('compile') != step_key('compile', src.identity, out)
+                     or product_missing('compile', out)))
 
     try:
         for name in STEPS:
@@ -2772,7 +2781,8 @@ def build_main():
                 say('prompts: none to draw, the kit has no button art')
                 record_prompts(out, prompts_none())
                 emit('step', step=name, state='skip')
-            elif state['steps'].get(name) == step_key(name, src.identity, out) and not lift_gone(name):
+            elif (state['steps'].get(name) == step_key(name, src.identity, out) and not lift_gone(name)
+                  and not product_missing(name, out)):
                 say(f'{name}: done before')
                 if name == 'prompts':
                     record_prompts(out, prompts_drawn(out))

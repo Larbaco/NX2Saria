@@ -1,4 +1,4 @@
-<!-- translation: lang=zh-Hans source=docs/troubleshooting.md source-hash=e7a2faa0882e10573b719f23ee5bcd75d669bbf4 reviewed=no -->
+<!-- translation: lang=zh-Hans source=docs/troubleshooting.md source-hash=ad6b54da35dec245fa546d3a834e9786d158f15e reviewed=no -->
 <!-- languages -->
 [English](../troubleshooting.md) · [Português (Brasil)](../pt-BR/troubleshooting.md) · [Русский](../ru/troubleshooting.md) · **简体中文**
 
@@ -119,7 +119,7 @@
 
 其他安全软件有各自添加文件夹的方法：请参阅其文档。
 
-**如果文件已被删除**，请在添加排除项之后，从杀毒软件的隔离区中恢复它们（在 Windows 安全中心中为 *保护历史记录*），然后从启动器启动游戏。如果启动器显示 *The game is not built yet*，或者游戏无法启动，请附上 `launcher.log` 提交问题。
+**如果文件已被删除**，请在添加排除项之后，从杀毒软件的隔离区中恢复它们（在 Windows 安全中心中为 *保护历史记录*），然后从启动器启动游戏。如果只有游戏的可执行文件丢失且无法恢复，启动器会打开其第一个界面：*Begin Installation* 会用上一次构建的文件重新构建游戏（如果 *Game Dump* 中没有指定转储，会先要求你选择），`launcher.log` 中会写 `compile: the game's executable is missing (ocarina.exe), so it is compiled again`。如果游戏仍然无法启动，请附上 `launcher.log` 提交问题。
 
 ## 提交问题
 
