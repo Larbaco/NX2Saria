@@ -1769,6 +1769,17 @@ def _nest(flat):
     return tree
 
 
+def keeps_name(folder, name):
+    probe = Path(tempfile.mkdtemp(dir=folder)) / name
+    try:
+        probe.write_bytes(b'')
+    except OSError:
+        return False
+    finally:
+        shutil.rmtree(probe.parent, True)
+    return True
+
+
 def made_up_game(out, steps=('exefs', 'romfs', 'lift', 'compile', 'shaders'), exe=True, kit='0.6.1'):
     import make_game
     out = Path(out)
@@ -6906,6 +6917,11 @@ class ModsTest(Tmp):
             self.assertEqual(self.tree(), ['Device.zip'])
             with self.assertRaises(self.mods.ModError):
                 self.mods.add(self.game, self.folder / 'Device.zip')
+            self.assertEqual(self.tree(), ['Device.zip'])
+        elif not keeps_name(self.tmp, 'CON.pchtxt'):
+            self.assertEqual(len(done), 1)
+            self.assertTrue(done[0].startswith('Device.zip was not unpacked: '), done[0])
+            self.assertIn('CON.pchtxt', done[0])
             self.assertEqual(self.tree(), ['Device.zip'])
         else:
             self.assertEqual(self.tree(), ['Device.zip', 'Device/exefs/CON.pchtxt', 'Device/romfs/a.txt'])

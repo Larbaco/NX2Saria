@@ -2550,6 +2550,9 @@ code in (`tools/make_game.py`, `tools/mod_files.py`).
   cannot be kept under its name on Windows: unpacked anyway it is lost, renamed or a hidden stream of another file,
   and the game misses it without a word. The archive is refused with the file's name, nothing of it unpacked, by Add a
   Mod too; on Linux, whose game reads such names, it passes. Leaving the folder is refused everywhere.
+  On Linux it passes only where the disk keeps the name (`keeps_name()`): an NTFS partition mounted with
+  `windows_names` refuses it (EINVAL), and the archive is then left whole, not unpacked, with the file's name in
+  the note.
 - A picked archive or folder is added; the player's download stays where it was and nothing stays beside the mods
   folder. A copy that stops halfway (a full disk, the launcher closed) or an archive that cannot be unpacked leaves no
   folder in the mods folder, which the game would load as a mod, and none beside it; the same mod goes in whole
