@@ -25,7 +25,8 @@ leaves the machine. The full mode also updates from the previous stable release 
   .venv/bin/python tools/rc_smoke.py v0.27.0-rc.1 --quick --detach
   .venv/bin/python tools/rc_smoke.py v0.27.0-rc.1 --only update --from v0.26.0
 
-Stages, in order: install, build, run, window, crash, update (full mode only), privacy. --only and --skip take a
+Stages, in order: install, cli, build, run, window, crash, update and window-update (full mode only), kept-update
+(only with --only and --keep DIR), privacy. --only and --skip take a
 comma-separated list; a stage reuses what an earlier run left in the throwaway root. Each stage prints one PASS or FAIL
 line; the exit code is 1 when any stage failed. Logs, the selftest's screens and summary.md go to
 <bench>/xbuild/runs/<date>-rc-smoke-<tag>/. The game folders are deleted before the bench lock is let go (--keep-game keeps
@@ -37,7 +38,10 @@ GITHUB_API = 'https://api.github.com'
 DOWNLOAD = f'https://github.com/{REPO}/releases/download'
 LINUX_MANIFEST = 'NX2Saria-update-linux.json'
 STAGES = ('install', 'cli', 'build', 'run', 'window', 'crash', 'update', 'window-update', 'privacy')
+ONLY_ASKED = ('kept-update',)
+ORDER = ('install', 'cli', 'build', 'run', 'window', 'crash', 'update', 'window-update', 'kept-update', 'privacy')
 ROOTS = ('clean', 'update', 'winupd')
+KEEP_RECORD = 'keep.json'
 QUICK = ('install', 'cli', 'build', 'run', 'window', 'crash', 'privacy')
 BUILD_FREE_GB = 45
 BUILD_FLOOR_GB = 5
@@ -318,6 +322,91 @@ def stop_tree(proc):
         proc.wait()
 
 
+def first_run_problems(log, game_dir, dump):
+    line = re.search(r'first run: install folder (.+?) \((chosen|default)\), \d+ GB free there; dump (.*)', log)
+    if not line:
+        return ['no "first run:" line: the window did not open the first-run screen'], ''
+    bad = []
+    folder, how, named = line.group(1), line.group(2), line.group(3).strip()
+    if how != 'chosen' or Path(folder).name != Path(game_dir).name:
+        bad.append(f'the install folder is {folder} ({how}), not the one the test chose')
+    if dump and Path(named).name != Path(dump).name:
+        bad.append(f'the dump is {named!r}, not {Path(dump).name}')
+    return bad, line.group(0)
+
+
+def window_problems(log, built, version, game_dir, dump):
+    bad = []
+    head = re.search(r'--- NX2Saria launcher (\S+) \(([^)]*)\)', log)
+    if not head or head.group(1) != version:
+        bad.append(f'launcher.log names {head.group(1) if head else "no"} version, not {version}')
+    elif 'AppImage install' not in head.group(2):
+        bad.append(f'launcher.log calls the install "{head.group(2)}"')
+    want = 'home' if built else 'first_run'
+    end = re.search(r'window closed by the player on the (\S+) screen after \d+ s', log)
+    if not end or end.group(1) != want:
+        bad.append(f'it did not close on the {want} screen ({end.group(0) if end else "no close line"})')
+    seen = ''
+    if built and 'first run:' in log:
+        bad.append('it showed the first-run screen: the installed game was not found')
+    if not built:
+        more, seen = first_run_problems(log, game_dir, dump)
+        bad += more
+    if 'Traceback' in log:
+        bad.append('a traceback in launcher.log')
+    return bad, seen
+
+
+def read_record(keep):
+    try:
+        data = json.loads((Path(keep) / KEEP_RECORD).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def write_record(keep, **values):
+    path = Path(keep) / KEEP_RECORD
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + '.tmp')
+    tmp.write_text(json.dumps(dict(values, at=datetime.datetime.now().isoformat(timespec='seconds')), indent=1) + '\n',
+                   encoding='utf-8')
+    os.replace(tmp, path)
+
+
+def keep_plan(record, installed, kit, has_game, version):
+    if record is None:
+        return 'seed', 'no game is kept yet'
+    if record.get('state') != 'ok':
+        return 'seed', f'the last run left the kept game {record.get("state")!r} ({record.get("why", "no reason")})'
+    kept = record.get('version', '')
+    if installed != kept or kit != kept or not has_game:
+        return 'seed', (f'the kept game does not match its record (record {kept}, launcher {installed or "none"}, '
+                        f'build {kit or "none"}, game {"present" if has_game else "missing"})')
+    if version_key(kept) > version_key(version):
+        return 'seed', f'the kept game is {kept}, newer than {version}'
+    if kept == version:
+        return 'current', f'the kept game is already {version}'
+    return 'update', f'{kept} -> {version}'
+
+
+def rebuild_facts(log):
+    facts = []
+    lift = re.search(r'^\S+ lift: ([^\n]*)', log, re.M)
+    if lift:
+        facts.append(f'lift: {lift.group(1).strip()}')
+    compiled = re.search(r'(\d+) compiled, (\d+) unchanged since the last build', log)
+    if compiled:
+        facts.append(compiled.group(0))
+    shaders = re.search(r'prepared (\d+) shader variants[^\n]*?in (\d+) ms', log)
+    if shaders:
+        facts.append(f'{shaders.group(1)} shader variants prepared again in {int(shaders.group(2)) / 1000:.0f} s')
+    prompts = re.search(r'^\S+ prompts: (\d+) s$', log, re.M)
+    if prompts:
+        facts.append(f'prompts drawn again in {prompts.group(1)} s')
+    return facts
+
+
 def png_problem(path):
     try:
         size = path.stat().st_size
@@ -395,22 +484,31 @@ class Smoke:
             self.expect.setdefault(key, []).append(text)
         self.lock = None
         self.feed_used = ''
+        self.keep = Path(a.keep) if getattr(a, 'keep', None) else None
+        self.watch_path = None
 
     def home(self, which):
+        if which == 'keep':
+            return self.keep / 'home'
         return self.base / which / 'home'
 
     def root(self, which):
         return self.home(which) / '.local' / 'share' / 'nx2saria'
 
     def game(self, which):
+        if which == 'keep':
+            return self.keep / 'game'
         return self.games / which
+
+    def tmp(self, which):
+        return (self.keep if which == 'keep' else self.games) / 'tmp'
 
     def env(self, which, **extra):
         h = self.home(which)
         e = {k: v for k, v in os.environ.items() if not k.startswith(('XDG_', 'NX2SARIA_', 'NX2NAVI_', 'PYTHON'))}
         e.update(HOME=str(h), XDG_DATA_HOME=str(h / '.local' / 'share'), XDG_CONFIG_HOME=str(h / '.config'),
                  XDG_CACHE_HOME=str(h / '.cache'), XDG_STATE_HOME=str(h / '.local' / 'state'),
-                 XDG_RUNTIME_DIR=os.environ.get('XDG_RUNTIME_DIR', ''), TMPDIR=str(self.games / 'tmp'),
+                 XDG_RUNTIME_DIR=os.environ.get('XDG_RUNTIME_DIR', ''), TMPDIR=str(self.tmp(which)),
                  NX2SARIA_TELEMETRY_URL='none')
         e.update({k: str(v) for k, v in extra.items()})
         return e
@@ -492,7 +590,7 @@ class Smoke:
                                       *args], self.env(which, **extra), timeout=timeout, watch=watch)
 
     def disk_watch(self):
-        have = free_gb(self.games)
+        have = free_gb(self.watch_path or self.games)
         if have < BUILD_FLOOR_GB:
             return (f'stopped the build: {have:.1f} GB left on the bench disk, less than {BUILD_FLOOR_GB} GB; another '
                     'folder grew during the build')
@@ -628,10 +726,13 @@ class Smoke:
             said.append(f'{args[0]} exit 0')
         return 'cli.py as a script without -I: ' + ', '.join(said)
 
-    def wait_for_disk(self):
+    def wait_for_disk(self, where=None):
+        where = Path(where or self.games.parent)
+        while not where.exists() and where != where.parent:
+            where = where.parent
         deadline = time.time() + self.a.disk_wait
         while True:
-            have = free_gb(self.games.parent if self.games.parent.exists() else self.bench)
+            have = free_gb(where)
             if have >= BUILD_FREE_GB:
                 return have
             if time.time() >= deadline:
@@ -648,7 +749,9 @@ class Smoke:
                     shutil.rmtree(self.game(other), ignore_errors=True)
                     self.say(f'deleted {self.game(other)}: a build needs its disk')
         game.parent.mkdir(parents=True, exist_ok=True)
-        have = self.wait_for_disk()
+        self.tmp(which).mkdir(parents=True, exist_ok=True)
+        have = self.wait_for_disk(game.parent)
+        self.watch_path = game.parent
         t0 = time.time()
         code, out = self.cli(which, name, ['install', '--dump', self.dump(), '--game', game], watch=self.disk_watch)
         minutes = (time.time() - t0) / 60
@@ -797,13 +900,14 @@ class Smoke:
             t0 = time.time()
             proc = subprocess.Popen([root / 'nx2saria-launcher'], env=env, stdout=open(self.runs / 'window.log', 'w'),
                                     stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+            built = (self.game('clean') / 'ocarina').is_file()
             new = ''
             while time.time() - t0 < 120 and proc.poll() is None:
                 time.sleep(2)
                 with open(log_path, encoding='utf-8', errors='replace') as f:
                     f.seek(start)
                     new = f.read()
-                if 'update check:' in new and time.time() - t0 > 15:
+                if ('update check:' in new or (not built and 'first run:' in new)) and time.time() - t0 > 15:
                     break
             if proc.poll() is not None:
                 bad.append(f'the window ended by itself with exit {proc.returncode}')
@@ -826,23 +930,15 @@ class Smoke:
                 f.seek(start)
                 new = f.read()
             (self.runs / 'window-launcher.log').write_text(new, encoding='utf-8')
-            head = re.search(r'--- NX2Saria launcher (\S+) \(([^)]*)\)', new)
-            if not head or head.group(1) != ver:
-                bad.append(f'launcher.log names {head.group(1) if head else "no"} version, not {ver}')
-            elif 'AppImage install' not in head.group(2):
-                bad.append(f'launcher.log calls the install "{head.group(2)}"')
-            end = re.search(r'window closed by the player on the (\S+) screen after \d+ s', new)
-            if not end or end.group(1) != 'home':
-                bad.append(f'it did not close on the home screen ({end.group(0) if end else "no close line"})')
-            if 'first run:' in new:
-                bad.append('it showed the first-run screen: the installed game was not found')
-            if 'Traceback' in new:
-                bad.append('a traceback in launcher.log')
+            more, first = window_problems(new, built, ver, self.game('clean'), self.a.dump)
+            bad += more
             png = self.runs / 'window-home.png'
             if png.is_file() and png_problem(png):
                 bad.append(f'window-home.png: {png_problem(png)}')
-            said.append(f'the installed launcher {ver} opened on the home screen and closed cleanly'
-                        if not bad else '')
+            if not bad:
+                said.append(f'the installed launcher {ver} opened on the home screen and closed cleanly' if built else
+                            f'no game is built in this root, so the installed launcher {ver} opened on the first-run '
+                            f'screen ({first}) and closed cleanly')
         finally:
             xproc.terminate()
             try:
@@ -1075,9 +1171,84 @@ class Smoke:
         return (f'{old} ({built}) updated to {self.version} in {minutes:.0f} min; previous.txt {prev}; '
                 + ', '.join(f'{k}: {v}' for k, v in last.items()) + f'; {ran.split(";")[0]}')
 
+    def stage_kept_update(self):
+        if not self.keep:
+            raise Failed('kept-update needs --keep DIR')
+        record = read_record(self.keep)
+        root = self.root('keep')
+        try:
+            installed = (root / 'app' / 'current.txt').read_text(encoding='utf-8').strip()
+        except OSError:
+            installed = ''
+        game = self.game('keep')
+        kit = self.build_state(game).get('kit', '')
+        plan, why = keep_plan(record, installed, kit, (game / 'ocarina').is_file(), self.version)
+        said = []
+        if plan == 'seed':
+            base = self.a.from_tag or self.previous_stable()
+            if not base:
+                raise Failed(f'{why}, and no earlier stable release to keep: give --from')
+            old = tag_version(base)
+            if version_key(old) > version_key(self.version):
+                raise Failed(f'{why}; --from {base} is newer than {self.tag}')
+            write_record(self.keep, state='seeding', version=old, why=why)
+            shutil.rmtree(self.home('keep'), ignore_errors=True)
+            shutil.rmtree(game, ignore_errors=True)
+            self.install_tag('keep', base)
+            self.prepare_settings('keep', game)
+            built = self.build('keep', 'kept-build')
+            write_record(self.keep, state='ok', version=old, why='seeded')
+            said.append(f'seeded {old} ({why}; {built})')
+            plan = 'current' if old == self.version else 'update'
+        if plan == 'update':
+            _, old, _, _ = self.installed('keep')
+            if self.a.pin_url:
+                self.pin_feed('keep', self.tag)
+            self.feed_used = self.feed(fresh=True)
+            log_path = root / 'data' / 'logs' / 'launcher.log'
+            start = log_path.stat().st_size if log_path.is_file() else 0
+            write_record(self.keep, state='updating', version=old, why=f'{old} -> {self.version}')
+            self.watch_path = game.parent
+            t0 = time.time()
+            code, out = self.cli('keep', 'kept-update', ['update'], isolated=False, watch=self.disk_watch)
+            minutes = (time.time() - t0) / 60
+            with open(log_path, encoding='utf-8', errors='replace') as f:
+                f.seek(start)
+                part = f.read()
+            (self.runs / 'kept-update-launcher.log').write_text(part, encoding='utf-8')
+            _, cur, _, _ = self.installed('keep')
+            bad = []
+            if self.stopped:
+                bad.append(f'{self.stopped}, during the update')
+            if code:
+                err = [ln for ln in out.splitlines() if ln.startswith('error:')]
+                bad.append(f'launcher.cli update exit {code}: {(err or out.strip().splitlines()[-1:])[-1][:200]}')
+            if cur != self.version:
+                bad.append(f'current.txt says {cur}, not {self.version}')
+            if self.build_state(game).get('kit') != self.version:
+                bad.append(f'the game build says kit {self.build_state(game).get("kit")!r} after the update')
+            if 'Traceback' in out or 'Traceback' in part:
+                bad.append('a traceback')
+            lost = missing_lines(out, self.expect.get('update', []))
+            if lost:
+                bad.append('the update did not do what the notes say: ' + ' | '.join(lost))
+            if bad:
+                write_record(self.keep, state='broken', version=old, why='; '.join(bad)[:300])
+                raise Failed('; '.join(bad) + '; the kept game is marked broken and is built again next time')
+            write_record(self.keep, state='ok', version=self.version, why=f'updated from {old}')
+            said.append(f'{old} updated to {self.version} in {minutes:.0f} min: ' + ', '.join(rebuild_facts(part)))
+        elif not said:
+            said.append(why)
+        try:
+            ran = self.game_run('keep', 'kept-run')
+        except Failed as e:
+            write_record(self.keep, state='broken', version=self.version, why=f'the run failed: {e}'[:300])
+            raise
+        return '; '.join(said) + f'; {ran}'
+
     def stage_privacy(self):
         found, read = [], 0
-        for which in ROOTS:
+        for which in ROOTS + (('keep',) if self.keep else ()):
             logs = self.root(which) / 'data' / 'logs'
             for name in ('launcher.log', 'launcher.1.log'):
                 p = logs / name
@@ -1094,6 +1265,8 @@ class Smoke:
 
     def cleanup(self):
         shutil.rmtree(self.games / 'tmp', ignore_errors=True)
+        if self.keep:
+            shutil.rmtree(self.keep / 'tmp', ignore_errors=True)
         if not self.a.keep_game:
             for which in ROOTS:
                 g = self.game(which)
@@ -1171,10 +1344,12 @@ def chosen(a):
     stages = list(QUICK if a.quick else STAGES)
     if a.only:
         want = [s.strip() for s in a.only.split(',') if s.strip()]
-        unknown = [s for s in want if s not in STAGES]
+        unknown = [s for s in want if s not in ORDER]
         if unknown:
-            sys.exit(f'rc_smoke: unknown stage {", ".join(unknown)} (stages: {", ".join(STAGES)})')
-        stages = [s for s in STAGES if s in want]
+            sys.exit(f'rc_smoke: unknown stage {", ".join(unknown)} (stages: {", ".join(ORDER)})')
+        stages = [s for s in ORDER if s in want]
+    if 'kept-update' in stages and not getattr(a, 'keep', None):
+        sys.exit('rc_smoke: kept-update needs --keep DIR')
     if a.skip:
         drop = {s.strip() for s in a.skip.split(',')}
         stages = [s for s in stages if s not in drop]
@@ -1226,6 +1401,7 @@ def main(argv=None):
     ap.add_argument('--lock-held', action='store_true')
     ap.add_argument('--ini', action='append', default=[])
     ap.add_argument('--run-env', action='append', default=[])
+    ap.add_argument('--keep')
     a = ap.parse_args(argv)
     a.ini, a.run_env = pairs(a.ini, '--ini'), pairs(a.run_env, '--run-env')
     stages = chosen(a)

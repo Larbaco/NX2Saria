@@ -263,7 +263,7 @@ class Options(unittest.TestCase):
                     (s.game(which) / 'ocarina').parent.mkdir(parents=True)
                     (s.game(which) / 'ocarina').write_text('x', encoding='utf-8')
 
-                def stop():
+                def stop(*_):
                     raise rc_smoke.Failed('stop')
                 s.wait_for_disk = stop
                 with self.assertRaises(rc_smoke.Failed):
@@ -339,6 +339,110 @@ class Options(unittest.TestCase):
                 self.fake_install(d, True).stage_cli()
             self.assertIn('without -I', str(e.exception))
             self.assertIn("no attribute 'release'", str(e.exception))
+
+
+HEAD = '03:10:00 --- NX2Saria launcher 9.9.0 (AppImage install, started from its menu entry or script) in ~/x\n'
+
+
+class Window(unittest.TestCase):
+    def test_built_game_must_reach_home(self):
+        log = HEAD + '03:10:40 window closed by the player on the home screen after 30 s\n'
+        self.assertEqual(rc_smoke.window_problems(log, True, '9.9.0', '/g/clean', '/d/game.nup'), ([], ''))
+        first = HEAD + ('03:10:01 first run: install folder /g/clean (chosen), 60 GB free there; dump /d/game.nup\n'
+                        '03:10:40 window closed by the player on the first_run screen after 30 s\n')
+        bad, _ = rc_smoke.window_problems(first, True, '9.9.0', '/g/clean', '/d/game.nup')
+        self.assertTrue(any('home screen' in b for b in bad))
+        self.assertTrue(any('game was not found' in b for b in bad))
+
+    def test_no_game_must_reach_first_run_with_folder_and_dump(self):
+        log = HEAD + ('03:10:01 first run: install folder /g/clean (chosen), 60 GB free there; dump /d/game.nup\n'
+                      '03:10:40 window closed by the player on the first_run screen after 30 s\n')
+        bad, seen = rc_smoke.window_problems(log, False, '9.9.0', '/g/clean', '/d/game.nup')
+        self.assertEqual(bad, [])
+        self.assertIn('install folder /g/clean (chosen)', seen)
+        self.assertEqual(rc_smoke.window_problems(log, False, '9.9.0', '/g/clean', '')[0], [])
+        wrong = log.replace('/g/clean (chosen)', '~/.local/share/nx2saria/game (default)').replace(
+            'dump /d/game.nup', 'dump not chosen yet')
+        bad, _ = rc_smoke.window_problems(wrong, False, '9.9.0', '/g/clean', '/d/game.nup')
+        self.assertEqual(len(bad), 2)
+        home = HEAD + '03:10:40 window closed by the player on the home screen after 30 s\n'
+        bad, _ = rc_smoke.window_problems(home, False, '9.9.0', '/g/clean', '')
+        self.assertTrue(any('first_run screen' in b for b in bad))
+        self.assertTrue(any('no "first run:" line' in b for b in bad))
+        bad, _ = rc_smoke.window_problems(log.replace('9.9.0 (', '9.8.0 (') + 'Traceback\n', False, '9.9.0',
+                                          '/g/clean', '')
+        self.assertEqual(len(bad), 2)
+
+
+class Kept(unittest.TestCase):
+    def test_plan(self):
+        ok = {'state': 'ok', 'version': '9.8.0'}
+        self.assertEqual(rc_smoke.keep_plan(None, '', '', False, '9.9.0-rc.1')[0], 'seed')
+        self.assertEqual(rc_smoke.keep_plan(ok, '9.8.0', '9.8.0', True, '9.9.0-rc.1'),
+                         ('update', '9.8.0 -> 9.9.0-rc.1'))
+        self.assertEqual(rc_smoke.keep_plan(dict(ok, version='9.9.0-rc.1'), '9.9.0-rc.1', '9.9.0-rc.1', True,
+                                            '9.9.0-rc.1')[0], 'current')
+        for broken in ({'state': 'updating', 'version': '9.8.0'}, {'state': 'broken', 'version': '9.8.0', 'why': 'x'},
+                       {'state': 'seeding', 'version': '9.8.0'}):
+            plan, why = rc_smoke.keep_plan(broken, '9.8.0', '9.8.0', True, '9.9.0-rc.1')
+            self.assertEqual(plan, 'seed', broken)
+            self.assertIn(broken['state'], why)
+        for installed, kit, game in (('9.9.0-rc.1', '9.8.0', True), ('9.8.0', '', True), ('9.8.0', '9.8.0', False)):
+            self.assertEqual(rc_smoke.keep_plan(ok, installed, kit, game, '9.9.0-rc.1')[0], 'seed')
+        plan, why = rc_smoke.keep_plan(dict(ok, version='9.9.0'), '9.9.0', '9.9.0', True, '9.9.0-rc.1')
+        self.assertEqual(plan, 'seed')
+        self.assertIn('newer', why)
+
+    def test_record(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(rc_smoke.read_record(d))
+            rc_smoke.write_record(Path(d) / 'k', state='ok', version='9.8.0', why='seeded')
+            got = rc_smoke.read_record(Path(d) / 'k')
+            self.assertEqual((got['state'], got['version'], got['why']), ('ok', '9.8.0', 'seeded'))
+            self.assertIn('at', got)
+            (Path(d) / 'k' / rc_smoke.KEEP_RECORD).write_text('[1]', encoding='utf-8')
+            self.assertIsNone(rc_smoke.read_record(Path(d) / 'k'))
+
+    def test_rebuild_facts(self):
+        log = ('03:41:34 check: the compiler is clang\n03:41:41 lift: done before\n03:41:41 compile:\n'
+               '03:41:57   159 compiled, 621 unchanged since the last build\n'
+               '03:45:10 [host] gfx_shader: prepared 42142 shader variants (vertex 16366) from 42142 seed records, '
+               '0 translations failed, in 215278 ms; wrote shader-prepared.bin\n'
+               '03:46:16 prompts:\n03:46:41 prompts: drawn from a pack\n03:46:41 prompts: 24 s\n')
+        self.assertEqual(rc_smoke.rebuild_facts(log), ['lift: done before', '159 compiled, 621 unchanged since the last build',
+                                                       '42142 shader variants prepared again in 215 s',
+                                                       'prompts drawn again in 24 s'])
+        self.assertEqual(rc_smoke.rebuild_facts(''), [])
+
+    def test_kept_paths_and_stage_choice(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = smoke(d, keep=os.path.join(d, 'keep'))
+            self.assertEqual(s.game('keep'), Path(d) / 'keep' / 'game')
+            self.assertEqual(s.root('keep'), Path(d) / 'keep' / 'home' / '.local' / 'share' / 'nx2saria')
+            self.assertEqual(s.env('keep')['TMPDIR'], str(Path(d) / 'keep' / 'tmp'))
+            self.assertEqual(s.env('clean')['TMPDIR'], str(Path(d) / 'g' / 'tmp'))
+            self.assertNotIn('keep', rc_smoke.ROOTS)
+            with self.assertRaises(rc_smoke.Failed):
+                smoke(d).stage_kept_update()
+
+        def args(**kw):
+            base = {'quick': False, 'only': None, 'skip': None, 'keep': None}
+            base.update(kw)
+            return type('A', (), base)()
+        self.assertNotIn('kept-update', rc_smoke.chosen(args()))
+        self.assertEqual(rc_smoke.chosen(args(only='privacy,kept-update', keep='/k')), ['kept-update', 'privacy'])
+        with self.assertRaises(SystemExit):
+            rc_smoke.chosen(args(only='kept-update'))
+
+    def test_disk_wait_measures_the_nearest_folder_that_exists(self):
+        old = rc_smoke.BUILD_FREE_GB
+        rc_smoke.BUILD_FREE_GB = 0
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                s = smoke(d, disk_wait=0)
+                self.assertGreater(s.wait_for_disk(Path(d) / 'not' / 'yet'), 0)
+        finally:
+            rc_smoke.BUILD_FREE_GB = old
 
 
 if __name__ == '__main__':
