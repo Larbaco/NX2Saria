@@ -1538,6 +1538,14 @@ in Kokiri Forest on an RX 6800 XT (Mesa 26.2) the replay took 13.9 ms a frame wi
 driver's own choice. Drivers that do not read the variable ignore it. `vk_driver_cache_env` calls this before any thread
 can load the driver. The choice (`submit_thread_why`) is logged by `create_device` on a Mesa driver.
 
+The game's Restart (`runtime/platform/linux.c` `plat_restart()`) starts the new process with this process's
+environment, so the variable the game set came back as one "set in the environment": the restarted process kept it
+whatever `NX2SARIA_SUBMIT_THREAD` now said, and its log blamed the system. The game therefore sets
+`__NX2SARIA_SUBMIT_THREAD_SET=1` beside it (the leading underscores keep it out of the `NX2SARIA_` names that
+`runtime/cfg/cfg.c` reads). A start that finds both, with the variable at 1, takes them out and decides again
+(`runtime/vk/submit_thread.h` `submit_thread_plan()`); one that finds the variable alone, or at another value, leaves it
+and logs its value.
+
 ### `vk_driver_cache_env()`
 
 A driver may read these variables when it loads, and a thread can load the Vulkan driver before `create_instance`:
@@ -1805,6 +1813,15 @@ the log, to read it without one.
 ### `vk_mesh_shader_native()`
 
 The GPU has mesh shaders (`runtime/vk/vk_exec.c` `vk_exec_tail_begin()`: the early tail runs only on such a card).
+
+## `runtime/vk/submit_thread.h`
+
+### `submit_thread_plan()`
+
+What `runtime/vk/vk_device.c` `mesa_submit_thread()` does with `MESA_VK_ENABLE_SUBMIT_THREAD`, given its value, the
+game's mark and `NX2SARIA_SUBMIT_THREAD`: `SUBMIT_THREAD_CLEAR` takes out a variable and mark left by the game before a
+restart (or a mark alone), `SUBMIT_THREAD_SET` sets both; `why` is the reason the log gives. `tests/submit_thread_check.py`
+checks it.
 
 ## `runtime/vk/vk_caps.c`
 

@@ -4927,6 +4927,14 @@ files, any Python.
 - The argument `old` resolves in place without the guard (0.10.1) and only prints what it sees, to show that the
   harness catches the race.
 
+## `tests/submit_thread_check.py`
+
+Builds and runs `tests/submit_thread_check.c` on `runtime/vk/submit_thread.h`: what a start does with
+`MESA_VK_ENABLE_SUBMIT_THREAD`. A first start sets it, or leaves it with `NX2SARIA_SUBMIT_THREAD=0`. A start after the
+game's Restart finds the variable it set with its mark, takes both out and decides again: with the setting at 0 the
+variable is gone. A variable the player set, at any value, is left and logged with its value. No GPU, no game files,
+any Python.
+
 ## `tests/surface_formats_check.py`
 
 Checks the runtime's surface-format enumeration with mocked Vulkan queries, without game files or a GPU
