@@ -1,4 +1,4 @@
-<!-- translation: lang=pt-BR source=docs/known-issues.md source-hash=063e9e94e9b5fbe2e4b3651731bde58519ee3bb2 reviewed=no -->
+<!-- translation: lang=pt-BR source=docs/known-issues.md source-hash=1d76e2e13c800b9f170bf9967e66aeee5e4341d0 reviewed=no -->
 <!-- languages -->
 [English](../known-issues.md) · **Português (Brasil)** · [Русский](../ru/known-issues.md) · [简体中文](../zh-Hans/known-issues.md)
 
@@ -8,7 +8,7 @@
 <!-- /languages -->
 # Problemas conhecidos
 
-Problemas que conhecemos na versão atual e o que os evita. Quando um deles é corrigido, ele sai desta lista e as notas de versão dizem isso. O [README](../../README.pt-BR.md#status-e-problemas-conhecidos) traz o estado geral do projeto.
+Problemas que conhecemos na versão atual e o que os evita. Quando um deles é corrigido, ele sai desta lista e as notas de versão dizem isso. O [README](../../README.pt-BR.md#status-e-problemas-conhecidos) traz o estado geral do projeto, e [Solução de problemas](troubleshooting.md) parte do que você vê quando outra coisa dá errado.
 
 ## Kernel do Linux
 
@@ -45,4 +45,4 @@ Problemas que conhecemos na versão atual e o que os evita. Quando um deles é c
 
 ## Relatar um problema
 
-Abra uma issue em https://github.com/Larbaco/NX2Saria/issues e anexe `logs\nx2saria.log` (`logs/nx2saria.log` no Linux) da pasta do jogo.
+Abra uma issue em https://github.com/Larbaco/NX2Saria/issues e anexe `logs\nx2saria.log` (`logs/nx2saria.log` no Linux) da pasta do jogo. [Solução de problemas](troubleshooting.md#abrir-uma-issue) diz o que mais ajuda.

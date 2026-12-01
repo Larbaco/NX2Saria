@@ -1,3 +1,7 @@
+<!-- languages -->
+**English** · [Português (Brasil)](pt-BR/troubleshooting.md) · [Русский](ru/troubleshooting.md) · [简体中文](zh-Hans/troubleshooting.md)
+<!-- /languages -->
+
 # Troubleshooting
 
 Find what you see below. Each part says what to check, the line of the game's log that shows it, the setting that
@@ -39,11 +43,12 @@ What to check:
 1. **Memory on Windows.** When Windows ran out of memory it can promise, the launcher says `Windows ran out of memory
    it can promise (RAM plus page file), ...` and the log has `vk: system commit low: ...` lines before the end. Close
    programs that use a lot of memory, and set the page file as the
-   [memory guidance](README-BuildKit.md#playing) (in English) says: on 16 GB of RAM, a fixed page file of 32768 MB.
+   [memory guidance](README-BuildKit.md#playing) says: on 16 GB of RAM, a fixed page file of 32768 MB.
 2. **The graphics device was lost (code 72).** Update the graphics driver first. On Linux, read the Radeon items of
    [Known issues](known-issues.md#graphics): on RX 400 and RX 500 cards, *Frame rate limit* at 30 makes the crash
-   rarer. If your log has no `vk: mesh fallback:` line, the GPU draws the game's mesh programs itself;
-   `mesh_fallback = 1` draws them the other way, and whether that helps is worth saying in your issue.
+   rarer. `mesh_fallback = 1` makes the game draw its mesh programs as compute passes, as it does by itself on Intel
+   cards and on the Mesa releases of Known issues; the log then has a `vk: mesh fallback:` line. Whether that helps is
+   worth saying in your issue.
 3. **A program that is not part of the game.** When the crash report names a file of another program, the log says
    `... is not part of the game: a recording, overlay or capture program put it into the game. Close that program or
    turn off its Vulkan capture, then start the game again`. When the crash is on the thread that talks to RivaTuner
@@ -58,12 +63,12 @@ asks *Send the log of this crash?* ([session reports](telemetry.md)).
 ## Black screen, or no picture
 
 - **After changing display settings in the menu.** A change of *Fullscreen*, *Resolution*, *VSync* or *HDR output*
-  opens *Keep these display settings?* after Apply; without an answer it goes back by itself after 15 seconds. F11 switches
-  borderless fullscreen on and off at any time.
+  opens *Keep these display settings?* after Apply; without an answer it goes back by itself after 15 seconds. F11
+  switches borderless fullscreen on and off at any time.
 - **On the wrong monitor.** `monitor` picks the one the window opens on: `auto` (the default), `primary`, a number, or
-  part of the monitor's name. `ocarina.exe --list-monitors` (`./ocarina --list-monitors` on Linux) in the game folder
-  lists them. With `monitor` set, the log says which one it picks in a `gfx: NX2SARIA_MONITOR=... picks monitor ...`
-  line.
+  part of the monitor's name. In a terminal opened in the game folder, `.\ocarina.exe --list-monitors` (PowerShell) or
+  `./ocarina --list-monitors` (Linux) lists them. With `monitor` set, the log says which one it picks in a
+  `gfx: NX2SARIA_MONITOR=... picks monitor ...` line.
 - **On the wrong graphics card.** The log names the GPU the game uses in a `vk: using gpu ...` line. By default it
   takes a discrete card first; *Graphics card* in the settings menu, or `gpu_name` (part of the card's name), picks
   another one.
@@ -88,16 +93,18 @@ integrated AMD GPUs fail at the title screen; the log of such a PC helps.
 2. **The quality preset.** The log says which preset the game picked for your PC and why: `preset: recommended ...:
    ...` and `preset: in use ... (...)`. *Settings > Screen > Picture > Quality preset* sets *Low* or *Medium*; *Scene
    resolution* and *Dynamic resolution* lower the 3D scene's size, *Resolution* the picture's
-   ([Controls](controls.md#quality-presets), [Quality presets](presets.md) in English).
+   ([Controls](controls.md#quality-presets), [Quality presets](presets.md)).
 3. **The graphics card.** A laptop with two GPUs must use the discrete one: check the `vk: using gpu ...` line, and
    pick the card in *Graphics card* if it is the integrated one.
 4. **Video memory.** When it is full the game shows *Video memory is full, so the game runs slowly.* with what to
    lower, and the log has `vram_warn: notice ...` and `mem_budget: video memory critical, ...` lines.
-5. **The frame rate limit.** `fps_limit` is 60 by default (40 on a Steam Deck); *Frame rate limit* in the menu
-   changes it. A lower limit that the PC holds is smoother than a higher one it misses.
+5. **The frame rate limit.** `fps_limit` is 60 by default. The *Low* preset sets 30 on an integrated GPU and 40 on a
+   handheld, and the Steam Deck's profile sets 40; *Frame rate limit* in the menu changes it. A lower limit that the PC
+   holds is smoother than a higher one it misses.
 6. **On Linux.** A kernel older than 6.7 makes the game much slower: the log says `mem: write watch off: ...` instead
-   of `mem: write watch on: ...`. On Mesa 26.2 and 26.3 Radeon cards draw part of the scene through the mesh fallback,
-   which costs some frame rate (the `vk: mesh path:` line; [Known issues](known-issues.md#graphics)).
+   of `mem: write watch on: ...`. On Mesa 26.2 and 26.3, Radeon cards with mesh shaders (RX 6000 and newer) draw part
+   of the scene through the mesh fallback, which costs some frame rate (the `vk: mesh path:` line;
+   [Known issues](known-issues.md#graphics)).
 
 Frame rate that drops only in the pause menus on some Windows PCs is followed in
 [issue #38](https://github.com/Larbaco/NX2Saria/issues/38): add your log there rather than in a new issue.
@@ -114,8 +121,7 @@ Frame rate that drops only in the pause menus on some Windows PCs is followed in
   [Known issues](known-issues.md#shaders-and-pipelines) says what to set.
 - **A map of the pauses.** `stutter_map = 1` makes the game count its pauses by area and write the summary to the log
   every five minutes of play and at the end (`stutter map (exit): ...`). Attach that log to an issue about pauses.
-- **Hyrule Field on 16 GB of RAM** can run out of memory: see the [memory guidance](README-BuildKit.md#playing) (in
-  English).
+- **Hyrule Field on 16 GB of RAM** can run out of memory: see the [memory guidance](README-BuildKit.md#playing).
 
 ## No sound
 
@@ -123,7 +129,8 @@ Frame rate that drops only in the pause menus on some Windows PCs is followed in
   `audio: no output device (...): mixing without sound` or `audio: SDL audio init failed (...): mixing without sound`
   says it has none: the game goes on, silent.
 - **The device.** The game plays on the system's default playback device and follows it when it changes. `audio_device`
-  names another one: a number, or part of its name. `ocarina.exe --list-audio-devices` in the game folder lists them.
+  names another one: a number, or part of its name. In a terminal opened in the game folder,
+  `.\ocarina.exe --list-audio-devices` (PowerShell) or `./ocarina --list-audio-devices` (Linux) lists them.
   When the one named is not found, the log lists the devices and the game plays on the default
   ([Controls](controls.md#audio-output)).
 - **The volume.** *Volume* in the settings menu (`volume`, 100 by default).
@@ -219,6 +226,6 @@ use and how to make it happen, and attach:
 - `logs/nx2saria.log` of a run that shows the problem (`nx2saria.1.log` once the game has started again);
 - `launcher.log` for a problem with installing, updating or building;
 - for a wrong picture, a bug capture: F8 in the game saves the place, the picture and the settings
-  ([bug captures](bug-capture.md), in English).
+  ([bug captures](bug-capture.md)).
 
 Never attach game files or keys.

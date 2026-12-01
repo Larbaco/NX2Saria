@@ -1,4 +1,4 @@
-<!-- translation: lang=zh-Hans source=docs/known-issues.md source-hash=063e9e94e9b5fbe2e4b3651731bde58519ee3bb2 reviewed=no -->
+<!-- translation: lang=zh-Hans source=docs/known-issues.md source-hash=1d76e2e13c800b9f170bf9967e66aeee5e4341d0 reviewed=no -->
 <!-- languages -->
 [English](../known-issues.md) · [Português (Brasil)](../pt-BR/known-issues.md) · [Русский](../ru/known-issues.md) · **简体中文**
 
@@ -8,7 +8,7 @@
 <!-- /languages -->
 # 已知问题
 
-当前版本中我们已知的问题，以及避免它们的方法。某个问题修复后，它会从此列表中移除，发布说明也会注明。[README](../../README.zh-Hans.md#现状与已知问题)介绍了项目的总体状态。
+当前版本中我们已知的问题，以及避免它们的方法。某个问题修复后，它会从此列表中移除，发布说明也会注明。[README](../../README.zh-Hans.md#现状与已知问题)介绍了项目的总体状态；遇到其他问题时，[故障排除](troubleshooting.md)从你看到的现象出发。
 
 ## Linux 内核
 
@@ -38,4 +38,4 @@
 
 ## 报告问题
 
-请在 https://github.com/Larbaco/NX2Saria/issues 提交问题，并附上游戏文件夹中的 `logs\nx2saria.log`（Linux 上为 `logs/nx2saria.log`）。
+请在 https://github.com/Larbaco/NX2Saria/issues 提交问题，并附上游戏文件夹中的 `logs\nx2saria.log`（Linux 上为 `logs/nx2saria.log`）。[故障排除](troubleshooting.md#提交问题)说明了还有哪些内容有帮助。

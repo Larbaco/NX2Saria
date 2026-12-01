@@ -1,4 +1,4 @@
-<!-- translation: lang=ru source=docs/known-issues.md source-hash=063e9e94e9b5fbe2e4b3651731bde58519ee3bb2 reviewed=no -->
+<!-- translation: lang=ru source=docs/known-issues.md source-hash=1d76e2e13c800b9f170bf9967e66aeee5e4341d0 reviewed=no -->
 <!-- languages -->
 [English](../known-issues.md) · [Português (Brasil)](../pt-BR/known-issues.md) · **Русский** · [简体中文](../zh-Hans/known-issues.md)
 
@@ -10,7 +10,8 @@
 
 Проблемы текущего выпуска, о которых мы знаем, и способы их обойти. Когда проблему исправляют, она уходит из этого
 списка, а примечания к выпуску сообщают об этом. Общее состояние проекта описано в
-[README](../../README.ru.md#состояние-и-известные-проблемы).
+[README](../../README.ru.md#состояние-и-известные-проблемы), а [Устранение неполадок](troubleshooting.md) идёт от того,
+что вы видите, когда что-то другое идёт не так.
 
 ## Ядро Linux
 
@@ -67,4 +68,5 @@
 ## Как сообщить о проблеме
 
 Создайте задачу (issue) на https://github.com/Larbaco/NX2Saria/issues и приложите `logs\nx2saria.log`
-(`logs/nx2saria.log` в Linux) из папки игры.
+(`logs/nx2saria.log` в Linux) из папки игры. Что ещё помогает, сказано в разделе
+[Устранение неполадок](troubleshooting.md#как-создать-задачу).

@@ -1,3 +1,7 @@
+<!-- languages -->
+**English** · [Português (Brasil)](pt-BR/steam-deck.md) · [Русский](ru/steam-deck.md) · [简体中文](zh-Hans/steam-deck.md)
+<!-- /languages -->
+
 # Steam Deck
 
 **No Steam Deck has been tested by this project.** This page says what the launcher and the game do when they run on
@@ -14,11 +18,13 @@ The Deck runs the Linux release. In Desktop Mode:
    Applications menu.
 2. The launcher builds the game from your `.nup` dump, which needs a compiler and a few libraries. When they are
    missing, the build stops with `Missing Linux build tools or headers: ...` and the command for each system; for
-   SteamOS it names `sudo pacman -S --needed clang lld sdl3 opus libvpx dav1d zstd vulkan-headers vulkan-icd-loader`
-   (in developer mode). NX2Saria does not install system packages itself.
+   SteamOS in developer mode it names
+   `sudo pacman -S --needed clang lld sdl3 opus libvpx dav1d zstd vulkan-headers vulkan-icd-loader`. NX2Saria does
+   not install system packages itself, and whether that command is enough on a Deck has not been tried
+   ([Not tested](#not-tested)).
 3. The game needs about 34 GB free on the drive of its folder, which is `~/.local/share/nx2saria/game` by default.
 
-SteamOS 3.8 has the Linux 6.7 kernel the game needs ([Known issues](known-issues.md#linux-kernel)).
+SteamOS 3.8 has a kernel of Linux 6.7 or later, which the game needs ([Known issues](known-issues.md#linux-kernel)).
 
 ## Playing in Game Mode
 
@@ -27,7 +33,7 @@ Ocarina of Time (NX2Saria)*. Steam must be closed while it does: the row says so
 `Steam is open. Close Steam fully, then select Add to Steam again.` otherwise. The shortcut starts the game without
 the launcher's window; when the game is not built yet, or a mod needs a build, the launcher's window opens instead.
 
-In Game Mode the launcher answers the gamepad as when its window is in front.
+In Game Mode the launcher takes the gamepad's input as if its window were always in front.
 
 ## What the game sets on a Deck
 
@@ -73,8 +79,9 @@ line. On the Deck's own controls:
 - **Button prompts**: *Steam Deck* in the *Button prompts* row shows the Deck's labels in the game. It takes effect
   after a restart.
 - **Gyro aim** works with a gamepad whose gyro and accelerometer SDL reports: the log says
-  `input: motion sensors on "..."`, or `input: "..." has no gyro and accelerometer: ...` when it has none.
-  [Controls](controls.md#gyro) has the settings.
+  `input: motion sensors on "..."`, or `input: "..." has no gyro and accelerometer: ...` when it has none. On a Deck
+  that line says whether the gamepad Steam presents to the game has them. [Controls](controls.md#gyro) has the
+  settings.
 
 ## Logs
 

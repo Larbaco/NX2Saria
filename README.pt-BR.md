@@ -1,4 +1,4 @@
-<!-- translation: lang=pt-BR source=README.md source-hash=eefcf0f022db1512fda509926dcdaccc32f13568 reviewed=no -->
+<!-- translation: lang=pt-BR source=README.md source-hash=094b6cf2fc4d58cae055b8b56205007b787a26a7 reviewed=no -->
 <h1 align="center">
   <img src="docs/images/nx2saria-banner.png" alt="NX2Saria" width="1200">
 </h1>
@@ -25,6 +25,7 @@
   <a href="https://github.com/Larbaco/NX2Saria/releases">Versões</a> ·
   <a href="docs/pt-BR/controls.md">Controles</a> ·
   <a href="docs/pt-BR/known-issues.md">Problemas conhecidos</a> ·
+  <a href="docs/pt-BR/troubleshooting.md">Solução de problemas</a> ·
   <a href="docs/building.md">Compilar a partir do código-fonte</a> (em inglês)
 </p>
 
@@ -103,9 +104,9 @@ O build inicia cada compilação quando a memória livre comporta, então não p
 - A primeira inicialização depois de uma instalação ou de uma atualização de driver, e a primeira visita a uma área, podem ter pausas enquanto shaders e pipelines são compilados.
 - Um sistema com 16 GB pode ficar sem memória no Campo de Hyrule: veja as [orientações sobre memória](docs/README-BuildKit.md#playing) (em inglês).
 - Algumas GPUs AMD integradas podem falhar na tela de título por causa de limites do heap de memória do host.
-- Ainda há bugs visuais e crashes, incluindo um crash raro no código de partículas do jogo. Sessões longas no Linux e o hardware do Steam Deck ainda estão sendo validados ([notas sobre o Linux](docs/building.md#linux-in-progress) (em inglês)).
+- Ainda há bugs visuais e crashes, incluindo um crash raro no código de partículas do jogo. Sessões longas no Linux e o hardware do Steam Deck ainda estão sendo validados ([notas sobre o Linux](docs/building.md#linux-in-progress) (em inglês), [Steam Deck](docs/pt-BR/steam-deck.md)).
 
-[Problemas conhecidos](docs/pt-BR/known-issues.md) lista os problemas em aberto da versão atual e o que os evita.
+[Problemas conhecidos](docs/pt-BR/known-issues.md) lista os problemas em aberto da versão atual e o que os evita; [Solução de problemas](docs/pt-BR/troubleshooting.md) parte do que você vê: um crash, uma tela preta, uma taxa de quadros baixa, falta de som, um controle, uma atualização ou um antivírus.
 
 **Encontrou um bug?** Abra uma issue no [rastreador de issues](https://github.com/Larbaco/NX2Saria/issues) e anexe `logs\nx2saria.log` (`logs/nx2saria.log` no Linux) da pasta do jogo. Diga qual versão ou commit, sistema operacional, GPU e driver você usa e como reproduzir o problema; o [CONTRIBUTING.md](CONTRIBUTING.md) (em inglês) tem a lista completa. Confira se os anexos não têm caminhos privados e nunca envie arquivos do jogo nem chaves.
 
@@ -115,7 +116,7 @@ O launcher também pode enviar um relatório curto de como cada sessão rodou, e
 
 | Tema | Guias |
 |---|---|
-| Jogar | [Instalar e atualizar](docs/pt-BR/install.md) · [Controles](docs/pt-BR/controls.md) · [Configurações](nx2saria.ini.example) (em inglês) · [Amiibo](docs/pt-BR/amiibo.md) · [Problemas conhecidos](docs/pt-BR/known-issues.md) · [Relatórios de sessão](docs/pt-BR/telemetry.md) |
+| Jogar | [Instalar e atualizar](docs/pt-BR/install.md) · [Controles](docs/pt-BR/controls.md) · [Configurações](nx2saria.ini.example) (em inglês) · [Amiibo](docs/pt-BR/amiibo.md) · [Problemas conhecidos](docs/pt-BR/known-issues.md) · [Solução de problemas](docs/pt-BR/troubleshooting.md) · [Steam Deck](docs/pt-BR/steam-deck.md) · [Relatórios de sessão](docs/pt-BR/telemetry.md) |
 | Trackers | [API de tracker](docs/tracker-api.md) (em inglês) · [Ocarina Atlas](docs/ocarina-atlas.md) (em inglês) · [hyrule-tracker](docs/hyrule-tracker.md) (em inglês) |
 | Versões | [Notas de versão](docs/releases/) (em inglês) · [Changelogs](docs/changelog/) (em inglês) |
 | Compilação | [Build kit](docs/README-BuildKit.md) (em inglês) · [A partir do código-fonte](docs/building.md) (em inglês) · [Launcher](docs/launcher.md) (em inglês) |

@@ -1,4 +1,4 @@
-<!-- translation: lang=pt-BR source=docs/install.md source-hash=31761c484049a7871ae3cc9a97041a6249196ec3 reviewed=no -->
+<!-- translation: lang=pt-BR source=docs/install.md source-hash=144470bbde196992d11f72cdb846541b81194511 reviewed=no -->
 <!-- languages -->
 [English](../install.md) · **Português (Brasil)** · [Русский](../ru/install.md) · [简体中文](../zh-Hans/install.md)
 
@@ -73,6 +73,6 @@ O launcher faz sozinho a segunda conferência em cada atualização: no Windows 
 
 ## Algo errado?
 
-[Problemas conhecidos](known-issues.md) lista os problemas que conhecemos e o que os evita. Para qualquer outra coisa, abra uma issue em https://github.com/Larbaco/NX2Saria/issues e anexe `logs\nx2saria.log` (`logs/nx2saria.log` no Linux) da pasta do jogo.
+[Problemas conhecidos](known-issues.md) lista os problemas que conhecemos e o que os evita, e [Solução de problemas](troubleshooting.md) parte do que você vê, inclusive uma atualização que parou e um antivírus que removeu o jogo. Num Steam Deck, leia o [guia do Steam Deck](steam-deck.md). Para qualquer outra coisa, abra uma issue em https://github.com/Larbaco/NX2Saria/issues e anexe `logs\nx2saria.log` (`logs/nx2saria.log` no Linux) da pasta do jogo.
 
 [O guia do launcher](../launcher.md) (em inglês) descreve em detalhe como ele funciona.

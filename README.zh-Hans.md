@@ -1,4 +1,4 @@
-<!-- translation: lang=zh-Hans source=README.md source-hash=eefcf0f022db1512fda509926dcdaccc32f13568 reviewed=no -->
+<!-- translation: lang=zh-Hans source=README.md source-hash=094b6cf2fc4d58cae055b8b56205007b787a26a7 reviewed=no -->
 <h1 align="center">
   <img src="docs/images/nx2saria-banner.png" alt="NX2Saria" width="1200">
 </h1>
@@ -25,6 +25,7 @@
   <a href="https://github.com/Larbaco/NX2Saria/releases">发布版本</a> ·
   <a href="docs/zh-Hans/controls.md">操作</a> ·
   <a href="docs/zh-Hans/known-issues.md">已知问题</a> ·
+  <a href="docs/zh-Hans/troubleshooting.md">故障排除</a> ·
   <a href="docs/building.md">从源码构建</a>（英文）
 </p>
 
@@ -99,9 +100,9 @@ python3 -I tools/make_game.py --nup "/path/to/your-game.nup" --out "$HOME/Games/
 - 安装或驱动程序更新后的首次启动，以及首次进入某个区域时，可能会在构建着色器和管线时出现停顿。
 - 16 GB 内存的系统在 Hyrule Field 可能会内存不足：请参阅[内存建议](docs/README-BuildKit.md#playing)（英文）。
 - 某些 AMD 集成显卡可能因主机内存堆的限制而在标题画面失败。
-- 仍有画面错误和崩溃，包括游戏粒子代码中一个罕见的崩溃。Linux 上的长时间游玩和 Steam Deck 硬件仍在验证中（[Linux 说明](docs/building.md#linux-in-progress)（英文））。
+- 仍有画面错误和崩溃，包括游戏粒子代码中一个罕见的崩溃。Linux 上的长时间游玩和 Steam Deck 硬件仍在验证中（[Linux 说明](docs/building.md#linux-in-progress)（英文），[Steam Deck](docs/zh-Hans/steam-deck.md)）。
 
-[已知问题](docs/zh-Hans/known-issues.md)列出了当前版本尚未解决的问题以及避免它们的方法。
+[已知问题](docs/zh-Hans/known-issues.md)列出了当前版本尚未解决的问题以及避免它们的方法；[故障排除](docs/zh-Hans/troubleshooting.md)从你看到的现象出发：崩溃、黑屏、帧率低、没有声音、手柄、更新或杀毒软件。
 
 **发现了 bug？** 请在[问题跟踪器](https://github.com/Larbaco/NX2Saria/issues)上提交问题，并附上游戏文件夹中的 `logs\nx2saria.log`（Linux 上为 `logs/nx2saria.log`）。请说明你使用的版本或提交、操作系统、GPU 和驱动程序，以及如何复现；[CONTRIBUTING.md](CONTRIBUTING.md)（英文）有完整的清单。检查附件中是否含有私人路径，并且绝不要上传游戏文件或密钥。
 
@@ -111,7 +112,7 @@ python3 -I tools/make_game.py --nup "/path/to/your-game.nup" --out "$HOME/Games/
 
 | 主题 | 指南 |
 |---|---|
-| 游玩 | [安装与更新](docs/zh-Hans/install.md) · [操作](docs/zh-Hans/controls.md) · [设置](nx2saria.ini.example)（英文） · [amiibo](docs/zh-Hans/amiibo.md) · [已知问题](docs/zh-Hans/known-issues.md) · [会话报告](docs/zh-Hans/telemetry.md) |
+| 游玩 | [安装与更新](docs/zh-Hans/install.md) · [操作](docs/zh-Hans/controls.md) · [设置](nx2saria.ini.example)（英文） · [amiibo](docs/zh-Hans/amiibo.md) · [已知问题](docs/zh-Hans/known-issues.md) · [故障排除](docs/zh-Hans/troubleshooting.md) · [Steam Deck](docs/zh-Hans/steam-deck.md) · [会话报告](docs/zh-Hans/telemetry.md) |
 | 追踪器 | [追踪器 API](docs/tracker-api.md)（英文） · [Ocarina Atlas](docs/ocarina-atlas.md)（英文） · [hyrule-tracker](docs/hyrule-tracker.md)（英文） |
 | 发布 | [发布说明](docs/releases/)（英文） · [更新日志](docs/changelog/)（英文） |
 | 构建 | [构建套件](docs/README-BuildKit.md)（英文） · [从源码构建](docs/building.md)（英文） · [启动器](docs/launcher.md)（英文） |

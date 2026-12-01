@@ -1,4 +1,4 @@
-<!-- translation: lang=ru source=README.md source-hash=eefcf0f022db1512fda509926dcdaccc32f13568 reviewed=no -->
+<!-- translation: lang=ru source=README.md source-hash=094b6cf2fc4d58cae055b8b56205007b787a26a7 reviewed=no -->
 <h1 align="center">
   <img src="docs/images/nx2saria-banner.png" alt="NX2Saria" width="1200">
 </h1>
@@ -25,6 +25,7 @@
   <a href="https://github.com/Larbaco/NX2Saria/releases">Выпуски</a> ·
   <a href="docs/ru/controls.md">Управление</a> ·
   <a href="docs/ru/known-issues.md">Известные проблемы</a> ·
+  <a href="docs/ru/troubleshooting.md">Устранение неполадок</a> ·
   <a href="docs/building.md">Сборка из исходного кода</a> (на английском)
 </p>
 
@@ -152,10 +153,12 @@ python3 -I tools/make_game.py --nup "/path/to/your-game.nup" --out "$HOME/Games/
 - Некоторые встроенные видеокарты AMD могут давать сбой на титульном экране из-за ограничений кучи памяти хоста
   (host memory heap).
 - Остаются визуальные ошибки и вылеты, включая редкий вылет в коде частиц игры. Долгие сеансы в Linux и устройство
-  Steam Deck ещё проверяются ([заметки о Linux](docs/building.md#linux-in-progress) (на английском)).
+  Steam Deck ещё проверяются ([заметки о Linux](docs/building.md#linux-in-progress) (на английском),
+  [Steam Deck](docs/ru/steam-deck.md)).
 
 В разделе [Известные проблемы](docs/ru/known-issues.md) перечислены открытые проблемы текущего выпуска и способы их
-обойти.
+обойти; [Устранение неполадок](docs/ru/troubleshooting.md) идёт от того, что вы видите: вылет, чёрный экран, низкая
+частота кадров, нет звука, контроллер, обновление или антивирус.
 
 **Нашли ошибку?** Создайте задачу (issue) в [трекере задач](https://github.com/Larbaco/NX2Saria/issues) и приложите
 `logs\nx2saria.log` (`logs/nx2saria.log` в Linux) из папки игры. Укажите выпуск или коммит, ОС, видеокарту и драйвер,
@@ -171,7 +174,7 @@ GitHub. Каждая новая версия спрашивает один ра�
 
 | Тема | Руководства |
 |---|---|
-| Игра | [Установка и обновление](docs/ru/install.md) · [Управление](docs/ru/controls.md) · [Настройки](nx2saria.ini.example) (на английском) · [Amiibo](docs/ru/amiibo.md) · [Известные проблемы](docs/ru/known-issues.md) · [Отчёты о сеансах](docs/ru/telemetry.md) |
+| Игра | [Установка и обновление](docs/ru/install.md) · [Управление](docs/ru/controls.md) · [Настройки](nx2saria.ini.example) (на английском) · [Amiibo](docs/ru/amiibo.md) · [Известные проблемы](docs/ru/known-issues.md) · [Устранение неполадок](docs/ru/troubleshooting.md) · [Steam Deck](docs/ru/steam-deck.md) · [Отчёты о сеансах](docs/ru/telemetry.md) |
 | Трекеры | [API трекеров](docs/tracker-api.md) (на английском) · [Ocarina Atlas](docs/ocarina-atlas.md) (на английском) · [hyrule-tracker](docs/hyrule-tracker.md) (на английском) |
 | Выпуски | [Примечания к выпускам](docs/releases/) (на английском) · [Списки изменений](docs/changelog/) (на английском) |
 | Сборка | [Набор для сборки](docs/README-BuildKit.md) (на английском) · [Из исходного кода](docs/building.md) (на английском) · [Лаунчер](docs/launcher.md) (на английском) |
