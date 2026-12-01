@@ -1935,15 +1935,16 @@ class MakeGameTest(Tmp):
         (kits[1] / 'runtime' / 'h.h').write_text('#define V 2\n')
         self.assertEqual(go(kits[1])[:2], (1, 0))
 
-    def main_with(self, romfs, lift, compile_, rebuild=False):
+    def main_with(self, romfs, lift, compile_, rebuild=False, extra=()):
         sys.path.insert(0, str(self.layout.pydeps))
         saved = (self.mg.step_romfs, self.mg.step_lift, self.mg.step_compile, sys.argv)
         self.mg.step_romfs, self.mg.step_lift, self.mg.step_compile = romfs, lift, compile_
         source = ['--rebuild'] if rebuild else ['--nup', str(self.nup)]
-        sys.argv = ['make_game.py', *source, '--out', str(self.out), '--msys', str(self.msys),
+        sys.argv = ['make_game.py', *source, *extra, '--out', str(self.out), '--msys', str(self.msys),
                     '--until', 'compile']
+        self.mg_output = io.StringIO()
         try:
-            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            with contextlib.redirect_stdout(self.mg_output), contextlib.redirect_stderr(io.StringIO()):
                 self.mg.main()
             return 0
         except SystemExit as e:
@@ -1964,6 +1965,7 @@ class MakeGameTest(Tmp):
         def compile_(out, cache, msys, jobs, romfs_job, update):
             ran.append('compile')
             self.assertTrue(layout.is_file())
+            (out / self.mg.EXE_NAME).write_bytes(b'MZ')
 
         def interrupted(out, cache):
             lift(out, cache)
@@ -1982,6 +1984,56 @@ class MakeGameTest(Tmp):
                 self.assertEqual(self.main_with(self.mg.step_romfs, lift, compile_, rebuild=True), 0)
                 self.assertEqual(self.main_with(self.mg.step_romfs, lift, compile_, rebuild=True), 0)
             self.assertEqual(ran, ['lift', 'lift', 'compile'])
+
+    def test_a_rebuild_compiles_again_when_the_executable_is_gone(self):
+        quiet = mock.patch.object(self.mg, 'preflight', lambda *a, **k: None)
+        quiet.start()
+        self.addCleanup(quiet.stop)
+        calls = []
+
+        def lift(out, cache):
+            calls.append('lift')
+            (cache / 'lift').mkdir(exist_ok=True)
+            (cache / 'lift' / 'layout.json').write_text('[]')
+
+        def compile_(out, cache, msys, jobs, romfs_job=None, update=False):
+            calls.append('compile')
+            if romfs_job:
+                romfs_job.join()
+            (out / self.mg.EXE_NAME).write_bytes(b'MZ')
+        self.assertEqual(self.main_with(self.mg.step_romfs, lift, compile_), 0)
+        self.assertEqual(calls, ['lift', 'compile'])
+        self.nup.unlink()
+        (self.out / self.mg.EXE_NAME).unlink()
+        self.assertEqual(self.main_with(self.mg.step_romfs, lift, compile_, rebuild=True), 0)
+        self.assertEqual(calls, ['lift', 'compile', 'compile'])
+        self.assertTrue((self.out / self.mg.EXE_NAME).is_file())
+        self.assertIn(f"compile: the game's executable is missing ({self.mg.EXE_NAME}), so it is compiled again",
+                      self.mg_output.getvalue())
+        self.assertEqual(self.main_with(self.mg.step_romfs, lift, compile_, rebuild=True), 0)
+        self.assertEqual(calls, ['lift', 'compile', 'compile'])
+        self.assertNotIn('executable is missing', self.mg_output.getvalue())
+        shutil.rmtree(self.out / 'build-cache' / 'lift')
+        (self.out / self.mg.EXE_NAME).unlink()
+        self.assertEqual(self.main_with(self.mg.step_romfs, lift, compile_, rebuild=True), 0)
+        self.assertEqual(calls, ['lift', 'compile', 'compile', 'lift', 'compile'])
+        self.assertTrue((self.out / self.mg.EXE_NAME).is_file())
+        self.assertIn("the game's executable is missing", self.mg_output.getvalue())
+        (self.out / self.mg.EXE_NAME).unlink()
+        with mock.patch.object(self.mg, 'retune_due', return_value=True):
+            self.assertEqual(self.main_with(self.mg.step_romfs, lift, compile_, rebuild=True, extra=['--retune']), 0)
+        self.assertEqual(calls[-1], 'compile')
+        self.assertTrue((self.out / self.mg.EXE_NAME).is_file())
+        self.assertIn("the game's executable is missing", self.mg_output.getvalue())
+        for exe in ('ocarina.exe', 'ocarina'):
+            folder = self.tmp / 'products' / exe
+            folder.mkdir(parents=True)
+            (folder / exe).write_bytes(b'MZ')
+            with mock.patch.object(self.mg, 'EXE_NAME', exe):
+                self.assertFalse(self.mg.product_missing('compile', folder))
+                (folder / exe).unlink()
+                self.assertTrue(self.mg.product_missing('compile', folder))
+                self.assertFalse(self.mg.product_missing('lift', folder))
 
     def test_romfs_beside_lift_and_compile(self):
         real_romfs, seen = self.mg.step_romfs, {}
@@ -2497,6 +2549,8 @@ class MakeGameTest(Tmp):
         def fake(name):
             def step(*args, **kw):
                 ran.append(name)
+                if name == 'compile':
+                    (self.out / self.mg.EXE_NAME).write_bytes(b'MZ')
             return step
 
         def build():
@@ -2593,6 +2647,8 @@ class MakeGameTest(Tmp):
         def fake(name):
             def step(*args, **kw):
                 ran.append(name)
+                if name == 'compile':
+                    (self.out / self.mg.EXE_NAME).write_bytes(b'MZ')
             return step
 
         def build(*source):

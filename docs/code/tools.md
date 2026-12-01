@@ -2636,8 +2636,25 @@ folder may not let programs run), a temporary one when `None`; `sources`: the fi
 ### `steps_to_run()`
 
 The steps from exefs to shaders this build will run, as `build_main()`'s loop decides it: a step whose key is not the
-recorded one, and every step after one that runs but those that read nothing of it (`UNAFFECTED`). `until`: the step
-the build stops after (`--until`). For the checks made before the long steps (`space_needs()`, `probe_toolchain()`).
+recorded one or whose product is missing (`product_missing()`), and every step after one that runs but those that read
+nothing of it (`UNAFFECTED`). `until`: the step the build stops after (`--until`). For the checks made before the long
+steps (`space_needs()`, `probe_toolchain()`).
+
+### `product_missing()`
+
+A step whose key is current but whose product is not in the game folder runs again. Only the compile step is asked:
+its product is the game's executable (`EXE_NAME`, `ocarina.exe` on Windows and `ocarina` on Linux), and the step's key
+does not name it. Security software that removes the executable alone left a build whose every key matched: Rebuild
+the Game and Begin Installation went through it as "done before" and finished with no game to start
+(`build.built_version()` in `launcher/build.py` asks for the file, so the launcher opened on its first screen again).
+`build_main()` says so once before the steps (`compile: the game's executable is missing (<name>), so it is compiled
+again`) when the build reaches that step and the compile step's record matched before `--retune` dropped it: Begin
+Installation and Rebuild the Game pass `--retune`, and Keep Build Cache off deletes the objects whose level
+`retune_due()` reads, so the record is often dropped for that reason too. The objects of the build cache make it a link
+when they are kept, and a deleted lift is lifted again first (`lift_gone`). A missing product makes no later step run
+again: the shaders step reads nothing the link writes (`UNAFFECTED`). `tests/launcher_test.py`
+`test_a_rebuild_compiles_again_when_the_executable_is_gone()` builds a made-up game, removes the executable and
+rebuilds: with the lift kept, with it deleted, and with `--retune` dropping the record.
 
 ### `space_needs()`
 
@@ -3353,7 +3370,8 @@ is, the player gets its message (the `# noqa: BLE001` line).
 - A new input's state goes to disk at once: the exefs step rewrites `<out>/exefs` in place, and a run cut short there
   would leave the old `state.json` saying the old game's steps are done, which `--rebuild` trusts.
 - `lift_gone`: Keep Build Cache off (the launcher) deletes the lift and the objects after a build and keeps this
-  state: the lift's key still matches then, and a compile step that runs would find no lifted code to compile.
+  state: the lift's key still matches then, and a compile step that runs would find no lifted code to compile. A
+  compile step that runs because the executable is missing (`product_missing()`) counts too.
 - A prompts step that is "done before" still writes its record: the art is the one the prompts were drawn from, its key
   holds the pictures.
 - A step that runs makes every step after it run too: their keys hash its output, not its key (but for

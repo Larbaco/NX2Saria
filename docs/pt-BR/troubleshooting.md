@@ -1,4 +1,4 @@
-<!-- translation: lang=pt-BR source=docs/troubleshooting.md source-hash=e7a2faa0882e10573b719f23ee5bcd75d669bbf4 reviewed=no -->
+<!-- translation: lang=pt-BR source=docs/troubleshooting.md source-hash=ad6b54da35dec245fa546d3a834e9786d158f15e reviewed=no -->
 <!-- languages -->
 [English](../troubleshooting.md) · **Português (Brasil)** · [Русский](../ru/troubleshooting.md) · [简体中文](../zh-Hans/troubleshooting.md)
 
@@ -119,7 +119,7 @@ No Windows, o launcher compila o jogo no seu PC. Alguns programas de segurança 
 
 Outros programas de segurança têm o seu próprio jeito de adicionar uma pasta: veja a documentação deles.
 
-**Quando arquivos foram removidos,** restaure-os da quarentena do antivírus (na Segurança do Windows, *Histórico de proteção*) depois de adicionar as exceções, e então inicie o jogo pelo launcher. Se o launcher disser *The game is not built yet* ou o jogo não iniciar, abra uma issue com o `launcher.log`.
+**Quando arquivos foram removidos,** restaure-os da quarentena do antivírus (na Segurança do Windows, *Histórico de proteção*) depois de adicionar as exceções, e então inicie o jogo pelo launcher. Quando só o executável do jogo sumiu e não pode ser restaurado, o launcher abre na primeira tela: *Begin Installation* compila o jogo de novo a partir dos arquivos da última compilação (antes pede o seu dump, quando *Game Dump* não indica nenhum), e o `launcher.log` diz `compile: the game's executable is missing (ocarina.exe), so it is compiled again`. Se o jogo ainda não iniciar, abra uma issue com o `launcher.log`.
 
 ## Abrir uma issue
 
