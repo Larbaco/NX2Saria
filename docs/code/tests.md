@@ -2728,7 +2728,8 @@ call before `rt_log_sync()`) its lines are still written, after one line that sa
 their own, however much was dropped before. `rt_log_sync()` alone (a bug capture in play, `write_log_tail` of
 `runtime/diag/bugcap.c`) does not open the reserve. The test builds `log_sink()` with a small cap and reserve against
 stand-ins for the file and stderr, and `static_checks()` checks that every end that syncs the log marks the process as
-ending first, so its lines reach the file past the cap. `stuck`: without a log file, at the end, stderr's lock held
+ending first, so its lines reach the file past the cap, and that `plat_exit()`'s hook (`exit_hook()`) reaches
+`log_sync_ending()`. `stuck`: without a log file, at the end, stderr's lock held
 for good: every line still reaches stderr, after one line that says the lock was given up, and the lock is tried
 `ERR_LOCK_WAIT_MS` times in all (`err_lock_final()`). No game files; it takes the path to clang as an optional
 argument.
