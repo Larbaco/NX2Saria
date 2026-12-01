@@ -425,7 +425,8 @@ Guest or host threads; every call needs `vk_init()`. The first nine have the `Gf
 - `vk_mem_class_of()`: `VK_MCLS_*` of the pool at addr (NONE when unbacked).
 - `vk_mem_census()`: at each present: pool census and traffic, logged at frame 1800 and, with `NX2SARIA_TRACE=perf`,
   every 1800 frames.
-- `vk_mem_lost_report()`: a line with the video memory in use and its budget (device lost).
+- `vk_mem_lost_report()`: lines with the video memory in use and its budget, the GTT's and the pools without a GPU
+  buffer (device lost).
 - `vk_mem_device_used_mb()`: device-local memory this process holds (the driver's budget figure), MB; -1 without
   `VK_EXT_memory_budget`. Any thread.
 - `vk_mem_stage_log()`: one line after a boot stage: device memory, process commit.

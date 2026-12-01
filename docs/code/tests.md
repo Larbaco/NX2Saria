@@ -2923,6 +2923,13 @@ log thread is still gathering them: `exit` as a run ends (`plat_exit`, whose hoo
 then the end). The exit code is the one the process ended with, and each file has to hold every line it logged, the
 fatal line last.
 
+## `tests/lost_mem_check.py`
+
+Builds and runs `tests/lost_mem_check.c` on `runtime/vk/vk_lost_mem.h`: the device lost report's line for the heaps
+without device-local memory (amdgpu's GTT on Linux) and the dma-buf spans, with the driver's figures and without them,
+with one heap, two and none, and cut to a short buffer. Its words stay apart from the video memory line's, which
+`tests/device_lost_check.py` counts once. No GPU, no game files, any Python.
+
 ## `tests/lowlat_revision_check.py`
 
 Builds `tests/lowlat_revision_check.c`, which includes `runtime/pacing/vk_lowlat.c` whole over stubs, and runs it once
@@ -4768,6 +4775,12 @@ gives the actor the paired entry of last frame belongs to, -1 when the entry is 
 - The palette changes size. A key that was not drawn, and one in an empty list.
 - `skin_near`: every bone's translation within the limit; a turned bone at the same place.
 
+## `tests/span_cap_check.py`
+
+Builds and runs `tests/span_cap_check.c` on `runtime/vk/vk_span_cap.h`: the largest dma-buf span is the least of
+udmabuf's limit and 1 GiB, so the 2,432 MiB pool of 1.1.1 gets no span where udmabuf has no limit, as where it has
+1,024 MiB; the reason the log gives for a pool with no GPU buffer. No GPU, no game files, any Python.
+
 ## `tests/spin_waits_test.py`
 
 `tools/spin_waits.py` on hand-assembled AArch64 loops, without game files (`python tests/spin_waits_test.py`). The
@@ -5205,12 +5218,6 @@ stand-ins are what `tex_deswizzle.c` and `par_jobs.c` need from the rest of the 
 The levels: 4096 x 1024 (4 MiB, split); 1000 x 1300 (partial GOBs, split, 1.2 MiB); 1000 x 700 (partial GOBs, under
 the split size); 16384 x 512 (8 MiB, wide); 256 x 64 x 8 (a 3D level under the split size); 2048 x 128 x 16 (3D,
 split); 64 x 8 (one GOB); 48 x 3 (less than a GOB).
-
-## `tests/span_cap_check.py`
-
-Builds and runs `tests/span_cap_check.c` on `runtime/vk/vk_span_cap.h`: the largest dma-buf span is the least of
-udmabuf's limit and 1 GiB, so the 2,432 MiB pool of 1.1.1 gets no span where udmabuf has no limit, as where it has
-1,024 MiB; the reason the log gives for a pool with no GPU buffer. No GPU, no game files, any Python.
 
 ## `tests/tex_detail_check.py`
 

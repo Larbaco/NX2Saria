@@ -1949,7 +1949,18 @@ they start.
 
 With the device lost report (`runtime/vk/vk_device.c`): the video memory in use and the budget the driver gives the
 game. A lost device with the memory at or over its budget points at the memory; one far below it does not, and the
-report of a card with 8 GB that ended this way held neither number.
+report of a card with 8 GB that ended this way held neither number. Then `lost_host_report()` and
+`vk_mem_unbacked_log()`.
+
+### `lost_host_report()`
+
+The heaps without device-local memory, which on Linux are amdgpu's GTT, and the game's dma-buf spans, in one line
+(`runtime/vk/vk_lost_mem.h` `vk_lost_host_line()`). The GTT is half the RAM. Its own budget is not in the video
+memory line, and a full GTT makes the kernel refuse a submission (`-ENOMEM`), which RADV reports as a lost device
+after it has retried for 1 s. A Vega 56 with 16 GB lost its device that way in the opening movie, with 1,005 MiB of
+VRAM in use. Its report gave no figure for the GTT, so only a reading of the spans on another machine pointed at it.
+The span count and size are read without `span_lock`: another thread may hold it when the device is lost, and the
+line reports them as they are.
 
 ### `vk_mem_fatal_note()`
 
@@ -2673,3 +2684,12 @@ The least of udmabuf's size limit and `VK_SPAN_CAP`, 1 GiB.
 
 "larger than the N MiB a dma-buf of guest memory may hold here" for a pool over the cap with dma-bufs on, with udmabuf's
 own limit beside it; "the import failed" otherwise.
+
+## `runtime/vk/vk_lost_mem.h`
+
+### `vk_lost_host_line()`
+
+The text of `runtime/vk/vk_memory.c` `lost_host_report()`'s line: for each heap without device-local memory, its use,
+size and budget; whose figures they are; the dma-buf spans, or that there are none. Its words differ from the video
+memory line's, which `tests/device_lost_check.py` counts once. Returns the length written, cut to the buffer.
+`tests/lost_mem_check.py` checks it.

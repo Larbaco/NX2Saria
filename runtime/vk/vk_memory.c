@@ -20,6 +20,7 @@
 #include "vk_exec.h"
 #include "vk_gpa.h"
 #include "vk_mem_heap.h"
+#include "vk_lost_mem.h"
 #include "vk_span_cap.h"
 #include "wb_lazy_choice.h"
 #include "wb_merge_spv.h"
@@ -4688,13 +4689,37 @@ static void outside_watch(uint64_t frame) {
     last = out, seen = 1;
 }
 
+static void lost_host_report(void) {
+    VkCtx *c = vk_ctx();
+    if (!c) return;
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT bp = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+    VkPhysicalDeviceMemoryProperties2 p2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2,
+                                            .pNext = c->has_memory_budget ? &bp : NULL};
+    vkGetPhysicalDeviceMemoryProperties2(c->phys, &p2);
+    VmaBudget vb[VK_MAX_MEMORY_HEAPS];
+    vmaGetHeapBudgets(c->vma, vb);
+    VkLostHeap h[VK_MAX_MEMORY_HEAPS];
+    int nh = 0;
+    for (uint32_t i = 0; i < c->mem_props.memoryHeapCount && i < VK_MAX_MEMORY_HEAPS; i++)
+        if (!(c->mem_props.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT))
+            h[nh++] = (VkLostHeap){i, c->mem_props.memoryHeaps[i].size,
+                                   c->has_memory_budget ? bp.heapUsage[i] : vb[i].usage,
+                                   c->has_memory_budget ? bp.heapBudget[i] : vb[i].budget};
+    char line[700];
+    vk_lost_host_line(line, sizeof line, h, nh, c->has_memory_budget, dmabuf_on, __atomic_load_n(&nspans, __ATOMIC_RELAXED),
+                      __atomic_load_n(&sp_live_bytes, __ATOMIC_RELAXED));
+    rt_log("%s", line);
+}
+
 void vk_mem_lost_report(void) {
     uint64_t used, budget;
     int exact;
-    if (!vram_query(&used, &budget, &exact)) return;
-    rt_log("vk: video memory when the device was lost: %llu MiB in use of a budget of %llu MiB (%s)",
-           (unsigned long long)(used >> 20), (unsigned long long)(budget >> 20),
-           exact ? "the driver's figures, every program counted in the budget" : "this game's own allocations only");
+    if (vram_query(&used, &budget, &exact))
+        rt_log("vk: video memory when the device was lost: %llu MiB in use of a budget of %llu MiB (%s)",
+               (unsigned long long)(used >> 20), (unsigned long long)(budget >> 20),
+               exact ? "the driver's figures, every program counted in the budget" : "this game's own allocations only");
+    lost_host_report();
+    vk_mem_unbacked_log("when the device was lost");
 }
 
 void vk_mem_fatal_note(char *out, size_t n) {
