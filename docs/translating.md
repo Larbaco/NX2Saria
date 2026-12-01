@@ -12,8 +12,8 @@ shows the release notes as they are, in one language. `check` refuses a translat
 | `README.md` | `README.<lang>.md`, beside it |
 | `docs/<name>.md` | `docs/<lang>/<name>.md` |
 
-Translated now: `README.md`, `docs/install.md`, `docs/known-issues.md`, `docs/controls.md`, `docs/amiibo.md` and
-`docs/telemetry.md`. English paths never move for a translation: release notes, update manifests and code comments link
+Translated now: `README.md`, `docs/install.md`, `docs/known-issues.md`, `docs/troubleshooting.md`,
+`docs/steam-deck.md`, `docs/controls.md`, `docs/amiibo.md` and `docs/telemetry.md`. English paths never move for a translation: release notes, update manifests and code comments link
 to them.
 
 ## A translation's first lines

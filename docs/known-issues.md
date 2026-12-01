@@ -5,7 +5,8 @@
 # Known issues
 
 Problems we know of in the current release, and what avoids them. When one is fixed, it leaves this list and the
-release notes say so. The [README](../README.md#status-and-known-issues) has the general state of the project.
+release notes say so. The [README](../README.md#status-and-known-issues) has the general state of the project, and
+[Troubleshooting](troubleshooting.md) goes by what you see when something else goes wrong.
 
 ## Linux kernel
 
@@ -63,4 +64,4 @@ release notes say so. The [README](../README.md#status-and-known-issues) has the
 ## Reporting a problem
 
 Open an issue at https://github.com/Larbaco/NX2Saria/issues and attach `logs\nx2saria.log` (`logs/nx2saria.log` on
-Linux) from the game folder.
+Linux) from the game folder. [Troubleshooting](troubleshooting.md#opening-an-issue) says what else helps.
