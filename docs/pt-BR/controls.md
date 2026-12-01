@@ -1,4 +1,4 @@
-<!-- translation: lang=pt-BR source=docs/controls.md source-hash=06aa1dba612e0c8763dce7f041315d307482c6d9 reviewed=no -->
+<!-- translation: lang=pt-BR source=docs/controls.md source-hash=39a68457f876565e4c18be4537a5ac4953db6aa1 reviewed=no -->
 <!-- languages -->
 [English](../controls.md) · **Português (Brasil)** · [Русский](../ru/controls.md) · [简体中文](../zh-Hans/controls.md)
 
@@ -161,9 +161,9 @@ layout (entradas do controle pela posição); `runtime/input/input_win.c` traduz
 | F11 | | liga ou desliga a tela cheia sem bordas, salvo no `nx2saria.ini`; não com Ctrl, Shift ou Alt pressionado, que overlays e ferramentas de captura usam; prevalece sobre uma mudança de tela cheia ainda esperando no rascunho do menu |
 
 A janela abre no monitor que `NX2SARIA_MONITOR` (`monitor` no `nx2saria.ini`) indica, e a tela cheia do F11 cobre o
-monitor em que a janela está. `nx2saria.exe --list-monitors` mostra o índice de cada monitor, o nome (no Windows, também
+monitor em que a janela está. `ocarina.exe --list-monitors` (`nx2saria.exe` numa compilação feita a partir de um checkout) mostra o índice de cada monitor, o nome (no Windows, também
 o nome do dispositivo), o retângulo na área de trabalho, se é o principal e o DPI, sem precisar dos arquivos do jogo;
-`nx2saria.exe --monitor <value>` define `NX2SARIA_MONITOR` para uma execução e prevalece sobre o arquivo. O valor é
+`ocarina.exe --monitor <value>` define `NX2SARIA_MONITOR` para uma execução e prevalece sobre o arquivo. O valor é
 `auto` (padrão), `primary`, um índice da lista (contando a partir de 1) ou parte do nome de um monitor (no Windows,
 também um nome de dispositivo como `display3`; no Linux o nome inclui o conector, como `dp-2`); quando nada corresponde,
 o log lista os monitores e a janela é posicionada como com `auto`. No Wayland uma janela não pode se posicionar sozinha:
@@ -179,10 +179,10 @@ seta repete); um clique em qualquer outro lugar da linha não muda nada.
 
 O som toca no dispositivo padrão do sistema e o acompanha quando o padrão do Windows muda. `NX2SARIA_AUDIO_DEVICE`
 (`audio_device` no `nx2saria.ini`, seção `[audio]`) indica outro: um número contando a partir de 1 na ordem em que
-`nx2saria.exe --list-audio-devices` os mostra, ou parte do nome do dispositivo, sem diferenciar maiúsculas de minúsculas.
+`ocarina.exe --list-audio-devices` os mostra, ou parte do nome do dispositivo, sem diferenciar maiúsculas de minúsculas.
 `--list-audio-devices` mostra o índice, o nome, os canais e a frequência de cada dispositivo de reprodução sem precisar
 dos arquivos do jogo, marca o padrão do sistema e mostra qual dispositivo a configuração escolhe;
-`nx2saria.exe --audio-device <value>` define `NX2SARIA_AUDIO_DEVICE` para uma execução e prevalece sobre o arquivo.
+`ocarina.exe --audio-device <value>` define `NX2SARIA_AUDIO_DEVICE` para uma execução e prevalece sobre o arquivo.
 Quando nada corresponde ou o dispositivo não abre, o log lista os dispositivos de reprodução e o jogo toca no padrão do
 sistema; um dispositivo escolhido que desaparece com o jogo rodando (um sink virtual removido, um headset desconectado)
 também leva o som para o padrão do sistema. `audio_channels = auto` pergunta ao dispositivo escolhido quantos canais ele

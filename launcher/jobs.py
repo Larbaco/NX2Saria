@@ -54,7 +54,7 @@ STEPS = {
     'exefs': ('Unpack the Program', "Unpacking the game's program files."),
     'romfs': ('Pack the Game Data', 'Checking every game file against the dump and packing them into one image.'),
     'lift': ('Translate the Code', "Each function of your game's program becomes C code for the compiler."),
-    'compile': ('Compile', 'Compiling the translated code and the port into a Windows program.'),
+    'compile': ('Compile', "Compiling the translated code and the port into the game's program."),
     'compile_changed': ('Compile Changed Files', 'Compiling the files this version changed. Files that did not '
                                                  'change are kept from the last build.'),
     'shaders': ('Prepare the Shaders', "Building the game's known shaders for your graphics card ahead of time, so "

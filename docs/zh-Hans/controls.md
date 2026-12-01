@@ -1,4 +1,4 @@
-<!-- translation: lang=zh-Hans source=docs/controls.md source-hash=06aa1dba612e0c8763dce7f041315d307482c6d9 reviewed=no -->
+<!-- translation: lang=zh-Hans source=docs/controls.md source-hash=39a68457f876565e4c18be4537a5ac4953db6aa1 reviewed=no -->
 <!-- languages -->
 [English](../controls.md) · [Português (Brasil)](../pt-BR/controls.md) · [Русский](../ru/controls.md) · **简体中文**
 
@@ -90,13 +90,13 @@ python tools\pad_prompts.py --art prompt-art --game <install folder>
 | Ctrl+F5 | | 重新读取 `nx2saria.ini` 并在不重启的情况下应用更改（见下文“重新加载 `nx2saria.ini`”） |
 | F11 | | 开启或关闭无边框全屏，保存到 `nx2saria.ini`；按住 Ctrl、Shift 或 Alt 时无效，因为浮层和截图录像工具会使用这些组合；它优先于仍在菜单草稿中等待的全屏更改 |
 
-窗口会在 `NX2SARIA_MONITOR`（`nx2saria.ini` 中的 `monitor`）指定的显示器上打开，F11 全屏会覆盖窗口所在的显示器。`nx2saria.exe --list-monitors` 会在不需要游戏文件的情况下列出每个显示器的序号、名称（在 Windows 上还有设备名）、桌面矩形、是否为主显示器以及 DPI；`nx2saria.exe --monitor <value>` 为单次运行设置 `NX2SARIA_MONITOR`，并优先于该文件。值可以是 `auto`（默认）、`primary`、列表中的序号（从 1 开始计数），或显示器名称的一部分（在 Windows 上也可以是设备名，例如 `display3`；在 Linux 上名称包含接口，例如 `dp-2`）；没有任何匹配时，日志会列出所有显示器，窗口按 `auto` 的方式放置。在 Wayland 上窗口无法自行定位：只有全屏（`fullscreen = 1`）会在所选显示器上打开，窗口模式的窗口会在合成器放置的位置打开。
+窗口会在 `NX2SARIA_MONITOR`（`nx2saria.ini` 中的 `monitor`）指定的显示器上打开，F11 全屏会覆盖窗口所在的显示器。`ocarina.exe --list-monitors`（从源码检出构建时为 `nx2saria.exe`） 会在不需要游戏文件的情况下列出每个显示器的序号、名称（在 Windows 上还有设备名）、桌面矩形、是否为主显示器以及 DPI；`ocarina.exe --monitor <value>` 为单次运行设置 `NX2SARIA_MONITOR`，并优先于该文件。值可以是 `auto`（默认）、`primary`、列表中的序号（从 1 开始计数），或显示器名称的一部分（在 Windows 上也可以是设备名，例如 `display3`；在 Linux 上名称包含接口，例如 `dp-2`）；没有任何匹配时，日志会列出所有显示器，窗口按 `auto` 的方式放置。在 Wayland 上窗口无法自行定位：只有全屏（`fullscreen = 1`）会在所选显示器上打开，窗口模式的窗口会在合成器放置的位置打开。
 
 Minus+Plus 组合键永远不会传给游戏。在菜单中，方向键、十字键或左摇杆用于移动，Enter 或 A 用于选择，Q 和 E 或 L 和 R 用于切换标签页，Esc 或 B 用于返回（Switch 按键名称，与上表相同）。使用鼠标时，点击某一行会选中它，点击值两侧带框的两个箭头可以更改设置（按住时箭头会连续触发）；点击该行的其他任何位置都不会更改任何内容。
 
 ## 音频输出
 
-声音在系统默认设备上播放，并在 Windows 默认设备改变时跟随它。`NX2SARIA_AUDIO_DEVICE`（`nx2saria.ini` 中 `[audio]` 部分的 `audio_device`）可以指定另一个设备：一个从 1 开始、按 `nx2saria.exe --list-audio-devices` 打印顺序计数的数字，或者设备名称的一部分（不区分大小写）。`--list-audio-devices` 会在不需要游戏文件的情况下打印每个播放设备的序号、名称、声道数和频率，标出系统默认设备，并显示该设置会选中哪个设备；`nx2saria.exe --audio-device <value>` 为单次运行设置 `NX2SARIA_AUDIO_DEVICE`，并优先于该文件。没有任何匹配或设备无法打开时，日志会列出所有播放设备，游戏在系统默认设备上播放；游戏运行时所选设备消失（虚拟输出被移除、耳机被拔出）也会把声音移到系统默认设备。`audio_channels = auto` 会询问所选设备有多少个声道。
+声音在系统默认设备上播放，并在 Windows 默认设备改变时跟随它。`NX2SARIA_AUDIO_DEVICE`（`nx2saria.ini` 中 `[audio]` 部分的 `audio_device`）可以指定另一个设备：一个从 1 开始、按 `ocarina.exe --list-audio-devices` 打印顺序计数的数字，或者设备名称的一部分（不区分大小写）。`--list-audio-devices` 会在不需要游戏文件的情况下打印每个播放设备的序号、名称、声道数和频率，标出系统默认设备，并显示该设置会选中哪个设备；`ocarina.exe --audio-device <value>` 为单次运行设置 `NX2SARIA_AUDIO_DEVICE`，并优先于该文件。没有任何匹配或设备无法打开时，日志会列出所有播放设备，游戏在系统默认设备上播放；游戏运行时所选设备消失（虚拟输出被移除、耳机被拔出）也会把声音移到系统默认设备。`audio_channels = auto` 会询问所选设备有多少个声道。
 
 `background_mute = 1`（`[audio]` 部分，没有菜单行，实时生效；默认 0）会在游戏窗口没有焦点时（例如切换到其他程序时）让游戏静音，焦点回来后声音也会恢复。启动时日志中的 `input: cursor_hide = ..., background_mute = ...` 行说明它是否开启，`audio: background_mute: ...` 标出它第一次让游戏静音的时刻。
 
