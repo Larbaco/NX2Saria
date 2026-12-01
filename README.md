@@ -20,6 +20,7 @@
   <a href="https://github.com/Larbaco/NX2Saria/releases">Releases</a> ·
   <a href="docs/controls.md">Controls</a> ·
   <a href="docs/known-issues.md">Known issues</a> ·
+  <a href="docs/troubleshooting.md">Troubleshooting</a> ·
   <a href="docs/building.md">Build from source</a>
 </p>
 
@@ -138,9 +139,12 @@ driver.
 - A 16 GB system can run out of memory in Hyrule Field: see the [memory guidance](docs/README-BuildKit.md#playing).
 - Some integrated AMD GPUs can fail at the title screen because of host memory heap limits.
 - Visual bugs and crashes remain, including a rare crash in the game's particle code. Long Linux sessions and Steam
-  Deck hardware are still being validated ([Linux notes](docs/building.md#linux-in-progress)).
+  Deck hardware are still being validated ([Linux notes](docs/building.md#linux-in-progress),
+  [Steam Deck](docs/steam-deck.md)).
 
-[Known issues](docs/known-issues.md) lists the open problems of the current release and what avoids them.
+[Known issues](docs/known-issues.md) lists the open problems of the current release and what avoids them;
+[Troubleshooting](docs/troubleshooting.md) goes by what you see: a crash, a black screen, a low frame rate, no sound,
+a controller, an update or an antivirus.
 
 **Found a bug?** Open an issue on the [issue tracker](https://github.com/Larbaco/NX2Saria/issues) and attach
 `logs\nx2saria.log` (`logs/nx2saria.log` on Linux) from the game folder. Say which release or commit, OS, GPU and
@@ -156,7 +160,7 @@ field.
 
 | Topic | Guides |
 |---|---|
-| Playing | [Install and update](docs/install.md) · [Controls](docs/controls.md) · [Settings](nx2saria.ini.example) · [Amiibo](docs/amiibo.md) · [Known issues](docs/known-issues.md) · [Session reports](docs/telemetry.md) |
+| Playing | [Install and update](docs/install.md) · [Controls](docs/controls.md) · [Settings](nx2saria.ini.example) · [Amiibo](docs/amiibo.md) · [Known issues](docs/known-issues.md) · [Troubleshooting](docs/troubleshooting.md) · [Steam Deck](docs/steam-deck.md) · [Session reports](docs/telemetry.md) |
 | Trackers | [Tracker API](docs/tracker-api.md) · [Ocarina Atlas](docs/ocarina-atlas.md) · [hyrule-tracker](docs/hyrule-tracker.md) |
 | Releases | [Release notes](docs/releases/) · [Changelogs](docs/changelog/) |
 | Building | [Build kit](docs/README-BuildKit.md) · [From source](docs/building.md) · [Launcher](docs/launcher.md) |

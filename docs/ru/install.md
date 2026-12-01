@@ -1,4 +1,4 @@
-<!-- translation: lang=ru source=docs/install.md source-hash=31761c484049a7871ae3cc9a97041a6249196ec3 reviewed=no -->
+<!-- translation: lang=ru source=docs/install.md source-hash=144470bbde196992d11f72cdb846541b81194511 reviewed=no -->
 <!-- languages -->
 [English](../install.md) · [Português (Brasil)](../pt-BR/install.md) · **Русский** · [简体中文](../zh-Hans/install.md)
 
@@ -92,7 +92,9 @@ gh attestation verify NX2Saria-Setup-0.19.0.exe --repo Larbaco/NX2Saria \
 
 ## Что-то не так?
 
-В разделе [Известные проблемы](known-issues.md) перечислены известные нам проблемы и способы их обойти. Во всех
+В разделе [Известные проблемы](known-issues.md) перечислены известные нам проблемы и способы их обойти, а
+[Устранение неполадок](troubleshooting.md) идёт от того, что вы видите, включая остановившееся обновление и антивирус,
+удаливший игру. На Steam Deck прочитайте [руководство по Steam Deck](steam-deck.md). Во всех
 остальных случаях создайте задачу (issue) на https://github.com/Larbaco/NX2Saria/issues и приложите
 `logs\nx2saria.log` (`logs/nx2saria.log` в Linux) из папки игры.
 

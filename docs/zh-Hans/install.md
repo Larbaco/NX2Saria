@@ -1,4 +1,4 @@
-<!-- translation: lang=zh-Hans source=docs/install.md source-hash=31761c484049a7871ae3cc9a97041a6249196ec3 reviewed=no -->
+<!-- translation: lang=zh-Hans source=docs/install.md source-hash=144470bbde196992d11f72cdb846541b81194511 reviewed=no -->
 <!-- languages -->
 [English](../install.md) · [Português (Brasil)](../pt-BR/install.md) · [Русский](../ru/install.md) · **简体中文**
 
@@ -66,6 +66,6 @@ gh attestation verify NX2Saria-Setup-0.19.0.exe --repo Larbaco/NX2Saria \
 
 ## 出了问题？
 
-[已知问题](known-issues.md)列出了我们已知的问题以及避免它们的方法。其他问题请在 https://github.com/Larbaco/NX2Saria/issues 提交问题，并附上游戏文件夹中的 `logs\nx2saria.log`（Linux 上为 `logs/nx2saria.log`）。
+[已知问题](known-issues.md)列出了我们已知的问题以及避免它们的方法；[故障排除](troubleshooting.md)从你看到的现象出发，包括中止的更新和删除了游戏的杀毒软件。在 Steam Deck 上，请阅读 [Steam Deck 指南](steam-deck.md)。其他问题请在 https://github.com/Larbaco/NX2Saria/issues 提交问题，并附上游戏文件夹中的 `logs\nx2saria.log`（Linux 上为 `logs/nx2saria.log`）。
 
 [启动器指南](../launcher.md)（英文）详细介绍了它的工作方式。
