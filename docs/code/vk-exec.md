@@ -6175,6 +6175,14 @@ scissored clears) through submit reads back exactly with `read_texels`. Draw par
 (`test_marks()`: the GPU's buffer marks and the ring records name the last pass of a submission, and the device-lost
 report text says so) and xfer part (`test_xfer()` and the tests after it) are described at their functions.
 
+### `probe_vkexec()`
+
+No game is loaded, as in `runtime/gfx/mesh_fb_probe.c` `probe_meshfb()`: with a temporal upscaler on (the settings
+file's `taa = fsr3` is enough), Link's own motion vectors (`runtime/input/motion_owner.c` `player_actor()`) read the
+player's actor through a global of main at every capture. Without main that address lies in no known region, which
+`runtime/memory.c` `query_locked()` reports as taken code, so `mem_read_hold()` lets the read through and it faults
+(an access violation, exit 71, before the sync part ends). The probe sets `NX2SARIA_SELECTIVE_MOTION` to 0.
+
 ### `test_sync()`
 
 1. `SUBMITS` submissions of an empty recording as the front end hands it over ({`OP_BEGIN`, `OP_END`}; every third with

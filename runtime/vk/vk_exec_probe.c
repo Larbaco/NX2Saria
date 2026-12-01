@@ -905,6 +905,7 @@ static int test_empty_pool(const GfxBackend *b, uint8_t *guest) {
 }
 
 int probe_vkexec(void) {
+    cfg_setenv("NX2SARIA_SELECTIVE_MOTION", "0");
     vk_hdr_off();
     layouts_equal = 0;
     main_tid = plat_thread_id();
