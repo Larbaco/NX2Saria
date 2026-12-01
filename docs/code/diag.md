@@ -1856,8 +1856,13 @@ A thread of its own reads the pipe and logs each line as `stderr: `. `rt_fatal_n
 Windows has no such case: the line says "only on Linux".
 
 - The start line says whether it is on and why not.
-- When the pipe exists but the thread does not, the pipe stays: without a reader its writes are dropped, as at
-  /dev/null.
+- `plat_stderr_keep()` comes before the `dup2()`: the log thread's echo must never meet the pipe, or its lines would
+  come back as `stderr:` lines. A failed `dup2()` gives the old descriptor back.
+- When the pipe exists but the thread does not, the pipe stays, with its read end open, so a writer gets no SIGPIPE:
+  its writes are dropped, as at /dev/null. `sl_fd` stays -1, so `stderr_log_end()` writes no count for a reading that
+  never happened.
+- A chunk the reader holds while `stderr_log_end()` drains is dropped (`sl_ended`): after the end line nothing is
+  logged.
 
 ### `stderr_log_end()`
 

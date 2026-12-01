@@ -34,10 +34,10 @@ static void sl_feed(const char *p, size_t n) {
 }
 
 static void sl_main(void *arg) {
-    (void)arg;
+    int fd = (int)(intptr_t)arg;
     char buf[4096];
     for (;;) {
-        ssize_t k = read(sl_fd, buf, sizeof buf);
+        ssize_t k = read(fd, buf, sizeof buf);
         if (k < 0 && errno == EINTR) continue;
         if (k <= 0) return;
         sl_feed(buf, (size_t)k);
@@ -61,21 +61,28 @@ void stderr_log_start(void) {
     }
     int keep = fcntl(2, F_DUPFD_CLOEXEC, 3);
     int fl = fcntl(p[1], F_GETFL);
-    if (keep < 0 || fl < 0 || fcntl(p[1], F_SETFL, fl | O_NONBLOCK) < 0 || dup2(p[1], 2) < 0) {
+    if (keep < 0 || fl < 0 || fcntl(p[1], F_SETFL, fl | O_NONBLOCK) < 0) {
         rt_log("stderr: not read: the pipe could not take the error output's place (%d)", errno);
         if (keep >= 0) close(keep);
         close(p[0]), close(p[1]);
         return;
     }
     fcntl(p[1], F_SETPIPE_SZ, 1 << 20);
-    close(p[1]);
     plat_stderr_keep(keep);
-    sl_fd = p[0];
-    if (!plat_thread_spawn(sl_main, NULL, "stderr", 64 << 10)) {
+    if (dup2(p[1], 2) < 0) {
+        int e = errno;
+        plat_stderr_keep(2);
+        close(keep), close(p[0]), close(p[1]);
+        rt_log("stderr: not read: the pipe could not take the error output's place (%d)", e);
+        return;
+    }
+    close(p[1]);
+    if (!plat_thread_spawn(sl_main, (void *)(intptr_t)p[0], "stderr", 64 << 10)) {
         rt_log("stderr: not read: no thread for it; the error output stays a pipe nobody reads, which drops what is "
                "written to it");
         return;
     }
+    sl_fd = p[0];
     rt_fatal_note_add(stderr_log_end);
     rt_log("stderr: on: the error output was /dev/null, so what the Vulkan driver and other libraries write there comes "
            "into this log as stderr: lines, up to %d a session; a writer never waits for the log", STDERR_LINES_KEPT);

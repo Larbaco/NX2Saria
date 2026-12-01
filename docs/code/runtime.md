@@ -102,11 +102,17 @@ out. `tests/log_cap_check.py` (`stuck`) and `--probe-crash-stuck` (`tests/fatal_
 
 ### `log_sync_ending()`
 
-`plat_exit()`'s first step in a game run (`plat_exit_hook()`): the process ends here, so its last lines reach the file.
+Called by `exit_hook()` when the log has its thread: the process ends here, so its last lines reach the file.
 With the log privacy on it writes how often `runtime/log_privacy.c` acted (the start's "log: personal folders" line said
-it is on). First the error output read into the log ends (`runtime/diag/stderr_log.c` `stderr_log_end()`), so its last
-lines and its count come before the log's own end. `main()` starts that reading right after `mem_start_note()`,
-before the driver is loaded for the game.
+it is on).
+
+### `exit_hook()`
+
+`plat_exit()`'s first step in a game run (`plat_exit_hook`): the error output read into the log ends first
+(`runtime/diag/stderr_log.c` `stderr_log_end()`), so its last lines and its count come before the log's own end; then
+`log_sync_ending()`, only with the log thread on (`exit_sync`), as before. `NX2SARIA_LOG_ASYNC=0` used to leave the hook
+unset, and its end line would have been missing. `main()` starts that reading right after `mem_start_note()`, before
+the driver is loaded for the game.
 
 ### `console_closed()`
 
