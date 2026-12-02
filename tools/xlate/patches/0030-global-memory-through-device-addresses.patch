@@ -1,6 +1,6 @@
 --- a/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs
 +++ b/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs
-@@ -1820,6 +1820,11 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+@@ -1802,6 +1802,11 @@
  
          private static OperationResult GenerateLoadOrStore(CodeGenContext context, AstOperation operation, bool isStore)
          {
@@ -12,7 +12,7 @@
              SpvInstruction pointer = GetStoragePointer(context, operation, out AggregateType varType);
  
              if (isStore)
-@@ -1834,10 +1839,137 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+@@ -1816,10 +1821,122 @@
              }
          }
  
@@ -25,17 +25,6 @@
 +                StorageKind.GlobalMemoryU16;
 +        }
 +
-+        // NX2NAVI: the device address table (Translation/Optimizations/GlobalToStorage.cs TryKeepDeviceAddressAccess), a
-+        // storage buffer of 32-bit words the host keeps (runtime/vk_gpa.c):
-+        //   words 0-1   the device address of a zeroed 4 KiB buffer, for addresses no page maps
-+        //   word 2      the word index of the records
-+        //   words 16..  65536 first-level entries, one per 16 MiB of the 40-bit GPU address space: the index of the
-+        //               second-level block, 0 for none (block 0 stays zero)
-+        //   word 65552  second-level blocks of 4096 entries, one per 4 KiB page: the record of the buffer that holds
-+        //               the page, 0 for none
-+        //   records     two words each, the buffer's device address minus its GPU address (low word first); the host
-+        //               never changes a record a page names, so a page entry read at any time gives a whole one
-+        // The pointer addresses the 32-bit word at the address's 4-byte-aligned word.
 +        private static SpvInstruction GetDeviceAddressPointer(CodeGenContext context, int binding, SpvInstruction low, SpvInstruction high)
 +        {
 +            SpvInstruction u32 = context.TypeU32();
@@ -81,8 +70,6 @@
 +            store.AddOperand((Spv.Generator.LiteralInteger)4);
 +        }
 +
-+        // Sources: the table binding, the address's low and high words, the value for a store. 8- and 16-bit accesses
-+        // read the word and extract the bytes; their stores clear and set them with two atomics.
 +        private static OperationResult GenerateDeviceAddressLoadOrStore(CodeGenContext context, AstOperation operation, bool isStore)
 +        {
 +            int binding = ((AstOperand)operation.GetSource(0)).Value;
@@ -112,7 +99,7 @@
 +            {
 +                SpvInstruction value = context.BitwiseAnd(u32, context.Get(AggregateType.U32, operation.GetSource(operation.SourcesCount - 1)), fieldMask);
 +                SpvInstruction mask = context.ShiftLeftLogical(u32, fieldMask, shift);
-+                SpvInstruction scope = context.Constant(u32, 1);   // device
++                SpvInstruction scope = context.Constant(u32, 1);
 +                SpvInstruction semantics = context.Constant(u32, 0);
 +                context.AtomicAnd(u32, pointer, scope, semantics, context.Not(u32, mask));
 +                context.AtomicOr(u32, pointer, scope, semantics, context.ShiftLeftLogical(u32, value, shift));
@@ -135,8 +122,6 @@
          {
              StorageKind storageKind = operation.StorageKind;
  
-+            // NX2NAVI: atomics on the device address table's pointers (GenerateDeviceAddressLoadOrStore covers loads and
-+            // stores): sources are the table binding and the address's two words.
 +            if (storageKind == StorageKind.GlobalMemory)
 +            {
 +                varType = AggregateType.U32;
@@ -152,14 +137,13 @@
              int srcIndex = 0;
 --- a/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/SpirvGenerator.cs
 +++ b/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/SpirvGenerator.cs
-@@ -45,7 +45,18 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+@@ -45,7 +45,17 @@
  
              context.AddCapability(Capability.Shader);
  
 -            context.SetMemoryModel(AddressingModel.Logical, MemoryModel.GLSL450);
 +            if (context.Properties.UsesDeviceAddresses)
 +            {
-+                // NX2NAVI: global memory through the device address table (Instructions.cs GetDeviceAddressPointer)
 +                context.AddCapability(Capability.PhysicalStorageBufferAddresses);
 +                context.AddCapability(Capability.Int64);
 +                context.AddExtension("SPV_KHR_physical_storage_buffer");
@@ -174,15 +158,11 @@
              context.AddCapability(Capability.GroupNonUniformShuffle);
 --- a/src/Ryujinx.Graphics.Shader/IGpuAccessor.cs
 +++ b/src/Ryujinx.Graphics.Shader/IGpuAccessor.cs
-@@ -347,6 +347,15 @@ namespace Ryujinx.Graphics.Shader
+@@ -344,6 +344,11 @@
          {
              return true;
          }
 +
-+        /// <summary>
-+        /// NX2NAVI: queries whether the host binds a device address table (GPU address pages to buffer device addresses)
-+        /// for global memory accesses whose storage buffer the translator cannot find.
-+        /// </summary>
 +        bool QueryHostSupportsBufferDeviceAddress()
 +        {
 +            return false;
@@ -192,12 +172,10 @@
              return false;
 --- a/src/Ryujinx.Graphics.Shader/StructuredIr/ShaderProperties.cs
 +++ b/src/Ryujinx.Graphics.Shader/StructuredIr/ShaderProperties.cs
-@@ -19,6 +19,10 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
+@@ -19,6 +19,8 @@
          public IReadOnlyDictionary<int, MemoryDefinition> LocalMemories => _localMemories;
          public IReadOnlyDictionary<int, MemoryDefinition> SharedMemories => _sharedMemories;
  
-+        // NX2NAVI: global memory operations go through the device address table (ResourceManager
-+        // TryGetDeviceAddressTableBinding); the SPIR-V module uses the PhysicalStorageBuffer64 addressing model.
 +        public bool UsesDeviceAddresses { get; set; }
 +
          public ShaderProperties()
@@ -205,7 +183,7 @@
              _constantBuffers = new Dictionary<int, BufferDefinition>();
 --- a/src/Ryujinx.Graphics.Shader/Translation/Optimizations/GlobalToStorage.cs
 +++ b/src/Ryujinx.Graphics.Shader/Translation/Optimizations/GlobalToStorage.cs
-@@ -273,6 +273,11 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
+@@ -264,6 +264,11 @@
                              // The returned value being null means that the global memory replacement failed,
                              // so we just make loads read 0 and stores do nothing.
  
@@ -217,16 +195,10 @@
                              gpuAccessor.Log($"Failed to reserve storage buffer for global memory operation \"{operation.Inst}\".");
  
                              if (operation.Dest != null)
-@@ -323,6 +328,51 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
+@@ -311,6 +316,45 @@
              }
          }
  
-+        // NX2NAVI: a global access no storage buffer serves (its address is a pointer the program read from memory at an
-+        // index, a phi of such pointers and constant buffer ones, or past the slots) stays a global access, with the device
-+        // address table's binding as a new first source: the SPIR-V back end looks the address's page up in the table
-+        // and accesses the buffer device address it gives (CodeGen/Spirv/Instructions.cs GetDeviceAddressPointer). An
-+        // access the table cannot serve (a float atomic, which needs the loop of TryGenerateStorageOp) keeps the old
-+        // fallback. The operation is replaced in place, so the pass goes on from the same node.
 +        private static bool TryKeepDeviceAddressAccess(
 +            ResourceManager resourceManager,
 +            IGpuAccessor gpuAccessor,
@@ -269,15 +241,15 @@
          private static bool IsGlobalMemory(StorageKind storageKind)
          {
              return storageKind is StorageKind.GlobalMemory or
-@@ -660,6 +710,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
+@@ -644,6 +688,7 @@
              Queue<PhiNode> phis = new();
              HashSet<PhiNode> visited = [];
              List<uint> targetCbs = [];
-+            bool unresolved = false;   // NX2NAVI: a phi source with no constant buffer base (a pointer from memory)
++            bool unresolved = false;
  
              Operand globalAddress = operation.GetSource(0);
  
-@@ -714,9 +765,22 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
+@@ -698,9 +743,19 @@
                      {
                          phis.Enqueue(phi2);
                      }
@@ -288,9 +260,6 @@
                  }
              }
  
-+            // NX2NAVI: with the device address table, an address that may come from a pointer the program read from memory
-+            // goes through the table (the caller keeps it global): a range check against the constant buffer candidates
-+            // would send it to one of them, or read 0.
 +            if (gpuAccessor.QueryHostSupportsBufferDeviceAddress() && (targetCbs.Count == 0 || unresolved))
 +            {
 +                functionId = 0;
@@ -302,12 +271,10 @@
                  AddTableCandidates(resourceManager, operation.GetSource(0), targetCbs);
 --- a/src/Ryujinx.Graphics.Shader/Translation/ResourceManager.cs
 +++ b/src/Ryujinx.Graphics.Shader/Translation/ResourceManager.cs
-@@ -176,6 +176,22 @@ namespace Ryujinx.Graphics.Shader.Translation
+@@ -172,6 +172,20 @@
              return setAndBinding.Binding;
          }
  
-+        // NX2NAVI: the storage buffer slot of the device address table, with a constant buffer slot no program has
-+        // (NVN banks are 0-17, GlobalToStorage.PointerSlotFlag is 0x20); tools/xlate/Program.cs writes it as "table".
 +        public const int DeviceAddressTableCbSlot = 0x40;
 +
 +        public bool TryGetDeviceAddressTableBinding(out int binding)

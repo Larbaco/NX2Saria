@@ -1,18 +1,12 @@
 --- a/src/Ryujinx.Graphics.Shader/Translation/Optimizations/GlobalToStorage.cs
 +++ b/src/Ryujinx.Graphics.Shader/Translation/Optimizations/GlobalToStorage.cs
-@@ -160,6 +160,34 @@
+@@ -160,6 +160,28 @@
                  }
              }
  
-+            // NX2NAVI: 32-bit words the program loaded from a storage buffer at a constant byte offset (the halves of a
-+            // pointer the buffer holds: Ocarina's NVN2 shaders read pointer tables through c0), and the local or shared
-+            // memory words such a value was spilled to. FindBaseInAddTree takes them as buffer bases.
 +            public readonly Dictionary<Operand, PointerWord> PointerWords = [];
 +            private readonly Dictionary<LsKey, PointerWord> _pointerMemory = [];
 +
-+            // A store of a pointer word, of one reloaded from memory (the spills of tools/xlate/AmpereLowering.cs store
-+            // every reloaded register back), or of a sum with exactly one such term (a pointer advanced by an index, as
-+            // IMAD.WIDE leaves it) maps the memory word to that pointer; any other store unmaps it.
 +            public void NotePointerStore(LsMemoryType type, Operand baseOffset, int constOffset, Operand value)
 +            {
 +                LsKey key = new(baseOffset, constOffset, type);
@@ -35,27 +29,24 @@
              public bool TryGetMemoryTargetCb(LsMemoryType type, Operand baseOffset, int constOffset, out SearchResult result)
              {
                  LsKey key = new(baseOffset, constOffset, type);
-@@ -182,6 +210,10 @@
+@@ -182,6 +204,8 @@
              }
          }
  
-+        // NX2NAVI: a word loaded from the storage buffer whose address is at c[Slot][Offset] (word offset), ByteOffset
-+        // bytes into that buffer.
 +        private readonly record struct PointerWord(int Slot, int Offset, int ByteOffset);
 +
          private readonly struct SearchResult
          {
              public static SearchResult NotFound => new(-1, 0);
-@@ -190,6 +222,8 @@
+@@ -190,6 +214,7 @@
              public int SbCbOffset { get; }
              public Operand Offset { get; }
              public int ConstOffset { get; }
-+            // NX2NAVI: the base address when it is not c[SbCbSlot][SbCbOffset] (a pointer loaded from memory).
 +            public Operand Base { get; init; }
  
              public SearchResult(int sbCbSlot, int sbCbOffset)
              {
-@@ -273,6 +307,8 @@
+@@ -273,6 +298,8 @@
                                  uint targetCb = PackCbSlotAndOffset(result.SbCbSlot, result.SbCbOffset);
                                  gtsContext.AddMemoryTargetCb(type, baseOffset, constOffset, targetCb, result);
                              }
@@ -64,7 +55,7 @@
                          }
                      }
                  }
-@@ -308,6 +344,11 @@
+@@ -308,6 +335,11 @@
              Operand globalAddress = operation.GetSource(0);
              SearchResult result = FindUniqueBaseAddressCb(gtsContext, block, globalAddress, needsOffset: true);
  
@@ -76,12 +67,10 @@
              if (result.Found)
              {
                  // We found the storage buffer that is being accessed.
-@@ -317,11 +358,21 @@
+@@ -317,11 +349,19 @@
  
                  Operand offset = result.Offset;
  
-+                // NX2NAVI: a 32-bit load at a constant offset of a buffer whose address is in a constant buffer may be
-+                // half of a pointer stored there; FindBaseInAddTree takes such words as bases of later accesses.
 +                if (operation.Inst == Instruction.Load && operation.StorageKind == StorageKind.GlobalMemory &&
 +                    operation.Dest != null && result.Base == null && result.SbCbSlot < PointerSlotFlag &&
 +                    offset != null && offset.Type == OperandType.Constant)
@@ -99,7 +88,7 @@
  
                      Operand baseAddressMasked = Local();
                      Operand hostOffset = Local();
-@@ -655,7 +706,7 @@
+@@ -655,7 +695,7 @@
  
              if (targetCbs.Count == 0)
              {
@@ -108,23 +97,19 @@
              }
  
              if (gtsContext.TryGetFunctionId(operation, isMultiTarget: true, targetCbs, out functionId))
-@@ -696,7 +747,10 @@
+@@ -696,7 +736,7 @@
  
                  Operand inRangeHigh = context.ICompareEqual(addrHighBorrowed, baseAddrHigh);
  
 -                Operand inRange = context.BitwiseAnd(inRangeLow, inRangeHigh);
-+                // NX2NAVI: with one candidate the word after the address is not needed to tell buffers apart, and it is
-+                // not always a size: an NVN2 compute program's pushed constants hold bare pointers, which the host binds
-+                // up to the end of their memory (runtime/vk_exec_draw.c push_ptr). Robust buffer access bounds the rest.
 +                Operand inRange = targetCbs.Count == 1 ? inRangeHigh : context.BitwiseAnd(inRangeLow, inRangeHigh);
  
                  Operand lblSkip = Label();
                  context.BranchIfFalse(lblSkip, inRange);
-@@ -774,6 +828,33 @@
+@@ -774,6 +814,32 @@
              return true;
          }
  
-+        // NX2NAVI: the expression an unresolved address comes from, for the note (diagnosis only).
 +        private static string DescribeAddress(Operand op, int depth)
 +        {
 +            switch (op.Type)
@@ -154,14 +139,10 @@
          private static uint PackCbSlotAndOffset(int cbSlot, int cbOffset)
          {
              return (uint)((ushort)cbSlot | ((ushort)cbOffset << 16));
-@@ -1065,6 +1146,246 @@
+@@ -1062,6 +1128,229 @@
              return GetBaseAddressCbWithOffset(src1, src2, constOffset);
          }
  
-+        // NX2NAVI: storage buffers whose address is a pointer the program loaded from another storage buffer get a slot
-+        // of their own: SbCbSlot is PointerSlotFlag | the slot of the outer buffer's address, SbCbOffset its word offset
-+        // (bits 0-9) | the pointer's byte offset in the outer buffer / 8 (bits 10-15). The host reads the pointer from
-+        // the outer buffer when it binds the stage (tools/xlate/Program.cs writes the slot as "ptr" in res.json).
 +        public const int PointerSlotFlag = 0x20;
 +
 +        private static Operand SkipCopies(Operand op)
@@ -174,7 +155,6 @@
 +            return op;
 +        }
 +
-+        // The terms of an integer sum (through Add and Copy), at most 16; false when there are more.
 +        private static bool AddTerms(Operand op, List<Operand> terms)
 +        {
 +            op = SkipCopies(op);
@@ -189,15 +169,11 @@
 +            return terms.Count <= 16;
 +        }
 +
-+        // A term of an address that can be its base: a 64-bit-aligned constant buffer word outside c1 (patch 0020 says
-+        // why), or the low half of a pointer loaded from a storage buffer (directly or back from where it was spilled).
 +        private static bool TryGetBaseTerm(GtsContext gtsContext, Operand term, out PointerWord word)
 +        {
 +            return TryGetBaseTerm(gtsContext, term, out word, null);
 +        }
 +
-+        // A phi is a base term when all its sources that are defined are the same one (phis it reaches again are
-+        // part of a loop and say nothing): a pointer loaded in a branch or before a loop.
 +        private static bool TryGetBaseTerm(GtsContext gtsContext, Operand term, out PointerWord word, HashSet<PhiNode> visited)
 +        {
 +            if (term.AsgOp is PhiNode phi)
@@ -290,11 +266,6 @@
 +                high.ByteOffset == low.ByteOffset + 4;
 +        }
 +
-+        // NX2NAVI: the base of an address that FindUniqueBaseAddressCb does not see: its low word is a sum with exactly one
-+        // term that can be a base (TryGetBaseTerm), anywhere in the sum (Ocarina's compute shaders add c0[0x110] to a
-+        // sum of indices; its pointer tables give vertex, pixel and mesh shaders addresses like ptr + index * 16), and the
-+        // high word is a sum with that base's high word as a term (an index or offset that happens to sit in c0 is not
-+        // taken for a base). Inserts the offset from the base before the access.
 +        private static SearchResult FindBaseInAddTree(
 +            GtsContext gtsContext,
 +            ResourceManager resourceManager,
@@ -359,8 +330,6 @@
 +                sbCbSlot = PointerSlotFlag | word.Slot;
 +                sbCbOffset = word.Offset | (word.ByteOffset / 8) << 10;
 +
-+                // The base is the pointer as the outer buffer holds it, loaded again here: the term may be a pointer
-+                // advanced by an index, or a value whose load does not dominate this access.
 +                baseTerm = EmitBefore(node, Instruction.Load, StorageKind.StorageBuffer,
 +                    Const(outerBinding), Const(0), OuterWordOffset(gpuAccessor, node, word));
 +            }
@@ -381,7 +350,6 @@
 +            return dest;
 +        }
 +
-+        // The word index of a pointer's low half in the outer buffer, as GenerateInlineStorageOp addresses that buffer.
 +        private static Operand OuterWordOffset(IGpuAccessor gpuAccessor, LinkedListNode<INode> node, PointerWord word)
 +        {
 +            Operand byteOffset = Const(word.ByteOffset);

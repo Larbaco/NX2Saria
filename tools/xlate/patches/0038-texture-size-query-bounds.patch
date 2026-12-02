@@ -1,14 +1,12 @@
 --- a/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs
 +++ b/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs
-@@ -1677,7 +1677,13 @@
+@@ -1659,7 +1659,11 @@
                      result = context.ImageQuerySize(resultType, image);
                  }
  
 -                if (dimensions != 1)
 +                if (texOp.Index >= dimensions)
 +                {
-+                    // A 1D/2D/cube texture has no size component beyond its dimensions; the
-+                    // missing component (depth for 1D/2D/cube) is 1.
 +                    result = context.Constant(context.TypeS32(), 1);
 +                }
 +                else if (dimensions != 1)
@@ -17,7 +15,7 @@
                  }
 --- a/src/Ryujinx.Graphics.Shader/CodeGen/Glsl/Instructions/InstGenMemory.cs
 +++ b/src/Ryujinx.Graphics.Shader/CodeGen/Glsl/Instructions/InstGenMemory.cs
-@@ -466,7 +466,19 @@
+@@ -466,7 +466,18 @@
                  bool hasLod = !definition.Type.HasFlag(SamplerType.Multisample) && (definition.Type & SamplerType.Mask) != SamplerType.TextureBuffer;
                  string texCall;
  
@@ -31,7 +29,6 @@
 +
 +                if (texOp.Index >= dimensions)
 +                {
-+                    // A 1D/2D/cube texture has no size component beyond its dimensions.
 +                    texCall = "1";
 +                }
 +                else if (hasLod)

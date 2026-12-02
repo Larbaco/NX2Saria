@@ -1,6 +1,6 @@
 --- a/src/Ryujinx.Graphics.Shader/Translation/Transforms/ShufflePass.cs
 +++ b/src/Ryujinx.Graphics.Shader/Translation/Transforms/ShufflePass.cs
-@@ -30,14 +30,38 @@
+@@ -30,14 +30,34 @@
                  return node;
              }
  
@@ -12,10 +12,6 @@
              Operand index = operation.GetSource(1);
              Operand mask = operation.GetSource(2);
  
-+            // NX2NAVI: SHFL.IDX over the whole warp (mask 0x1f: clamp 31, no segments) on a 32-lane host is the subgroup
-+            // shuffle itself, for an index up to 31, else the lane keeps its value. Inline, not a call of the general
-+            // helper (about 55 instructions once inlined): the tensor lowering (tools/xlate/AmpereLowering.cs Hmma)
-+            // shuffles thousands of times per program, and the driver took minutes over the inlined helpers.
 +            if (functionName == HelperFunctionName.Shuffle && mask.Type == OperandType.Constant && mask.Value == 0x1f &&
 +                context.GpuAccessor.QueryHostSubgroupSize() == 32)
 +            {
