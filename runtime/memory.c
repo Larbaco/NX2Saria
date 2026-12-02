@@ -10,6 +10,7 @@
 #include "log_stall.h"
 #include "mem_need.h"
 #include "platform/platform.h"
+#include "fatal_text.h"
 
 #define PAGE 0x1000ull
 #define GiB (1ull << 30)
@@ -73,8 +74,8 @@ static void commit_failed(uint64_t a, uint64_t n, const char *what, uint32_t err
     double proc, used, limit;
     plat_mem_commit_error(error, reason, sizeof reason);
     plat_commit_info(&proc, &used, &limit);
-    rt_fatal("memory: commit %s %#llx+%#llx failed (%llu bytes, commit %.0f of %.0f MB in use, this process %.0f MB, %s)",
-             what, (unsigned long long)a, (unsigned long long)n, (unsigned long long)n, used, limit, proc, reason);
+    rt_fatal(MEM_COMMIT_FATAL, what, (unsigned long long)a, (unsigned long long)n, (unsigned long long)n, used, limit,
+             proc, reason);
 }
 
 void mem_commit_checked(uint64_t addr, size_t size, const char *what) {

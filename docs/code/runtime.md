@@ -3174,6 +3174,15 @@ when the last area load began (0: none).
 
 Whether a pass may run at `now` (the backoff, then the load).
 
+## `runtime/fatal_text.h`
+
+The formats of the fatal lines whose numbers the telemetry must keep: `MEM_COMMIT_FATAL` (`runtime/memory.c`
+`commit_failed()`), `VK_OOM_NOTE` (`runtime/vk/vk_memory.c` `vk_mem_oom_note()`) and the upload submit, replay submit
+and transient buffer lines that end with it (`VK_UPLOAD_FATAL`, `VK_HELD_FATAL`, `VK_TRANSIENT_FATAL`).
+`FATAL_KEPT_CHARS`, 300, is what the telemetry server keeps of a fatal line (`telemetry/src/validate.ts`). A header of
+its own so that `tests/fatal_numbers_check.py` makes each line with its widest numbers and checks that they end within
+those characters; a number placed after a long text is lost to every session the telemetry receives.
+
 ## `runtime/mem_need.h`
 
 Whether the machine has the memory the game needs, asked once at the start (`runtime/memory.c` `mem_start_note()`). It

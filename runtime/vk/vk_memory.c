@@ -29,6 +29,7 @@
 #include "wb_listcopy_spv.h"
 #include "wb_mergelist_spv.h"
 #include "platform/platform.h"
+#include "fatal_text.h"
 
 static uint64_t qpc(void) { return plat_now_ns(); }
 
@@ -5267,8 +5268,7 @@ const char *vk_mem_oom_note(void) {
         if (q > ratio) ratio = q, full = (int)h;
     }
     if (full < 0) return oom_note;
-    snprintf(oom_note, sizeof oom_note, "; fullest heap %d (%s, %.0f MiB): use %.0f of budget %.0f MiB, VMA %.0f MiB; "
-             "VRAM mirrors %.0f MiB", full,
+    snprintf(oom_note, sizeof oom_note, VK_OOM_NOTE, full,
              c->mem_props.memoryHeaps[full].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT ? "device-local" : "host",
              c->mem_props.memoryHeaps[full].size / M,
              c->has_memory_budget ? b.heapUsage[full] / M : vb[full].usage / M,
@@ -5849,7 +5849,7 @@ uint64_t vk_upload_flush(int wait) {
         if (r != VK_SUCCESS) {
             vk_mem_oom_report("upload submit", r);
             vk_device_lost_check(r, "the submit of an upload batch");
-            rt_fatal("vk: upload submit failed (%d)%s", (int)r, vk_mem_oom_note());
+            rt_fatal(VK_UPLOAD_FATAL, (int)r, vk_mem_oom_note());
         }
         if (ninflight == cap_inflight) grow((void **)&inflight, &cap_inflight, sizeof *inflight);
         inflight[ninflight++] = open_b;
