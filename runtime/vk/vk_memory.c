@@ -29,6 +29,7 @@
 #include "wb_listcopy_spv.h"
 #include "wb_mergelist_spv.h"
 #include "platform/platform.h"
+#include "fatal_text.h"
 
 static uint64_t qpc(void) { return plat_now_ns(); }
 
@@ -5245,6 +5246,37 @@ void vk_upload_end(void) {
     plat_rmutex_unlock(&cmd_lock);
 }
 
+static char oom_note[200];
+
+const char *vk_mem_oom_note(void) {
+    VkCtx *c = vk_ctx();
+    oom_note[0] = 0;
+    if (!c) return oom_note;
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT b = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+    VkPhysicalDeviceMemoryProperties2 p2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2,
+                                            .pNext = c->has_memory_budget ? &b : NULL};
+    vkGetPhysicalDeviceMemoryProperties2(c->phys, &p2);
+    VmaBudget vb[VK_MAX_MEMORY_HEAPS];
+    vmaGetHeapBudgets(c->vma, vb);
+    const double M = 1048576.0;
+    int full = -1;
+    double ratio = -1;
+    for (uint32_t h = 0; h < c->mem_props.memoryHeapCount && h < VK_MAX_MEMORY_HEAPS; h++) {
+        double use = c->has_memory_budget ? (double)b.heapUsage[h] : (double)vb[h].usage;
+        double cap = c->has_memory_budget ? (double)b.heapBudget[h] : (double)vb[h].budget;
+        double q = cap > 0 ? use / cap : 0;
+        if (q > ratio) ratio = q, full = (int)h;
+    }
+    if (full < 0) return oom_note;
+    snprintf(oom_note, sizeof oom_note, VK_OOM_NOTE, full,
+             c->mem_props.memoryHeaps[full].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT ? "device-local" : "host",
+             c->mem_props.memoryHeaps[full].size / M,
+             c->has_memory_budget ? b.heapUsage[full] / M : vb[full].usage / M,
+             c->has_memory_budget ? b.heapBudget[full] / M : vb[full].budget / M, vb[full].statistics.blockBytes / M,
+             m_live_bytes / M);
+    return oom_note;
+}
+
 void vk_mem_oom_report(const char *what, VkResult r) {
     if (r != VK_ERROR_OUT_OF_DEVICE_MEMORY && r != VK_ERROR_OUT_OF_HOST_MEMORY) return;
     VkCtx *c = vk_ctx();
@@ -5817,7 +5849,7 @@ uint64_t vk_upload_flush(int wait) {
         if (r != VK_SUCCESS) {
             vk_mem_oom_report("upload submit", r);
             vk_device_lost_check(r, "the submit of an upload batch");
-            rt_fatal("vk: upload submit failed (%d)", (int)r);
+            rt_fatal(VK_UPLOAD_FATAL, (int)r, vk_mem_oom_note());
         }
         if (ninflight == cap_inflight) grow((void **)&inflight, &cap_inflight, sizeof *inflight);
         inflight[ninflight++] = open_b;

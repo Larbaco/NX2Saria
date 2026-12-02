@@ -37,7 +37,7 @@ bottom row has *Continue* and *Quit game*.
 Test hooks (`runtime/ui/menu.cpp`): `NX2SARIA_MENU_TEST=<frame>[:<frames per page>]` opens the menu at that presented
 frame and saves one swapchain shot per tab into `NX2SARIA_MENU_TEST_DIR`;
 `NX2SARIA_MENU_TEST_SET=<frame>:<key>=<value>[,...][;...]` sets settings at given frames without input (`SAVE=1`
-writes the settings file, `FOCUS=<key>` puts the cursor on that setting's row).
+writes the settings file, `FOCUS=<key>` puts the cursor on that setting's row, `RESTART=1` presses Restart now).
 
 Threads: the event functions are called by the window thread, `menu_toggle()` by whichever thread polls the pad, the
 overlay functions by the present path under its lock. ImGui itself runs on the present path only.
@@ -323,6 +323,12 @@ The test hooks:
   note). `FOCUS=<key>` (the `NX2SARIA_` prefix optional) puts the cursor on that setting's row and scrolls it into
   view when the row is next drawn (`opt_focus_key()`); for a bind cell, use `BIND_<action>#<cell>` with cell 0..2.
   `FOCUS` does not switch tabs.
+  `RESTART=1` does what the restart box's Restart now does (`gfx_window_request_restart()`): the game closes and
+  starts again with the same command line and environment (`runtime/platform/linux.c` `plat_restart()`). It first
+  takes `NX2SARIA_MENU_TEST_SET`, `NX2SARIA_MENU_TEST` and `NX2SARIA_MENU_TEST_CLICK` out of the environment, so the
+  new process does not repeat the test's changes and restart again; the rest (an input script, a boot map) it keeps.
+  A setting that needs a restart is proved by `<frame>:<KEY>=<value>,SAVE=1;<later frame>:RESTART=1`: the new
+  process reads it from the settings file. `tools/run_game.py` follows the new process (`follow_restarts()`).
 
 `g_test`: `at[]` holds the `NX2SARIA_MENU_TEST` frames, in order; `n_at` how many and `next_at` the next to open at;
 `opened` the frame the hook opened the menu (0 not yet); `page` the tab being shot (-1 none); `n_sets` and `next_set`
@@ -2574,7 +2580,13 @@ No menu takes the mouse now: wheel notches and button presses so far are taken a
 
 What `menu_mouse_screen_host()` cost: every `COST_UPDATES` (3600) screen updates one line with their time in all, each
 and the longest (the first update's start line and any log line written inside count too), and the pointer checks
-`ok_at()` made and how many of them went to the system, at most `COST_LINES` (24) a session.
+`ok_at()` made and how many of them went to the system, at most `COST_LINES` (24) a session
+(`runtime/ui/cost_note.h` `cost_note_add()`).
+
+Two threads can run the screens' site at once: in a round of 2026-12-01 the line came out twice for one count, since
+the counts were plain statics. An update that finds another thread counting is left out and counted, and the next line
+says how many ("N updates left out, another thread was counting one"); the line is written after the count is let go,
+from a buffer of the caller's.
 
 ### `menu_mouse_screen_host()`
 
@@ -2641,6 +2653,14 @@ The tab row under the pointer: the game's four places (`runtime/ui/menu_mouse_ge
 the pause menu's settings tab while it has moved the header (`runtime/ui/pause_tab.c` `pause_tab_five()`,
 `runtime/ui/pause_tab_core.h` `pt_five_tab_at()`). A click on the settings tab walks to the System tab and asks
 `pause_tab_click_wanted()`.
+## `runtime/ui/cost_note.h`
+
+### `cost_note_add()`
+
+The cost line's count, with a busy flag: the thread that takes it adds its update, and when `every` updates are in,
+writes the line into `out` (at most `max_lines` of them) and starts again; a thread that finds the flag taken only
+counts its update as left out. Returns 1 when `out` holds a line. `tests/menu_cost_check.py` checks it.
+
 ## `runtime/ui/menu_mouse_geom.h`
 
 The arithmetic and the bookkeeping of the mouse in the 1.1.1 menus (`runtime/ui/menu_mouse.c`), kept free of the

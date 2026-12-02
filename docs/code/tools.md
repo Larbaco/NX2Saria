@@ -5346,12 +5346,28 @@ python3 tools/run_game.py <game folder> --save <backup> --boot-map HyruleField_C
     --boot-map-time 21:00 --seconds 10 --wall 180 --tag field-night
 ```
 
+A run whose game restarts itself (the menu's Restart now, or the test hook's `RESTART=1`, `runtime/ui/menu.cpp`) goes
+on in the new process: on Linux the runner is the game's subreaper (`subreaper()`), so the new process, orphaned when
+the game exits, becomes the runner's child. `follow_restarts()` finds it by its `NX2SARIA_RESTART_WAIT`, which names
+the pid of the process it waits for (`runtime/platform/linux.c` `plat_restart()`), writes a line to the log and waits
+for it within the same `--wall`. The new process writes into the same log, and its exit code is the run's. Up to
+`RESTARTS_FOLLOWED` (4) restarts in a row. Elsewhere the run ends with the first process, as before.
+
 - The import of `launcher/saves.py` carries `# noqa: E402` with its reason (Import Saves' search, for a save from
   elsewhere), which stays.
 - `LOCK_OFFSET`: the Windows byte-range lock sits past the holder text, so other processes can still read it.
 - `MAX_RUNS` (3, or `NX2SARIA_MAX_RUNS`): more parallel runs exhaust device memory (16 GB RX 9070).
 - `GAME_EXES`: the game's executable as each tool names it: `tools/build_game.py`, `tools/make_game.py` on Windows,
   `tools/make_game.py` on Linux, `tools/build_game.py` on Linux.
+
+### `subreaper()`, `restarted_child()`, `wait_pid()`, `follow_restarts()`
+
+- `subreaper()`: `prctl(PR_SET_CHILD_SUBREAPER)` (36) on Linux; 0 elsewhere or when refused.
+- `restarted_child()`: the process whose environment holds `NX2SARIA_RESTART_WAIT=<parent pid>.`; `/proc/<pid>/environ`
+  keeps the environment a process started with, which is when the game set it.
+- `wait_pid()`: the exit code, `'wall'` past the deadline, or None when the pid is not the runner's child (no
+  subreaper).
+- `follow_restarts()`: the run's exit code after the restarts; 124 when `--wall` stopped one (killed).
 
 ### `count()`
 

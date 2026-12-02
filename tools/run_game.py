@@ -182,6 +182,65 @@ def boot_map_report(log, asked, rc):
     return rc if arrived or rc not in (0, 124) else 3
 
 
+RESTARTS_FOLLOWED = 4
+
+
+def subreaper():
+    if not sys.platform.startswith('linux'):
+        return False
+    try:
+        return ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) == 0
+    except (OSError, AttributeError):
+        return False
+
+
+def restarted_child(parent_pid, proc_root=Path('/proc')):
+    mark = f'NX2SARIA_RESTART_WAIT={parent_pid}.'.encode()
+    for d in proc_root.iterdir():
+        if not d.name.isdigit():
+            continue
+        try:
+            if mark in (d / 'environ').read_bytes():
+                return int(d.name)
+        except OSError:
+            continue
+    return None
+
+
+def wait_pid(pid, deadline):
+    while True:
+        try:
+            done, status = os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            return None
+        if done:
+            return os.waitstatus_to_exitcode(status)
+        if deadline is not None and time.time() >= deadline:
+            return 'wall'
+        time.sleep(0.2)
+
+
+def follow_restarts(f, parent, rc, start, wall):
+    for _ in range(RESTARTS_FOLLOWED):
+        child = restarted_child(parent)
+        if not child:
+            break
+        f.write(f'run_game: the game restarted itself as pid {child} (its NX2SARIA_RESTART_WAIT names pid {parent}); '
+                f'waiting for it\n')
+        f.flush()
+        got = wait_pid(child, start + wall if wall else None)
+        if got is None:
+            f.write(f'run_game: pid {child} is not a child of this runner: not waited for\n')
+            break
+        if got == 'wall':
+            os.kill(child, 9)
+            os.waitpid(child, 0)
+            f.write(f'run_game: stopped the restarted game at --wall {wall:g} s\n')
+            return 124
+        rc, parent = got, child
+    return rc
+
+
 def main():
     ap = argparse.ArgumentParser(description=DESCRIPTION)
     ap.add_argument('exe_dir', type=Path, help='build directory or game folder holding ' + ', '.join(GAME_EXES))
@@ -244,6 +303,7 @@ def main():
                 f.write(f'run_game: others running before: {exe.name} {count(exe.name)}, {NINJA} {count(NINJA)}\n')
                 f.flush()
                 start = time.time()
+                follow = subreaper()
                 proc = subprocess.Popen(args, cwd=exe_dir, env=env, stdout=f, stderr=subprocess.STDOUT)
                 if not a.show and os.name == 'nt':
                     threading.Thread(target=keep_in_background, args=(proc,), daemon=True).start()
@@ -254,6 +314,8 @@ def main():
                     proc.wait()
                     rc = 124
                     f.write(f'run_game: stopped at --wall {a.wall:g} s\n')
+                if follow and rc != 124:
+                    rc = follow_restarts(f, proc.pid, rc, start, a.wall)
                 f.write(f'run_game: rc={rc} wall={time.time() - start:.0f}s; others running after: '
                         f'{exe.name} {count(exe.name)}, {NINJA} {count(NINJA)}\n')
         finally:

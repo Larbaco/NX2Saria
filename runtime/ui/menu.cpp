@@ -611,6 +611,13 @@ static void test_apply_sets(uint64_t frame) {
         } else if (!strcmp(t.key, "NX2SARIA_APPLY")) {
             const int n = opt_draft_any();
             rt_log("menu: test hook: Apply of the draft's %d change(s) %s", n, opt_draft_apply() ? "saved" : "failed");
+        } else if (!strcmp(t.key, "NX2SARIA_RESTART")) {
+            cfg_setenv("NX2SARIA_MENU_TEST_SET", NULL);
+            cfg_setenv("NX2SARIA_MENU_TEST", NULL);
+            cfg_setenv("NX2SARIA_MENU_TEST_CLICK", NULL);
+            rt_log("menu: test hook: Restart now, as the restart box's button does; the menu's test settings leave the "
+                   "environment first, so the new process does not repeat them");
+            gfx_window_request_restart();
         } else if (!strcmp(t.key, "NX2SARIA_FOCUS")) {
             char row[80];
             snprintf(row, sizeof row, "%s%s", !strncmp(t.value, "BIND_", 5) || !strncmp(t.value, "NX2SARIA_", 9)
