@@ -16,6 +16,7 @@
 #include "session_summary.h"
 #include "platform/platform.h"
 #include "sha256.h"
+#include "stderr_log.h"
 
 #define MAX_MODULES 16
 #define CRASH_LINE_MAX 1024
@@ -104,6 +105,13 @@ static void log_sync_ending(void) {
     if (log_privacy_on())
         rt_log("log: %llu lines and values had a personal folder written short this run", log_privacy_count());
     rt_log_sync();
+}
+
+static int exit_sync;
+
+static void exit_hook(void) {
+    stderr_log_end();
+    if (exit_sync) log_sync_ending();
 }
 
 static void console_closed(const char *what) {
@@ -205,8 +213,10 @@ static void log_open(int game) {
     char zone[16];
     log_stamp(zone, sizeof zone, 0);
     const char *e = cfg_get("NX2SARIA_LOG_ASYNC");
-    if (!game || (e && !strcmp(e, "0"))) return;
-    plat_exit_hook = log_sync_ending;
+    if (!game) return;
+    plat_exit_hook = exit_hook;
+    if (e && !strcmp(e, "0")) return;
+    exit_sync = 1;
     if (logq_async()) rt_log("log: lines are written by a thread of their own (NX2SARIA_LOG_ASYNC)");
     else rt_log("log: no log thread; every line is written by the thread that logs it");
 }
@@ -816,6 +826,7 @@ static int main_run(int argc, char **argv) {
         if (plat_console_setup(console_closed))
             rt_log("console: QuickEdit off; closing the console ends the game as its window does");
         mem_start_note(0);
+        stderr_log_start();
         session_summary_start();
         hang_watch_start();
         cfg.boot = cfg.seconds > 0;

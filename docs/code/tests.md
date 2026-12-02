@@ -2728,7 +2728,8 @@ call before `rt_log_sync()`) its lines are still written, after one line that sa
 their own, however much was dropped before. `rt_log_sync()` alone (a bug capture in play, `write_log_tail` of
 `runtime/diag/bugcap.c`) does not open the reserve. The test builds `log_sink()` with a small cap and reserve against
 stand-ins for the file and stderr, and `static_checks()` checks that every end that syncs the log marks the process as
-ending first, so its lines reach the file past the cap. `stuck`: without a log file, at the end, stderr's lock held
+ending first, so its lines reach the file past the cap, and that `plat_exit()`'s hook (`exit_hook()`) reaches
+`log_sync_ending()`. `stuck`: without a log file, at the end, stderr's lock held
 for good: every line still reaches stderr, after one line that says the lock was given up, and the lock is tried
 `ERR_LOCK_WAIT_MS` times in all (`err_lock_final()`). No game files; it takes the path to clang as an optional
 argument.
@@ -2922,6 +2923,13 @@ log thread is still gathering them: `exit` as a run ends (`plat_exit`, whose hoo
 `main.c` sets it), `fatal` as a fatal error ends one (`fatal_end` of `dispatch.c`: `logq_sync()`, then its own line,
 then the end). The exit code is the one the process ended with, and each file has to hold every line it logged, the
 fatal line last.
+
+## `tests/lost_mem_check.py`
+
+Builds and runs `tests/lost_mem_check.c` on `runtime/vk/vk_lost_mem.h`: the device lost report's line for the heaps
+without device-local memory (amdgpu's GTT on Linux) and the dma-buf spans, with the driver's figures and without them,
+with one heap, two and none, and cut to a short buffer. Its words stay apart from the video memory line's, which
+`tests/device_lost_check.py` counts once. No GPU, no game files, any Python.
 
 ## `tests/lowlat_revision_check.py`
 
@@ -4768,6 +4776,12 @@ gives the actor the paired entry of last frame belongs to, -1 when the entry is 
 - The palette changes size. A key that was not drawn, and one in an empty list.
 - `skin_near`: every bone's translation within the limit; a turned bone at the same place.
 
+## `tests/span_cap_check.py`
+
+Builds and runs `tests/span_cap_check.c` on `runtime/vk/vk_span_cap.h`: the largest dma-buf span is the least of
+udmabuf's limit and 1 GiB, so the 2,432 MiB pool of 1.1.1 gets no span where udmabuf has no limit, as where it has
+1,024 MiB; the reason the log gives for a pool with no GPU buffer. No GPU, no game files, any Python.
+
 ## `tests/spin_waits_test.py`
 
 `tools/spin_waits.py` on hand-assembled AArch64 loops, without game files (`python tests/spin_waits_test.py`). The
@@ -4855,6 +4869,27 @@ while nobody reads it (`runtime/gfx/gfx_shader.c`, "SPIR-V at rest"). No GPU, no
   more random than the translator's modules (a frame keeps about 65% of them, against 26% of real SPIR-V), which only
   makes the encoder's work larger.
 
+## `tests/stderr_log_check.py`
+
+Linux. Builds `tests/stderr_log_check.c`, which compiles `runtime/diag/stderr_log.c` and `runtime/log_privacy.c`
+themselves over stand-ins for the log line, the lock and the thread, and runs it. The stand-in for `rt_log()` does what
+`runtime/main.c` `rt_log()` and `rt_log_raw()` do with a line, the personal folders written short; the Python side
+checks that the game's code takes that route (`sl_emit()` → `rt_log()` → `rt_log_raw()` → `log_privacy_rewrite()`).
+- The line rules of `runtime/diag/stderr_lines.h` alone.
+- An error output that is not /dev/null is left alone.
+- At /dev/null:
+  - descriptor 2 becomes a non-blocking pipe, not close-on-exec, with the old descriptor kept;
+  - a line written in two parts comes into the log;
+  - a line with a path under the home folder and the account name comes in with `~` and `$USER`, and without the
+    account's name;
+  - in a child process with the lock held, the end comes back within a second, with its line marked "not read to its
+    end";
+  - a driver's line written right before the fatal note is in the log before the end line, which counts it;
+  - with nobody reading, a full pipe answers EAGAIN instead of blocking the writer;
+  - nothing is logged after the end.
+
+No GPU, no game files.
+
 ## `tests/stutter_hitch_check.py`
 
 Builds and runs `tests/stutter_hitch_check.c`: `runtime/diag/stutter_map.c`'s hitch rule on made-up frame times, with
@@ -4913,6 +4948,14 @@ files, any Python.
   stops it; a corrupt record (a size not a multiple of 8) is reported where it is.
 - The argument `old` resolves in place without the guard (0.10.1) and only prints what it sees, to show that the
   harness catches the race.
+
+## `tests/submit_thread_check.py`
+
+Builds and runs `tests/submit_thread_check.c` on `runtime/vk/submit_thread.h`: what a start does with
+`MESA_VK_ENABLE_SUBMIT_THREAD`. A first start sets it, or leaves it with `NX2SARIA_SUBMIT_THREAD=0`. A start after the
+game's Restart finds the variable it set with its mark, takes both out and decides again: with the setting at 0 the
+variable is gone. A variable the player set, at any value, is left and logged with its value. No GPU, no game files,
+any Python.
 
 ## `tests/surface_formats_check.py`
 

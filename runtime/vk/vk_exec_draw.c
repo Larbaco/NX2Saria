@@ -3495,7 +3495,11 @@ static void bind_vertex_buffers(VkExec *ex) {
             continue;
         }
         VkMemSpan sp;
-        if (!r->address || !vk_mem_resolve(r->address, 1, &sp)) continue;
+        if (!r->address) continue;
+        if (!vk_mem_resolve(r->address, 1, &sp)) {
+            vk_mem_unbacked_vertex(r->address);
+            continue;
+        }
         VK_MEM_USE(sp);
         uint64_t n = r->size && r->size < sp.avail ? r->size : sp.avail;
         vb[b] = sp.buffer, vo[b] = sp.offset, vsz[b] = n, vcls[b] = sp.cls, vpool[b] = sp.pool;
@@ -4402,7 +4406,11 @@ static uint32_t mo_vertex_buffers(VkExec *ex) {
         if (b == VK_PIPE_ZERO_BINDING) continue;
         const NVNbufferRange *r = &ex->vbuf[b];
         VkMemSpan sp;
-        if (!r->address || !vk_mem_resolve(r->address, 1, &sp)) continue;
+        if (!r->address) continue;
+        if (!vk_mem_resolve(r->address, 1, &sp)) {
+            vk_mem_unbacked_vertex(r->address);
+            continue;
+        }
         VK_MEM_USE(sp);
         v->b[b] = sp.buffer, v->o[b] = sp.offset, v->sz[b] = r->size && r->size < sp.avail ? r->size : sp.avail;
     }

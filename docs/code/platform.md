@@ -503,7 +503,8 @@ the suffix of the programs the runtime starts (the shader translator, `nx2navi_x
 `plat_stderr_path()`: the file the process's stderr (the log) goes to, as a UTF-8 path; 0 when stderr is not a file (a
 console, a pipe).
 
-`plat_stderr_write()` writes the bytes to stderr's file descriptor, past the C runtime's `FILE` stream (on Windows
+`plat_stderr_write()` writes the bytes to stderr's file descriptor (on Linux the one `plat_stderr_keep()` gave, when
+`runtime/diag/stderr_log.c` has put a pipe in descriptor 2's place), past the C runtime's `FILE` stream (on Windows
 with its low-level `_write`, which keeps the text mode's line ends): a write that blocks, on a console that holds its
 output back, then holds no lock of the stderr stream, and `fflush(stderr)` or `fflush(NULL)` on another thread does not
 wait for it. 1 when all of them were written.
@@ -671,6 +672,14 @@ acknowledgement. On Windows the first call starts Winsock. A port with connectio
 - `plat_tcp_send()`: all `n` bytes, waiting at most `ms` in all for the peer to take them: 1 sent, 0 the connection
   broke or the peer did not read in time (the caller then closes it). A closed peer is an error, never a signal.
 - `plat_tcp_close()`: a listener or a connection; NULL does nothing.
+
+### `plat_stderr_keep()`
+
+Linux: the descriptor of the error output the process started with, kept by `runtime/diag/stderr_log.c`
+`stderr_log_start()` when it puts a pipe in descriptor 2's place. The game's own echo of its log
+(`plat_stderr_write()`) goes there and not into the pipe, which would read it back into the log. The programs the game
+starts (`plat_restart()`, `plat_open_folder()`) get it back as their descriptor 2. They outlive the pipe's reader, and a
+write into a pipe nobody reads ends a process with SIGPIPE.
 
 ### `plat_restart()`, `plat_restart_wait()`
 
@@ -1208,7 +1217,8 @@ character starts, not inside one.
 ### `plat_open_folder()`
 
 `xdg-open` picks the desktop's file manager; it runs detached (`POSIX_SPAWN_SETSID`), so a slow answer does not hold up
-the caller, and a thread of its own reaps it (`reap_main()`) so it does not stay a zombie.
+the caller, and a thread of its own reaps it (`reap_main()`) so it does not stay a zombie. Its descriptor 2 is the error
+output the game started with (`plat_stderr_keep()`).
 
 ### `find_cpu_temp()`, `find_gpu()`, `plat_load_open()`, `plat_cpu_load()`
 
@@ -1348,7 +1358,8 @@ dispositions, whatever the calling thread had.
   has them all (the recording thread has its core alone, every other thread lacks that core). The game `plat_restart()`
   starts would begin without the core, take the next fast one for its own recording thread, and so have one core fewer
   after every Restart. 1 when the mask was widened: `*saved` is then the mask to put back.
-- `plat_restart()` takes the arguments NUL-separated from `/proc/self/cmdline`.
+- `plat_restart()` takes the arguments NUL-separated from `/proc/self/cmdline`. Where the error output was taken over
+  (`plat_stderr_keep()`), the new process gets the one the game started with as its descriptor 2, not the pipe.
 - `plat_restart_wait()` removes the variable, so the processes this one starts do not wait again. The descriptor
   (`pidfd_open`) is taken first: a start time that still matches then proves it is that process, not a new one with the
   id. It reads as ready once the process has exited, reaped or not. No descriptor: the process is already gone.

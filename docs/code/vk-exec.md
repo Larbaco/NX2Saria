@@ -425,7 +425,8 @@ Guest or host threads; every call needs `vk_init()`. The first nine have the `Gf
 - `vk_mem_class_of()`: `VK_MCLS_*` of the pool at addr (NONE when unbacked).
 - `vk_mem_census()`: at each present: pool census and traffic, logged at frame 1800 and, with `NX2SARIA_TRACE=perf`,
   every 1800 frames.
-- `vk_mem_lost_report()`: a line with the video memory in use and its budget (device lost).
+- `vk_mem_lost_report()`: lines with the video memory in use and its budget, the GTT's and the pools without a GPU
+  buffer (device lost).
 - `vk_mem_device_used_mb()`: device-local memory this process holds (the driver's budget figure), MB; -1 without
   `VK_EXT_memory_budget`. Any thread.
 - `vk_mem_stage_log()`: one line after a boot stage: device memory, process commit.
@@ -1537,6 +1538,14 @@ in Kokiri Forest on an RX 6800 XT (Mesa 26.2) the replay took 13.9 ms a frame wi
 driver's own choice. Drivers that do not read the variable ignore it. `vk_driver_cache_env` calls this before any thread
 can load the driver. The choice (`submit_thread_why`) is logged by `create_device` on a Mesa driver.
 
+The game's Restart (`runtime/platform/linux.c` `plat_restart()`) starts the new process with this process's
+environment, so the variable the game set came back as one "set in the environment": the restarted process kept it
+whatever `NX2SARIA_SUBMIT_THREAD` now said, and its log blamed the system. The game therefore sets
+`__NX2SARIA_SUBMIT_THREAD_SET=1` beside it (the leading underscores keep it out of the `NX2SARIA_` names that
+`runtime/cfg/cfg.c` reads). A start that finds both, with the variable at 1, takes them out and decides again
+(`runtime/vk/submit_thread.h` `submit_thread_plan()`); one that finds the variable alone, or at another value, leaves it
+and logs its value.
+
 ### `vk_driver_cache_env()`
 
 A driver may read these variables when it loads, and a thread can load the Vulkan driver before `create_instance`:
@@ -1804,6 +1813,15 @@ the log, to read it without one.
 ### `vk_mesh_shader_native()`
 
 The GPU has mesh shaders (`runtime/vk/vk_exec.c` `vk_exec_tail_begin()`: the early tail runs only on such a card).
+
+## `runtime/vk/submit_thread.h`
+
+### `submit_thread_plan()`
+
+What `runtime/vk/vk_device.c` `mesa_submit_thread()` does with `MESA_VK_ENABLE_SUBMIT_THREAD`, given its value, the
+game's mark and `NX2SARIA_SUBMIT_THREAD`: `SUBMIT_THREAD_CLEAR` takes out a variable and mark left by the game before a
+restart (or a mark alone), `SUBMIT_THREAD_SET` sets both; `why` is the reason the log gives. `tests/submit_thread_check.py`
+checks it.
 
 ## `runtime/vk/vk_caps.c`
 
@@ -4509,7 +4527,8 @@ A stream whose range is the one its bound buffer was resolved from, with no pool
 read before any resolve), resolves to that buffer again: most draws change one stream or none. Most draws change no
 stream at all: with every range as it was bound and no pool or mirror change, the loop would take each buffer from
 `DrawCtx.B` again and return at the compare after it, so that case returns first. An unbound stream, and the zero
-binding (`VK_PIPE_ZERO_BINDING`), read the zero buffer.
+binding (`VK_PIPE_ZERO_BINDING`), read the zero buffer. So does a stream in a pool with no GPU buffer, which
+`vk_mem_unbacked_vertex()` counts (`runtime/vk/vk_memory.c` `ub_note()`).
 
 ### `foliage_shadow_cull()`
 

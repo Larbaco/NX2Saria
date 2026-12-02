@@ -14,6 +14,7 @@
 #include "log_stall.h"
 #include "mem_budget.h"
 #include "nvidia_cache.h"
+#include "submit_thread.h"
 #include "vk.h"
 #include "platform/platform.h"
 #include "session_summary.h"
@@ -190,17 +191,14 @@ static void nvidia_cache_beside_exe(void) {
 static const char *submit_thread_why;
 
 static void mesa_submit_thread(void) {
-    char cur[16];
-    if (plat_getenv("MESA_VK_ENABLE_SUBMIT_THREAD", cur, sizeof cur)) {
-        submit_thread_why = "MESA_VK_ENABLE_SUBMIT_THREAD is set in the environment";
-        return;
-    }
-    if (!cfg_bool("NX2SARIA_SUBMIT_THREAD")) {
-        submit_thread_why = "NX2SARIA_SUBMIT_THREAD=0: the driver's own choice";
-        return;
-    }
-    plat_setenv("MESA_VK_ENABLE_SUBMIT_THREAD", "1");
-    submit_thread_why = "every one on the queue's own thread (NX2SARIA_SUBMIT_THREAD=0 leaves the driver's own choice)";
+    static char why[200];
+    char cur[16], mark[8];
+    int has_cur = plat_getenv(SUBMIT_THREAD_VAR, cur, sizeof cur), has_mark = plat_getenv(SUBMIT_THREAD_MARK, mark, sizeof mark);
+    int act = submit_thread_plan(has_cur ? cur : NULL, has_mark ? mark : NULL, cfg_bool("NX2SARIA_SUBMIT_THREAD"), why,
+                                 sizeof why);
+    if (act & SUBMIT_THREAD_CLEAR) plat_setenv(SUBMIT_THREAD_VAR, NULL), plat_setenv(SUBMIT_THREAD_MARK, NULL);
+    if (act & SUBMIT_THREAD_SET) plat_setenv(SUBMIT_THREAD_VAR, "1"), plat_setenv(SUBMIT_THREAD_MARK, "1");
+    submit_thread_why = why;
 }
 
 void vk_driver_cache_env(void) {

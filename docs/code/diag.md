@@ -1825,6 +1825,61 @@ RenderDoc hides unless 12 is set.
 Called by `vk_be_present` after frame `frame` was queued and the present drained. A capture of frame N starts after
 frame N-1's present finished and ends after frame N's present, so it holds frame N's submits and its blit/present.
 
+## `runtime/diag/stderr_lines.h`
+
+The lines of the error output as `runtime/diag/stderr_log.c` writes them into the log, header only so that
+`tests/stderr_log_check.c` checks them without a pipe: whole lines, a line longer than `STDERR_LINE_MAX` (400 bytes) in
+pieces, `\r` and empty lines left out, and after `STDERR_LINES_KEPT` (200) lines a count of the rest instead.
+
+- `stderr_lines_feed()`: the bytes as they come, in any cut.
+- `stderr_lines_flush()`: the last line without its newline, at the end.
+
+## `runtime/diag/stderr_log.c`
+
+The Vulkan driver writes the reason for a lost device to the error output: RADV's "Not enough memory for command
+submission", "The CS has been rejected", "the context is lost". The launcher starts the game with the error output at
+/dev/null (`launcher/winsys.py` `start_game()`), so a player's report never had it. A Vega 56 that lost its device in
+the opening movie needed a second run from a terminal just to read that one line.
+
+### `stderr_log_start()`
+
+`runtime/main.c` calls it after the log is open and before the Vulkan driver is loaded for the game. Only where
+descriptor 2 is /dev/null (same device number): a terminal or a file keeps its own copy, and a file is where the log
+itself goes (`plat_stderr_path()`). It puts the write end of a pipe in descriptor 2's place:
+- **O_NONBLOCK**, so a writer that finds the pipe full loses its bytes instead of waiting for the log: a driver thread
+  must never stall on a full pipe.
+- A pipe of 1 MiB where the kernel allows it (`F_SETPIPE_SZ`).
+- The old descriptor is kept (`plat_stderr_keep()`) for the game's own echo of its log, which would otherwise come back
+  through the pipe, and for the programs the game starts.
+
+A thread of its own (`sl_main()`) waits on the pipe with `poll()` and reads it only with `sl_lock` held, the read end
+non-blocking: bytes leave the pipe only under the lock, so the end, once it has the lock, finds every byte either
+logged or still in the pipe. A chunk read before the end and dropped after it can no longer happen. Each line goes out
+through `rt_log()` as `stderr: ...`, and so through `runtime/main.c` `rt_log_raw()`, which writes the home folder and
+the account name short (`runtime/log_privacy.c`) as in every other line: a driver's path under the home folder comes out
+as `~/...`. `rt_fatal_note_add()` makes a fatal error drain it. Windows has no such case: the line says "only on
+Linux".
+
+- The start line says whether it is on and why not.
+- `plat_stderr_keep()` comes before the `dup2()`: the log thread's echo must never meet the pipe, or its lines would
+  come back as `stderr:` lines. A failed `dup2()` gives the old descriptor back.
+- When the pipe exists but the thread does not, the pipe stays, with its read end open, so a writer gets no SIGPIPE:
+  its writes are dropped, as at /dev/null. `sl_fd` stays -1, so `stderr_log_end()` writes no count for a reading that
+  never happened.
+- After the end line nothing is logged (`sl_ended`); the reader returns at its next wake.
+
+### `stderr_log_end()`
+
+From `runtime/main.c` `exit_hook()` and as the fatal note: what is still in the pipe (`sl_drain()`, at most 64 reads,
+none of them waiting), the last line without its newline, and a line with how many lines were written and how many
+were left out past the limit. Once. Later bytes are dropped.
+
+The fatal notes run in `runtime/dispatch.c` `fatal_end()` on whatever thread failed and in `runtime/main.c`
+`crash_handler()`, which runs inside the signal handler of a crash on any thread, the reader's included, possibly with
+`sl_lock` held. So the end never waits for the lock: `SL_END_TRIES` tries `SL_END_WAIT_MS` apart (100 ms in all, enough
+for a reader in the middle of a drain), then the end line alone with the counts so far, marked "not read to its end".
+The FATAL line is written before the notes in both paths, so it never depends on this.
+
 ## `runtime/diag/stutter_map.h`
 
 The stutter map (`NX2SARIA_STUTTER_MAP=1`): for a play session, which frames hitched, in which area, what the frame

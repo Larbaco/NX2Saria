@@ -1869,9 +1869,13 @@ int plat_stderr_path(char *out, size_t cap) {
     return 1;
 }
 
+static int err_out = 2;
+
+void plat_stderr_keep(int fd) { __atomic_store_n(&err_out, fd, __ATOMIC_RELEASE); }
+
 int plat_stderr_write(const void *p, size_t n) {
     for (const char *c = p; n;) {
-        ssize_t k = write(2, c, n);
+        ssize_t k = write(__atomic_load_n(&err_out, __ATOMIC_ACQUIRE), c, n);
         if (k < 0 && errno == EINTR) continue;
         if (k <= 0) return 0;
         c += k, n -= (size_t)k;
@@ -2056,9 +2060,14 @@ int plat_open_folder(const char *path) {
     posix_spawnattr_t a;
     posix_spawnattr_init(&a);
     posix_spawnattr_setflags(&a, POSIX_SPAWN_SETSID);
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    int err = __atomic_load_n(&err_out, __ATOMIC_ACQUIRE);
+    if (err != 2) posix_spawn_file_actions_adddup2(&fa, err, 2);
     char *argv[] = {"xdg-open", (char *)path, NULL};
     pid_t pid;
-    int e = posix_spawnp(&pid, "xdg-open", NULL, &a, argv, environ);
+    int e = posix_spawnp(&pid, "xdg-open", &fa, &a, argv, environ);
+    posix_spawn_file_actions_destroy(&fa);
     posix_spawnattr_destroy(&a);
     if (e) return 0;
     plat_thread_spawn(reap_main, (void *)(intptr_t)pid, "reap", 64 << 10);
@@ -2892,6 +2901,8 @@ int plat_restart(void) {
     snprintf(wait, sizeof wait, "%d.%llu", (int)getpid(), process_start((int)getpid()));
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
+    int err = __atomic_load_n(&err_out, __ATOMIC_ACQUIRE);
+    if (err != 2) posix_spawn_file_actions_adddup2(&fa, err, 2);
     spawn_close_from(&fa, 3);
     posix_spawnattr_t at;
     posix_spawnattr_init(&at);
