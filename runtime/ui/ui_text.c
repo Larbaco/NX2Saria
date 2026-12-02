@@ -799,7 +799,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                   "жёлтому и белому. 0 сохраняет их оттенок.",
     [UI_MENU_DLSS_DLAA] = "DLAA (родное)", [UI_MENU_DLSS_QUALITY] = "Качество", [UI_MENU_DLSS_BALANCED] = "Баланс",
     [UI_MENU_DLSS_PERFORMANCE] = "Производительность", [UI_MENU_DLSS_ULTRA] = "Макс. производительность",
-    [UI_MENU_FSR3_NATIVE] = "Родное сглаживание",
+    [UI_MENU_FSR3_NATIVE] = "Родное AA",
     [UI_MENU_AA] = "Сглаживание",
     [UI_MENU_AA_DESC] = "Как сглаживаются края 3D-картинки. SMAA игры — собственное, как на консоли. «Выкл.» оставляет края "
                         "как есть. FXAA быстрое и слегка мягкое. SMAA находит больше краёв, чем игровое, и сохраняет "
