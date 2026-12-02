@@ -575,6 +575,11 @@ exits 1 if any; `--self-test` puts each kind of fault into copies and checks tha
   functions whose `const char *` parameter reaches `cfg_get` or a `"NX2SARIA_%s"` of it, and the
   `set <name> NX2SARIA_<KEY>` lines of `recomp/patches-v111.txt`. Such a key set in the settings file logs "unknown
   key" and is listed as unknown in the menu.
+- a key `nx2saria.ini.example` lists (a `# key = value` or `key = value` line whose value holds no second ` = `, so
+  prose that names settings is not taken for one) without a `sections[]` entry in `cfg.c`, or in another section there
+  than in the example: the game writes such a key into a `[misc]` at the file's end, or under its own section away
+  from the example's line (`example_keys()`);
+- a key twice in `sections[]`: the first entry wins (`runtime/cfg/cfg.c` `section_of()`), the second is dead.
 
 Names read only with `getenv`, `plat_setenv` or `cfg_setenv` are environment-only and not checked.
 `runtime/cfg/cfg_probe.c` asks for an unknown key on purpose and is left out, as are `third_party/` and the generated
@@ -590,6 +595,8 @@ hidden behind a `//` put before it on its line (its readers are left without a r
 `cfg_bool` (or another typed read: they all take the row default of `cfg_value`) that is in `known[]` but has no
 `metas[]` row: the game ends at start with "FATAL: cfg: ... has no row in the settings table" whenever neither the
 environment nor the settings file sets the key.
+It also plants a key of the example without its `sections[]` entry, a key of the example moved to another section, a
+key twice in `sections[]`, and a line of prose with a second ` = `, which must not count as a key line.
 
 ## `tests/changebank_hold_check.py`
 
