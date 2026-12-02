@@ -76,7 +76,9 @@ Names are cut at 64 characters (the system's, the processor's, the graphics card
 characters are dropped, and `version` is the release without its build suffix.
 
 A field the game does not know is `null`. When the game crashed so hard that it could not write the report, the
-launcher makes one from the error line in the log, with `session.end` `crash`. The system, processor, memory,
+launcher makes one from the error line in the log, with `session.end` `crash`. When the error is in the game's own
+program and the game folder still has the map its build wrote (`nx2navi.map`), the line also names the part of the
+game's code it happened in, such as `= ImGui::TabBarLayout(ImGuiTabBar*)+0x13e5`. The system, processor, memory,
 graphics card, display, settings, start-up times, patches and mods in it are the ones of the run that crashed: the
 game writes them to `logs/session-start.json` while it starts, and again when you apply settings. That file holds
 only fields of the report above, nothing more, and is never sent itself. The session's length, frame count and

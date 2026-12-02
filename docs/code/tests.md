@@ -1091,6 +1091,15 @@ was given up. On Linux, `sent_signal()` starts `--probe-crash-wait` (`probe_cras
 `os.kill` once it says it waits, and wants 71 and one FATAL line (`SENT_LINE`) that says another process sent the signal,
 names this script's pid and gives no address. Needs the executable (`--exe`); no game files, GPU or window.
 
+## `tests/fatal_symbols_test.py`
+
+`launcher/fatal_symbols.py` on small COFF and ELF maps written into a temporary game folder: a runtime address gets its
+function and offset (a long name without its parameters, or cut at a scope), lifted code the function its log line named
+or else its object and never a static helper's name, a Linux map counts from its first section, and a map older than the
+executable, no map, a file that is no map or an address in no object leave the line as it was and say why; another
+module's address is left alone, and the crash summary `launcher/telemetry.py` `synthesize_crash()` makes carries the
+name within its 300 characters. No window.
+
 ## `tests/ffx_cache_check.py`
 
 Runs the game executable's `--probe-ffx-cache` twice on pipeline cache files of the test's own
