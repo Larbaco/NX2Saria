@@ -1637,7 +1637,7 @@ static void tab_game(float scale) {
     row_fps_limit();
     rows_game();
     rows_saves();
-    opt_group_text("Testing");
+    opt_group(UI_MENU_GROUP_TESTING);
     {
         static const char *const vals[] = {"auto", "0", "1", "2", "3", "4", "5", "6", "7", "8"};
         static char auto_name[64];

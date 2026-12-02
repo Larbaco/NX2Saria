@@ -3743,7 +3743,7 @@ For a translator, what a text is for and what its printf arguments take:
 | `UI_MENU_AMIIBO_KEYS` and the ids after it, `UI_MENU_AMIIBO_WRITEBACK` | the keys file (`runtime/hle/amiibo_crypto.h` `amiibo_keys_loaded()`, `runtime/hle/amiibo.h` `amiibo_reload_keys()`) and the write-back setting (`NX2SARIA_AMIIBO_WRITEBACK`); `UI_MENU_AMIIBO_KEYS_FILE`, `UI_MENU_AMIIBO_KEYS_RELOADED` and `UI_MENU_AMIIBO_KEYS_FAILED` take the file's path as `%s` |
 | `UI_MENU_AMIIBO_POPUP`, `UI_MENU_AMIIBO_POPUP_TITLE`, `UI_MENU_AMIIBO_POPUP_HINT` | the picker over the game (`NX2SARIA_AMIIBO_POPUP`): its setting, its title and its controls |
 | `UI_MENU_AMIIBO_DAILY_LIMIT`, `UI_MENU_AMIIBO_DAILY_LIMIT_DESC` | the Game tab's switch for the game's once-a-day amiibo limit (`NX2SARIA_AMIIBO_DAILY_LIMIT`) |
-| `UI_MENU_REPLAY_WORKERS` and the ids after it | the Game tab's Testing rows (`runtime/ui/menu.cpp` `tab_game()`), English only |
+| `UI_MENU_GROUP_TESTING`, `UI_MENU_REPLAY_WORKERS` and the ids after it | the Game tab's Testing group and its rows (`runtime/ui/menu.cpp` `tab_game()`); the labels stay as short as the English ones, since the value takes the rest of the row |
 | `UI_MENU_NEEDS_WORKERS`, `UI_MENU_NEEDS_PIPE` | why a row is greyed out |
 | `UI_MENU_LANGNAME_*` | language names, each in its own language and the same in every row (the game language list) |
 | `UI_MENU_OV_FPS_LABEL`, `UI_MENU_OV_FG_LABEL`, `UI_PERF_LINE_FPS_FG`, `UI_MENU_OV_FRAME_LABEL`, `UI_MENU_OV_FMT_FPS` | the overlay's frame rows: their labels, the rate |

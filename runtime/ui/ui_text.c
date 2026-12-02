@@ -422,6 +422,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_AMIIBO_DAILY_LIMIT_DESC] = "On, as in the game: a figure gives its items once a day, and after that the "
                                         "game says you cannot use it again today. Off: it gives items every time it is "
                                         "tapped. The two figures that give a mask have no limit either way.",
+    [UI_MENU_GROUP_TESTING] = "Testing",
     [UI_MENU_REPLAY_WORKERS] = "CPU helper threads (experimental)",
     [UI_MENU_REPLAY_WORKERS_DESC] = "Uses more of your CPU's cores to prepare each frame for the graphics card. Automatic "
                                     "picks the number for your CPU: half its cores less one, none on four cores or fewer "
@@ -677,10 +678,9 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_FRAMEGEN_MULT] = "Множитель DLSS",
     [UI_MENU_FRAMEGEN_MULT_DESC] = "Сколько кадров на экране приходится на каждый кадр, который рисует игра: 2x "
                                    "добавляет один сгенерированный кадр, 3x — два, 4x — три. Чем больше, тем "
-                                   "плавнее, но немного растёт задержка. Ограничение частоты кадров считает кадры, "
-                                   "которые рисует игра, поэтому на экране будет это ограничение, умноженное на "
-                                   "множитель. Для 2x нужна видеокарта GeForce RTX 40 или новее, для 3x и 4x — RTX "
-                                   "50.",
+                                   "плавнее, но немного растёт задержка. «Лимит кадров» считает кадры, которые рисует "
+                                   "игра, поэтому на экране будет этот лимит, умноженный на множитель. Для 2x нужна "
+                                   "видеокарта GeForce RTX 40 или новее, для 3x и 4x — RTX 50.",
     [UI_MENU_FG_MULT_DESC] = "Сколько кадров на экране приходится на каждый кадр, который рисует игра, с DLSS Frame "
                              "Generation: 2x добавляет один сгенерированный кадр, до 6x на видеокартах RTX 50. "
                              "«Динамический» добавляет только те кадры, которые нужны, чтобы достичь частоты "
@@ -814,7 +814,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_AA_TAA_FSR4] = "TAA (%s)",
     [UI_MENU_AA_WITH_TAA] = "плюс TAA из «Масштабирования»",
 
-    [UI_MENU_FPS_LIMIT] = "Ограничение частоты кадров",
+    [UI_MENU_FPS_LIMIT] = "Лимит кадров",
     [UI_MENU_FPS_LIMIT_DESC] = "Максимальная частота кадров, которые рисует игра. Генерация кадров добавляет свои сверх неё.",
     [UI_MENU_FPS_DISPLAY] = "Как у монитора", [UI_MENU_FPS_DISPLAY_HZ] = "Как у монитора (%.0f Гц)",
     [UI_MENU_FPS_UNLIMITED] = "Без ограничения",
@@ -1092,27 +1092,28 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                  "в nx2saria.ini или NX2SARIA_DISCORD_APP_ID; Discord показывает имя, зарегистрированное "
                                  "для этого ID.",
 
-    [UI_MENU_REPLAY_WORKERS] = "Вспомогательные потоки ЦП (экспериментально)",
+    [UI_MENU_GROUP_TESTING] = "Тестирование",
+    [UI_MENU_REPLAY_WORKERS] = "Доп. потоки ЦП (эксп.)",
     [UI_MENU_REPLAY_WORKERS_DESC] = "Задействует больше ядер процессора, чтобы готовить каждый кадр для видеокарты. "
                                     "«Автоматически» подбирает число под ваш процессор: половина ядер минус одно, "
                                     "ни одного при четырёх ядрах и меньше и ни одного на видеокартах Radeon RX 6000 "
                                     "и более старых. 0 выключает. 3 дали примерно на 20% больше кадров в секунду на "
                                     "8-ядерном процессоре. Если игра вылетает с этой настройкой, поставьте 0.",
-    [UI_MENU_REPLAY_PIPE] = "Помощники работают на опережение (экспериментально)",
+    [UI_MENU_REPLAY_PIPE] = "Работа наперёд (эксп.)",
     [UI_MENU_REPLAY_PIPE_DESC] = "Игра продолжает остальную часть кадра, пока вспомогательные потоки ещё заняты, а "
                                  "не ждёт их. Число — сколько пакетов работы помощники могут держать одновременно; "
                                  "0 выключает. Небольшой выигрыш: 4 дали на 1–2% больше кадров в секунду.",
-    [UI_MENU_REPLAY_SMALL] = "Помощники берут мелкие задачи (экспериментально)",
+    [UI_MENU_REPLAY_SMALL] = "Мелкие пакеты (эксп.)",
     [UI_MENU_REPLAY_SMALL_DESC] = "Отдаёт вспомогательным потокам и мелкие пакеты работы по отрисовке, а не только "
                                   "крупные. Число — наименьший пакет, который берёт помощник, в вызовах отрисовки; "
                                   "0 выключает. Небольшой выигрыш: 16 дали примерно на 2% больше кадров в секунду.",
-    [UI_MENU_TAIL_EARLY] = "Начинать следующий кадр раньше (экспериментально)",
+    [UI_MENU_TAIL_EARLY] = "Ранний старт кадра (эксп.)",
     [UI_MENU_TAIL_EARLY_DESC] = "Игра начинает следующий кадр, пока видеокарта ещё заканчивает текущий. Самый "
                                 "большой выигрыш из этих настроек: на 19–29% больше кадров в секунду с FSR 4 на "
                                 "Radeon RX 7900 XT — единственной видеокарте, на которой это измеряли. Нужны TAA, "
                                 "DLSS, FSR 3.1 или FSR 4 и пока видеокарта AMD. Без них ничего не меняет.",
-    [UI_MENU_NEEDS_WORKERS] = "нужны вспомогательные потоки ЦП",
-    [UI_MENU_NEEDS_PIPE] = "нужно «Помощники работают на опережение»",
+    [UI_MENU_NEEDS_WORKERS] = "нужны «Доп. потоки ЦП»",
+    [UI_MENU_NEEDS_PIPE] = "нужно «Работа наперёд»",
     [UI_MENU_RESET_NO] = "Отмена",
 
     [UI_MENU_OV_FPS] = "%.0f FPS", [UI_MENU_OV_FRAME_MS] = "%.1f мс", [UI_MENU_OV_GAME_PCT] = "игра %.0f%%",
@@ -1198,7 +1199,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_COUNT_CODE_CHEATS] = "%d чит, меняющий код|%d чита, меняющих код|%d читов, меняющих код",
     [UI_MENU_COUNT_EXEFS_FILES] = "%d файл патчей ExeFS|%d файла патчей ExeFS|%d файлов патчей ExeFS",
     [UI_MENU_COUNT_CHEATS] = "%d чит|%d чита|%d читов",
-    [UI_MENU_TEX_CLOBBER] = "Исправлять перезаписанные текстуры",
+    [UI_MENU_TEX_CLOBBER] = "Исправлять текстуры",
     [UI_MENU_TEX_CLOBBER_DESC] = "Сохраняет текстуры целыми, когда игра рисует другое изображение в той же памяти. "
                                  "Это убирает зелёные квадраты в тумане, но может занимать больше видеопамяти.",
     [UI_MENU_TEX_CLOBBER_NOTE] = "убирает зелёные квадраты в тумане",
@@ -1597,29 +1598,30 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
                                  "discord_app_id no nx2saria.ini ou NX2SARIA_DISCORD_APP_ID; o Discord mostra o nome "
                                  "registrado para esse ID.",
 
-    [UI_MENU_REPLAY_WORKERS] = "Threads auxiliares da CPU (experimental)",
+    [UI_MENU_GROUP_TESTING] = "Testes",
+    [UI_MENU_REPLAY_WORKERS] = "Threads auxiliares (experimental)",
     [UI_MENU_REPLAY_WORKERS_DESC] = "Usa mais núcleos do processador para preparar cada quadro para a placa de "
                                     "vídeo. Automático escolhe o número para o seu processador: metade dos núcleos "
                                     "menos um, nenhum com quatro núcleos ou menos e nenhum em placas Radeon RX 6000 "
                                     "e mais antigas. 0 desliga. 3 deram cerca de 20% mais quadros por segundo numa "
                                     "CPU de 8 núcleos. Se o jogo fechar com erro com isto ligado, ponha 0.",
-    [UI_MENU_REPLAY_PIPE] = "Auxiliares trabalham adiantados (experimental)",
+    [UI_MENU_REPLAY_PIPE] = "Trabalho adiantado (experimental)",
     [UI_MENU_REPLAY_PIPE_DESC] = "O jogo segue com o resto do quadro enquanto as threads auxiliares ainda estão "
                                  "ocupadas, em vez de esperar por elas. O número é quantos lotes de trabalho os "
                                  "auxiliares podem ter ao mesmo tempo; 0 desliga. Ganho pequeno: 4 deram de 1 a 2% "
                                  "mais quadros por segundo.",
-    [UI_MENU_REPLAY_SMALL] = "Auxiliares pegam trabalhos pequenos (experimental)",
+    [UI_MENU_REPLAY_SMALL] = "Lotes pequenos (experimental)",
     [UI_MENU_REPLAY_SMALL_DESC] = "Passa também os lotes menores de trabalho de desenho para as threads auxiliares, "
                                   "não só os grandes. O número é o menor lote que um auxiliar pega, contado em "
                                   "chamadas de desenho; 0 desliga. Ganho pequeno: 16 deram cerca de 2% mais quadros "
                                   "por segundo.",
-    [UI_MENU_TAIL_EARLY] = "Começar o próximo quadro antes (experimental)",
+    [UI_MENU_TAIL_EARLY] = "Próximo quadro cedo (experimental)",
     [UI_MENU_TAIL_EARLY_DESC] = "O jogo começa o próximo quadro enquanto a placa de vídeo ainda termina o atual. O "
                                 "maior ganho destas opções: de 19 a 29% mais quadros por segundo com FSR 4 numa "
                                 "Radeon RX 7900 XT, a única placa em que foi medido. Precisa de TAA, DLSS, FSR 3.1 "
                                 "ou FSR 4 e, por enquanto, de uma placa de vídeo AMD. Sem eles não muda nada.",
-    [UI_MENU_NEEDS_WORKERS] = "precisa das threads auxiliares da CPU",
-    [UI_MENU_NEEDS_PIPE] = "precisa de Auxiliares trabalham adiantados",
+    [UI_MENU_NEEDS_WORKERS] = "precisa das Threads auxiliares",
+    [UI_MENU_NEEDS_PIPE] = "precisa de Trabalho adiantado",
     [UI_MENU_RESET_NO] = "Cancelar",
 
     [UI_MENU_OV_FPS] = "%.0f FPS", [UI_MENU_OV_FRAME_MS] = "%.1f ms", [UI_MENU_OV_GAME_PCT] = "jogo %.0f%%",
@@ -2301,6 +2303,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_DISCORD_RPC] = "Discord Rich Presence",
     [UI_MENU_DISCORD_RPC_DESC] = "向 Discord 发送活动和游戏时长。请先在 nx2saria.ini 或 NX2SARIA_DISCORD_APP_ID "
                                  "中设置自己的应用 ID；Discord 会显示该 ID 注册的名称。",
+    [UI_MENU_GROUP_TESTING] = "测试",
     [UI_MENU_REPLAY_WORKERS] = "CPU 辅助线程（实验性）",
     [UI_MENU_REPLAY_WORKERS_DESC] = "使用更多 CPU 核心为显卡准备每一帧。自动：按你的 CPU 选择数量，即核心数的一半减"
                                     "一；四核及以下不启用，Radeon RX 6000 及更早的显卡也不启用。0 为关闭。在 8 核 C"
