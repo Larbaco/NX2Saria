@@ -5,6 +5,7 @@
 #include "mem_budget.h"
 #include "platform/platform.h"
 #include "vk.h"
+#include "ram_warn.h"
 #include "vram_warn.h"
 
 static struct {
@@ -36,7 +37,7 @@ static int sample_vram(MemRoom *r, char *what, size_t cap, uint64_t *used_mb, ui
     return 1;
 }
 
-static int sample_ram(MemRoom *r, char *what, size_t cap) {
+static int sample_ram(MemRoom *r, char *what, size_t cap, uint64_t *used_mb, uint64_t *limit_mb, MemRoom *commit) {
     double proc, used, limit;
     float pused, ptotal, pws;
     plat_commit_info(&proc, &used, &limit);
@@ -45,6 +46,8 @@ static int sample_ram(MemRoom *r, char *what, size_t cap) {
     if (t) {
         if (proc < 0) return 0;
         *r = mem_room((uint64_t)proc, t);
+        *commit = *r;
+        *used_mb = (uint64_t)proc, *limit_mb = t;
         snprintf(what, cap, "this process's commit %.0f of %llu MiB, MEM_BUDGET_TEST_RAM_MB", proc, (unsigned long long)t);
         return 1;
     }
@@ -54,6 +57,8 @@ static int sample_ram(MemRoom *r, char *what, size_t cap) {
     MemRoom c = have_c ? mem_room((uint64_t)used, (uint64_t)limit) : none;
     MemRoom p = have_p ? mem_room((uint64_t)pused, (uint64_t)ptotal) : none;
     *r = mem_room_min(c, p);
+    *commit = c;
+    *used_mb = have_c ? (uint64_t)used : 0, *limit_mb = have_c ? (uint64_t)limit : 0;
     snprintf(what, cap, "commit %.0f of %.0f MiB, physical memory %.0f of %.0f MiB in use", used, limit, (double)pused,
              (double)ptotal);
     return 1;
@@ -61,13 +66,14 @@ static int sample_ram(MemRoom *r, char *what, size_t cap) {
 
 static void budget_main(void *arg) {
     (void)arg;
+    int commit_level = MEM_ROOMY;
     for (;;) {
         for (int side = 0; side < MEM_SIDES; side++) {
-            MemRoom r;
+            MemRoom r, commit = {1000, UINT64_MAX};
             char what[200];
             uint64_t used_mb = 0, limit_mb = 0;
             if (!(side == MEM_VRAM ? sample_vram(&r, what, sizeof what, &used_mb, &limit_mb)
-                                   : sample_ram(&r, what, sizeof what)))
+                                   : sample_ram(&r, what, sizeof what, &used_mb, &limit_mb, &commit)))
                 continue;
             int known = __atomic_load_n(&B.known[side], __ATOMIC_RELAXED), was = B.level[side];
             int now = mem_level_next(known ? was : MEM_ROOMY, r);
@@ -85,6 +91,10 @@ static void budget_main(void *arg) {
                 __atomic_store_n(&B.vram_limit_mb, limit_mb, __ATOMIC_RELAXED);
             }
             if (side == MEM_VRAM) vram_warn_sample(now == MEM_CRITICAL, used_mb, limit_mb, r.free_pm);
+            else {
+                commit_level = limit_mb ? mem_level_next(commit_level, commit) : MEM_ROOMY;
+                ram_warn_sample(commit_level == MEM_CRITICAL, used_mb, limit_mb, commit.free_pm, what);
+            }
         }
         plat_sleep_ms(MEM_BUDGET_PERIOD_MS);
     }
@@ -99,6 +109,7 @@ static void budget_start(void *arg) {
                "the levels follow it, the texture cache's own rules do not", (unsigned long long)B.test_mb[MEM_VRAM],
                (unsigned long long)B.test_mb[MEM_RAM]);
     vram_warn_start();
+    ram_warn_start();
     if (!plat_thread_spawn(budget_main, NULL, "mem budget", 0))
         rt_log("mem_budget: cannot start its thread; every level stays normal");
 }

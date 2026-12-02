@@ -56,6 +56,7 @@ extern "C" {
 #include "vk_lowlat.h"
 #include "hw_detect.h"
 #include "vram_fit.h"
+#include "ram_warn.h"
 #include "vram_warn.h"
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void vk_queue_lock(void);
@@ -2547,14 +2548,27 @@ static void write_watch_notice_tick(bool busy) {
            "or later", release, state == 1 ? "older than 6.7" : "the kernel refused it");
 }
 
+static int memory_notice_wait(bool busy) {
+    return g_open.load(std::memory_order_relaxed) ? VRAM_WAIT_SETTINGS
+           : ov_movie_live() ? VRAM_WAIT_MOVIE
+           : frame_step_world_us() < 0 ? VRAM_WAIT_TITLE
+           : wide_menu_open() ? VRAM_WAIT_PAUSE
+           : wide_loading_open() ? VRAM_WAIT_LOADING
+           : busy || g_notice_until_ns ? VRAM_WAIT_NOTICE : VRAM_WAIT_NONE;
+}
+
+static void ram_warn_tick(bool busy) {
+    if (!ram_warn_due()) return;
+    const int why = memory_notice_wait(busy);
+    if (why != VRAM_WAIT_NONE) return ram_warn_waits(why);
+    notice(menu_text(UI_MENU_RAM_WARN));
+    g_notice_until_ns = plat_now_ns() + VRAM_WARN_SHOW_MS * 1000000ull;
+    ram_warn_shown();
+}
+
 static void vram_warn_tick(const MenuTarget *t, bool busy) {
     if (!vram_warn_due()) return;
-    const int why = g_open.load(std::memory_order_relaxed) ? VRAM_WAIT_SETTINGS
-                    : ov_movie_live() ? VRAM_WAIT_MOVIE
-                    : frame_step_world_us() < 0 ? VRAM_WAIT_TITLE
-                    : wide_menu_open() ? VRAM_WAIT_PAUSE
-                    : wide_loading_open() ? VRAM_WAIT_LOADING
-                    : busy || g_notice_until_ns ? VRAM_WAIT_NOTICE : VRAM_WAIT_NONE;
+    const int why = memory_notice_wait(busy);
     if (why != VRAM_WAIT_NONE) return vram_warn_waits(why);
     unsigned pw = 0, ph = 0;
     wide_picture(&pw, &ph);
@@ -2804,6 +2818,7 @@ static int overlay_frame(uint64_t frame, const MenuTarget *t, const char **shot)
     preset_notice_tick(capture_shows || g_open.load(std::memory_order_relaxed));
     write_watch_notice_tick(capture_shows || g_open.load(std::memory_order_relaxed));
     vram_warn_tick(t, capture_shows || amiibo_note_shows());
+    ram_warn_tick(capture_shows || amiibo_note_shows());
     bool open = g_open.load(std::memory_order_relaxed);
     static bool was_open;
     bool opened = open && !was_open;

@@ -1059,6 +1059,13 @@ it, with the kernel's version (`UI_MENU_WW_OFF_NOTICE`). The launcher says the s
 starts the game another way (a Steam shortcut, a script) saw nothing but a frame rate of about 1. It waits while the
 menu or a capture is up or another notice shows; a line in the log says it was shown.
 
+### `memory_notice_wait()`, `ram_warn_tick()`
+
+`memory_notice_wait()`: the reason a memory notice waits, the same for both (below). `ram_warn_tick()`: the notice of
+almost full system memory (`runtime/ram_warn.c`), `UI_MENU_RAM_WARN` through `notice()` for `VRAM_WARN_SHOW_MS`, with
+the same waits; it comes after the video memory one in the frame, so when both are due the second waits for the first
+(another notice is up).
+
 ### `vram_warn_tick()`
 
 Puts the notice of full video memory on screen ([runtime.md](runtime.md)): each overlay frame it asks

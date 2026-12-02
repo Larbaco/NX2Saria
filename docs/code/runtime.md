@@ -3604,6 +3604,29 @@ its end.
 
 The notices shown this session, for `runtime/vram_fit.h`.
 
+## `runtime/ram_warn.h`, `runtime/ram_warn.c`
+
+The notice of almost full system memory, the system side of `runtime/vram_warn.c`: the same state (`VramWarn`, the steps
+of `runtime/vram_warn.h`), so the same hold (20 of the last 60 s critical), the same three notices a session ten minutes
+apart and the same waits, fed by `runtime/mem_budget.c` `budget_main()` with a level of the commit's own
+(`commit_level`, the same `mem_level_next()` steps) and the commit's figures `sample_ram()` read. Not the system side's
+level, which is the lower of the commit's room and the physical memory's: on Windows a PC of 8 to 16 GB with a browser
+open often has less than 8% of its physical memory available while the commit has room, and Windows only pages then; the
+notice speaks of an out-of-memory error, which is the commit running out. Windows counts what every program commits
+against RAM plus page file, and a commit it cannot promise ends the game (`runtime/memory.c` `commit_failed()`: 29
+Windows sessions of 0.27.0 and 0.28.0-rc.1 in the telemetry of 30 days up to 2026-12-02); the notice says it may happen
+and what makes room. `RAM_WARN_SCREEN`: the notice goes on screen on Windows only; elsewhere the moment a notice would
+be due writes its line and counts as given, and nothing waits for the screen (Linux has no commit limit in that sense;
+`plat_commit_info()` reads its tightest limits). The setting is `NX2SARIA_RAM_WARNING` (default 1), read once at
+`budget_start()`.
+
+The lines, all `ram_warn:`, with the figures of the last critical sample (`commit U of L MiB, physical memory ... in
+use`, or this process's commit with `MEM_BUDGET_TEST_RAM_MB`): on or off at start (with `log only on this system` off
+Windows); `notice N of 3 shown: system memory critical for S of the last 60 s (...)`; `notice N of 3 due (...), waits:
+...`; off Windows `system memory critical for S of the last 60 s (...): the game may stop with an out-of-memory error;
+no notice on this system`; the end of a stretch; and `critical ... again: no notice, the session's 3 were given`. At
+most `RAM_WARN_LINES` (24) a session.
+
 ## `runtime/mem_budget.c`
 
 The room the card and the system have, as a level per side (`runtime/mem_budget.h`): sampled every
@@ -3631,11 +3654,13 @@ while the device is not up or the driver gives no figure.
 ### `sample_ram()`
 
 The system's room: the lower of the commit's headroom and the physical memory free; with `MEM_BUDGET_TEST_RAM_MB` that
-many MiB less this process's commit.
+many MiB less this process's commit. It also gives the commit's room, use and limit (0 when no commit figure comes;
+this process's commit and the test's limit with `MEM_BUDGET_TEST_RAM_MB`) for `runtime/ram_warn.c`.
 
 ### `budget_main()`
 
-After each video memory sample the level goes to `vram_warn_sample()`: critical or not, with the sample's figures.
+After each video memory sample the level goes to `vram_warn_sample()`: critical or not, with the sample's figures. After
+each system memory sample `commit_level` steps on the commit's room alone and goes to `ram_warn_sample()`.
 
 The first sample of a side gives its level as it is, without the hysteresis: `mem_level_next()` starts from `MEM_ROOMY`.
 
