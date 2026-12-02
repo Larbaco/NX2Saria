@@ -69,6 +69,7 @@ static int gfx_shader_carries(const uint8_t id[32]) { (void)id; return carried; 
 static const uint8_t *stamp_identity(int *forced) { *forced = 0; return cur_id; }
 static uint64_t pc_base;
 static uint8_t pc_from[32];
+static int pc_clean, pc_fold;
 static char pc_note[PLAT_PATH_MAX * 2 + 16];
 static uint8_t *plat_file_read(const char *p, uint64_t *n) {
     FILE *f = fopen(p, "rb");
@@ -118,6 +119,7 @@ int main(int argc, char **argv) {
     cache_stamp_check();
     carried = 0;                               // 4: the carry pass is done: carried to the new stamp, 650 MiB
     cache_stamp_check();
+    printf("fold %%d clean %%d\n", pc_fold, pc_clean);
     printf("moved %%d %%d %%d\n", plat_file_exists(P.cache_path), plat_file_exists(play), plat_file_exists(pc_note));
     put(P.cache_path, 700);                    // 5: 750 MiB, under the cap of 812.5
     cache_stamp_check();
@@ -131,12 +133,19 @@ int main(int argc, char **argv) {
     cache_stamp_check();                       // 8: that run ended before its exit: matches, the file still due
     put(P.cache_path, 30);                     // 9: an exit wrote it: matches, nothing due
     cache_stamp_check();
-    cur_id[0] = 0x22;                          // 10: a preparation under yet another translator: deleted, and the
+    printf("fold %%d\n", pc_fold);
+    char note[96];                             // 10: a later carry whose play file was folded in (clean), 40 MiB
+    put(play, 10);                             //     over a base of 20: pruned, the play file kept
+    size_t nk = cache_carry_format(pc_from, 20u << 20, 1, note);
+    plat_file_write_atomic(pc_note, note, nk);
+    cache_stamp_check();
+    printf("kept %%d %%d %%d\n", plat_file_exists(P.cache_path), plat_file_exists(play), plat_file_exists(pc_note));
+    cur_id[0] = 0x22;                          // 11: a preparation under yet another translator: deleted, and the
     prep_mode = 1;                             //     preparation writes the file itself
     cache_stamp_check();
     prep_mode = 0;
     stamp_on = 0;
-    cache_stamp_check();                       // 11: the setting off
+    cache_stamp_check();                       // 12: the setting off
     return 0;
 }
 '''
@@ -318,8 +327,8 @@ def main():
     st = [ln for ln in lines if 'pipeline cache stamp' in ln]
     pc = [ln for ln in lines if '] pcache: ' in ln]
     due = "pipeline-cache.bin is written at this run's exit; "
-    want(len(st) == 11, f'{len(st)} stamp lines, expected 11')
-    if len(st) == 11:
+    want(len(st) == 12, f'{len(st)} stamp lines, expected 12')
+    if len(st) == 12:
         want(re.search(r'\] vk: pipeline cache stamp a0a1a2a3 none: read, stamped for the next start, 650\.0 MB', st[0]),
              'start 1: ' + st[0])
         want(re.search(r'\] vk: pipeline cache stamp a0a1a2a3 matches: read, 650\.0 MB', st[1]), 'start 2: ' + st[1])
@@ -335,25 +344,32 @@ def main():
         want(re.search(r'\] vk: pipeline cache stamp 11a1a2a3 matches: read, 0\.0 MB \(' + re.escape(due), st[7]),
              'start 8: ' + st[7])
         want(re.search(r'\] vk: pipeline cache stamp 11a1a2a3 matches: read, 30\.0 MB', st[8]), 'start 9: ' + st[8])
-        want(re.search(r"\] vk: pipeline cache stamp 22a1a2a3 differs: deleted, starting empty, 30\.0 MB \(the files' "
-                       r"translator 11a1a2a3; ", st[9]), 'start 10, a preparation: ' + st[9])
-        want('vk: pipeline cache stamp off (NX2SARIA_PIPELINE_CACHE_STAMP 0)' in st[10], 'start 11: ' + st[10])
-        for i in (0, 1, 2, 3, 4, 5, 8, 9):
+        want(re.search(r"\] vk: pipeline cache stamp 11a1a2a3 matches: deleted, over the carry's cap; starting empty, "
+                       r"40\.0 MB \(" + re.escape(due), st[9]), 'start 10: ' + st[9])
+        want(re.search(r"\] vk: pipeline cache stamp 22a1a2a3 differs: deleted, starting empty, 10\.0 MB \(the files' "
+                       r"translator 11a1a2a3; ", st[10]), 'start 11, a preparation: ' + st[10])
+        want('vk: pipeline cache stamp off (NX2SARIA_PIPELINE_CACHE_STAMP 0)' in st[11], 'start 12: ' + st[11])
+        for i in (0, 1, 2, 3, 4, 5, 8, 10):
             want(due not in st[i], f'start {i + 1} says its exit writes pipeline-cache.bin: ' + st[i])
-    want(len(pc) == 5, f'{len(pc)} pcache lines, expected 5: ' + ' | '.join(pc))
-    if len(pc) == 5:
+    want(len(pc) == 6, f'{len(pc)} pcache lines, expected 6: ' + ' | '.join(pc))
+    if len(pc) == 6:
         want(re.search(r'\] pcache: carried from stamp a0a1a2a3 to 11a1a2a3: 650\.0 MiB \(pipeline-cache\.bin 600\.0, '
                        r'pipeline-cache-play\.bin 50\.0; .*the base is 650\.0 MiB, so a start that finds the files over '
-                       r'812\.5 MiB \(1\.25x\) deletes them', pc[0]), 'the carry: ' + pc[0])
+                       r'812\.5 MiB \(1\.25x\) prunes them; the play file is folded into pipeline-cache\.bin at this start', pc[0]),
+             'the carry: ' + pc[0])
         want(re.search(r'\] pcache: 750\.0 MiB, under the cap of 812\.5 MiB \(1\.25x of the 650\.0 MiB carried from '
                        r'stamp a0a1a2a3\)$', pc[1]), 'under the cap: ' + pc[1])
         want(re.search(r'\] pcache: 850\.0 MiB, over the cap of 812\.5 MiB .*: a file is in use, so it is pruned at a '
                        r'later start', pc[2]), 'held open: ' + pc[2])
         want(re.search(r'\] pcache: pruned: the files held 850\.0 MiB, over 812\.5 MiB \(1\.25x of the 650\.0 MiB '
-                       r'carried from stamp a0a1a2a3\): both deleted', pc[3]), 'the prune: ' + pc[3])
+                       r'carried from stamp a0a1a2a3\): both deleted \(the play file was not folded in after the '
+                       r'carry', pc[3]), 'the prune: ' + pc[3])
+        want(re.search(r'\] pcache: pruned: the files held 40\.0 MiB, over 25\.0 MiB \(1\.25x of the 20\.0 MiB carried '
+                       r'from stamp a0a1a2a3\): pipeline-cache\.bin deleted, pipeline-cache-play\.bin kept', pc[4]),
+             'the prune that keeps the play file: ' + pc[4])
         want(re.search(r'\] pcache: not carried from stamp 11a1a2a3 to 22a1a2a3: a preparation builds every pipeline',
-                       pc[4]), 'the preparation: ' + pc[4])
-    want(out['stamp'].split() == 'moved 1 1 1 held 1 1 pruned 0 0 0'.split(),
+                       pc[5]), 'the preparation: ' + pc[5])
+    want(out['stamp'].split() == 'fold 1 clean 0 moved 1 1 1 held 1 1 pruned 0 0 0 fold 0 kept 0 1 0'.split(),
          'the files: ' + ' '.join(out['stamp'].split()))
 
     want('menu rest 0\nplay rest 1\npause rest 0\nload rest 0' in out['gate'], 'when it rests: ' + out['gate'])

@@ -428,10 +428,21 @@ The translator stamp of the two pipeline cache files (`runtime/vk/vk_cache_stamp
   pipelines of shaders whose SPIR-V the update left as it was are still found: the driver looks a pipeline up by the
   modules and the state it was made from, not by the translator. A start with no files carries nothing, and
   neither does one whose note cannot be written.
-- A start whose stamp matches and whose files are over 1.25x of the base prunes them: both files and the note are
-  deleted, and the run writes `pipeline-cache.bin` at its exit with what it builds and what the driver's own cache
-  gives (`P.base_at_exit`), the pipelines it used. Each pipeline the update changed adds a new entry beside the dead
-  one of the earlier translator, so the growth over the base is about what died.
+- The carry also folds the play file into `pipeline-cache.bin` at that start (`pc_fold`; `cache_load()` step 5), so
+  that from the save that writes the fold (`carry_play_clean()`) the play file holds only what was compiled under the
+  current stamp, and the note says so (`pc_clean`). With no play file it says so at once.
+- A start whose stamp matches and whose files are over 1.25x of the base prunes them: `pipeline-cache.bin` and the
+  note are deleted, the play file too unless the note says it holds only this stamp's pipelines, and the run writes
+  `pipeline-cache.bin` at its exit with what it builds and what the driver's own cache gives (`P.base_at_exit`), the
+  pipelines it used. Each pipeline the update changed adds a new entry beside the dead one of the earlier translator,
+  so the growth over the base is about what died.
+- Why the play file is kept: an update that changes nearly every shader serves almost nothing from the carried file
+  in its first session, which compiles nearly all of them into the play file and takes the files over the cap at
+  once. Deleting both at the prune made the next session take every pipeline from the driver's own cache (9.1 ms a
+  pipeline against 0.06 ms from the file, 557 ms against 85 ms for the boot's 1060 pipelines on RADV, 2026-12-02): a
+  session more than a deletion at the update itself would cost. With the play file kept, the prune drops only the
+  carried file, and what the next session takes from the driver is only the pipelines the update did not change,
+  the ones the carry served in the session before.
 - Any other translator in a preparation (`prep_mode`) deletes both files and the note: it builds everything under the
   current translator into that file itself.
 - A file that is still there after a deletion is held open elsewhere: the files are read as before and the stamp is
@@ -446,6 +457,19 @@ The translator stamp of the two pipeline cache files (`runtime/vk/vk_cache_stamp
   under or over the cap, the prune with its numbers, or why a translator change carried nothing. The driver's data
   does not count its entries; the hits line at the first save (`fb_log()`) says how many pipelines came from the
   files.
+
+### `carry_play_clean()`, `carry_fold_missed()`
+
+- `carry_play_clean()`: called by `cache_save_one()` when the save that writes a fold removes the play file: after a
+  carry's fold (`pc_fold`) the note is written again with the play file marked as holding only this stamp's pipelines,
+  so a prune keeps it, and one `pcache:` line says so. A note that cannot be written leaves it unmarked: a prune then
+  deletes both files, as before.
+- `carry_fold_missed()`: `cache_load()` did not fold after a carry (no room for it under
+  `NX2SARIA_PIPELINE_CACHE_MAX_MB`, or the merge failed): the play file keeps older pipelines, so the note stays
+  unmarked, and one `pcache:` line says why.
+
+A run that ends before the save that writes the fold leaves the note unmarked: the next start reads the old play file
+and folds it at its size as any other, and a prune deletes both files.
 
 ### `carry_save_note()`
 
@@ -471,7 +495,8 @@ Reads the two cache files and decides what the run does with the play file, in t
    missing (`P.base_at_exit`).
 4. The play file ("The play cache"). When both files are over the limit, what one run builds is over it and nothing
    will ever replace either file: the log says so and how to raise the limit.
-5. A fold with the play cache on (the play file reached `NX2SARIA_PIPELINE_CACHE_PLAY_MB`) is taken only when its
+5. A fold with the play cache on (the play file reached `NX2SARIA_PIPELINE_CACHE_PLAY_MB`, or the stamp check has just
+   carried the files to a new stamp: `pc_fold`, `carry_fold`) is taken only when its
    result fits: `pipeline-cache.bin` past the limit would be dropped whole at the next start (`cache_data_read()`). The
    merge into `P.cache` is the one the kept play cache gets in step 7 anyway, so it is done here once and its size
    asked; a play file mostly holds what the other already has (461.2 + 524.9 MB folded to 489.0 MB, 2026-11-12), so the
@@ -3193,8 +3218,9 @@ keeps the files.
 - **Another translator, not carried** (`CACHE_STAMP_MOVE`): the files are read, the stamp names the current
   translator, and `pipeline-cache-carry.txt` names the stamp they came from and their size then (the base). A shader
   whose SPIR-V the update left as it was finds its pipelines there.
-- **A start of the same translator with the files over 1.25x of the base** (`CACHE_STAMP_PRUNE`): the files and the
-  note are deleted before they are read; the run writes `pipeline-cache.bin` at its exit with what it used.
+- **A start of the same translator with the files over 1.25x of the base** (`CACHE_STAMP_PRUNE`): `pipeline-cache.bin`
+  and the note are deleted before they are read, and the play file too unless the note marks it as holding only this
+  stamp's pipelines (`cache_carry_keeps_play()`); the run writes `pipeline-cache.bin` at its exit with what it used.
 - **Any other translator in a preparation** (`CACHE_STAMP_DROP`; `--prepare-shaders` and the like translate everything
   under the current translator and build every pipeline into the file): the files are deleted before they are read and
   the stamp names the current one.
@@ -3210,8 +3236,8 @@ made from its build, NVIDIA's from its version), so a carry never hands a driver
 of the same driver an entry is found by a hash of the modules and the state, so one of a shader the update changed is
 never found again: that dead weight is what the cap bounds.
 
-The cost of the cap: a prune keeps only what the pruning run used, so a pipeline of a place it did not visit compiles
-again when it is next met, unless the driver's own cache still has it. With the cap at 1.25x that happens once the
+The cost of the cap: a prune keeps only what the pruning run used and what the play file holds, so a pipeline of a
+place neither has compiles again when it is next met, unless the driver's own cache still has it. With the cap at 1.25x that happens once the
 updates since the last prune have added more than a quarter of the base.
 
 ### `cache_stamp_hexval()`, `cache_stamp_parse()`, `cache_stamp_format()`
@@ -3231,13 +3257,16 @@ updates since the last prune have added more than a quarter of the base.
   now.
 - `cache_carry_prune()`: `CACHE_STAMP_PRUNE` for a start that would read (`CACHE_STAMP_READ`) files over the cap of
   their note; any other action as it is (a carry of shaders, a move and a preparation do not prune).
+- `cache_carry_keeps_play()`: whether a prune keeps the play file: the note marks it (`clean`) and there is one.
 
 ### `cache_carry_parse()`, `cache_carry_format()`
 
 `pipeline-cache-carry.txt`: the stamp the files were carried from (64 hex digits), a space, the base in bytes as a
-decimal number and a line end. `cache_carry_parse()` takes nothing else (19 digits at most, whitespace after them):
-1 with `from` and `*base`; 0 and `*base` 0 for a missing, cut or altered note, which carries no cap. `cache_carry_format()`
-writes it into `out` and gives its length, 0 when it does not fit.
+decimal number, a space, 1 when the play file holds only pipelines of the current stamp (0 otherwise), and a line end.
+`cache_carry_parse()` takes nothing else (19 digits at most, whitespace after them); a note without the last field
+(the first carries wrote none) reads as 0. 1 with `from`, `*base` and `*clean`; 0, `*base` 0 and `*clean` 0 for a
+missing, cut or altered note, which carries no cap. `cache_carry_format()` writes it into `out` and gives its length, 0
+when it does not fit.
 
 ### `cache_stamp_state()`, `cache_stamp_action()`
 

@@ -79,19 +79,31 @@ int main(void) {
     CHECK(cache_carry_prune(CACHE_STAMP_DROP, 1, 900 * MiB, 600 * MiB) == CACHE_STAMP_DROP, "a preparation: not dropped");
 
     char note[96];
-    size_t nl = cache_carry_format(old, 681574400, note);
+    size_t nl = cache_carry_format(old, 681574400, 0, note);
     uint64_t nb = 0;
-    CHECK(nl == 75 && note[64] == ' ' && !strcmp(note + 65, "681574400\n"), "the note: %s", note);
-    CHECK(cache_carry_parse(note, nl, got, &nb) && !memcmp(got, old, 32) && nb == 681574400, "the note read back");
-    CHECK(cache_carry_parse(note, nl - 1, got, &nb) && nb == 681574400, "a note without a line end refused");
-    CHECK(!cache_carry_parse(NULL, 0, got, &nb) && nb == 0, "no note parsed");
-    CHECK(!cache_carry_parse(note, 65, got, &nb), "a note without its size parsed");
-    CHECK(!cache_carry_parse(text, 65, got, &nb), "a stamp parsed as a note");
+    int clean = -1;
+    CHECK(nl == 77 && note[64] == ' ' && !strcmp(note + 65, "681574400 0\n"), "the note: %s", note);
+    CHECK(cache_carry_parse(note, nl, got, &nb, &clean) && !memcmp(got, old, 32) && nb == 681574400 && clean == 0,
+          "the note read back");
+    CHECK(cache_carry_parse(note, nl - 1, got, &nb, &clean) && nb == 681574400, "a note without a line end refused");
+    nl = cache_carry_format(old, 681574400, 1, note);
+    CHECK(cache_carry_parse(note, nl, got, &nb, &clean) && clean == 1, "a clean play file not read back");
+    char two[96];
+    snprintf(two, sizeof two, "%.64s 681574400\n", note);
+    CHECK(cache_carry_parse(two, strlen(two), got, &nb, &clean) && nb == 681574400 && clean == 0,
+          "a note of two fields refused, or its play file taken for clean");
+    CHECK(!cache_carry_parse(NULL, 0, got, &nb, &clean) && nb == 0 && clean == 0, "no note parsed");
+    CHECK(!cache_carry_parse(note, 65, got, &nb, &clean), "a note without its size parsed");
+    CHECK(!cache_carry_parse(text, 65, got, &nb, &clean), "a stamp parsed as a note");
     char badn[96];
     snprintf(badn, sizeof badn, "%.64s 12x\n", note);
-    CHECK(!cache_carry_parse(badn, strlen(badn), got, &nb), "a size with a letter parsed");
+    CHECK(!cache_carry_parse(badn, strlen(badn), got, &nb, &clean), "a size with a letter parsed");
     snprintf(badn, sizeof badn, "%.64s 99999999999999999999\n", note);
-    CHECK(!cache_carry_parse(badn, strlen(badn), got, &nb), "a size of 20 digits parsed");
+    CHECK(!cache_carry_parse(badn, strlen(badn), got, &nb, &clean), "a size of 20 digits parsed");
+    snprintf(badn, sizeof badn, "%.64s 12 2\n", note);
+    CHECK(!cache_carry_parse(badn, strlen(badn), got, &nb, &clean), "a play flag of 2 parsed");
+    CHECK(cache_carry_keeps_play(1, 5 << 20) && !cache_carry_keeps_play(0, 5 << 20) && !cache_carry_keeps_play(1, 0) &&
+          !cache_carry_keeps_play(1, -1), "which prunes keep the play file");
 
     uint64_t files = 600 * MiB, nbase = 0;
     int nhad = 0, prunes = 0, starts = 0;

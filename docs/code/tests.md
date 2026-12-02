@@ -431,8 +431,10 @@ start would refuse while the file no longer counts as missing.
 - The carry's cap: 1.25x of the base, 750 MiB for 600 exactly (a byte more is over); no base never caps. A second
   carry keeps the first's base, so dead entries cannot add up under a cap that grows with them. Only a start that
   would read prunes: a carry of shaders, a move and a preparation do as before. The note
-  (`pipeline-cache-carry.txt`): 64 hex digits, a space, the base and a line end, read back; a note without its size,
-  a stamp, a size with a letter or of 20 digits are no note. Six updates of three starts each, every start adding
+  (`pipeline-cache-carry.txt`): 64 hex digits, a space, the base, a space, whether the play file holds only this
+  stamp's pipelines, and a line end, read back; a note of two fields reads as not; a note without its size, a stamp, a
+  size with a letter or of 20 digits, a flag of 2 are no note. A prune keeps the play file only when the note marks it
+  and there is one. Six updates of three starts each, every start adding
   40 MiB: the files are pruned at least once and never pass twice a full cache.
 - A preparation translates everything under the current translator and carries nothing: another translator's files go
   even while the carry lists it, or the stamp would keep naming it and a later start would delete what the preparation
@@ -2914,8 +2916,9 @@ events give. No game files, no GPU (Vulkan headers only; the pinned ones of `too
   kept, carried or deleted as the lines say. The starts: none; matches; differs, kept for the shader carry; differs,
   carried to the new stamp (650 MiB, both files, the note written, the cap 812.5 MiB); matches at 750 MiB, under the
   cap; matches at 850 MiB, over it, while a file is held open (read, a prune left to a later start); the prune (both
-  files and the note gone); matches with the file still due (its run ended before its exit); matches once written; a
-  preparation's deletion (it writes the file itself, and says it carried nothing); off. Only a start in play without
+  files and the note gone, since the play file was not folded in after the carry); matches with the file still due
+  (its run ended before its exit); matches once written; a note that marks the play file as folded in, over its cap
+  (`pipeline-cache.bin` deleted, the play file kept); a preparation's deletion (it writes the file itself, and says it carried nothing); off. Only a start in play without
   `pipeline-cache.bin` says that its exit writes it (which saves write it: `tests/cache_stamp_check.c`). The stand-in
   `stamp_identity()` gives the harness's identity, as the runtime does without `NX2SARIA_TEST_PCACHE_STAMP`.
 - The play gate (the part of `vk_pipeline.c` from "the play gate" to `vk_pipeline_probe_buildgate`): the start's line,

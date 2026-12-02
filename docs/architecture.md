@@ -281,9 +281,11 @@ keeps per-core data without locks and relies on that, so the host models it (`ru
   one the shader carry no longer serves, carries the files to the current stamp: they are read, and
   `pipeline-cache-carry.txt` records their size then. A translator change gives other SPIR-V only to the shaders it
   touches, so the pipelines of the others are still found; each changed one adds an entry beside a dead one. A start
-  that finds the files over 1.25x of what was carried prunes them: it deletes both, and since in play
-  `pipeline-cache.bin` is otherwise written only by a fold, the run writes it once at its exit with the pipelines it
-  built and those the driver's own cache gave, and the start after reads them from the file (a run that ends without
+  that finds the files over 1.25x of what was carried prunes them: it deletes `pipeline-cache.bin`, and keeps
+  `pipeline-cache-play.bin` when it holds only the new translator's pipelines (the carry folds the old play file in
+  at once, and the note says when that fold was written), so an update that changed nearly every shader does not send
+  its second session to the driver's cache for all of them. Since in play `pipeline-cache.bin` is otherwise written
+  only by a fold, the run writes it once at its exit with the pipelines it built and those the driver's own cache gave, and the start after reads them from the file (a run that ends without
   that save leaves it to the next). Without the stamp the files kept dead pipelines for good (650 MB, 15-18 % of it
   used); deleting them at every translator change made every player compile all of them again. A preparation builds
   everything under the current translator, so it deletes the files at once and writes the file itself
