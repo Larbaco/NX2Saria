@@ -3362,6 +3362,13 @@ children allocate at most about 50 MB each (`ALLOC`: 50 MB, written, so resident
   and the rule for unknown free memory go by what the build may use; under 6 GiB the reserve is 1.5 GiB, since 10 % of
   6 GiB is less than the minimum.
 
+## `tests/menu_cost_check.py`
+
+Builds and runs `tests/menu_cost_check.c` on `runtime/ui/cost_note.h`: no line before the 3600th update, the line's
+figures, at most 24 lines, an update left out while another thread counts and the next line saying so. Then 4 threads
+add 400,000 updates each: every line counts exactly 3600 (none written twice or torn), and every update is in a line, in
+the count under way or among those left out. No GPU, no game files.
+
 ## `tests/menu_mouse_check.c`
 
 The arithmetic of the mouse in Ocarina of Time 1.1.1's menus (`runtime/ui/menu_mouse_geom.h`); `tests/menu_mouse_check.py`

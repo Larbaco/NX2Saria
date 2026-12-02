@@ -2574,7 +2574,13 @@ No menu takes the mouse now: wheel notches and button presses so far are taken a
 
 What `menu_mouse_screen_host()` cost: every `COST_UPDATES` (3600) screen updates one line with their time in all, each
 and the longest (the first update's start line and any log line written inside count too), and the pointer checks
-`ok_at()` made and how many of them went to the system, at most `COST_LINES` (24) a session.
+`ok_at()` made and how many of them went to the system, at most `COST_LINES` (24) a session
+(`runtime/ui/cost_note.h` `cost_note_add()`).
+
+Two threads can run the screens' site at once: in a round of 2026-12-01 the line came out twice for one count, since
+the counts were plain statics. An update that finds another thread counting is left out and counted, and the next line
+says how many ("N updates left out, another thread was counting one"); the line is written after the count is let go,
+from a buffer of the caller's.
 
 ### `menu_mouse_screen_host()`
 
@@ -2641,6 +2647,14 @@ The tab row under the pointer: the game's four places (`runtime/ui/menu_mouse_ge
 the pause menu's settings tab while it has moved the header (`runtime/ui/pause_tab.c` `pause_tab_five()`,
 `runtime/ui/pause_tab_core.h` `pt_five_tab_at()`). A click on the settings tab walks to the System tab and asks
 `pause_tab_click_wanted()`.
+## `runtime/ui/cost_note.h`
+
+### `cost_note_add()`
+
+The cost line's count, with a busy flag: the thread that takes it adds its update, and when `every` updates are in,
+writes the line into `out` (at most `max_lines` of them) and starts again; a thread that finds the flag taken only
+counts its update as left out. Returns 1 when `out` holds a line. `tests/menu_cost_check.py` checks it.
+
 ## `runtime/ui/menu_mouse_geom.h`
 
 The arithmetic and the bookkeeping of the mouse in the 1.1.1 menus (`runtime/ui/menu_mouse.c`), kept free of the
