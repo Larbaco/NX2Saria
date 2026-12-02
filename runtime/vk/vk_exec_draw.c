@@ -360,7 +360,8 @@ static uint8_t *scratch(VkExec *ex, uint64_t size, VkBuffer *buf, VkDeviceSize *
                        (int)res, freed / 1048576.0, again == VK_SUCCESS ? "made at the second try" : "refused again");
             res = again;
         }
-        if (res != VK_SUCCESS) rt_fatal("vk: transient buffer of %llu bytes failed (%d)", (unsigned long long)n, (int)res);
+        if (res != VK_SUCCESS)
+            rt_fatal("vk: transient buffer of %llu bytes failed (%d)%s", (unsigned long long)n, (int)res, vk_mem_oom_note());
         c->map = info.pMappedData, c->size = n, c->used = 0;
         r->nchunks++;
     }

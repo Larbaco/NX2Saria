@@ -172,8 +172,8 @@ static void hold_flush_locked(VkCtx *c) {
     if (r != VK_SUCCESS) {
         vk_mem_oom_report("replay submit", r);
         vk_device_lost_check(r, "the submit of the replay's command buffers");
-        rt_fatal("vk: vkQueueSubmit2 of %d held submissions up to value %llu failed (%d)", H.n,
-                 (unsigned long long)H.last, (int)r);
+        rt_fatal("vk: vkQueueSubmit2 of %d held submissions up to value %llu failed (%d)%s", H.n,
+                 (unsigned long long)H.last, (int)r, vk_mem_oom_note());
     }
     if (H.last) __atomic_store_n(&queued_v, H.last, __ATOMIC_RELEASE);
     uint64_t now = plat_now_ns();

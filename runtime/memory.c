@@ -73,8 +73,8 @@ static void commit_failed(uint64_t a, uint64_t n, const char *what, uint32_t err
     double proc, used, limit;
     plat_mem_commit_error(error, reason, sizeof reason);
     plat_commit_info(&proc, &used, &limit);
-    rt_fatal("memory: commit %s %#llx+%#llx failed (%llu bytes, %s, commit %.0f of %.0f MB in use)", what,
-             (unsigned long long)a, (unsigned long long)n, (unsigned long long)n, reason, used, limit);
+    rt_fatal("memory: commit %s %#llx+%#llx failed (%llu bytes, commit %.0f of %.0f MB in use, this process %.0f MB, %s)",
+             what, (unsigned long long)a, (unsigned long long)n, (unsigned long long)n, used, limit, proc, reason);
 }
 
 void mem_commit_checked(uint64_t addr, size_t size, const char *what) {

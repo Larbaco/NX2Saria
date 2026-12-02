@@ -389,6 +389,7 @@ void vk_astc_time_summary(void);
 void vk_astc_release(void);
 void vk_mem_note_submit(uint64_t timeline_value);
 void vk_mem_oom_report(const char *what, VkResult r);
+const char *vk_mem_oom_note(void);
 void vk_mem_collect(void);
 void vk_mem_collect_try(void);
 typedef struct { uint64_t imported_pools, physical_pools, virtual_pools, import_failures, upload_batches; } VkMemStats;

@@ -2165,6 +2165,20 @@ An out-of-memory failure of a submit: every heap's use against its budget (the d
 `VK_EXT_memory_budget`), VMA's blocks and allocations on it, and the upload batches, so the log names what ran out.
 Takes no lock but the allocator's own: it may run with `cmd_lock` held.
 
+### `vk_mem_oom_note()`
+
+A short text for an out-of-memory fatal line, made when called: the fullest heap by use against budget (its index, kind
+and size, use and budget, VMA's blocks on it) and the VRAM mirrors, read without `cmd_lock` (the budgets and
+`m_live_bytes` only), so it is safe on the replay's threads. The fatal lines of the upload submit, the replay's submit
+(`runtime/vk/vk_sync.c` `hold_flush_locked()`) and the transient buffers (`runtime/vk/vk_exec_draw.c`) end with it,
+whatever their error, `VK_ERROR_UNKNOWN` (-13) included. The fullest heap and not the largest device-local one: a
+transient buffer lives in a host-visible heap, and on an AMD APU the carve-out marked device-local may not be the heap
+that fills. The telemetry keeps the first 300 characters of a fatal line and no log: in its 30 days up to 2026-12-02, 71
+Windows sessions of 0.27.0 and 0.28.0-rc.1 on 16 machines ended in one of those three lines, 61 of them with
+`VK_ERROR_OUT_OF_DEVICE_MEMORY`, and nothing said how full the card was; most ended before the first frame, on cards of
+4 GB or less. `oom_note` is one buffer for every thread: two failures at once can mix their numbers, in a line the run
+ends on anyway.
+
 ### The staging pool
 
 Staging memory comes from a pool of its own that keeps `STG_MIN_BLOCKS` blocks from its first use (at boot). In the

@@ -793,6 +793,11 @@ Defined in `runtime/memory.c`.
 - `mem_init()`: reserves every region; on a collision it re-runs the process (up to 20 times, `NX2SARIA_REEXEC`), then
   is fatal. It reads the settings (`game`: `runtime/cfg.h` `cfg_start()`).
 - `mem_commit_checked()`: commits, or logs the native error, the range and the commit.
+  `commit_failed()` puts the system's commit (in use and limit) and this process's own right after the byte count, before
+  the native error's advice: the telemetry keeps 300 characters of a fatal line, and with the numbers last all 29
+  commit-limit fatals of Windows 0.27.0 and 0.28.0-rc.1 in its 30 days up to 2026-12-02 arrived without them. The
+  launcher's `launcher/commit.py` `fatal_summary()` finds the error by its `Win32 1455 (ERROR_COMMITMENT_LIMIT)` part,
+  which stays.
 - `mem_start_note()`: a game's start: a warning line when the free commit is below the game's need
   (`runtime/mem_need.h`); 1 when it is.
 - `mem_guest_census()`: the committed bytes per guest region (`NX2SARIA_MEM_CENSUS`).
