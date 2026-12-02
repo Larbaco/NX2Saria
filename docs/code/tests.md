@@ -5661,6 +5661,15 @@ OpReturn (253), OpFunctionEnd (56). `cut_module()` is a module whose last instru
 what a write cut short leaves. The cut cases: not a whole number of words, and a last instruction that runs past the
 end.
 
+## `tests/vk_layers_check.py`
+
+Builds and runs `tests/vk_layers_check.c`: `runtime/vk/vk_layers.h`'s recording programs (by name, library and
+description), the words of `vk_layers_off` and their filters, and a filter the player set kept first. On Linux with a
+Vulkan loader the check also builds `runtime/vk/vk_layers.c` against it and writes an implicit test layer into a
+temporary `XDG_DATA_HOME` (a manifest whose library does not exist; the loader lists it all the same): with
+`vk_layers_off = 0` it is in the implicit layers line and named as Bandicam's, and with `recording` it is kept out and
+gone from the loader's list.
+
 ## `tests/vkmem_lifetime_check.c`
 
 The lifetime of pool records and VRAM mirrors against a reader on another thread, on the real

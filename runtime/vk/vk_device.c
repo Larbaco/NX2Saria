@@ -28,6 +28,7 @@
 #include "mesh_pipeline_check.h"
 #include "vk_mesh_path.h"
 #include "vk_mesh_fb.h"
+#include "vk_layers.h"
 
 PFN_vkGetDeviceProcAddr vk_dpa = vkGetDeviceProcAddr;
 
@@ -215,6 +216,7 @@ void vk_driver_cache_env(void) {
 static int create_instance(void) {
     vk_driver_cache_env();
     vk_dlssg_early();
+    vk_layers_env();
     const char *ext[12];
     uint32_t n_ext = (uint32_t)gfx_window_vk_extensions(ext, 7);
     const char *layers[] = {"VK_LAYER_KHRONOS_validation"};

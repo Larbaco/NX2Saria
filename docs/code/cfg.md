@@ -860,6 +860,8 @@ The device extensions `vk_device.c` pick_device requires (its k_required_ext): a
 
 ### `probe_gpu()`
 
+- `vk_layers_env()` before its instance (`runtime/vk/vk_layers.c`): the probe's instance is the process's first, and
+  implicit layers load into it too.
 - `const char *e = cfg_get("NX2SARIA_GPU_INDEX");`: as `vk_device.c` pick_device: the best device when unset
 
 A gpu_index that lists a card without gpu_name's name is dropped and the name decides, and a gpu_index alone that lists a card that is not a discrete one gives way to a discrete card the game can use, as in pick_device (`gpu_choice.h` gpuc_resolve): the preset has to be chosen for the card the game will use
