@@ -1102,11 +1102,12 @@ names this script's pid and gives no address. Needs the executable (`--exe`); no
 
 Builds and runs `tests/fatal_numbers_check.c`: each fatal line of `runtime/fatal_text.h` made with its widest numbers
 (6-digit MB and MiB, 64-bit counts and addresses, the longest `what` of `runtime/memory.c` and the Win32 advice of
-`runtime/platform/commit_error.h`) has its numbers within `FATAL_KEPT_CHARS`, and the commit line its `Win32 1455
+`runtime/platform/commit_error.h`; for the video memory lines a note with both the fullest heap and the VRAM heap) has its
+numbers within `FATAL_KEPT_CHARS`, and the commit line its `Win32 1455
 (ERROR_COMMITMENT_LIMIT)` too, and with the longest name the launcher knows, `Win32 1450 (ERROR_NO_SYSTEM_RESOURCES)`.
 The Python side checks that number against `telemetry/src/validate.ts` and passes the commit line, cut where the
 telemetry cuts it, to `launcher/commit.py` `fatal_summary()`. With the numbers after the advice, as before, the commit
-line's last number ended at character 388.
+line's last number ended at character 388. The widest video memory line, the replay's submit, ends at character 290.
 
 ## `tests/fatal_symbols_test.py`
 

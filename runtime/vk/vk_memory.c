@@ -5246,7 +5246,7 @@ void vk_upload_end(void) {
     plat_rmutex_unlock(&cmd_lock);
 }
 
-static char oom_note[200];
+static char oom_note[256];
 
 const char *vk_mem_oom_note(void) {
     VkCtx *c = vk_ctx();
@@ -5259,21 +5259,26 @@ const char *vk_mem_oom_note(void) {
     VmaBudget vb[VK_MAX_MEMORY_HEAPS];
     vmaGetHeapBudgets(c->vma, vb);
     const double M = 1048576.0;
-    int full = -1;
+    const VkMemoryHeap *heaps = c->mem_props.memoryHeaps;
+    double use[VK_MAX_MEMORY_HEAPS], cap[VK_MAX_MEMORY_HEAPS];
+    int full = -1, vram = -1;
     double ratio = -1;
     for (uint32_t h = 0; h < c->mem_props.memoryHeapCount && h < VK_MAX_MEMORY_HEAPS; h++) {
-        double use = c->has_memory_budget ? (double)b.heapUsage[h] : (double)vb[h].usage;
-        double cap = c->has_memory_budget ? (double)b.heapBudget[h] : (double)vb[h].budget;
-        double q = cap > 0 ? use / cap : 0;
+        use[h] = c->has_memory_budget ? (double)b.heapUsage[h] : (double)vb[h].usage;
+        cap[h] = c->has_memory_budget ? (double)b.heapBudget[h] : (double)vb[h].budget;
+        double q = cap[h] > 0 ? use[h] / cap[h] : 0;
         if (q > ratio) ratio = q, full = (int)h;
+        if (heaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT && (vram < 0 || heaps[h].size > heaps[vram].size))
+            vram = (int)h;
     }
     if (full < 0) return oom_note;
-    snprintf(oom_note, sizeof oom_note, VK_OOM_NOTE, full,
-             c->mem_props.memoryHeaps[full].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT ? "device-local" : "host",
-             c->mem_props.memoryHeaps[full].size / M,
-             c->has_memory_budget ? b.heapUsage[full] / M : vb[full].usage / M,
-             c->has_memory_budget ? b.heapBudget[full] / M : vb[full].budget / M, vb[full].statistics.blockBytes / M,
-             m_live_bytes / M);
+    size_t n = (size_t)snprintf(oom_note, sizeof oom_note, VK_OOM_NOTE, full,
+                                heaps[full].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT ? "device-local" : "host",
+                                heaps[full].size / M, use[full] / M, cap[full] / M, vb[full].statistics.blockBytes / M);
+    if (vram >= 0 && vram != full && n < sizeof oom_note)
+        n += (size_t)snprintf(oom_note + n, sizeof oom_note - n, VK_OOM_VRAM, vram, heaps[vram].size / M, use[vram] / M,
+                              cap[vram] / M, vb[vram].statistics.blockBytes / M);
+    if (n < sizeof oom_note) snprintf(oom_note + n, sizeof oom_note - n, VK_OOM_MIRRORS, m_live_bytes / M);
     return oom_note;
 }
 

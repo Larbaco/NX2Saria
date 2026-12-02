@@ -2168,16 +2168,20 @@ Takes no lock but the allocator's own: it may run with `cmd_lock` held.
 ### `vk_mem_oom_note()`
 
 A short text for an out-of-memory fatal line, made when called: the fullest heap by use against budget (its index, kind
-and size, use and budget, VMA's blocks on it) and the VRAM mirrors, read without `cmd_lock` (the budgets and
-`m_live_bytes` only), so it is safe on the replay's threads. The fatal lines of the upload submit, the replay's submit
+and size, use and budget, VMA's blocks on it); then, when it is not that heap, the VRAM heap, the largest device-local
+one, with the same numbers; then the VRAM mirrors. It is read without `cmd_lock` (the budgets and `m_live_bytes` only),
+so it is safe on the replay's threads. The fatal lines of the upload submit, the replay's submit
 (`runtime/vk/vk_sync.c` `hold_flush_locked()`) and the transient buffers (`runtime/vk/vk_exec_draw.c`) end with it,
-whatever their error, `VK_ERROR_UNKNOWN` (-13) included. The fullest heap and not the largest device-local one: a
-transient buffer lives in a host-visible heap, and on an AMD APU the carve-out marked device-local may not be the heap
-that fills. The telemetry keeps the first 300 characters of a fatal line and no log: in its 30 days up to 2026-12-02, 71
+whatever their error, `VK_ERROR_UNKNOWN` (-13) included. The fullest heap comes first, not the VRAM heap: a transient
+buffer lives in a host-visible heap, and on an AMD APU the carve-out marked device-local may not be the heap that fills.
+The VRAM heap comes too because the fullest alone does not say whether the card's own memory ran out: the first lines
+with the note, from 0.28.0-rc.5 on an RX 550 with 16 GB of RAM, named the host heap at 65% of its budget and nothing
+else. The telemetry keeps the first 300 characters of a fatal line and no log: in its 30 days up to 2026-12-02, 71
 Windows sessions of 0.27.0 and 0.28.0-rc.1 on 16 machines ended in one of those three lines, 61 of them with
 `VK_ERROR_OUT_OF_DEVICE_MEMORY`, and nothing said how full the card was; most ended before the first frame, on cards of
-4 GB or less. `oom_note` is one buffer for every thread: two failures at once can mix their numbers, in a line the run
-ends on anyway.
+4 GB or less. The widest note, with both heaps, ends at character 290 of the replay's line
+(`tests/fatal_numbers_check.py`). `oom_note` is one buffer for every thread: two failures at once can mix their
+numbers, in a line the run ends on anyway.
 
 ### The staging pool
 
