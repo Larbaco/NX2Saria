@@ -2202,6 +2202,21 @@ Whether every byte of [a, a + n) can be read: no free, inaccessible or no-access
 host reads of guest memory the guest itself may never make, such as a texture upload of a pool slot no shader samples
 (`runtime/vk/vk_exec_draw.c`, texture pools: stale slots point at unmapped memory).
 
+A gap between the known regions is Code RX to `mem_query()` (`taken_gap()`), which is right for the SDK but not for a
+host read: most of a gap is mapped by nobody, and a stale pointer of the game's that fell into one made the host read
+fault there (a probe without the main module did, through `runtime/input/motion_owner.c` `read_at()`). For a gap
+`readable_locked()` asks the host instead (`gap_readable()`, `plat_mem_readable()`): what the host has mapped there
+(the patch page after the main module, `runtime/patches/patches.c`) stays readable, the rest is not. The callers (the
+patch sets' readers, `motion_owner.c`, `camera_speed.c`, `frame_rate.c`, the texture checks, the tracker API, the
+kernel's events and frame walks) read the game's objects in the heap, the alias region and the modules; none of them
+reads a gap on purpose, and `gap_readable()` logs its first answers and every tenfold count after them, so a session
+that does shows it.
+
+### `gap_readable()`, `gap_due()`
+
+The host's answer for a gap, counted as mapped or not; a line at the 1st, 10th, 100th... check of each kind
+(`gap_due()`), with the address and both counts.
+
 ### `mem_table_readable()`
 
 1 when `readable_fast()` alone says every byte of [a, a + n) can be read: a range inside the heap and clear of the moved
