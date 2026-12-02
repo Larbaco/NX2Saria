@@ -2531,6 +2531,22 @@ static void preset_notice_tick(bool busy) {
     cfg_preset_notice_done();
 }
 
+static void write_watch_notice_tick(bool busy) {
+    static bool done;
+    if (done || busy || g_notice_until_ns) return;
+    char release[72];
+    const int state = plat_write_watch_state(release, sizeof release);
+    if (state < 0) return;
+    done = true;
+    if (state == 0) return;
+    char text[sizeof g_notice];
+    snprintf(text, sizeof text, menu_text(UI_MENU_WW_OFF_NOTICE), release);
+    notice(text);
+    g_notice_until_ns = plat_now_ns() + 12000000000ull;
+    rt_log("menu: notice shown: the write watch is off (kernel %s, %s): the game runs very slowly; it asks for Linux 6.7 "
+           "or later", release, state == 1 ? "older than 6.7" : "the kernel refused it");
+}
+
 static void vram_warn_tick(const MenuTarget *t, bool busy) {
     if (!vram_warn_due()) return;
     const int why = g_open.load(std::memory_order_relaxed) ? VRAM_WAIT_SETTINGS
@@ -2786,6 +2802,7 @@ static int overlay_frame(uint64_t frame, const MenuTarget *t, const char **shot)
     const bool capture_shows = bugcap_note(&cap_number, &cap_ok, cap_name) != 0;
     if (g_booting.load(std::memory_order_relaxed)) g_booting.store(0, std::memory_order_release);
     preset_notice_tick(capture_shows || g_open.load(std::memory_order_relaxed));
+    write_watch_notice_tick(capture_shows || g_open.load(std::memory_order_relaxed));
     vram_warn_tick(t, capture_shows || amiibo_note_shows());
     bool open = g_open.load(std::memory_order_relaxed);
     static bool was_open;

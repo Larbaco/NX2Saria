@@ -1573,6 +1573,27 @@ static int readable_fast(uint64_t a, uint64_t n) {
     return -1;
 }
 
+static volatile int64_t gap_unmapped, gap_mapped;
+
+static int gap_due(int64_t n) {
+    while (n >= 10 && n % 10 == 0) n /= 10;
+    return n == 1;
+}
+
+static int gap_readable(uint64_t a, uint64_t n) {
+    int ok = plat_mem_readable(a, n);
+    int64_t k = __atomic_add_fetch(ok ? &gap_mapped : &gap_unmapped, 1, __ATOMIC_RELAXED);
+    if (gap_due(k))
+        rt_log("mem: a readability check of %#llx+%#llx outside every known region found it %s (%lld such checks so "
+               "far; %lld of them mapped, %lld not)", (unsigned long long)a, (unsigned long long)n,
+               ok ? "mapped by the host: readable" : "unmapped: not readable, the read returns nothing",
+               (long long)(__atomic_load_n(&gap_mapped, __ATOMIC_RELAXED) +
+                           __atomic_load_n(&gap_unmapped, __ATOMIC_RELAXED)),
+               (long long)__atomic_load_n(&gap_mapped, __ATOMIC_RELAXED),
+               (long long)__atomic_load_n(&gap_unmapped, __ATOMIC_RELAXED));
+    return ok;
+}
+
 static int readable_locked(uint64_t a, uint64_t n) {
     int fast = readable_fast(a, n);
     if (fast >= 0) return fast;
@@ -1580,7 +1601,9 @@ static int readable_locked(uint64_t a, uint64_t n) {
         RtMemoryInfo r;
         query_locked(a, &r);
         if (r.state == ST_FREE || r.state == ST_INACCESSIBLE || !(r.perm & PERM_R) || r.base + r.size <= a) return 0;
-        a = r.base + r.size;
+        uint64_t next = r.base + r.size;
+        if (r.state == ST_CODE && module_index(a) < 0 && !gap_readable(a, (next < end ? next : end) - a)) return 0;
+        a = next;
     }
     return 1;
 }

@@ -4301,7 +4301,9 @@ writer:
   first word is the key XOR `MAGIC` (0x18029a7f).
 - `rect()`: a rectangle, counter-clockwise (filled, the CFF way) or clockwise (a counter). `cff_font()`: a CFF OpenType
   font with a 1000-unit em: code point -> (advance, draw(pen)). Every button glyph gets a distinct rectangle and
-  advance, so a glyph that moved is found by its outline. The other characters the PC prompts' keys show
+  advance, so a glyph that moved is found by its outline. Its `head` dates are set to 0: the builder stamps the time of the build, one
+  second at a time, and the two `External` fonts built a moment apart would differ there when a second turned between
+  them, which failed the comparison of two runs now and then. The other characters the PC prompts' keys show
   (`button_icons.PC_LABELS` of the defaults) are a block with a counter, each its own size. `PC_PANES` holds the
   diamond's letters with the default keys.
 - `Romfs`: a RomFS (`romfs.bin`, `index.json`) holding the files `make_romfs_patches.py` reads (RomFS path -> contents

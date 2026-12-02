@@ -1,4 +1,4 @@
-<!-- translation: lang=zh-Hans source=docs/known-issues.md source-hash=1d76e2e13c800b9f170bf9967e66aeee5e4341d0 reviewed=no -->
+<!-- translation: lang=zh-Hans source=docs/known-issues.md source-hash=d48e653097710d3cc82022d3aeff927e38d3e8a4 reviewed=no -->
 <!-- languages -->
 [English](../known-issues.md) · [Português (Brasil)](../pt-BR/known-issues.md) · [Русский](../ru/known-issues.md) · **简体中文**
 
@@ -12,7 +12,7 @@
 
 ## Linux 内核
 
-- **在 Linux 上，低于 6.7 的内核会让游戏慢很多。** 游戏通过内核的 userfaultfd 异步写保护来跟踪自己写过的内存，这一功能从 Linux 6.7 开始提供。没有它，在把内存复制到 GPU 的情况下游戏只有约 1 fps；在通过 udmabuf 共享这部分内存的情况下（[启动器指南](../launcher.md#linux-guest-memory)（英文））游戏仍能运行，但更慢，并且会有长时间卡顿。较新的内核如果编译时没有 userfaultfd，或者有沙盒阻止它，结果也一样。启动器会在主界面上提示（*Linux Kernel*），游戏日志会在 `mem: write watch off: ...` 一行中写出内核版本（正常时为 `mem: write watch on`）。请把系统更新到 Linux 6.7 或更高版本；SteamOS 3.8 已经满足。
+- **在 Linux 上，低于 6.7 的内核会让游戏慢很多。** 游戏通过内核的 userfaultfd 异步写保护来跟踪自己写过的内存，这一功能从 Linux 6.7 开始提供。没有它，在把内存复制到 GPU 的情况下游戏只有约 1 fps；在通过 udmabuf 共享这部分内存的情况下（[启动器指南](../launcher.md#linux-guest-memory)（英文））游戏仍能运行，但更慢，并且会有长时间卡顿。较新的内核如果编译时没有 userfaultfd，或者有沙盒阻止它，结果也一样。启动器会在主界面上提示（*Linux Kernel*），游戏启动时会显示几秒钟的提示，游戏日志会在 `mem: write watch off: ...` 一行中写出内核版本（正常时为 `mem: write watch on`）。请把系统更新到 Linux 6.7 或更高版本；SteamOS 3.8 已经满足。
 
 ## 图形
 
