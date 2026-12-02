@@ -37,7 +37,7 @@ bottom row has *Continue* and *Quit game*.
 Test hooks (`runtime/ui/menu.cpp`): `NX2SARIA_MENU_TEST=<frame>[:<frames per page>]` opens the menu at that presented
 frame and saves one swapchain shot per tab into `NX2SARIA_MENU_TEST_DIR`;
 `NX2SARIA_MENU_TEST_SET=<frame>:<key>=<value>[,...][;...]` sets settings at given frames without input (`SAVE=1`
-writes the settings file, `FOCUS=<key>` puts the cursor on that setting's row).
+writes the settings file, `FOCUS=<key>` puts the cursor on that setting's row, `RESTART=1` presses Restart now).
 
 Threads: the event functions are called by the window thread, `menu_toggle()` by whichever thread polls the pad, the
 overlay functions by the present path under its lock. ImGui itself runs on the present path only.
@@ -323,6 +323,12 @@ The test hooks:
   note). `FOCUS=<key>` (the `NX2SARIA_` prefix optional) puts the cursor on that setting's row and scrolls it into
   view when the row is next drawn (`opt_focus_key()`); for a bind cell, use `BIND_<action>#<cell>` with cell 0..2.
   `FOCUS` does not switch tabs.
+  `RESTART=1` does what the restart box's Restart now does (`gfx_window_request_restart()`): the game closes and
+  starts again with the same command line and environment (`runtime/platform/linux.c` `plat_restart()`). It first
+  takes `NX2SARIA_MENU_TEST_SET`, `NX2SARIA_MENU_TEST` and `NX2SARIA_MENU_TEST_CLICK` out of the environment, so the
+  new process does not repeat the test's changes and restart again; the rest (an input script, a boot map) it keeps.
+  A setting that needs a restart is proved by `<frame>:<KEY>=<value>,SAVE=1;<later frame>:RESTART=1`: the new
+  process reads it from the settings file. `tools/run_game.py` follows the new process (`follow_restarts()`).
 
 `g_test`: `at[]` holds the `NX2SARIA_MENU_TEST` frames, in order; `n_at` how many and `next_at` the next to open at;
 `opened` the frame the hook opened the menu (0 not yet); `page` the tab being shot (-1 none); `n_sets` and `next_set`

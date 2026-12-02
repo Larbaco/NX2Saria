@@ -4528,6 +4528,14 @@ and thirty-second octaves. `decode()` turns four report bytes into (amp_low step
 freq_high Hz). In `check_sweep()` the tolerance is half a frequency step (2^(1/64)) and the rounding of a float
 (1.0005), and at a boundary between two steps either neighbour is the nearest.
 
+## `tests/run_game_restart_check.py`
+
+Linux. Runs `tools/run_game.py` on a stand-in game, a Python script named `ocarina`, that restarts itself as the game's
+Restart does: it starts a new process carrying `NX2SARIA_RESTART_WAIT=<its pid>.1` and exits. Checked: the runner waits
+for the new process and the run ends with its exit code (7); the log has the runner's restart line and the new
+process's lines; with `--wall 4` and a new process that runs a minute, the runner stops it (exit code 124) within the
+wall; no stand-in is left running. No game files, no GPU.
+
 ## `tests/runtime_dirs_check.py`
 
 The runtime's folders by subsystem ([architecture.md](../architecture.md#runtime-folders)) as the build scripts see
