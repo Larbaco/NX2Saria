@@ -27,6 +27,7 @@
 #include "stutter_map.h"
 #include "vk_dlaa.h"
 #include "mesh_emu_spirv.h"
+#include "fatal_text.h"
 
 #define MAX_BINDINGS 128
 #define MAX_DESC 1024
@@ -360,7 +361,7 @@ static uint8_t *scratch(VkExec *ex, uint64_t size, VkBuffer *buf, VkDeviceSize *
                        (int)res, freed / 1048576.0, again == VK_SUCCESS ? "made at the second try" : "refused again");
             res = again;
         }
-        if (res != VK_SUCCESS) rt_fatal("vk: transient buffer of %llu bytes failed (%d)", (unsigned long long)n, (int)res);
+        if (res != VK_SUCCESS) rt_fatal(VK_TRANSIENT_FATAL, (unsigned long long)n, (int)res, vk_mem_oom_note());
         c->map = info.pMappedData, c->size = n, c->used = 0;
         r->nchunks++;
     }

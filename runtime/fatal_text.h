@@ -1,0 +1,10 @@
+#pragma once
+
+#define FATAL_KEPT_CHARS 300
+
+#define MEM_COMMIT_FATAL                                                                                               \
+    "memory: commit %s %#llx+%#llx failed (%llu bytes, commit %.0f of %.0f MB in use, this process %.0f MB, %s)"
+#define VK_OOM_NOTE "; fullest heap %d (%s, %.0f MiB): use %.0f of budget %.0f MiB, VMA %.0f MiB; VRAM mirrors %.0f MiB"
+#define VK_UPLOAD_FATAL "vk: upload submit failed (%d)%s"
+#define VK_HELD_FATAL "vk: vkQueueSubmit2 of %d held submissions up to value %llu failed (%d)%s"
+#define VK_TRANSIENT_FATAL "vk: transient buffer of %llu bytes failed (%d)%s"

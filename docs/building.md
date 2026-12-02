@@ -863,6 +863,8 @@ A change to the launcher's pre-play commit warning (`launcher/commit.py`) passes
 (the page-file mode, threshold, message, logged figures, warning setting and default Yes choice) and
 `python tests\mem_commit_message_check.py` (the Windows allocation errors that include page-file advice). Both run
 without game files or Windows.
+A change to a fatal line of `runtime/fatal_text.h` (the memory failures whose numbers the telemetry keeps) passes
+`python tests\fatal_numbers_check.py`, which needs only a C compiler.
 A change to when a start does the whole warm on the boot screen (`runtime/vk/boot_warm.h`, `runtime/vk/vk_pipeline.c`
 `bf_decide`) passes `python tests\boot_warm_check.py`, which builds the header alone: the warm after a driver change,
 its continuation by a later start, the end of the tries, no second warm once one is done, and what a marker left by
