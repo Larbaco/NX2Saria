@@ -398,6 +398,27 @@ shutdown) waited for that event, and a window that got none never closed.
 - It returns `(how, undo)`: `how`, for the log, is `woken through a socket` or `checked every 0.25 s`; `undo()` puts
   back what was there before, and is called after the event loop.
 
+## `launcher/fatal_symbols.py`
+
+Names the address of a crash in the game's own executable (`nx2saria+0x...` in the FATAL line) from the map its build
+wrote beside it (`nx2navi.map`; `tools/build_game.py` links with `--Map`, and `tools/make_game.py` `write_runtime_map()`
+leaves out the lifted functions). The executable is made on the player's PC, but the same version puts the same code at
+the same place: the telemetry of 30 days up to 2026-12-02 had `nx2saria+0xea33ac3` on 8 machines and three versions and
+an `abort` at `nx2saria+0x105a1ee5` on two different machines of 0.27.0, with nothing to say what they were.
+
+- `name_fatal()`: the line with `= <function>+<offset>` inside the parentheses after the address, `in lifted function
+  f_<address>` when the log's line after the FATAL line names one (the crash handler, `runtime/main.c`
+  `crash_handler()`, writes it only for lifted code), or `in <object>` for lifted code without that line. The map's
+  static helpers inside a lifted object (`nan2_s` and the like) are never taken for a name, and an address in no `.text`
+  object of the map gets none (the nearest symbol before it would be a confident wrong name). Unchanged, with a
+  `telemetry:` line saying why, when there is no map, when the file has no linker map header, when the map is more than
+  `STALE_S` (60 s) older than the executable (another build's), or when the address is outside every object. Names
+  longer than `NAME_MAX` (60) lose their parameter list, or are cut at their last `::` within the 60.
+- `parse_map()`: lld's map in both forms, by the columns of its header: the COFF one of Windows (addresses relative to
+  the image, as the crash offset is) and the ELF one of Linux (link addresses: the crash offset counts from the first
+  section's page, 0x200000; a crash at host 0x11627870 was `nx2saria+0x11427870`). A line whose text starts in the
+  `Symbol` column is a symbol, in the `In` column an input section (`.text` ones give the objects).
+
 ## `launcher/feed.py`
 
 Where updates come from ([launcher.md](../launcher.md#updating)).
@@ -2237,6 +2258,9 @@ Apply can be far from the start.
 - The line: `telemetry: the last run ended in a crash; a summary was made from its FATAL line, with the hardware and
   settings of logs/session-start.json (<n> of <m> fields null)`, or `..., without hardware or settings: <why> (<n> of
   <m> fields null)`, where `<why>` says which of the four it was.
+- The FATAL line goes through `launcher/fatal_symbols.py` `name_fatal()` first, so an address in the game's own executable
+  reaches the telemetry with the function it fell in; anything that fails there leaves the line unnamed and logs
+  `telemetry: the crash address was not named: <error>`, and the summary is made all the same.
 
 `session_header()` returns `(the header, '')` or `(None, why there is none)`. `_take_header()` copies the header's
 values of `HEADER_KEYS` into the summary.
