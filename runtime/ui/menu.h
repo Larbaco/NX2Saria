@@ -39,6 +39,7 @@ void menu_boot_set(int phase, long long done, long long total);
 int menu_boot_frame(const MenuTarget *t);
 void menu_vk_release(void);
 int menu_font_check(void);
+void menu_glyphs_want(const char *text);
 void menu_text_input_follow(int want);
 
 void gfx_window_apply_settings(void);

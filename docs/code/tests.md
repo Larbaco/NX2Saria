@@ -5544,8 +5544,12 @@ no id without a use, no string without an id. It reads the sources as text; no c
 - The tables `text_en`, `text_ru`, `text_pt_br` and `text_zh_hans`: a string for an id the header does not declare
   fails, as do two strings for one id in one table (the compiler keeps the last without a word), a string in a
   language for an id English has none for, and an id without an English string (it would show as nothing in every
-  language). A missing Russian, Brazilian Portuguese or Chinese string is allowed, since `ui_text_in()` shows the
-  English one; the summary line counts them per language.
+  language). A missing Russian, Brazilian Portuguese or Chinese string fails too: `ui_text_in()` would show the
+  English one in the middle of that language's menu. In 2026-11 the menu showed 40 such strings in Russian, 28 in
+  Brazilian Portuguese and 46 in Chinese inside `UI_MENU_FIRST..UI_MENU_LAST_ID`, and 27 more after it (Upscaling,
+  Frame generation and their notes), so the check asks for every id, not only that range. The summary line still
+  counts them per language; the self-test drops one Brazilian Portuguese string inside the range and one Chinese one
+  after it, and adds an id with its English string alone.
 
 - `FILE_NAME_GLYPHS`: the characters `runtime/ui/ui_text.c` `file_name_glyphs_zh_hans` must hold, and
   `ui_text_visit()` must hand that list to the font builder (`glyph_problems()`), so the Simplified Chinese glyph set

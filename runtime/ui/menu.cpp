@@ -1,5 +1,6 @@
 // Contains code Copyright (c) 2026 Peiikai, Copyright (c) 2026 Revivedx and the Savage Wind Recomp contributors (MIT; see
 // THIRD_PARTY_NOTICES.md).
+#include <algorithm>
 #include <atomic>
 #include <limits.h>
 #include <math.h>
@@ -419,6 +420,40 @@ static void add_row_glyphs(void *ctx, const char *text) {
     static_cast<ImFontGlyphRangesBuilder *>(ctx)->AddText(text);
 }
 
+enum { WANT_MAX = 4096 };
+static std::vector<ImWchar> g_want;
+static bool g_want_new, g_want_off;
+static unsigned g_want_over, g_atlas_n;
+static uint64_t g_want_built_ns;
+
+extern "C" void menu_glyphs_want(const char *text) {
+    if (!text || g_want_off) return;
+    ImFontAtlas *fa = g_ctx_ok ? ImGui::GetIO().Fonts : nullptr;
+    ImFont *font = fa && fa->IsBuilt() && fa->Fonts.Size ? fa->Fonts[0] : nullptr;
+    for (const char *p = text; *p;) {
+        unsigned c = 0;
+        int n = ImTextCharFromUtf8(&c, p, nullptr);
+        if (n <= 0) break;
+        p += n;
+        if (c < 0x80 || c > IM_UNICODE_CODEPOINT_MAX) continue;
+        if (font && font->FindGlyphNoFallback((ImWchar)c)) continue;
+        auto at = std::lower_bound(g_want.begin(), g_want.end(), (ImWchar)c);
+        if (at != g_want.end() && *at == (ImWchar)c) continue;
+        if (g_want.size() >= WANT_MAX) {
+            g_want_over++;
+            continue;
+        }
+        g_want.insert(at, (ImWchar)c);
+        g_want_new = true;
+    }
+}
+
+static bool in_ranges(const ImWchar *r, unsigned c) {
+    for (; r[0]; r += 2)
+        if (c >= r[0] && c <= r[1]) return true;
+    return false;
+}
+
 static uint8_t *g_game_font, *g_title_font_data;
 static size_t g_game_font_n, g_title_font_n;
 static ImFont *g_title_font;
@@ -437,30 +472,21 @@ static void game_fonts_read(void) {
 
 static int fonts_up(float scale) {
     enum { N = sizeof kCjk / sizeof *kCjk };
+    uint64_t t0 = plat_now_ns();
+    g_want_new = false;
     ImFontAtlas *fa = ImGui::GetIO().Fonts;
     fa->Clear();
     game_fonts_read();
     g_title_font = nullptr;
-    ImFontConfig fc;
-    fc.FontDataOwnedByAtlas = false;
-    if (g_game_font) {
-        fa->AddFontFromMemoryTTF(g_game_font, (int)g_game_font_n, 25.5f * scale, &fc, kRanges);
-        ImFontConfig rc;
-        rc.MergeMode = true;
-        rc.FontDataOwnedByAtlas = false;
-        fa->AddFontFromMemoryTTF((void *)roboto_ttf, (int)sizeof roboto_ttf, 26.0f * scale, &rc, kRanges);
-    } else {
-        fa->AddFontFromMemoryTTF((void *)roboto_ttf, (int)sizeof roboto_ttf, 26.0f * scale, &fc, kRanges);
-    }
     uint8_t *data[N] = {};
     uint64_t sizes[N] = {};
-    ImVector<ImWchar> ranges[N], title_ranges[N];
+    stbtt_fontinfo info[N], roboto;
     int merged = 0;
     for (int i = 0; i < N; i++) {
         char path[512];
         uint64_t &size = sizes[i];
         if (!plat_font_path(kCjk[i].lang, path, sizeof path) || !(data[i] = plat_file_read(path, &size))) continue;
-        if (!font_usable(data[i], size)) {
+        if (!font_usable(data[i], size) || !stbtt_InitFont(&info[i], data[i], stbtt_GetFontOffsetForIndex(data[i], 0))) {
             rt_log("menu: system font %s left out: the font parser cannot read it (%llu bytes)", path,
                    (unsigned long long)size);
             free(data[i]);
@@ -468,7 +494,47 @@ static int fonts_up(float scale) {
             continue;
         }
         merged++;
-        ImFontGlyphRangesBuilder b;
+    }
+    int first = -1;
+    const char *lang = ui_text_menu_lang();
+    for (int i = 0; i < N; i++)
+        if (data[i] && !strcmp(kCjk[i].lang, lang)) first = i;
+    int roboto_ok = stbtt_InitFont(&roboto, roboto_ttf, 0);
+    ImFontGlyphRangesBuilder roboto_b, cjk_b[N];
+    roboto_b.AddRanges(kRanges);
+    int extra = 0, none = 0;
+    for (ImWchar c : g_want) {
+        if (in_ranges(kRanges, c)) continue;
+        int at = -2;
+        if (roboto_ok && stbtt_FindGlyphIndex(&roboto, c)) at = -1;
+        for (int k = -1; at == -2 && k < N; k++) {
+            int i = k < 0 ? first : k;
+            if (i >= 0 && data[i] && stbtt_FindGlyphIndex(&info[i], c)) at = i;
+        }
+        if (at == -2) {
+            none++;
+            continue;
+        }
+        extra++;
+        if (at < 0) roboto_b.AddChar(c);
+        else cjk_b[at].AddChar(c);
+    }
+    ImVector<ImWchar> roboto_ranges, ranges[N], title_ranges[N];
+    roboto_b.BuildRanges(&roboto_ranges);
+    ImFontConfig fc;
+    fc.FontDataOwnedByAtlas = false;
+    if (g_game_font) {
+        fa->AddFontFromMemoryTTF(g_game_font, (int)g_game_font_n, 25.5f * scale, &fc, kRanges);
+        ImFontConfig rc;
+        rc.MergeMode = true;
+        rc.FontDataOwnedByAtlas = false;
+        fa->AddFontFromMemoryTTF((void *)roboto_ttf, (int)sizeof roboto_ttf, 26.0f * scale, &rc, roboto_ranges.Data);
+    } else {
+        fa->AddFontFromMemoryTTF((void *)roboto_ttf, (int)sizeof roboto_ttf, 26.0f * scale, &fc, roboto_ranges.Data);
+    }
+    for (int i = 0; i < N; i++) {
+        if (!data[i]) continue;
+        ImFontGlyphRangesBuilder &b = cjk_b[i];
         b.AddText(ui_text_in("en", kCjk[i].name));
         ui_text_visit(kCjk[i].lang, add_row_glyphs, &b);
         for (int k = 0; k < cheats_count(); k++)
@@ -479,7 +545,7 @@ static int fonts_up(float scale) {
         ImFontConfig mc;
         mc.MergeMode = true;
         mc.FontDataOwnedByAtlas = false;
-        fa->AddFontFromMemoryTTF(data[i], (int)size, 26.0f * scale, &mc, ranges[i].Data);
+        fa->AddFontFromMemoryTTF(data[i], (int)sizes[i], 26.0f * scale, &mc, ranges[i].Data);
     }
     if (g_title_font_data) {
         ImFontConfig tc;
@@ -515,7 +581,14 @@ static int fonts_up(float scale) {
     fa->ClearInputData();
     fa->ClearTexData();
     for (uint8_t *d : data) free(d);
-    rt_log("menu: font atlas at %.1f px, language names from %d of %d system fonts", 26.0f * scale, merged, (int)N);
+    g_want_built_ns = plat_now_ns();
+    g_atlas_n++;
+    if (g_atlas_n <= 8 || !(g_atlas_n & (g_atlas_n - 1)))
+        rt_log("menu: font atlas %u at %.1f px, language names from %d of %d system fonts; %d glyphs added for names "
+               "and text read at run time, %d characters in no font (drawn as ?)%s; atlas %dx%d (%.1f MiB), made in "
+               "%.1f ms", g_atlas_n, 26.0f * scale, merged, (int)N, extra, none,
+               g_want_over ? ", more left out past the limit" : "", aw, ah, aw * ah * 4.0 / 1048576.0,
+               (plat_now_ns() - t0) / 1e6);
     g_font_scale = ok ? scale : 0;
     return ok;
 }
@@ -527,7 +600,12 @@ static int fonts_for(float scale, uint64_t now) {
     ImGuiIO &io = ImGui::GetIO();
     if (g_font_scale == scale) {
         io.FontGlobalScale = 1;
-        return 1;
+        if (!g_want_new || now - g_want_built_ns < 500000000ull || fonts_up(scale)) return 1;
+        rt_log("menu: the font atlas with %d added glyphs could not be made; it is made again without them, and no "
+               "more are added this session", (int)g_want.size());
+        g_want_off = true;
+        g_want.clear();
+        return fonts_up(scale);
     }
     if (scale != g_scale_seen) g_scale_seen = scale, g_scale_seen_ns = now;
     if (g_font_scale > 0 && now - g_scale_seen_ns < 250000000ull) {
