@@ -34,9 +34,14 @@ enum { PANE_LAYOUT = 0x18, PANE_MTX = 0x28, PANE_SIZE = 0x58, PANE_ALPHA = 0x74,
 enum { LYT_PANES = 0x100, LYT_HOST = 0x108, LYT_TREE = 0x110 };
 
 static uint64_t main_lo, main_hi;
+static uint64_t g_checks, g_os_checks;
 
 static int ok_at(uint64_t p, uint64_t n) {
-    return p >= 0x10000 && p < (1ull << 47) && mem_host_readable(p, n);
+    g_checks++;
+    if (p < 0x10000 || p >= (1ull << 47)) return 0;
+    if (mem_table_readable(p, n)) return 1;
+    g_os_checks++;
+    return mem_host_readable(p, n);
 }
 static uint64_t rd64(uint64_t a) { uint64_t v; memcpy(&v, (const void *)(uintptr_t)a, 8); return v; }
 static uint32_t rd32(uint64_t a) { uint32_t v; memcpy(&v, (const void *)(uintptr_t)a, 4); return v; }
@@ -258,7 +263,22 @@ static void no_menu_input(MmClicks *c) {
     mm_clicks_sync(c, input_menu_mouse_presses(0), input_menu_mouse_presses(1));
 }
 
-void menu_mouse_screen_host(Cpu *c) {
+#define COST_UPDATES 3600
+#define COST_LINES 24
+static void cost_note(uint64_t ns) {
+    static uint64_t n, all, longest, checks0, os0;
+    static int lines;
+    n++, all += ns;
+    if (ns > longest) longest = ns;
+    if (n < COST_UPDATES) return;
+    if (lines++ < COST_LINES)
+        rt_log("menu_mouse: %llu screen updates took %.2f ms in all (%.1f us each, the longest %.3f ms); %llu pointer "
+               "checks, %llu of them by a system call", (unsigned long long)n, all / 1e6, all / 1e3 / n, longest / 1e6,
+               (unsigned long long)(g_checks - checks0), (unsigned long long)(g_os_checks - os0));
+    n = all = longest = 0, checks0 = g_checks, os0 = g_os_checks;
+}
+
+static void screen_host(Cpu *c) {
     static int inited;
     static uint64_t last_screen;
     static char last_name[48];
@@ -467,6 +487,12 @@ void menu_mouse_screen_host(Cpu *c) {
         if (e == focused) mm_queue(pending, MM_A, 1), st.click_a++;
         else pend_entry = e, pend_until = now + 300;
     }
+}
+
+void menu_mouse_screen_host(Cpu *c) {
+    uint64_t t0 = plat_now_ns();
+    screen_host(c);
+    cost_note(plat_now_ns() - t0);
 }
 
 void menu_mouse_poll(uint64_t *buttons) {

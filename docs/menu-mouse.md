@@ -116,6 +116,11 @@ a text entry is open, the host function does nothing: the overlay has the mouse.
   pointer showed (the first 8 times).
 - `menu_mouse: no menu for the mouse: <reason> (...)`: why no screen is for the mouse, each time the reason or the
   objects change (12 lines; 60 with `NX2SARIA_MENU_CURSOR_LOG=1`). In play it says `no focused entry`.
+- `menu_mouse: 3600 screen updates took T ms in all (U us each, the longest L ms); P pointer checks, S of them by a
+  system call`: what the host function cost, every 3600 screen updates (24 lines a session), in play and in the menus
+  alike. A pointer into the game's heap is checked on the runtime's own page table; only the others go to the system
+  (a VirtualQuery on Windows), so S stays a small part of P and the pause menu, which checks every entry of its screen
+  at each update, costs microseconds an update on Windows as on Linux.
 
 ## Testing
 

@@ -1591,6 +1591,13 @@ int mem_readable(uint64_t a, uint64_t n) {
     return ok;
 }
 
+int mem_table_readable(uint64_t a, uint64_t n) {
+    plat_mutex_lock_shared(&lock);
+    int ok = readable_fast(a, n) == 1;
+    plat_mutex_unlock_shared(&lock);
+    return ok;
+}
+
 int mem_read_hold(uint64_t a, uint64_t n) {
     plat_mutex_lock_shared(&lock);
     if (readable_locked(a, n)) return 1;

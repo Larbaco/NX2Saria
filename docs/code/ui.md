@@ -2468,6 +2468,31 @@ State shared between the interface thread and the pad read:
 The log has one line per menu the mouse was used in, written when the focus leaves it (`Stats`, `stats_flush()`), at
 most `LOG_MENUS` (48) a session.
 
+### `ok_at()`
+
+A pointer of the game's is read only when every byte of it can be read. The runtime's page table answers first
+(`runtime/memory.c` `mem_table_readable()`: the heap and the alias region, no system call); anything it does not
+vouch for goes to `mem_host_readable()`, the system's answer. `g_checks` counts the checks and `g_os_checks` those that
+went to the system, for `cost_note()`. A read of an armed page of the lazy write-back fetches it first
+(`runtime/memory.c` `lazy_fault()`), as a read by the game itself would, and a reserved page of the lazy heap is
+committed by `heap_lazy_fault()`.
+
+The page table does not answer alone: `mem_readable()` takes a gap of the address space or the kernel region past its
+committed end for readable, and a stale pointer of the game's there would fault with nothing to catch it.
+
+Every check went to `mem_host_readable()` before, whose `plat_mem_readable()` is a VirtualQuery per call on Windows
+(`runtime/platform/win32.c`). The pause menu's update checks each entry of the focused screen, its button and the panes
+above it, at every screen update. VirtualQuery and the replay's write-watch queries (GetWriteWatch, under `vm_lock` in
+`runtime/memory.c`, whose notes show the process's page calls waiting behind those queries) both take the process's
+address-space lock. Issue #38, an RX 7800 XT on Windows 11 with 0.21.2: play at 60 fps, the pause menu at 20. In the
+menu the write-watch queries took 16 to 21 ms a frame against 0.5 ms in play, about 36 in every 60 frames took over 4 ms
+and the longest 46 to 51 ms, and one frame in three had a replay of about 45 ms, nearly all of it a single draw that
+waited in such a query with the texture lock held. The game's step followed the longer frames (2.3 to 3.0 frames an
+update, `runtime/pacing/frame_rate.c`), and the game's main thread ran about 14 ms a frame against 3 in play. The stalls
+started at the frame this module first found `PlusMenu_00`; with the settings overlay open, which makes this module
+return before its reads, the same menu ran at 60 fps and the queries took 0.16 ms a frame. Linux's `plat_mem_readable()`
+reads a byte a page and does not meet the write-watch queries, so the Linux bench never showed it.
+
 ### `game_object()`
 
 An object of the game: readable, aligned to 8, and its vtable in main's image.
@@ -2545,7 +2570,17 @@ position is the input script's.
 
 No menu takes the mouse now: wheel notches and button presses so far are taken as seen, not kept for the next menu.
 
+### `cost_note()`
+
+What `menu_mouse_screen_host()` cost: every `COST_UPDATES` (3600) screen updates one line with their time in all, each
+and the longest (the first update's start line and any log line written inside count too), and the pointer checks
+`ok_at()` made and how many of them went to the system, at most `COST_LINES` (24) a session.
+
 ### `menu_mouse_screen_host()`
+
+Times `screen_host()` for `cost_note()`.
+
+### `screen_host()`
 
 Runs at every interface screen's update, before the focus manager's controls take a reserved focus. `x19` (and `x0`)
 is the screen. It changes no register.
@@ -2703,8 +2738,9 @@ the log: [quit-menu.md](../quit-menu.md).
 
 The runtime calls no game code. The set `quit_menu` (`recomp/patches-v111.txt`) has seven sites; three call host
 functions, four make the game call its own text helper once more in each screen. The readers of the game's objects
-(`ok_at()`, `game_object()`, `pane_parent()`, the offsets) are the ones of `runtime/ui/menu_mouse.c`, whose notes
-name each field; they are repeated here so that neither file needs the other.
+(`ok_at()`, `game_object()`, `pane_parent()`, the offsets) are the ones of `runtime/ui/menu_mouse.c`, whose notes name
+each field; they are repeated here so that neither file needs the other. `ok_at()` asks the runtime's page table first,
+as `runtime/ui/menu_mouse.c` `ok_at()` does, and for the same reason.
 
 The title screen's own fields: +0x2c8 the number of its buttons, +0x2d0 their array, +0x2e8 its menu shown
 (`TITLE_COUNT`, `TITLE_BUTTONS`, `TITLE_MENU`). The entries of a screen are in the order its buttons were made, so the
@@ -2931,9 +2967,10 @@ taken and the log: [pause-settings-tab.md](../pause-settings-tab.md). The menu s
 
 The runtime calls no game code and changes no file. The readers of the game's objects (`ok_at()`, `game_object()`,
 `pane_parent()`, `pane_shown()`, the offsets) are those of `runtime/ui/menu_mouse.c` and `runtime/ui/quit_menu.c`, whose
-notes name each field; they are repeated here so that no file needs another. Its own: the header's +0x328, the number
-of categories, and +0x330, their objects (`HDR_COUNT`, `HDR_CATS`), each with its layout's holder at +0x20 (`CAT_LAYOUT`);
-a layout's name at +0xf8 (`LYT_NAME`).
+notes name each field; they are repeated here so that no file needs another. Its own: the header's +0x328, the number of
+categories, and +0x330, their objects (`HDR_COUNT`, `HDR_CATS`), each with its layout's holder at +0x20 (`CAT_LAYOUT`);
+a layout's name at +0xf8 (`LYT_NAME`). `ok_at()` asks the runtime's page table first, as `runtime/ui/menu_mouse.c`
+`ok_at()` does, and for the same reason.
 
 `PauseTabView`: the tab's box in the header and the page's box, as fractions of the picture (x0, y0, x1, y1, from the
 top left), the name's alpha, and whether each was seen lately (`header` within 100 ms, `page_ok` within `SEEN_MS`,
