@@ -48,6 +48,63 @@ class CommitWarningTest(unittest.TestCase):
         self.assertTrue(text.endswith('Play anyway?'))
         self.assertEqual(commit.commit_warning(24576, 24576), '')
 
+    def request_with(self, ram, managed=True, commit_info=(9000, 40000), settings=None, need=24576):
+        lines = []
+        with mock.patch.object(commit.winsys, 'system_commit_info', return_value=(*commit_info, ram)), \
+                mock.patch.object(commit.winsys, 'page_file_is_system_managed', return_value=managed), \
+                mock.patch.object(commit, 'game_commit_need', return_value=need):
+            request = commit.play_memory_request('game', lines.append, settings)
+        return request, lines
+
+    def test_little_ram_is_said_with_any_page_file(self):
+        request, lines = self.request_with(7816)
+        self.assertIsNotNone(request)
+        self.assertEqual(request.ram, 7816)
+        self.assertFalse(request.commit)
+        text = commit.play_memory_warning(request)
+        self.assertIn('This PC has 7.6 GB of RAM', text)
+        self.assertIn('three in four sessions', text)
+        self.assertIn('did not end normally', text)
+        self.assertIn("Don't warn me again", text)
+        self.assertTrue(text.endswith('Play anyway?'))
+        self.assertNotIn('32768 MB', text)
+        self.assertIn('RAM below the 10240 MiB the game needs in play, asked', lines[0])
+
+    def test_enough_ram_and_commit_ask_nothing(self):
+        request, lines = self.request_with(16290)
+        self.assertIsNone(request)
+        self.assertNotIn('RAM below', lines[0])
+        self.assertIsNone(self.request_with(10240)[0])
+
+    def test_little_ram_and_little_commit_say_both(self):
+        request, _ = self.request_with(7816, managed=False, commit_info=(18000, 20000))
+        text = commit.play_memory_warning(request)
+        self.assertIn('This PC has 7.6 GB of RAM', text)
+        self.assertIn('Windows has 2000 MiB', text)
+        self.assertEqual(text.count('Play anyway?'), 1)
+
+    def test_the_warning_setting_hides_the_ram_question_but_not_the_log(self):
+        request, lines = self.request_with(5989, settings={'warn_low_commit': False})
+        self.assertIsNone(request)
+        self.assertIn('RAM below the 10240 MiB the game needs in play, not shown', lines[0])
+
+    def test_mem_need_mb_0_hides_the_ram_question_too(self):
+        request, lines = self.request_with(7816, need=0)
+        self.assertIsNone(request)
+        self.assertIn('disabled by mem_need_mb; RAM below the 10240 MiB the game needs in play, not shown', lines[0])
+
+    def test_an_older_request_still_reads_as_a_commit_warning(self):
+        request = commit.MemoryRequest(9000, 24576, False)
+        self.assertIn('Windows has 9000 MiB', commit.play_memory_warning(request))
+
+    def test_linux_logs_little_ram_only(self):
+        lines = []
+        with mock.patch.object(commit.winsys, 'system_commit_info', return_value=None), \
+                mock.patch.object(commit, 'linux_ram_mb', return_value=7900.0), \
+                mock.patch.object(commit.os, 'name', 'posix'):
+            self.assertIsNone(commit.play_memory_request('game', lines.append))
+        self.assertEqual(lines, ['play memory: 7900.0 MiB RAM, below the 10240 MiB the game needs in play (log only here)'])
+
     def test_short_fatal_keeps_memory_advice_visible(self):
         fatal = ('memory: commit physical memory 0x558200000+0x31fc000 failed (52412416 bytes, Win32 1455 '
                  '(ERROR_COMMITMENT_LIMIT): Windows ran out of memory it can promise ..., commit 22000 of 22000 MB)')
