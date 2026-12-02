@@ -19,24 +19,18 @@ int main(void) {
 
     char why[200];
     uint64_t pool = 0x98000000ull, cap = vk_span_cap(2147483647ull * MIB);
-    vk_unbacked_why(why, sizeof why, 1, 0, pool, cap, 2147483647ull * MIB);
+    vk_unbacked_why(why, sizeof why, 1, pool, cap, 2147483647ull * MIB);
     CHECK(strstr(why, "larger than the 1024 MiB") && strstr(why, "udmabuf's 2147483647 MiB"),
           "the 2432 MiB pool on an unlimited udmabuf: \"%s\"", why);
-    vk_unbacked_why(why, sizeof why, 1, 0, pool, vk_span_cap(1024 * MIB), 1024 * MIB);
+    vk_unbacked_why(why, sizeof why, 1, pool, vk_span_cap(1024 * MIB), 1024 * MIB);
     CHECK(strstr(why, "larger than the 1024 MiB") && strstr(why, "udmabuf's 1024 MiB"),
           "the 2432 MiB pool on a 1024 MiB udmabuf: \"%s\"", why);
-    vk_unbacked_why(why, sizeof why, 1, 0, 64 * MIB, cap, 2147483647ull * MIB);
+    vk_unbacked_why(why, sizeof why, 1, 64 * MIB, cap, 2147483647ull * MIB);
     CHECK(!strcmp(why, "the import failed"), "a pool under the cap: \"%s\"", why);
-    vk_unbacked_why(why, sizeof why, 0, 0, pool, cap, 0);
+    vk_unbacked_why(why, sizeof why, 0, pool, cap, 0);
     CHECK(!strcmp(why, "the import failed"), "dma-bufs off: \"%s\"", why);
-    vk_unbacked_why(why, 8, 1, 0, pool, cap, 2147483647ull * MIB);
+    vk_unbacked_why(why, 8, 1, pool, cap, 2147483647ull * MIB);
     CHECK(strlen(why) == 7, "a short buffer is cut and ended: %zu bytes", strlen(why));
-
-    vk_unbacked_why(why, sizeof why, 1, 1, 64 * MIB, cap, 1024 * MIB);
-    CHECK(strstr(why, "no room for its span in the GTT budget") != NULL, "a pool the GTT budget refused: \"%s\"", why);
-    vk_unbacked_why(why, sizeof why, 1, 1, pool, vk_span_cap(1024 * MIB), 1024 * MIB);
-    CHECK(strstr(why, "larger than the 1024 MiB") != NULL, "a pool over the cap says so even when the budget refused too: "
-          "\"%s\"", why);
 
     printf("span_cap_check: %s\n", fails ? "FAILED" : "ok");
     return fails != 0;

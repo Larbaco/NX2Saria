@@ -164,9 +164,7 @@ static int dmabuf_exts;
 static uint64_t dmabuf_limit, udmabuf_limit;
 static int gtt_heap = -1;
 static uint64_t gtt_size, gtt_limit, gtt_margin_b;
-static uint64_t gtt_cut_n, gtt_cut_saved, gtt_refused_n, gtt_refused_bytes, gtt_peak, gtt_peak_budget;
-static _Thread_local int gtt_refused;
-static _Thread_local uint64_t gtt_refused_used, gtt_refused_budget;
+static uint64_t gtt_cut_n, gtt_cut_saved, gtt_over_n, gtt_over_bytes, gtt_peak, gtt_peak_budget;
 static uint64_t span_size = 64ull << 20;
 static PlatMutex span_lock = PLAT_MUTEX_INIT;
 static Span **spans;
@@ -344,9 +342,18 @@ static void gtt_note_cut(uint64_t lo, uint64_t hi, uint64_t aligned, uint64_t us
                gtt_margin_b / 1048576.0, (unsigned long long)__atomic_load_n(&span_frame, __ATOMIC_RELAXED));
 }
 
+static void gtt_note_over(uint64_t lo, uint64_t hi, uint64_t used, uint64_t budget) {
+    gtt_over_n++, gtt_over_bytes += hi - lo;
+    if (gtt_over_n == 1)
+        rt_log("mem: GTT budget: over the budget: made anyway, a span of its pool's pages %#llx+%.1f MiB: host heap %.0f MiB "
+               "of a budget of %.0f MiB, less %.0f; a pool without a GPU buffer would lose its draws (frame %llu; the "
+               "session's count is in the line `mem: GTT budget` at the end)", (unsigned long long)lo, (hi - lo) / 1048576.0,
+               used / 1048576.0, budget / 1048576.0, gtt_margin_b / 1048576.0,
+               (unsigned long long)__atomic_load_n(&span_frame, __ATOMIC_RELAXED));
+}
+
 static Span *span_get(VkCtx *c, uint64_t lo, uint64_t hi, uint64_t al) {
     Span *best = NULL;
-    gtt_refused = 0;
     for (int i = 0; i < nspans; i++)
         if (spans[i]->lo <= lo && hi <= spans[i]->hi && (!best || spans[i]->hi - spans[i]->lo > best->hi - best->lo))
             best = spans[i];
@@ -361,12 +368,16 @@ static Span *span_get(VkCtx *c, uint64_t lo, uint64_t hi, uint64_t al) {
         uint64_t used = 0, budget = 0;
         int on = gtt_now(c, &used, &budget);
         int plan = gtt_span_plan(on, used, budget, gtt_margin_b, b - a, hi - lo);
-        if (plan == GTT_SPAN_WHOLE && b - a <= dmabuf_limit) best = span_create(c, a, b);
-        if (!best && plan != GTT_SPAN_NONE && (a != lo || b != hi) && hi - lo <= dmabuf_limit) {
+        int whole = plan == GTT_SPAN_WHOLE || (plan == GTT_SPAN_OVER && a == lo && b == hi);
+        if (whole && b - a <= dmabuf_limit) {
+            best = span_create(c, a, b);
+            if (best && plan == GTT_SPAN_OVER) gtt_note_over(a, b, used, budget);
+        }
+        if (!best && (a != lo || b != hi) && hi - lo <= dmabuf_limit) {
             best = span_create(c, lo, hi);
             if (best && plan == GTT_SPAN_CUT) gtt_note_cut(lo, hi, b - a, used, budget);
+            if (best && plan == GTT_SPAN_OVER) gtt_note_over(lo, hi, used, budget);
         }
-        if (plan == GTT_SPAN_NONE) gtt_refused = 1, gtt_refused_used = used, gtt_refused_budget = budget;
     }
     if (best) best->refs++;
     return best;
@@ -476,7 +487,6 @@ static int import_dmabuf(VkCtx *c, PoolRec *r, uint64_t addr, uint64_t size) {
 static int import_pool(VkCtx *c, PoolRec *r, uint64_t addr, uint64_t size) {
     if (shadow_on) return shadow_pool(c, r, addr, size);
     if (dmabuf_on && import_dmabuf(c, r, addr, size)) return 1;
-    if (dmabuf_on && gtt_refused) return 0;
     if (!p_host_props)
         p_host_props = (PFN_vkGetMemoryHostPointerPropertiesEXT)vk_dpa(c->device, "vkGetMemoryHostPointerPropertiesEXT");
     uint64_t al = c->min_imported_host_alignment ? c->min_imported_host_alignment : 0x1000;
@@ -618,18 +628,6 @@ static void destroy_rec(VkCtx *c, PoolRec *r) {
     free(r);
 }
 
-static void gtt_note_refused(uint64_t lo, uint64_t size) {
-    plat_mutex_lock(&span_lock);
-    uint64_t n = ++gtt_refused_n;
-    gtt_refused_bytes += size;
-    plat_mutex_unlock(&span_lock);
-    if (n == 1)
-        rt_log("mem: GTT budget: pool %#llx (%.1f MiB) gets no span, so no GPU buffer: host heap %.0f MiB of a budget of "
-               "%.0f MiB, less %.0f (frame %llu; the session's count is in the line `mem: GTT budget` at the end)",
-               (unsigned long long)lo, size / 1048576.0, gtt_refused_used / 1048576.0, gtt_refused_budget / 1048576.0,
-               gtt_margin_b / 1048576.0, (unsigned long long)__atomic_load_n(&span_frame, __ATOMIC_RELAXED));
-}
-
 static int pool_init(pool_t *p) {
     VkCtx *c = vk_ctx();
     if (!c) { rt_log("vk: MemoryPoolInitialize before vk_init"); return 0; }
@@ -653,17 +651,15 @@ static int pool_init(pool_t *p) {
     } else {
         r->kind = POOL_IMPORT;
         mem_thaw((uintptr_t)p->mem, p->size);
-        gtt_refused = 0;
         ok = import_pool(c, r, (uintptr_t)p->mem, p->size);
-        if (!ok && !gtt_refused && vk_mem_tex_pools_now()) ok = import_pool(c, r, (uintptr_t)p->mem, p->size);
-        if (!ok && !gtt_refused && vk_texture_host_room(p->size)) ok = import_pool(c, r, (uintptr_t)p->mem, p->size);
+        if (!ok && vk_mem_tex_pools_now()) ok = import_pool(c, r, (uintptr_t)p->mem, p->size);
+        if (!ok && vk_texture_host_room(p->size)) ok = import_pool(c, r, (uintptr_t)p->mem, p->size);
         if (!ok) {
             long n = plat_inc32(&n_import_failures);
             __atomic_add_fetch(&ub_pool_bytes, p->size, __ATOMIC_RELAXED);
-            if (gtt_refused && p->size <= dmabuf_limit) gtt_note_refused((uint64_t)(uintptr_t)p->mem, p->size);
             if (n <= 8) {
                 char why[200];
-                vk_unbacked_why(why, sizeof why, dmabuf_on, gtt_refused, p->size, dmabuf_limit, udmabuf_limit);
+                vk_unbacked_why(why, sizeof why, dmabuf_on, p->size, dmabuf_limit, udmabuf_limit);
                 rt_log("vk: pool %p (flags %#x, %#llx bytes) has no GPU buffer (%ld so far): %s", (void *)p->mem, p->flags,
                        (unsigned long long)p->size, n, why);
             }
@@ -2319,9 +2315,9 @@ static void gtt_start_log(int asked) {
 
 void vk_mem_gtt_log(const char *when) {
     if (!dmabuf_on || gtt_heap < 0) return;
-    rt_log("mem: GTT budget %s: %llu spans cut to their pools (%.0f MiB not pinned), %llu pools refused (%.0f MiB), the "
-           "host heap at most %.0f MiB of a budget of %.0f MiB, margin %.0f MiB", when, (unsigned long long)gtt_cut_n,
-           gtt_cut_saved / 1048576.0, (unsigned long long)gtt_refused_n, gtt_refused_bytes / 1048576.0,
+    rt_log("mem: GTT budget %s: %llu spans cut to their pools (%.0f MiB not pinned), %llu spans over the budget made "
+           "anyway (%.0f MiB), the host heap at most %.0f MiB of a budget of %.0f MiB, margin %.0f MiB", when,
+           (unsigned long long)gtt_cut_n, gtt_cut_saved / 1048576.0, (unsigned long long)gtt_over_n, gtt_over_bytes / 1048576.0,
            gtt_peak / 1048576.0, gtt_peak_budget / 1048576.0, gtt_margin_b / 1048576.0);
 }
 

@@ -170,14 +170,17 @@ buffers still to come. So the spans also keep to a budget (`span_get()`, `runtim
 - Before each new span, `gtt_now()` reads the driver's use and budget of that heap (`VK_EXT_memory_budget`; without it
   VMA's blocks there and the spans, against the heap's size). A driver budget of 0 without a test ceiling turns the
   budget off for that span rather than refuse everything. A span that does not fit under the budget less the
-  margin is cut to the pool's own pages. If those do not fit either, the pool gets no span and no GPU buffer, as the
-  2.4 GiB pool, a path every 1024 MiB-udmabuf system has run for weeks. Pools that already have a span keep it. A
-  refused pool tries nothing else: not the host-pointer import (`import_pool()`), which RADV refuses for these pages
-  and which logs each failure, and not the texture room of `pool_init()`.
-  A shadow copy for such a pool would be the better answer, but shadow storage is one mode for the whole run
-  (`shadow_on`).
-- The start line gives the heap, the ceiling if any, the margin and the span size. The first cut and the first refusal
-  get a line of their own, and `vk_mem_gtt_log()` gives the totals at exit and when the device is lost.
+  margin is cut to the pool's own pages. If those do not fit either, the span of the pool's pages is made anyway
+  (`gtt_note_over()`): over the budget, the risk of a refused submission is back, but no pool loses its GPU buffer.
+  A first version left such a pool without a GPU buffer, as the 2.4 GiB pool. With a test ceiling of 4,500 and
+  3,800 MiB in Hyrule Field (RX 6700, build of 2026-12-02), it refused 927 and 1,962 pools (595 and 796 MiB). The GPU
+  asked for them about 4.8 and 11.3 million times, 2.6 and 3.4 million of them vertex bindings, and the picture lost
+  the gate's pillars, the paving and the water, then the water, the town, the mountains and Link's sword and shield.
+  The 2.4 GiB pool is safe to leave out only because the GPU never uses it. Pools that already have a span keep it.
+  A device-local copy of such a pool, fed from guest memory, is what would save a machine whose GTT is too small even
+  then; shadow storage is one mode for the whole run (`shadow_on`).
+- The start line gives the heap, the ceiling if any, the margin and the span size. The first cut and the first span
+  over the budget get a line of their own, and `vk_mem_gtt_log()` gives the totals at exit and when the device is lost.
 
 - `static int dmabuf_on`: `mirror_mode()`.
 - `static int dmabuf_exts`: `vk_mem_dmabuf_caps()`: the device has `VK_KHR_external_memory_fd` and `_dma_buf`.
@@ -185,10 +188,8 @@ buffers still to come. So the spans also keep to a budget (`span_get()`, `runtim
   limit itself, bytes.
 - `static int gtt_heap`, `static uint64_t gtt_size, gtt_limit, gtt_margin_b`: `gtt_setup()`; -1 when every heap is
   device-local (then no budget).
-- `static uint64_t gtt_cut_n, gtt_cut_saved, gtt_refused_n, gtt_refused_bytes, gtt_peak, gtt_peak_budget`: `span_lock`
-  (the cuts and the peak, in `span_get()`) or taken for the refusals; read unlocked for the end line.
-- `static _Thread_local int gtt_refused`, `gtt_refused_used`, `gtt_refused_budget`: the last `span_get()` on this thread
-  refused for the budget, with the figures it saw, for `pool_init()`.
+- `static uint64_t gtt_cut_n, gtt_cut_saved, gtt_over_n, gtt_over_bytes, gtt_peak, gtt_peak_budget`: `span_lock` (all
+  in `span_get()`); read unlocked for the end line.
 - `static PlatMutex span_lock = PLAT_MUTEX_INIT`: after `pool_lock`.
 - `static Span **spans`: `span_lock`.
 - `static uint32_t dmabuf_type = UINT32_MAX`: `span_lock`: the memory type of the imports, asked at the first one.
@@ -241,7 +242,8 @@ whole aligned range, Hyrule Field's area loads left 11.5-11.7 GiB of spans count
 - `if (al > 1) a = lo - (lo - a) / al * al`: the pool's offset in the span a multiple of al.
 - The aligned range may leave the memfd's reservation: the pool's own pages then.
 
-- `gtt_span_plan()`: the whole aligned span, the pool's own pages (`gtt_note_cut()`), or nothing (`gtt_refused`).
+- `gtt_span_plan()`: the whole aligned span, the pool's own pages (`gtt_note_cut()`), or the smallest span the pool
+  can have over the budget (`gtt_note_over()`): its own pages, or the aligned span when it fills it.
   Without a budget (`gtt_now()` 0) the plan is the whole span, as before, and a span over `dmabuf_limit` still falls
   back to the pool's pages.
 
@@ -250,19 +252,17 @@ whole aligned range, Hyrule Field's area loads left 11.5-11.7 GiB of spans count
 `span_lock` held: the GTT heap's use and the budget (`gtt_budget()` of the driver's figure and the test ceiling), and
 the peak for the end line. One `vkGetPhysicalDeviceMemoryProperties2` per new span: a few dozen a session.
 
-### `gtt_note_cut()`, `gtt_note_refused()`
+### `gtt_note_cut()`, `gtt_note_over()`
 
-Count a span cut to its pool and a pool refused; the first of each in the session gets a line with the pool, the heap's
-use, the budget, the margin and the frame. `gtt_note_refused()` runs in `pool_init()`, once the import has finally
-failed, so that the retries of one pool count once; `pool_init()` clears `gtt_refused` first, so a value left by another
-import on the thread (`tex_pool_back()`) is not taken for this pool's, and a pool over `dmabuf_limit` counts as that, not
-as a refusal.
+`span_lock` held: count a span cut to its pool and a span made over the budget; the first of each in the session gets a
+line with the pool, the heap's use, the budget, the margin and the frame.
 
 ### `gtt_setup()`, `gtt_start_log()`, `vk_mem_gtt_log()`
 
 `gtt_setup()` from the heaps' report, before `mirror_mode()` picks the span size; `gtt_start_log()` writes the start
 line after the dma-buf line, and says when `NX2SARIA_GTT_LIMIT_MB` is in `nx2saria.ini` only: the ceiling counts only
-from the environment. `vk_mem_gtt_log()`: the cuts, the refusals and the peak, at exit and when the device is lost.
+from the environment. `vk_mem_gtt_log()`: the cuts, the spans over the budget and the peak, at exit and when the device
+is lost.
 
 ### `span_gc()`
 
@@ -2736,8 +2736,7 @@ The least of udmabuf's size limit and `VK_SPAN_CAP`, 1 GiB.
 ### `vk_unbacked_why()`
 
 "larger than the N MiB a dma-buf of guest memory may hold here" for a pool over the cap with dma-bufs on, with udmabuf's
-own limit beside it; "no room for its span in the GTT budget" for one `span_get()` refused for the budget; "the import
-failed" otherwise.
+own limit beside it; "the import failed" otherwise.
 
 ## `runtime/vk/vk_lost_mem.h`
 

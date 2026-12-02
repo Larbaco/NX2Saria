@@ -427,7 +427,8 @@ where a pool itself lies across an older span's edge: amdgpu counts every span's
 No span is larger than 1 GiB, whatever udmabuf's limit: the GTT is half the RAM, and one pool of 2.4 GiB with a span of
 its own filled it on a 16 GB machine.
 New spans also stay under the driver's GTT budget less a margin (512 MiB or 1/16 of the heap): a span that does not
-fit is cut to its pool's pages, and a pool whose pages do not fit gets no GPU buffer (`mem: GTT budget` lines).
+fit is cut to its pool's pages, and one whose pages do not fit either is made anyway, over the budget, since a pool
+without a GPU buffer loses its draws (`mem: GTT budget` lines).
 `NX2SARIA_GTT_LIMIT_MB`, from the environment only, makes the budget at most that many MiB, for tests.
 A span pins all of its pages, those the game never touched included, until some frames after its last pool is gone. The
 log reports the spans at frames 600 and 1800 and at the end of the run (`mem: dma-buf spans at exit (frame N): ...`): how

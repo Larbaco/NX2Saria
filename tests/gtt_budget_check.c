@@ -7,7 +7,7 @@ static int fails;
 #define MIB (1ull << 20)
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
-static const char *const plans[] = {"whole", "cut", "none"};
+static const char *const plans[] = {"whole", "cut", "over"};
 
 int main(void) {
     CHECK(gtt_margin(7937 * MIB) == 512 * MIB, "16 GB of RAM: margin %llu MiB", (unsigned long long)(gtt_margin(7937 * MIB) / MIB));
@@ -37,25 +37,42 @@ int main(void) {
     CHECK(gtt_span_plan(0, 9000 * MIB, b, m, 64 * MIB, 4096) == GTT_SPAN_WHOLE, "off: as before");
     CHECK(gtt_span_plan(1, 6000 * MIB, b, m, 64 * MIB, 4096) == GTT_SPAN_WHOLE, "room for the whole span");
     CHECK(gtt_span_plan(1, 6950 * MIB, b, m, 64 * MIB, 1 * MIB) == GTT_SPAN_CUT, "room for the pool's pages only");
-    CHECK(gtt_span_plan(1, 6950 * MIB, b, m, 64 * MIB, 64 * MIB) == GTT_SPAN_NONE, "the pool fills its span: nothing to cut");
-    CHECK(gtt_span_plan(1, 6987 * MIB, b, m, 64 * MIB, 2 * MIB) == GTT_SPAN_NONE, "not even the pool");
+    CHECK(gtt_span_plan(1, 6950 * MIB, b, m, 64 * MIB, 64 * MIB) == GTT_SPAN_OVER,
+          "the pool fills its span and it does not fit: over the budget, made anyway");
+    CHECK(gtt_span_plan(1, 6987 * MIB, b, m, 64 * MIB, 2 * MIB) == GTT_SPAN_OVER,
+          "not even the pool fits: over the budget, made anyway (a pool without a GPU buffer would lose its draws)");
+    CHECK(gtt_span_plan(1, 0, 0, m, 64 * MIB, 2 * MIB) == GTT_SPAN_OVER, "never refused, even with no room at all");
 
     uint64_t limit = 7000 * MIB, eff = gtt_effective(15841 * MIB, limit), margin = gtt_margin(eff);
-    uint64_t used = 352 * MIB, span = (uint64_t)gtt_span_mb(eff, 0) * MIB, whole = 0, cut = 0, none = 0, worst = 0;
-    srand(5);
-    for (int i = 0; i < 4000; i++) {
-        uint64_t pool = (uint64_t)(1 + rand() % 2048) * 4096, aligned = (pool + span - 1) / span * span;
-        int p = gtt_span_plan(1, used, gtt_budget(15000 * MIB, limit), margin, aligned, pool);
-        if (p == GTT_SPAN_WHOLE) used += aligned, whole++;
-        else if (p == GTT_SPAN_CUT) used += pool, cut++;
-        else none++;
-        if (used > worst) worst = used;
+    uint64_t span = (uint64_t)gtt_span_mb(eff, 0) * MIB;
+    for (int round = 0; round < 2; round++) {
+        uint64_t used = 352 * MIB, whole = 0, cut = 0, over = 0, placed = 0, first_over = 0, wanted = 0;
+        srand(5);
+        int pools = round ? 4000 : 300;
+        for (int i = 0; i < pools; i++) {
+            uint64_t pool = (uint64_t)(1 + rand() % 2048) * 4096, aligned = (pool + span - 1) / span * span;
+            wanted += pool;
+            int p = gtt_span_plan(1, used, gtt_budget(15000 * MIB, limit), margin, aligned, pool);
+            if (p == GTT_SPAN_WHOLE) used += aligned, whole++;
+            else if (p == GTT_SPAN_CUT) used += pool, cut++;
+            else {
+                if (!over) first_over = used;
+                used += pool < aligned ? pool : aligned, over++;
+            }
+            placed++;
+        }
+        printf("  %d pools under a test ceiling of 7000 MiB: %llu whole spans, %llu cut, %llu over the budget made anyway; "
+               "the heap ends at %llu MiB (the ceiling less the margin: %llu)\n", pools, (unsigned long long)whole,
+               (unsigned long long)cut, (unsigned long long)over, (unsigned long long)(used / MIB),
+               (unsigned long long)((limit - margin) / MIB));
+        CHECK(placed == (uint64_t)pools, "every pool gets a span: %llu of %d", (unsigned long long)placed, pools);
+        CHECK(!over || first_over + span > limit - margin,
+              "nothing goes over the budget while a whole or a cut span still fits (first over at %llu MiB)",
+              (unsigned long long)(first_over / MIB));
+        if (round) CHECK(whole && cut && over, "every plan met: %s %s %s", plans[0], plans[1], plans[2]);
+        else CHECK(!over, "a load under the ceiling never goes over: %llu over", (unsigned long long)over);
+        CHECK(wanted <= used, "no pool takes less than its pages");
     }
-    printf("  4000 pools under a test ceiling of 7000 MiB: %llu whole spans, %llu cut, %llu refused; the heap at most %llu "
-           "MiB (the ceiling less the margin: %llu)\n", (unsigned long long)whole, (unsigned long long)cut,
-           (unsigned long long)none, (unsigned long long)(worst / MIB), (unsigned long long)((limit - margin) / MIB));
-    CHECK(worst <= limit - margin, "the heap stays under the ceiling less the margin: %llu MiB", (unsigned long long)(worst / MIB));
-    CHECK(whole && cut && none, "every plan met: %s %s %s", plans[0], plans[1], plans[2]);
 
     printf("gtt_budget_check: %s\n", fails ? "FAILED" : "ok");
     return fails != 0;

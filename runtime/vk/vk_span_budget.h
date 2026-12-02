@@ -6,7 +6,7 @@
 #define GTT_SPAN_SMALL_MB 16
 #define GTT_SPAN_MB 64
 
-enum { GTT_SPAN_WHOLE, GTT_SPAN_CUT, GTT_SPAN_NONE };
+enum { GTT_SPAN_WHOLE, GTT_SPAN_CUT, GTT_SPAN_OVER };
 
 static inline uint64_t gtt_effective(uint64_t heap, uint64_t limit) { return limit && limit < heap ? limit : heap; }
 
@@ -31,5 +31,5 @@ static inline int gtt_span_mb(uint64_t heap, int asked) {
 static inline int gtt_span_plan(int on, uint64_t used, uint64_t budget, uint64_t margin, uint64_t aligned, uint64_t own) {
     if (!on || gtt_fits(used, budget, margin, aligned)) return GTT_SPAN_WHOLE;
     if (own < aligned && gtt_fits(used, budget, margin, own)) return GTT_SPAN_CUT;
-    return GTT_SPAN_NONE;
+    return GTT_SPAN_OVER;
 }
