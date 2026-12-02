@@ -8,6 +8,7 @@
 #include "host.h"
 #include "layout.h"
 #include "log_stall.h"
+#include "heap_lazy_auto.h"
 #include "mem_need.h"
 #include "platform/platform.h"
 #include "fatal_text.h"
@@ -46,6 +47,9 @@ static uint64_t mods_lo, mods_hi;
 static PlatMutex lock = PLAT_MUTEX_INIT;
 static uint64_t heap_size, alias_bytes;
 static int heap_lazy;
+#ifdef _WIN32
+static int heap_lazy_mode = -1, heap_lazy_decided;
+#endif
 static uint64_t heap_lazy_faults, heap_lazy_bytes;
 static uint64_t heap_lazy_ns, heap_lazy_max_ns;
 static uint8_t *alias_pages;
@@ -1247,7 +1251,8 @@ void mem_init(int game) {
     if (!L.pool) rt_fatal("memory: NX2SARIA_APP_POOL is 0");
     rt_log("mem: commit failure diagnostics enabled (host error, byte count and commit used/limit)");
 #ifdef _WIN32
-    if (cfg_bool("NX2SARIA_HEAP_LAZY")) {
+    heap_lazy_mode = heap_lazy_setting(cfg_value("NX2SARIA_HEAP_LAZY"));
+    if (heap_lazy_mode > 0) {
         plat_mem_access_hook(access_fault);
         heap_lazy = 1;
         rt_log("mem: the heap is committed on first use (NX2SARIA_HEAP_LAZY)");
@@ -1311,6 +1316,25 @@ uint64_t mem_heap_extra_max_kib(void) {
     return HEAP_CAP > DEFAULT_POOL ? ((HEAP_CAP - DEFAULT_POOL) & ~0x1fffffull) >> 10 : 0;
 }
 
+#ifdef _WIN32
+static void heap_lazy_decide(uint64_t size) {
+    static const char *const what[] = {
+        [HL_EAGER] = "committed at once",
+        [HL_LAZY_AUTO] = "too little left for it and the margin: committed on first use instead (heap_lazy = auto)",
+        [HL_EAGER_SETTING] = "committed at once (heap_lazy = 0)",
+        [HL_LAZY_SETTING] = "committed on first use (heap_lazy = 1)",
+        [HL_EAGER_UNKNOWN] = "the system's commit is not known: committed at once"};
+    double proc, used, limit, need = size / 1048576.0;
+    plat_commit_info(&proc, &used, &limit);
+    int choice = heap_lazy_choice(heap_lazy_mode, used, limit, need);
+    rt_log("mem: heap %.0f MiB at the game's first SetHeapSize; system commit %.0f of %.0f MB in use, %.0f MB left, "
+           "margin %.0f MB: %s", need, used, limit, limit - used, HEAP_LAZY_MARGIN_MB, what[choice]);
+    if (choice != HL_LAZY_AUTO) return;
+    plat_mem_access_hook(access_fault);
+    __atomic_store_n(&heap_lazy, 1, __ATOMIC_RELEASE);
+}
+#endif
+
 uint32_t mem_set_heap_size(uint64_t size, uint64_t *addr) {
     uint64_t t0 = perf_mark_begin();
     plat_mutex_lock(&lock);
@@ -1319,6 +1343,9 @@ uint32_t mem_set_heap_size(uint64_t size, uint64_t *addr) {
         return R_INVALID_STATE;
     }
     uint64_t was = heap_size;
+#ifdef _WIN32
+    if (!was && size && !heap_lazy_decided) heap_lazy_decided = 1, heap_lazy_decide(size);
+#endif
     if (size > was && !heap_lazy) commit(L.heap.base + was, size - was, "heap");
     __atomic_store_n(&heap_size, size, __ATOMIC_RELEASE);
     if (size < was) decommit(L.heap.base + size, was - size, "heap");

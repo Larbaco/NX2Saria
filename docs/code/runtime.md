@@ -2024,13 +2024,14 @@ pages after the change and undo it.
 
 ### `heap_lazy_commit_locked()`
 
-The lazy heap (`NX2SARIA_HEAP_LAZY`, Windows only; off by default). Windows charges every committed page to the system's
-commit at once, and SetHeapSize asks for the whole application heap up front: in Castle Town after Hyrule Field the heap
-held 6.8 GiB of commit of which 3.4 GiB had ever been resident, with 0.45 GB in the page file. With it on, SetHeapSize
-only moves the heap's end, and a page of the heap is committed when something first reaches it: an access of the game's
-or the runtime's code faults into `access_fault()`, which commits the reserved runs of the 64 KiB around it; a kernel
-read or write of a buffer (`mem_thaw()`, `mem_kernel_access()`) and a pointer check (`mem_host_readable()`) commit their
-range first, as the kernel and VirtualQuery do not fault. On Linux pages are committed on first touch already.
+The lazy heap (`NX2SARIA_HEAP_LAZY`, Windows only; `auto` by default, which turns it on only where the commit of the
+whole heap would fail, `mem_set_heap_size()`). Windows charges every committed page to the system's commit at once, and
+SetHeapSize asks for the whole application heap up front: in Castle Town after Hyrule Field the heap held 6.8 GiB of
+commit of which 3.4 GiB had ever been resident, with 0.45 GB in the page file. With it on, SetHeapSize only moves the
+heap's end, and a page of the heap is committed when something first reaches it: an access of the game's or the
+runtime's code faults into `access_fault()`, which commits the reserved runs of the 64 KiB around it; a kernel read or
+write of a buffer (`mem_thaw()`, `mem_kernel_access()`) and a pointer check (`mem_host_readable()`) commit their range
+first, as the kernel and VirtualQuery do not fault. On Linux pages are committed on first touch already.
 
 The function itself: `frz_lock` held exclusively. Commits the reserved pages of [a, a + n) inside the heap; returns the
 bytes committed. A page another path committed is left alone: committing it again would make a read-only or inaccessible
@@ -2147,7 +2148,9 @@ fresh process gets a fresh layout. `REEXEC_LIMIT` is 20.
   `NX2SARIA_WB_LAZY` arms only once the back end wants it and can fetch (`mem_lazy_enable()`).
   `NX2SARIA_WB_LAZY_UNLOCKED` is the fetches outside `frz_lock`. `NX2SARIA_FREEZE_ASYNC` is the thaws outside
   `frz_lock`; unset means on.
-- `NX2SARIA_HEAP_LAZY` is set before the game's first SetHeapSize.
+- `NX2SARIA_HEAP_LAZY` is read here (`runtime/heap_lazy_auto.h` `heap_lazy_setting()`, not `cfg_bool()`, which takes
+  `auto` for on): 1 turns the lazy heap on before anything runs; 0 and `auto` leave it to `mem_set_heap_size()` at the
+  game's first SetHeapSize.
 
 ### `mem_start_note()`
 
@@ -2175,6 +2178,29 @@ nearly all of it: past `HEAP_CAP` the request is refused, so this is the most th
 SVC 0x01, SetHeapSize. `NX2SARIA_TRACE=perf` times the commit or decommit, the wait for the lock included. `heap_size`
 is stored before a shrink, so there is no first-use commit past the new end; reserved pages in the decommitted range are
 fine.
+
+On Windows the game's first SetHeapSize (nothing of the heap exists before it) decides how the heap is committed,
+`heap_lazy_decide()`, by `runtime/heap_lazy_auto.h` `heap_lazy_choice()`: with `heap_lazy = auto` (the default) the lazy
+heap is turned on there when what is left of the system's commit (`plat_commit_info()`, limit less in use) is less than
+the heap and `HEAP_LAZY_MARGIN_MB`, and nowhere else. Up front that commit would end the start: the telemetry of 30 days
+up to 2026-12-02 had `memory: commit heap ... (6910 MiB ..., ERROR_COMMITMENT_LIMIT)` on Windows machines with 8 to 20
+GB of RAM, each before the first frame. One line gives the decision and its numbers whatever it is, `mem: heap <n> MiB
+at the game's first SetHeapSize; system commit <used> of <limit> MB in use, <left> MB left, margin 1024 MB: <decision>`,
+so the logs show how near the machines are. `heap_lazy = 0` keeps the commit up front, 1 the lazy heap (turned on in
+`mem_init()`), and numbers the system does not give keep it up front.
+
+`HEAP_LAZY_MARGIN_MB`, 1024: what the start commits after the heap before its first frame and in its first minutes: the
+staging pool's `STG_MIN_BLOCKS` blocks of 64 MiB of host memory (`runtime/vk/vk_memory.c`), the shader memory cache (340
+MiB in a 0.21.2 log), the pipelines, and the game's physical memory maps (2.7 GiB of them in that log's play). A heap
+committed up front with less than that left is followed by an out-of-memory failure all the same; on first use, the heap
+the game never touches (3.4 of 6.8 GiB in Castle Town) stays uncommitted.
+
+Turned on here, the lazy heap is as with `heap_lazy = 1` from the start: the access hook (`access_fault()`) is set and
+`heap_lazy` stored before any heap page exists, so no fault or reader saw it off. Its cost on those machines: every thaw
+then runs under `frz_lock` (`mem_thaw()`, the asynchronous thaws of `NX2SARIA_FREEZE_ASYNC` are off with it), where the
+runtime's notes measured 25-45 ms frames while the driver pinned memory; and a host pointer import whose alignment
+exceeded a page could reach a reserved page past what `mem_thaw()` committed (it fails and is logged, the drivers seen
+import at 4 KiB). Both against a start that ends in an out-of-memory error.
 
 ### `perm_table()`, `module_page_perm()`, `module_data()`
 
@@ -3236,6 +3262,14 @@ device's line (`VK_LOST_FATAL`, `runtime/vk/vk_device.c` `vk_device_lost_check()
 `FATAL_KEPT_CHARS`, 300, is what the telemetry server keeps of a fatal line (`telemetry/src/validate.ts`). A header of
 its own so that `tests/fatal_numbers_check.py` makes each line with its widest numbers and checks that they end within
 those characters; a number placed after a long text is lost to every session the telemetry receives.
+
+## `runtime/heap_lazy_auto.h`
+
+The rule of `NX2SARIA_HEAP_LAZY = auto` (`runtime/memory.c` `mem_set_heap_size()`), alone so that
+`tests/heap_lazy_auto_check.py` checks it. `heap_lazy_setting()`: the setting's word, 1 for on, 0 for off, -1 for
+`auto`, unset or anything else. `heap_lazy_choice()`: `HL_LAZY_SETTING` and `HL_EAGER_SETTING` for a setting of 1 or 0,
+`HL_EAGER_UNKNOWN` when the system's commit or the heap is not a positive number, else `HL_LAZY_AUTO` when the commit
+left is less than the heap and `HEAP_LAZY_MARGIN_MB`, `HL_EAGER` when it is not.
 
 ## `runtime/mem_need.h`
 

@@ -743,9 +743,11 @@
 # Windows, 1 (experimental): the game's heap is committed a 64 KiB run at a time where it is first used, instead of
 # all of it when the game sizes it. Windows counts committed memory against RAM plus the page file whether it is used
 # or not, and in Castle Town after Hyrule Field about 3.4 of the heap's 6.8 GiB had never been used. 0: committed up
-# front. Linux commits pages on first use anyway. With 1, a PC whose commit is used up ends the game at the moment a
-# heap page is first used, in the middle of play, where with 0 it would not have started.
-# heap_lazy = 0
+# front. auto (default): up front, unless what is left of the system's commit when the game sizes its heap is less than
+# the heap and 1024 MB more, when committing it up front would end the start in an out-of-memory error; then on first
+# use. Linux commits pages on first use anyway. On first use, a PC whose commit is used up ends the game at the moment
+# a heap page is first used, in the middle of play, where up front it would not have started.
+# heap_lazy = auto
 # Linux, shadow storage: 1 clears the write watch's protection of a range in one call before the GPU's bytes are copied
 # back into the game's memory, instead of taking a fault at the first store into each page.
 # shadow_bulk_write = 0

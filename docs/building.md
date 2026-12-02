@@ -1064,6 +1064,8 @@ the given-again and the clone path run; then step by step a copy given twice in 
 both times when another submission has it), and the bind resolution (changed and unchanged arrays, binds it leaves
 alone, calls 16 deep and not 17, a corrupt record). No GPU, no game files.
 
+A change to when the lazy heap turns itself on (`runtime/heap_lazy_auto.h`, `runtime/memory.c` `mem_set_heap_size()`)
+passes `python tests\heap_lazy_auto_check.py`, which builds the header alone.
 A change to how `runtime/memory.c` `mem_copy_readable` reads the lazy heap (`NX2SARIA_HEAP_LAZY=1`) passes
 `python tests\heap_lazy_copy_check.py`, which builds `memory.c` with the Windows platform layer and its fault handler:
 every copy returns, a heap page nothing touched yet reads zero and stays reserved, and pages past the heap's end are

@@ -1745,6 +1745,14 @@ reads and calls. No game files, no GPU.
 
 The platform layer is linked with what it calls outside itself as stand-ins (`tests/platform_stand_ins.py`).
 
+## `tests/heap_lazy_auto_check.py`
+
+Builds and runs `tests/heap_lazy_auto_check.c`, `runtime/heap_lazy_auto.h` alone: the setting's words (unset, `auto`,
+empty and unknown words are auto; the on and off words in any case; no prefix matches), and the choice: room left keeps
+the heap up front, less than the heap and the margin (by 1 MB, or less than the heap alone) turns the lazy heap on,
+exactly the heap and the margin does not, 0 and 1 win either way, and a limit of -1 or 0, a NaN or no heap keeps it up
+front. No Windows needed.
+
 ## `tests/heap_lazy_copy_check.py`
 
 Builds and runs `tests/heap_lazy_copy_check.c`: `runtime/memory.c` `mem_copy_readable()` with the lazy heap

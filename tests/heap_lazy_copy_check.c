@@ -11,7 +11,7 @@ const unsigned long long rt_app_pool_bytes = 0xCD500000ull;
 const RtLayoutEntry rt_layout[] = {{"main", MOD_MAIN_BASE, MOD_MAIN_SIZE}};
 const int rt_layout_count = 1;
 const char *cfg_get(const char *name) { (void)name; return NULL; }
-const char *cfg_value(const char *name) { (void)name; return "0"; }
+const char *cfg_value(const char *name) { return strcmp(name, "NX2SARIA_HEAP_LAZY") ? "0" : "1"; }
 int cfg_bool(const char *name) { return !strcmp(name, "NX2SARIA_HEAP_LAZY"); }
 void cfg_init(void) {}
 void cfg_start(int game) { (void)game; }
