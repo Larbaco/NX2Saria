@@ -35,7 +35,9 @@ enum { TREE_READ = 16 };
 
 static uint64_t main_lo, main_hi;
 
-static int ok_at(uint64_t p, uint64_t n) { return p >= 0x10000 && p < (1ull << 47) && mem_host_readable(p, n); }
+static int ok_at(uint64_t p, uint64_t n) {
+    return p >= 0x10000 && p < (1ull << 47) && (mem_table_readable(p, n) || mem_host_readable(p, n));
+}
 static uint64_t rd64(uint64_t a) { uint64_t v; memcpy(&v, (const void *)(uintptr_t)a, 8); return v; }
 static uint32_t rd32(uint64_t a) { uint32_t v; memcpy(&v, (const void *)(uintptr_t)a, 4); return v; }
 static uint16_t rd16(uint64_t a) { uint16_t v; memcpy(&v, (const void *)(uintptr_t)a, 2); return v; }

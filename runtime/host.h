@@ -171,6 +171,7 @@ uint32_t mem_map(uint64_t dst, uint64_t src, uint64_t n);
 uint32_t mem_unmap(uint64_t dst, uint64_t src, uint64_t n);
 uint32_t mem_query(uint64_t a, RtMemoryInfo *out);
 int mem_readable(uint64_t a, uint64_t n);
+int mem_table_readable(uint64_t a, uint64_t n);
 uint32_t mem_map_gen(void);
 int mem_read_hold(uint64_t a, uint64_t n);
 void mem_read_release(void);

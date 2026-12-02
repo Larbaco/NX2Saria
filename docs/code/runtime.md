@@ -2015,7 +2015,9 @@ there, so a scan steps over the run; reading it would commit every page of the h
 ### `mem_host_readable()`
 
 `plat_mem_readable()` for a pointer the host is about to read: untouched heap pages of a lazy heap count as readable
-(they are committed here, and read zero as they would have).
+(they are committed here, and read zero as they would have). On Windows that is a VirtualQuery per call, which takes
+the process's address-space lock: code that checks many pointers every frame asks `mem_table_readable()` first
+(`runtime/ui/menu_mouse.c` `ok_at()`).
 
 ### `heap_lazy_fault()`
 
@@ -2194,6 +2196,14 @@ unmapped one Free.
 Whether every byte of [a, a + n) can be read: no free, inaccessible or no-access page (`mem_query()`'s regions). For
 host reads of guest memory the guest itself may never make, such as a texture upload of a pool slot no shader samples
 (`runtime/vk/vk_exec_draw.c`, texture pools: stale slots point at unmapped memory).
+
+### `mem_table_readable()`
+
+1 when `readable_fast()` alone says every byte of [a, a + n) can be read: a range inside the heap and clear of the moved
+stacks, or inside the alias region, from the page table, with no system call. 0 for anything else, including what `readable_locked()` would take
+for readable from `query_locked()` (a gap of the address space, the kernel region past its committed end), so a caller
+then asks `mem_host_readable()`. For pointers the host checks many times a frame (`runtime/ui/menu_mouse.c`
+`ok_at()`). With `NX2SARIA_READABLE_FAST=0` it always gives 0.
 
 ### `mem_read_hold()`
 
