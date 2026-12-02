@@ -1767,6 +1767,15 @@ standard library only (the worker count test also needs numpy, as the lifter doe
   held afterwards and does not end by itself; a second call takes no second lock; and closing its stdin, which is what
   the end of this process does, releases it.
 
+## `tests/imgui_nav_check.py`
+
+Builds `tests/imgui_nav_check.cpp`, Dear ImGui's four sources in one unit with `IM_ASSERT` printing the expression and
+exiting with 70, and runs it twice. The context is set up as the menu's (`runtime/ui/imgui_nav.h`), or without
+`imgui_nav_setup()` (`--old`). Over 14 frames the pad's Menu button is held while Escape is pressed, then while an
+arrow is pressed, then Alt is pressed alone. Without the setup the run must end on `IsNamedKey(key)`, the abort
+players reported, so the case still reproduces it; with it the run must end normally. Needs clang++; no GPU, no game
+files.
+
 ## `tests/index_rewrite_check.py`
 
 Builds and runs `tests/index_rewrite_check.c` on `runtime/vk/vk_index_rewrite.h`: the index lists an indexed quad list

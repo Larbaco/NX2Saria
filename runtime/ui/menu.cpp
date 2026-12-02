@@ -22,6 +22,7 @@ static int g_font_bad;
 #include "menu_sound.h"
 #include "menu_assets.h"
 #include "ui/menu_art.h"
+#include "ui/imgui_nav.h"
 #include "ui/menu_skin.h"
 #pragma clang diagnostic pop
 #include "ui/amiibo_page.h"
@@ -325,7 +326,9 @@ static void make_context(void) {
     io.LogFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
     io.BackendPlatformName = "nx2navi_menu";
-    GImGui->ConfigNavWindowingKeyNext = GImGui->ConfigNavWindowingKeyPrev = 0;
+    imgui_nav_setup(GImGui);
+    rt_log("menu: Dear ImGui %s; the menu-layer toggle starts on Left Alt, so the pad's Menu button with a key "
+           "held does not end the game", IMGUI_VERSION);
     skin_style(g_base_style);
     ImGui::GetStyle() = g_base_style;
     g_ctx_ok = 1;
