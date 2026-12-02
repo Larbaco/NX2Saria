@@ -1559,6 +1559,8 @@ starts, and `create_instance` calls it for the other modes. Every call happens b
 
 ### `create_instance()`
 
+- `vk_layers_env()` first (`runtime/vk/vk_layers.c`): the implicit layers line and `vk_layers_off`, before the instance,
+  if the preset's probe (`runtime/cfg/hw_detect.c` `probe_gpu()`) has not done it already.
 - `vk_dlssg_early()`: DLSS Frame Generation: Streamline before any Vulkan call of the process (its slInit asks so).
 - `VK_EXT_debug_utils` also when DLSS Frame Generation is wanted: Streamline's plugins call its naming functions even
   when they say it is off.
@@ -1813,6 +1815,35 @@ the log, to read it without one.
 ### `vk_mesh_shader_native()`
 
 The GPU has mesh shaders (`runtime/vk/vk_exec.c` `vk_exec_tail_begin()`: the early tail runs only on such a card).
+
+## `runtime/vk/vk_layers.h`, `runtime/vk/vk_layers.c`
+
+Vulkan layers other programs install as implicit layers load into every Vulkan program without being asked. Those of two
+recording programs ended Windows sessions of 0.27.0 and 0.28.0-rc.1 in the telemetry of 30 days up to 2026-12-02:
+`MirillisLayer.dll` (Mirillis Action!) and `VK_LAYER_bandicam_helper.dll` (Bandicam), 10 sessions on 4 machines, among
+52 sessions of crashes in other programs' files.
+
+`vk_recording_layers[]`: the recording programs by a word of their layer's name, description or file
+(`vk_recording_program()`), the same list as `launcher/fatal_symbols.py` `RECORDING_LAYERS`
+(`tests/fatal_symbols_test.py` compares them). `vk_layers_off_mode()` and `vk_layers_off_filter()`: the setting
+`NX2SARIA_VK_LAYERS_OFF` (`0`, the default; `recording`, `VK_RECORDING_FILTER`; `implicit`, the loader's `~implicit~`).
+`vk_layers_join()`: a filter the player set in `VK_LOADER_LAYERS_DISABLE` is kept, ours added after it.
+
+### `vk_layers_env()`
+
+Once, before the first Vulkan instance of the process (the preset's probe, or `create_instance()` after
+`vk_dlssg_early()`, which must make the first Vulkan call). The implicit layers are the ones the loader lists less the
+ones it still lists with `~implicit~` added to `VK_LOADER_LAYERS_DISABLE` for a moment (the variable as the player had
+it is put back): the loader gives no other way to tell them, and its list holds explicit layers too (the validation
+layer of an SDK). The line `vk: implicit layers (vk_layers_off = <value>, loader <version>): <name> (Vulkan <spec>,
+version <impl>), ...`, `none`, or `not known` when the loader is older than 1.3.234 (it takes the variable from that
+version on, and ignores it before) or lists nothing; a line for each layer that belongs to a recording program, which
+says whether it is kept out: `recording` keeps out only a layer whose name has one of the words (the loader's filter
+matches names, without case), so a layer known by its description alone is pointed to `implicit`; and with `recording`
+or `implicit`, `vk: layers kept out (...)` with the variable it sets. The setting's value is cut to 40 characters in the
+lines. On a Linux loader (1.3.275) a test layer in `XDG_DATA_HOME` was listed, named, and gone from the list with
+`recording` (`tests/vk_layers_check.py`). Whether a listed implicit layer is active is not known here: a layer the
+loader lists may wait for its own enable variable (Steam's overlay does).
 
 ## `runtime/vk/submit_thread.h`
 

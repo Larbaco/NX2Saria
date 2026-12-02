@@ -177,6 +177,10 @@ mostly named `VkLayer_<name>.dll`, and a recorder's Vulkan hook and a driver's c
 (the words in the function). The validation layer is left out: the game loads it itself when `NX2SARIA_VK_VALIDATION`
 asks.
 
+The recording programs of `runtime/vk/vk_layers.h` count as such modules by their word (`MirillisLayer.dll` has none of
+the others), and a crash inside one gets its own line in `crash_handler()`: `<module> is the Vulkan layer of <program>,
+a recording program: it is not part of the game. ... or set vk_layers_off = recording in nx2saria.ini ...`.
+
 ### `crash_module_note()`
 
 What the crash report says of the faulting module (`CRASH_NOTE_*`). A fault on the thread that hands the frame limit to

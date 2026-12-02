@@ -11,7 +11,7 @@ source = (ROOT / 'runtime' / 'main.c').read_text(encoding='utf-8')
 
 FOREIGN = ['RTSSHooks64.dll', 'graphics-hook64.dll', 'GameOverlayRenderer64.dll', 'ReShade64.dll',
            'EOSOverlayVkLayer-Win64.dll', 'VkLayer_steam_fossilize64.dll', 'VkLayer_obs64.dll', 'obs-vulkan64.dll',
-           'nvspcap64.dll']
+           'nvspcap64.dll', 'MirillisLayer.dll', 'VK_LAYER_bandicam_helper.dll']
 OWN = ['VkLayer_khronos_validation.dll', 'amdvlk64.dll', 'nvoglv64.dll', 'nvngx_dlss.dll', 'ucrtbase.dll', 'SDL3.dll',
        'amd_fidelityfx_vk.dll', 'ntdll.dll', 'nx2navi_dlssg.dll', '']
 
@@ -40,7 +40,7 @@ def main():
     names = FOREIGN + OWN
     enum = source[source.index('enum { CRASH_NOTE_NONE'):]
     enum = enum[:enum.index('\n') + 1]
-    src = ('#include <ctype.h>\n#include <stdio.h>\n#include <string.h>\n' + function('static int foreign_hook(') + '\n'
+    src = ('#include <ctype.h>\n#include <stdio.h>\n#include <string.h>\n#include "vk_layers.h"\n' + function('static int foreign_hook(') + '\n'
            + enum + function('static int crash_module_note(')
            + '\nint main(int argc, char **argv) {\n    for (int i = 1; i < argc; i++) printf("%d\\n", foreign_hook(argv[i]));\n'
            '    printf("%d %d %d %d\\n", crash_module_note("RTSSHooks64.dll", 1), crash_module_note("ntdll.dll", 1),\n'
@@ -53,7 +53,7 @@ def main():
     env = dict(os.environ)
     if os.name == 'nt' and MSYS_BIN.exists():
         env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
-    subprocess.check_call([compiler(), '-O1', '-Wall', str(work / 'foreign_hook_check.c'), '-o', str(exe)], env=env)
+    subprocess.check_call([compiler(), '-O1', '-Wall', '-I', str(ROOT / 'runtime' / 'vk'), str(work / 'foreign_hook_check.c'), '-o', str(exe)], env=env)
     got = subprocess.run([str(exe), *names], env=env, capture_output=True, text=True, timeout=60).stdout.split()
     bad = 0
     for name, g in zip(names, got):

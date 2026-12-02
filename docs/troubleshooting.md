@@ -51,8 +51,11 @@ What to check:
    worth saying in your issue.
 3. **A program that is not part of the game.** When the crash report names a file of another program, the log says
    `... is not part of the game: a recording, overlay or capture program put it into the game. Close that program or
-   turn off its Vulkan capture, then start the game again`. When the crash is on the thread that talks to RivaTuner
-   Statistics Server, the report says so and `rtss = 0` keeps the game from calling it.
+   turn off its Vulkan capture, then start the game again`. For the Vulkan layers of Bandicam and Mirillis Action!
+   the log names the program and adds that `vk_layers_off = recording` in `nx2saria.ini` keeps them out of the game,
+   with the program still running; the log's `vk: implicit layers` line lists every layer other programs put into the
+   game. When the crash is on the thread that talks to RivaTuner Statistics Server, the report says so and `rtss = 0`
+   keeps the game from calling it.
 4. **The wrong dump.** The build stops with `this is not game version 1.1.1: ...` when the dump is another update:
    install update 1.1.1 on the console and dump the game again.
 

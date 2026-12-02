@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -116,6 +117,18 @@ class FatalSymbolsTest(unittest.TestCase):
         self.write(COFF_MAP, [VERSION_LINE])
         other = 'access violation (0xc0000005) at host 00007FF809CDAF1C (nvoglv64.dll+0x178af1c), writing address 0'
         self.assertEqual(self.name(other), other)
+
+    def test_a_recording_program_s_layer_is_named(self):
+        fatal = 'access violation (0xc0000005) at host 00007FFCD52EF3AA (MirillisLayer.dll+0x1f3aa), reading address 0x8'
+        self.assertEqual(self.name(fatal), 'access violation (0xc0000005) at host 00007FFCD52EF3AA (MirillisLayer.dll+'
+                                           '0x1f3aa = Vulkan layer of Mirillis Action!), reading address 0x8')
+        self.assertIn('Vulkan layer of Bandicam', self.name('access violation (0xc0000005) at host 0 '
+                                                           '(VK_LAYER_bandicam_helper.dll+0x102c3), reading address 0'))
+
+    def test_the_launcher_and_the_runtime_know_the_same_recording_layers(self):
+        header = (ROOT / 'runtime' / 'vk' / 'vk_layers.h').read_text(encoding='utf-8')
+        pairs = re.findall(r'\{"([a-z]+)", "([^"]+)"\}', header)
+        self.assertEqual(tuple(pairs), fatal_symbols.RECORDING_LAYERS)
 
     def test_the_crash_summary_carries_the_name_within_its_300_characters(self):
         fatal = 'abort (0x16) at host 00007FF74D3249A5 (nx2saria+0x105a49a5)'

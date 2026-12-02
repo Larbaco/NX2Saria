@@ -9,6 +9,8 @@ MAP_NAME = 'nx2navi.map'
 STALE_S = 60
 NAME_MAX = 60
 EXE_ADDRESS = re.compile(r'\(nx2saria\+(0x[0-9a-f]+)\)')
+MODULE_ADDRESS = re.compile(r'\(([^()+]+)\+(0x[0-9a-f]+)\)')
+RECORDING_LAYERS = (('bandicam', 'Bandicam'), ('mirillis', 'Mirillis Action!'))
 LIFTED = re.compile(r'^\s+in lifted function (f_[0-9a-f]+)\b')
 LIFTED_OBJECT = re.compile(r'^(main|sdk|subsdk\d*)_')
 COFF_LINE = re.compile(r'^\s*([0-9a-f]+)\s+([0-9a-f]+)\s+(\d+)\s+(.*)$')
@@ -123,10 +125,25 @@ def lifted_after_fatal(game_dir):
     return ''
 
 
+def recording_program(module):
+    low = (module or '').lower()
+    return next((program for word, program in RECORDING_LAYERS if word in low), '')
+
+
+def name_layer(fatal, log=None):
+    m = MODULE_ADDRESS.search(fatal or '')
+    program = recording_program(m.group(1)) if m else ''
+    if not program:
+        return fatal
+    if log:
+        log(f'telemetry: the crash is in {m.group(1)}, the Vulkan layer of {program}, a recording program')
+    return fatal[:m.end() - 1] + f' = Vulkan layer of {program}' + fatal[m.end() - 1:]
+
+
 def name_fatal(fatal, game_dir, log=None, exe_map=None):
     m = EXE_ADDRESS.search(fatal or '')
     if not m:
-        return fatal
+        return name_layer(fatal, log)
     why = ''
     if exe_map is None:
         exe_map, why = load_map(game_dir)

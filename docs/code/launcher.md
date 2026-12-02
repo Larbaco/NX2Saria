@@ -432,6 +432,8 @@ an `abort` at `nx2saria+0x105a1ee5` on two different machines of 0.27.0, with no
   `telemetry:` line saying why, when there is no map, when the file has no linker map header, when the map is more than
   `STALE_S` (60 s) older than the executable (another build's), or when the address is outside every object. Names
   longer than `NAME_MAX` (60) lose their parameter list, or are cut at their last `::` within the 60.
+- `name_layer()`: a crash in a recording program's Vulkan layer (`RECORDING_LAYERS`, by a word of the file's name) gets `=
+  Vulkan layer of <program>` after its address, for any module the address is in.
 - `parse_map()`: lld's map in both forms, by the columns of its header: the COFF one of Windows (addresses relative to
   the image, as the crash offset is) and the ELF one of Linux (link addresses: the crash offset counts from the first
   section's page, 0x200000; a crash at host 0x11627870 was `nx2saria+0x11427870`). A line whose text starts in the
