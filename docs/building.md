@@ -421,11 +421,15 @@ mappings of one memfd, `/dev/udmabuf` makes dma-bufs of page ranges of it, and t
 (`VK_KHR_external_memory_fd`, `VK_EXT_external_memory_dma_buf`). A dma-buf pins its pages once and is not tied to the
 process's page tables, so the write watch and the freezes leave the GPU's mapping alone, and nothing is copied. RADV
 puts every imported memory object into every submission (about 0.6 us each), and the game keeps over 4,000 pools, so
-pools share their imports: guest addresses are cut into spans of 64 MiB (`NX2SARIA_DMABUF_MB`), and a pool is a buffer
-bound into its span's memory at its offset. A new span is cut back at the spans already there, so spans overlap only
+pools share their imports: guest addresses are cut into spans of 64 MiB, 16 under 12 GiB of GTT
+(`NX2SARIA_DMABUF_MB`), and a pool is a buffer bound into its span's memory at its offset. A new span is cut back at the spans already there, so spans overlap only
 where a pool itself lies across an older span's edge: amdgpu counts every span's pages in its GTT use, an overlap twice.
 No span is larger than 1 GiB, whatever udmabuf's limit: the GTT is half the RAM, and one pool of 2.4 GiB with a span of
 its own filled it on a 16 GB machine.
+New spans also stay under the driver's GTT budget less a margin (512 MiB or 1/16 of the heap): a span that does not
+fit is cut to its pool's pages, and one whose pages do not fit either is made anyway, over the budget, since a pool
+without a GPU buffer loses its draws (`mem: GTT budget` lines).
+`NX2SARIA_GTT_LIMIT_MB`, from the environment only, makes the budget at most that many MiB, for tests.
 A span pins all of its pages, those the game never touched included, until some frames after its last pool is gone. The
 log reports the spans at frames 600 and 1800 and at the end of the run (`mem: dma-buf spans at exit (frame N): ...`): how
 many are live, their size and the pools in them, and since the line before how many were made, in what time (the longest

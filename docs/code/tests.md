@@ -1602,6 +1602,14 @@ next, with it first.
   is kept.
 - A line longer than the buffer is cut, not overrun.
 
+## `tests/gtt_budget_check.py`
+
+Builds and runs `tests/gtt_budget_check.c` on `runtime/vk/vk_span_budget.h`: the margin on a 16 GB and a 32 GB machine,
+the test ceiling against the heap and the driver's budget, the span size by the size of the GTT, the last byte that
+fits under the budget less the margin, and the three plans for a new span, the one over the budget whatever the room
+(no pool is refused). Then pools under a ceiling of 7,000 MiB: every pool gets a span, nothing goes over while a whole
+or a cut span still fits, 300 pools never go over and 4,000 meet every plan. No GPU, no game files, any Python.
+
 ## `tests/handle_census_check.py`
 
 Builds and runs `tests/handle_census_check.c`: the census of the process's handles by kind (`plat_handle_census()` of

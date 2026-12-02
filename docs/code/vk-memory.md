@@ -130,7 +130,7 @@ in Kokiri Forest), which is why Linux had shadow storage. A dma-buf's pages are 
 tables never matter to it again: the write watch, the freezes and the lazy write-back's armed pages leave the GPU alone.
 RADV puts every imported memory object in every submission, at about 0.6 us each (RX 6800 XT, Linux 7.3, Mesa 26.2: 2.6
 ms a `vkQueueSubmit` with 4096 of them, 0.04 ms with 64), and the game keeps over 4,000 pools, so a pool does not get a
-dma-buf of its own: guest addresses are cut into aligned spans of `NX2SARIA_DMABUF_MB` (64 by default), the first pool
+dma-buf of its own: guest addresses are cut into aligned spans of `NX2SARIA_DMABUF_MB` (by default 64, 16 under 12 GiB of GTT), the first pool
 made in a span imports the span's dma-buf, and every pool is a buffer bound into the memory of a span that holds it, at
 its offset. A pool that no span holds gets a new one over the aligned range around it, cut back at the spans already
 there (`span_get()`): spans overlap only where such a pool itself lies in an older span, because every span's pages
@@ -155,10 +155,41 @@ uniform, storage or indirect buffer: its first such use would have mirrored its 
 the same opening on the bench peaks at 5,870 MiB of host heap; with it, the Vega 56 machine would have needed about
 8,300 MiB. Reads of the pool through the device address table cannot be counted on the CPU: the GPU makes them.
 
+With the pool left out, Hyrule Field still took 7,225 MiB of host heap at frame 600 and about 7,090 MiB later (RX 6700
+bench, 64 MiB spans): about 850 MiB under the GTT of a 16 GB machine, with the desktop's share and the driver's own
+buffers still to come. So the spans also keep to a budget (`span_get()`, `runtime/vk/vk_span_budget.h`):
+- `gtt_setup()`: on a discrete GPU, the largest heap without device-local memory is the GTT (RADV). An integrated GPU
+  gets no budget: RADV splits one memory into heaps of its own making there, and the budget of the heap without
+  device-local memory is about a third of what is free, so spans would stop long before the GTT is full.
+  `NX2SARIA_GTT_LIMIT_MB`, read from the
+  environment only (`cfg_env`), is a test ceiling: the budget is taken as at most that, so the bench (32 GB of RAM)
+  behaves as a 16 GB machine. The margin is 512 MiB or 1/16 of that heap, whichever is larger: the staging pool, the
+  arenas, the headroom blocks and what the compositor and the driver still allocate.
+- Below 12 GiB of GTT (under 24 GB of RAM) the spans are 16 MiB, not 64: in the opening that pins 1.6 GiB less, and
+  the 80 more memory objects cost about 0.05 ms a submission (0.6 us each).
+- Before each new span, `gtt_now()` reads the driver's use and budget of that heap (`VK_EXT_memory_budget`; without it
+  VMA's blocks there and the spans, against the heap's size). A driver budget of 0 without a test ceiling turns the
+  budget off for that span rather than refuse everything. A span that does not fit under the budget less the
+  margin is cut to the pool's own pages. If those do not fit either, the span of the pool's pages is made anyway
+  (`gtt_note_over()`): over the budget, the risk of a refused submission is back, but no pool loses its GPU buffer.
+  A first version left such a pool without a GPU buffer, as the 2.4 GiB pool. With a test ceiling of 4,500 and
+  3,800 MiB in Hyrule Field (RX 6700, build of 2026-12-02), it refused 927 and 1,962 pools (595 and 796 MiB). The GPU
+  asked for them about 4.8 and 11.3 million times, 2.6 and 3.4 million of them vertex bindings, and the picture lost
+  the gate's pillars, the paving and the water, then the water, the town, the mountains and Link's sword and shield.
+  The 2.4 GiB pool is safe to leave out only because the GPU never uses it. Pools that already have a span keep it.
+  A device-local copy of such a pool, fed from guest memory, is what would save a machine whose GTT is too small even
+  then; shadow storage is one mode for the whole run (`shadow_on`).
+- The start line gives the heap, the ceiling if any, the margin and the span size. The first cut and the first span
+  over the budget get a line of their own, and `vk_mem_gtt_log()` gives the totals at exit and when the device is lost.
+
 - `static int dmabuf_on`: `mirror_mode()`.
 - `static int dmabuf_exts`: `vk_mem_dmabuf_caps()`: the device has `VK_KHR_external_memory_fd` and `_dma_buf`.
 - `static uint64_t dmabuf_limit, udmabuf_limit`: the largest span, `vk_span_cap()` of udmabuf's size limit; that
   limit itself, bytes.
+- `static int gtt_heap`, `static uint64_t gtt_size, gtt_limit, gtt_margin_b`: `gtt_setup()`; -1 when every heap is
+  device-local (then no budget).
+- `static uint64_t gtt_cut_n, gtt_cut_saved, gtt_over_n, gtt_over_bytes, gtt_peak, gtt_peak_budget`: `span_lock` (all
+  in `span_get()`); read unlocked for the end line.
 - `static PlatMutex span_lock = PLAT_MUTEX_INIT`: after `pool_lock`.
 - `static Span **spans`: `span_lock`.
 - `static uint32_t dmabuf_type = UINT32_MAX`: `span_lock`: the memory type of the imports, asked at the first one.
@@ -210,6 +241,28 @@ whole aligned range, Hyrule Field's area loads left 11.5-11.7 GiB of spans count
 - `for (int i = 0; i < nspans; i++)`: no span holds [lo, hi): none reaches below lo and above hi at once.
 - `if (al > 1) a = lo - (lo - a) / al * al`: the pool's offset in the span a multiple of al.
 - The aligned range may leave the memfd's reservation: the pool's own pages then.
+
+- `gtt_span_plan()`: the whole aligned span, the pool's own pages (`gtt_note_cut()`), or the smallest span the pool
+  can have over the budget (`gtt_note_over()`): its own pages, or the aligned span when it fills it.
+  Without a budget (`gtt_now()` 0) the plan is the whole span, as before, and a span over `dmabuf_limit` still falls
+  back to the pool's pages.
+
+### `gtt_now()`
+
+`span_lock` held: the GTT heap's use and the budget (`gtt_budget()` of the driver's figure and the test ceiling), and
+the peak for the end line. One `vkGetPhysicalDeviceMemoryProperties2` per new span: a few dozen a session.
+
+### `gtt_note_cut()`, `gtt_note_over()`
+
+`span_lock` held: count a span cut to its pool and a span made over the budget; the first of each in the session gets a
+line with the pool, the heap's use, the budget, the margin and the frame.
+
+### `gtt_setup()`, `gtt_start_log()`, `vk_mem_gtt_log()`
+
+`gtt_setup()` from the heaps' report, before `mirror_mode()` picks the span size; `gtt_start_log()` writes the start
+line after the dma-buf line, and says when `NX2SARIA_GTT_LIMIT_MB` is in `nx2saria.ini` only: the ceiling counts only
+from the environment. `vk_mem_gtt_log()`: the cuts, the spans over the budget and the peak, at exit and when the device
+is lost.
 
 ### `span_gc()`
 
@@ -1949,8 +2002,8 @@ they start.
 
 With the device lost report (`runtime/vk/vk_device.c`): the video memory in use and the budget the driver gives the
 game. A lost device with the memory at or over its budget points at the memory; one far below it does not, and the
-report of a card with 8 GB that ended this way held neither number. Then `lost_host_report()` and
-`vk_mem_unbacked_log()`.
+report of a card with 8 GB that ended this way held neither number. Then `lost_host_report()`,
+`vk_mem_unbacked_log()` and `vk_mem_gtt_log()`.
 
 ### `lost_host_report()`
 
@@ -2230,7 +2283,7 @@ At the process's end (the window's close, the game's exit, a timed run's end): t
 play, from the figures of the last report; nothing is asked of the device here.
 
 - `char when[48]`: the dma-buf spans of the run's end, which the lines at frames 600 and 1800 leave out.
-- Then `vk_mem_unbacked_log()`.
+- Then `vk_mem_unbacked_log()` and `vk_mem_gtt_log()`.
 
 ### `vk_mem_unbacked_log()`
 
@@ -2693,3 +2746,10 @@ The text of `runtime/vk/vk_memory.c` `lost_host_report()`'s line: for each heap 
 size and budget; whose figures they are; the dma-buf spans, or that there are none. Its words differ from the video
 memory line's, which `tests/device_lost_check.py` counts once. Returns the length written, cut to the buffer.
 `tests/lost_mem_check.py` checks it.
+
+## `runtime/vk/vk_span_budget.h`
+
+The GTT budget's rules (`runtime/vk/vk_memory.c` `span_get()`, `gtt_setup()`): the heap as the test ceiling leaves it
+(`gtt_effective()`), the margin (`gtt_margin()`: 512 MiB or 1/16), the budget (`gtt_budget()`: the driver's, at most the
+ceiling), whether a size fits (`gtt_fits()`), the span size (`gtt_span_mb()`: 16 MiB under 12 GiB of GTT, else 64,
+`NX2SARIA_DMABUF_MB` first) and the plan for a new span (`gtt_span_plan()`). `tests/gtt_budget_check.py` checks them.

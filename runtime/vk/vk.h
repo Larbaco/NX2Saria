@@ -331,6 +331,7 @@ void vk_mem_stage_log(const char *stage);
 void vk_mem_rank_log(const char *when);
 void vk_mem_exit_log(void);
 void vk_mem_unbacked_log(const char *when);
+void vk_mem_gtt_log(const char *when);
 int vk_mem_vram(uint64_t *used, uint64_t *budget, int *exact);
 const VmaDeviceMemoryCallbacks *vk_headroom_callbacks(void);
 void vk_headroom_start(void);
