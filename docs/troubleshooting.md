@@ -43,7 +43,10 @@ What to check:
 1. **Memory on Windows.** When Windows ran out of memory it can promise, the launcher says `Windows ran out of memory
    it can promise (RAM plus page file), ...` and the log has `vk: system commit low: ...` lines before the end. Close
    programs that use a lot of memory, and set the page file as the
-   [memory guidance](README-BuildKit.md#playing) says: on 16 GB of RAM, a fixed page file of 32768 MB.
+   [memory guidance](README-BuildKit.md#playing) says: on 16 GB of RAM, a fixed page file of 32768 MB. Before it gets
+   there, the game shows *System memory is almost full, so the game may stop with an out-of-memory error.* when the
+   memory stayed almost used up for 20 seconds, and the log has `ram_warn:` lines with the numbers (`ram_warning = 0`
+   turns the notice off).
 2. **The graphics device was lost (code 72).** Update the graphics driver first. On Linux, read the Radeon items of
    [Known issues](known-issues.md#graphics): on RX 400 and RX 500 cards, *Frame rate limit* at 30 makes the crash
    rarer. `mesh_fallback = 1` makes the game draw its mesh programs as compute passes, as it does by itself on Intel

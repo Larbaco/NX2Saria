@@ -4226,6 +4226,13 @@ replacement (plain words, then a call of the page's +0xee0, +0xe20 or +0xe10, or
 making the same call; no other set calling its two slots; `runtime/ui/quit_menu.c` listing the same words for its
 check at start; and the three host functions registered at their slots (`runtime/patches/patches.c`).
 
+## `tests/ram_warn_check.py`
+
+Builds `tests/ram_warn_check.c` (`runtime/ram_warn.c` with a clock and a log of its own) twice, with `RAM_WARN_SCREEN` 1
+and 0: the start line of each, nothing due before ten critical samples, then on screen a due notice whose wait is logged
+once per reason and whose shown line has the figures, off Windows one line and nothing due, the end of the stretch, and
+no second notice inside the ten minutes.
+
 ## `tests/rebrand_compat_test.py`
 
 Branding transitions preserve update discovery, private reports, shortcuts and existing installs. No game files.

@@ -624,6 +624,9 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_VRAM_WARN_MODE] = "- %s: choose a lighter mode than %s",
     [UI_MENU_VRAM_WARN_FRAMEGEN] = "- %s: turn it off",
     [UI_MENU_VRAM_WARN_PRESET] = "- %s: choose a lower one",
+    [UI_MENU_RAM_WARN] = "System memory is almost full, so the game may stop with an out-of-memory error. Close programs "
+                         "you are not using; on a PC with 16 GB of RAM, a fixed page file of 32 GB (32768 MB) gives "
+                         "Windows the room the game needs.",
     [UI_MENU_VRAM_FIT_MEASURED] = "Video memory is already %d%% in use (%llu of %llu MiB). These use more video memory: %s.",
     [UI_MENU_VRAM_FIT_NOTICED] = "Video memory ran out earlier in this session (now %d%% in use, %llu of %llu MiB). These use more video memory: %s.",
     [UI_MENU_VRAM_FIT_PRESET] = "This card has %u GiB of video memory. The recommended preset for it uses: %s.",
@@ -1154,6 +1157,9 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_VRAM_WARN_MODE] = "- %s: выберите режим легче, чем %s",
     [UI_MENU_VRAM_WARN_FRAMEGEN] = "- %s: отключите",
     [UI_MENU_VRAM_WARN_PRESET] = "- %s: выберите ниже",
+    [UI_MENU_RAM_WARN] = "Системная память почти заполнена, и игра может остановиться с ошибкой нехватки памяти. "
+                         "Закройте ненужные программы; на ПК с 16 ГБ ОЗУ фиксированный файл подкачки 32 ГБ (32768 МБ) "
+                         "даёт Windows нужный игре запас.",
     [UI_MENU_VRAM_FIT_MEASURED] = "Видеопамять уже занята на %d%% (%llu из %llu МиБ). Больше видеопамяти требуют: %s.",
     [UI_MENU_VRAM_FIT_NOTICED] = "В этой сессии видеопамять уже заканчивалась (сейчас занято %d%%, %llu из %llu МиБ). Больше видеопамяти требуют: %s.",
     [UI_MENU_VRAM_FIT_PRESET] = "У этой видеокарты %u ГиБ видеопамяти. Рекомендуемый пресет для неё использует: %s.",
@@ -1720,6 +1726,9 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_VRAM_WARN_MODE] = "- %s: escolha um modo mais leve que %s",
     [UI_MENU_VRAM_WARN_FRAMEGEN] = "- %s: desligue",
     [UI_MENU_VRAM_WARN_PRESET] = "- %s: escolha um mais baixo",
+    [UI_MENU_RAM_WARN] = "A memória do sistema está quase cheia, e o jogo pode parar com um erro de falta de memória. "
+                         "Feche os programas que não estiver usando; num PC com 16 GB de RAM, um arquivo de paginação "
+                         "fixo de 32 GB (32768 MB) dá ao Windows o espaço de que o jogo precisa.",
     [UI_MENU_VRAM_FIT_MEASURED] = "A memória de vídeo já está em %d%% (%llu de %llu MiB). Usam mais memória de vídeo: %s.",
     [UI_MENU_VRAM_FIT_NOTICED] = "A memória de vídeo acabou mais cedo nesta sessão (agora em %d%%, %llu de %llu MiB). Usam mais memória de vídeo: %s.",
     [UI_MENU_VRAM_FIT_PRESET] = "Esta placa tem %u GiB de memória de vídeo. O preset recomendado para ela usa: %s.",
@@ -2291,6 +2300,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_VRAM_WARN_MODE] = "- %s：选择比 %s 更轻的模式",
     [UI_MENU_VRAM_WARN_FRAMEGEN] = "- %s：关闭",
     [UI_MENU_VRAM_WARN_PRESET] = "- %s：选择更低的一档",
+    [UI_MENU_RAM_WARN] = "系统内存即将用尽，游戏可能因内存不足而停止。请关闭不用的程序；在 16 GB 内存的电脑上，设置 32 GB"
+                         "（32768 MB）的固定页面文件，可为 Windows 留出游戏所需的空间。",
     [UI_MENU_VRAM_FIT_MEASURED] = "显存已使用 %d%%（%llu / %llu MiB）。以下设置会占用更多显存：%s。",
     [UI_MENU_VRAM_FIT_NOTICED] = "本次游戏中显存曾经用尽（当前已使用 %d%%，%llu / %llu MiB）。以下设置会占用更多显存：%s。",
     [UI_MENU_VRAM_FIT_PRESET] = "这块显卡有 %u GiB 显存。为它推荐的预设使用：%s。",
