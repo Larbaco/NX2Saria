@@ -165,7 +165,20 @@ def call_args(src, open_at):
     return args
 
 
-def check(cfg_text, sources, patches):
+def example_keys(text, known_s):
+    out, section = {}, None
+    for n, line in enumerate(text.split('\n'), 1):
+        m = re.match(r'^\[([a-z ]+)\]\s*$', line)
+        if m:
+            section = m.group(1)
+            continue
+        m = re.match(r'^#? ?([a-z][a-z0-9_]*) =(?: (.*))?$', line)
+        if m and m.group(1).upper() in known_s and ' = ' not in (m.group(2) or ''):
+            out.setdefault(m.group(1).upper(), []).append((n, section))
+    return out
+
+
+def check(cfg_text, sources, patches, example=''):
     problems = []
     tabs = tables(cfg_text, problems)
     known = [k for k, _ in tabs['known[]']]
@@ -181,6 +194,26 @@ def check(cfg_text, sources, patches):
     for k, n in tabs['metas[]']:
         if k not in known_s:
             problems.append(f'runtime/cfg/cfg.c:{n}: metas[] row {k} is not in known[]')
+    section_of = {}
+    at = cfg_text.find(TABLES['sections[]'][0])
+    body = cfg_text[at:cfg_text.find('};', at)] if at >= 0 else ''
+    for m in re.finditer(r'\{\s*"(' + KEY + r')",\s*"([a-z ]+)"\s*\}', body):
+        if m.group(1) in section_of:
+            problems.append(f'runtime/cfg/cfg.c: sections[] lists {m.group(1)} twice ({section_of[m.group(1)]} and '
+                            f'{m.group(2)}): the first wins, the second is dead')
+            continue
+        section_of[m.group(1)] = m.group(2)
+    for k, places in sorted(example_keys(example, known_s).items()):
+        want = section_of.get(k) or ('cheats' if k.startswith('CHEAT_') else None)
+        n, sec = places[0]
+        if not want:
+            problems.append(f'nx2saria.ini.example:{n}: {k.lower()} is in [{sec}] there but has no sections[] entry in '
+                            f'cfg.c: a value the game writes would go into a [misc] at the end of the file')
+            continue
+        for n, sec in places:
+            if sec != want:
+                problems.append(f'nx2saria.ini.example:{n}: {k.lower()} is in [{sec}] there and in [{want}] in cfg.c '
+                                f'sections[]: the game writes it under [{want}], away from this line')
 
     stripped = {p: strip_comments(t) for p, t in sources.items()}
     wrappers = {}
@@ -255,22 +288,25 @@ def read_repo(repo):
                    and not p.name.endswith('_spv.h') and p.name != 'cfg_probe.c')
     sources = {p.relative_to(repo).as_posix(): p.read_text(encoding='utf-8-sig', errors='replace') for p in files}
     patches = repo / 'recomp' / 'patches-v111.txt'
-    return sources['runtime/cfg/cfg.c'], sources, patches.read_text(encoding='utf-8') if patches.exists() else ''
+    example = repo / 'nx2saria.ini.example'
+    return (sources['runtime/cfg/cfg.c'], sources, patches.read_text(encoding='utf-8') if patches.exists() else '',
+            example.read_text(encoding='utf-8-sig') if example.exists() else '')
 
 
 def self_test(repo):
-    cfg, sources, patches = read_repo(repo)
-    base, *_ = check(cfg, sources, patches)
+    cfg, sources, patches, example = read_repo(repo)
+    base, *_ = check(cfg, sources, patches, example)
     bad = 0
     if base:
         print(f'self-test: the repository itself has {len(base)} problems; the cases below are judged on new ones')
 
-    def case(what, want, cfg_text=None, extra=None, patch_text=None):
+    def case(what, want, cfg_text=None, extra=None, patch_text=None, example_text=None):
         nonlocal bad
         src = dict(sources)
         src['runtime/cfg/cfg.c'] = cfg_text if cfg_text is not None else cfg
         src.update(extra or {})
-        got, *_ = check(src['runtime/cfg/cfg.c'], src, patch_text if patch_text is not None else patches)
+        got, *_ = check(src['runtime/cfg/cfg.c'], src, patch_text if patch_text is not None else patches,
+                        example_text if example_text is not None else example)
         new = [p for p in got if p not in base]
         ok = any(re.search(want, p) for p in new)
         print(f'self-test: {what}: {"caught" if ok else "MISSED"}')
@@ -315,7 +351,7 @@ void fake(void) {
     case('a value read through a wrapper without a row', r'my_opt\("NX2SARIA_WRAPPED_NO_ROW"\) has no metas', extra=extra)
     case('a guarded read without a row is not reported as such, its name is',
          r'GUARDED_BOOL is read .* not in cfg.c known', extra=extra)
-    got, *_ = check(cfg, {**sources, **extra}, patches)
+    got, *_ = check(cfg, {**sources, **extra}, patches, example)
     guarded_flagged = any('GUARDED_BOOL") has no metas' in p for p in got)
     print(f'self-test: a read after a cfg_get guard in the same function: {"REPORTED" if guarded_flagged else "passes"}')
     bad += guarded_flagged
@@ -335,6 +371,17 @@ void fake_typed(void) {
     for fn, key in (('cfg_bool', 'G42_BOOL'), ('cfg_double', 'G42_DOUBLE'), ('cfg_value', 'G42_VALUE')):
         case(f'a known key read with {fn} without a metas[] row (G42)',
              r'%s\("NX2SARIA_%s"\) has no metas\[\] row' % (fn, key), known_g42, extra=typed)
+    case('a key the example lists without a sections[] entry', r'fullscreen is in \[display\] there but has no sections',
+         cfg.replace('{"FULLSCREEN", "display"}', '{"FULLSCREEN_GONE", "display"}'))
+    case('a key in another section in the example', r'fullscreen is in \[audio\] there and in \[display\]',
+         example_text=example.replace('[audio]\n', '[audio]\n# fullscreen = 0\n', 1))
+    case('a key twice in sections[]', r'sections\[\] lists FULLSCREEN twice',
+         add_line(TABLES['sections[]'][0], '{"FULLSCREEN", "audio"},'))
+    prose = example.replace('[audio]\n', '[audio]\n# fullscreen = 0, then vsync = 1 makes it\n', 1)
+    got, *_ = check(cfg, sources, patches, prose)
+    prose_flagged = [p for p in got if p not in base]
+    print(f'self-test: prose with a second " = " is not a key line: {"REPORTED" if prose_flagged else "passes"}')
+    bad += bool(prose_flagged)
     print(f'cfg_rows_check self-test: {"FAILED" if bad else "ok"}')
     return 1 if bad else 0
 

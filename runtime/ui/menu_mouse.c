@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "cost_note.h"
 #include "cpu.h"
 #include "gfx.h"
 #include "host.h"
@@ -266,16 +267,9 @@ static void no_menu_input(MmClicks *c) {
 #define COST_UPDATES 3600
 #define COST_LINES 24
 static void cost_note(uint64_t ns) {
-    static uint64_t n, all, longest, checks0, os0;
-    static int lines;
-    n++, all += ns;
-    if (ns > longest) longest = ns;
-    if (n < COST_UPDATES) return;
-    if (lines++ < COST_LINES)
-        rt_log("menu_mouse: %llu screen updates took %.2f ms in all (%.1f us each, the longest %.3f ms); %llu pointer "
-               "checks, %llu of them by a system call", (unsigned long long)n, all / 1e6, all / 1e3 / n, longest / 1e6,
-               (unsigned long long)(g_checks - checks0), (unsigned long long)(g_os_checks - os0));
-    n = all = longest = 0, checks0 = g_checks, os0 = g_os_checks;
+    static CostNote cost;
+    char line[320];
+    if (cost_note_add(&cost, ns, COST_UPDATES, COST_LINES, g_checks, g_os_checks, line, sizeof line)) rt_log("%s", line);
 }
 
 static void screen_host(Cpu *c) {

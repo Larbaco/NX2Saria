@@ -575,6 +575,11 @@ exits 1 if any; `--self-test` puts each kind of fault into copies and checks tha
   functions whose `const char *` parameter reaches `cfg_get` or a `"NX2SARIA_%s"` of it, and the
   `set <name> NX2SARIA_<KEY>` lines of `recomp/patches-v111.txt`. Such a key set in the settings file logs "unknown
   key" and is listed as unknown in the menu.
+- a key `nx2saria.ini.example` lists (a `# key = value` or `key = value` line whose value holds no second ` = `, so
+  prose that names settings is not taken for one) without a `sections[]` entry in `cfg.c`, or in another section there
+  than in the example: the game writes such a key into a `[misc]` at the file's end, or under its own section away
+  from the example's line (`example_keys()`);
+- a key twice in `sections[]`: the first entry wins (`runtime/cfg/cfg.c` `section_of()`), the second is dead.
 
 Names read only with `getenv`, `plat_setenv` or `cfg_setenv` are environment-only and not checked.
 `runtime/cfg/cfg_probe.c` asks for an unknown key on purpose and is left out, as are `third_party/` and the generated
@@ -590,6 +595,8 @@ hidden behind a `//` put before it on its line (its readers are left without a r
 `cfg_bool` (or another typed read: they all take the row default of `cfg_value`) that is in `known[]` but has no
 `metas[]` row: the game ends at start with "FATAL: cfg: ... has no row in the settings table" whenever neither the
 environment nor the settings file sets the key.
+It also plants a key of the example without its `sections[]` entry, a key of the example moved to another section, a
+key twice in `sections[]`, and a line of prose with a second ` = `, which must not count as a key line.
 
 ## `tests/changebank_hold_check.py`
 
@@ -3362,6 +3369,13 @@ children allocate at most about 50 MB each (`ALLOC`: 50 MB, written, so resident
   and the rule for unknown free memory go by what the build may use; under 6 GiB the reserve is 1.5 GiB, since 10 % of
   6 GiB is less than the minimum.
 
+## `tests/menu_cost_check.py`
+
+Builds and runs `tests/menu_cost_check.c` on `runtime/ui/cost_note.h`: no line before the 3600th update, the line's
+figures, at most 24 lines, an update left out while another thread counts and the next line saying so. Then 4 threads
+add 400,000 updates each: every line counts exactly 3600 (none written twice or torn), and every update is in a line, in
+the count under way or among those left out. No GPU, no game files.
+
 ## `tests/menu_mouse_check.c`
 
 The arithmetic of the mouse in Ocarina of Time 1.1.1's menus (`runtime/ui/menu_mouse_geom.h`); `tests/menu_mouse_check.py`
@@ -4513,6 +4527,14 @@ Hz. `step_amp()` is the amplitude of step k, from the published table's rule: st
 and thirty-second octaves. `decode()` turns four report bytes into (amp_low step, freq_low Hz, amp_high step,
 freq_high Hz). In `check_sweep()` the tolerance is half a frequency step (2^(1/64)) and the rounding of a float
 (1.0005), and at a boundary between two steps either neighbour is the nearest.
+
+## `tests/run_game_restart_check.py`
+
+Linux. Runs `tools/run_game.py` on a stand-in game, a Python script named `ocarina`, that restarts itself as the game's
+Restart does: it starts a new process carrying `NX2SARIA_RESTART_WAIT=<its pid>.1` and exits. Checked: the runner waits
+for the new process and the run ends with its exit code (7); the log has the runner's restart line and the new
+process's lines; with `--wall 4` and a new process that runs a minute, the runner stops it (exit code 124) within the
+wall; no stand-in is left running. No game files, no GPU.
 
 ## `tests/runtime_dirs_check.py`
 

@@ -68,6 +68,11 @@ Cfg_reload_file: the file's lines as a list of (key, value), a repeated key keep
 
 - The settings-file section a key cfg_set may write goes to when the file lacks it (the example file's sections).
 - `TEX_RELEASED_MAX`, `MIRROR_HOT`, `FREEZE_IDLE`, `SUBMIT_FINISH_KINDS`, `FOLIAGE`: the settings the low-end GPU mode had rows for up to 0.10.1 (lowend_set, below)
+- Every key `nx2saria.ini.example` lists has an entry here, in the section the example puts it, and none has two
+  (`tests/cfg_rows_check.py`). A key without one goes to a `[misc]` that `cfg_save_to` adds at the end of the file, away
+  from its comment; 33 keys of the example had none until 2026-12-02 (none of them has a `metas[]` row, so nothing wrote
+  them yet), and `AMIIBO_DIR` had a second, dead entry (`files`) after its `amiibo` one, which `section_of()` never
+  reached. The last lines of the table are those 33, grouped by section.
 
 ### The settings table `metas` (`LIVE`, `RESTART`)
 
