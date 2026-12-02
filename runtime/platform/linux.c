@@ -1274,6 +1274,14 @@ static void ww_open(void) {
     ww_result = WW_ON;
 }
 
+int plat_write_watch_state(char *release, size_t cap) {
+    plat_mutex_lock(&vm_lock);
+    int r = ww_result;
+    if (cap) snprintf(release, cap, "%s", ww_release[0] ? ww_release : "(version unknown)");
+    plat_mutex_unlock(&vm_lock);
+    return r;
+}
+
 int plat_write_watch_note(char *out, size_t cap) {
     plat_mutex_lock(&vm_lock);
     int r = ww_result;

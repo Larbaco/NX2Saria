@@ -1,4 +1,4 @@
-<!-- translation: lang=pt-BR source=docs/known-issues.md source-hash=1d76e2e13c800b9f170bf9967e66aeee5e4341d0 reviewed=no -->
+<!-- translation: lang=pt-BR source=docs/known-issues.md source-hash=d48e653097710d3cc82022d3aeff927e38d3e8a4 reviewed=no -->
 <!-- languages -->
 [English](../known-issues.md) · **Português (Brasil)** · [Русский](../ru/known-issues.md) · [简体中文](../zh-Hans/known-issues.md)
 
@@ -17,8 +17,8 @@ Problemas que conhecemos na versão atual e o que os evita. Quando um deles é c
   1 fps onde copia a sua memória para a GPU; onde compartilha essa memória pelo udmabuf ([guia do
   launcher](../launcher.md#linux-guest-memory), em inglês) ele ainda roda, mas mais lento e com travadas longas. Um
   kernel mais novo compilado sem userfaultfd, ou um sandbox que o bloqueia, dá no mesmo. O
-  launcher avisa na tela inicial (*Linux Kernel*), e o log do jogo nomeia o kernel numa linha
-  `mem: write watch off: ...` (`mem: write watch on` quando funciona). Atualize o sistema para o Linux 6.7 ou posterior;
+  launcher avisa na tela inicial (*Linux Kernel*), o jogo mostra um aviso por alguns segundos ao começar, e o log do
+  jogo nomeia o kernel numa linha `mem: write watch off: ...` (`mem: write watch on` quando funciona). Atualize o sistema para o Linux 6.7 ou posterior;
   o SteamOS 3.8 já tem.
 
 ## Gráficos

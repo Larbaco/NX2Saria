@@ -224,6 +224,9 @@ Virtual memory: ranges reserved at fixed addresses below 2^39, their pages commi
 - `plat_write_watch_note()`: once the first watched range was reserved, 1 and the log line that says whether written
   memory is tracked and, when it is not, why and what it costs (`runtime/platform/write_watch_note.h` `ww_note()`);
   0 before that, and always on Windows, whose write watch the system gives.
+- `plat_write_watch_state()`: the verdict of the same probe (`WW_ON` 0, `WW_OLD_KERNEL` 1, `WW_REFUSED` 2; -1 before
+  the first watched range) and the kernel's version into `release`, for the menu's notice
+  (`runtime/ui/menu.cpp` `write_watch_notice_tick()`); 0 on Windows.
 - `plat_mem_decommit()`: the contents are dropped; committed again, the pages read zero.
 - `plat_mem_protect()`: committed pages only; 1 on success.
 - `plat_mem_state()`: the page at `addr`: `PLAT_PROT_*` when committed, else `PLAT_MEM_RESERVED` (-1) or

@@ -1,4 +1,4 @@
-<!-- translation: lang=ru source=docs/known-issues.md source-hash=1d76e2e13c800b9f170bf9967e66aeee5e4341d0 reviewed=no -->
+<!-- translation: lang=ru source=docs/known-issues.md source-hash=d48e653097710d3cc82022d3aeff927e38d3e8a4 reviewed=no -->
 <!-- languages -->
 [English](../known-issues.md) · [Português (Brasil)](../pt-BR/known-issues.md) · **Русский** · [简体中文](../zh-Hans/known-issues.md)
 
@@ -20,8 +20,8 @@
   копирует свою память в GPU; там, где эта память передаётся через udmabuf ([руководство по
   лаунчеру](../launcher.md#linux-guest-memory), на английском), она работает, но медленнее и с долгими
   подвисаниями. Так же выходит на более новом ядре, собранном без userfaultfd, или в песочнице, которая его блокирует.
-  Лаунчер предупреждает об этом на начальном экране (*Linux Kernel*), а журнал игры называет ядро в строке
-  `mem: write watch off: ...` (`mem: write watch on`, когда всё работает). Обновите систему до Linux 6.7 или новее;
+  Лаунчер предупреждает об этом на начальном экране (*Linux Kernel*), игра при запуске на несколько секунд показывает
+  уведомление, а журнал игры называет ядро в строке `mem: write watch off: ...` (`mem: write watch on`, когда всё работает). Обновите систему до Linux 6.7 или новее;
   в SteamOS 3.8 оно уже есть.
 
 ## Графика

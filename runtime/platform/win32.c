@@ -963,6 +963,11 @@ int plat_write_watch_note(char *out, size_t cap) {
     return 0;
 }
 
+int plat_write_watch_state(char *release, size_t cap) {
+    if (cap) release[0] = 0;
+    return 0;
+}
+
 void plat_mem_commit_error(uint32_t error, char *out, size_t cap) {
     const char *name;
     const char *advice = plat_commit_win_memory_advice(error);

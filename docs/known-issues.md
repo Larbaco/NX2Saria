@@ -15,9 +15,9 @@ release notes say so. The [README](../README.md#status-and-known-issues) has the
   where it copies its memory to the GPU; where it shares that memory through udmabuf ([launcher
   guide](launcher.md#linux-guest-memory)) it still runs, but slower and with long stalls. A newer kernel built without
   userfaultfd, or a sandbox that blocks it, does the same. The
-  launcher says so on its home screen (*Linux Kernel*), and the game's log names the kernel in a
-  `mem: write watch off: ...` line (`mem: write watch on` when it works). Update the system to Linux 6.7 or later;
-  SteamOS 3.8 has it.
+  launcher says so on its home screen (*Linux Kernel*), the game shows a notice for a few seconds at start, and the
+  game's log names the kernel in a `mem: write watch off: ...` line (`mem: write watch on` when it works). Update the
+  system to Linux 6.7 or later; SteamOS 3.8 has it.
 
 ## Graphics
 

@@ -1050,6 +1050,15 @@ gets another tier than the game as shipped is told once, at the first frame the 
 which preset is in use and where it is set. The state file keeps it shown (`cfg_preset_notice_done`). It stays 8
 seconds, longer than other notices: it says how to go back as well.
 
+### `write_watch_notice_tick()`
+
+Linux, once a session, after the preset's notice: when the write watch is off
+(`runtime/platform/platform.h` `plat_write_watch_state()`: a kernel older than 6.7, or one that refused asynchronous
+userfaultfd write protection), a notice of 12 seconds says the game runs very slowly and that Linux 6.7 or later fixes
+it, with the kernel's version (`UI_MENU_WW_OFF_NOTICE`). The launcher says the same on its home screen, but a player who
+starts the game another way (a Steam shortcut, a script) saw nothing but a frame rate of about 1. It waits while the
+menu or a capture is up or another notice shows; a line in the log says it was shown.
+
 ### `vram_warn_tick()`
 
 Puts the notice of full video memory on screen ([runtime.md](runtime.md)): each overlay frame it asks
