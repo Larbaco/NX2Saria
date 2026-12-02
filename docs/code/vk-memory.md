@@ -4,7 +4,7 @@ The memory side of the Vulkan back end: the game's memory pools as Vulkan buffer
 VRAM mirrors and the write-back of what the GPU wrote), the page write generations that decide what is uploaded again,
 the upload batch and the memory report (`vk_memory.c`); the allocator and where its allocations land (`vk_vma.cpp`,
 `vk_vma_budget.c`, `vk_headroom.c`); and four small rules kept in headers so that a test checks them without a device
-(`vk_mem_heap.h`, `vk_scratch_lru.h`, `vk_up_defer.h`, `vk_span_cap.h`). [README.md](README.md#the-pages-of-runtimevk) lists the pages of
+(`vk_mem_heap.h`, `vk_scratch_lru.h`, `vk_up_defer.h`, `vk_span_cap.h`, `vk_pool_lazy.h`). [README.md](README.md#the-pages-of-runtimevk) lists the pages of
 `runtime/vk/`.
 
 What the Switch's GPU and NVN do with memory pools that a port must reproduce: [maxwell.md](../maxwell.md). Where the
@@ -42,6 +42,8 @@ Timestamps for the tracking cost, in ns; `qpc_ms()` converts.
 - `volatile int32_t used`: resolved at least once: the GPU may still read it at finalize.
 - `uint8_t tex_off`: `POOL_IMPORT`: its import was given back, as texture storage ("texture storage pools" below); a
   resolve imports it again.
+- `uint8_t lazy`: `POOL_IMPORT`, with `tex_off`: never imported yet, waiting for its first GPU use ("pools imported at
+  their first GPU use" below).
 - `NX2SARIA_TRACE=perf` dirty census (`vk_mem_dirty_submit()`), replay thread under the submit lock only:
 - `uint32_t bound_sub`: last submit that bound it as a buffer (`dirty_sub`), 0 never.
 - `uint64_t synced_gen`: page generation its lazy-mirror count covers; `DIRTY_UNSYNCED` until scanned.
@@ -317,6 +319,8 @@ Physical pool: device-local memory of the pool size that both buffers and optima
   would import 0 bytes (invalid usage; the driver refuses the memory) and put an empty range into the index at the
   pool's address, where a lookup of the pool that starts there found the empty one first. `vk_pool_fini()` finds no
   record for it and does nothing.
+- A pool over `NX2SARIA_POOL_LAZY_MB` with host-pointer imports is not imported here: it goes into the index as waiting
+  (`tex_off` and `lazy`), and its first GPU use imports it ("pools imported at their first GPU use" below).
 - `mem_thaw((uintptr_t)p->mem, p->size)`: the import may need write access to the pages.
 - The host heap full: what holds only texture storage makes room, and the import is tried once more.
 - Not fatal for the game: the pool works for the CPU, and `vk_mem_resolve()` reports its addresses as unbacked. The
@@ -379,6 +383,8 @@ backs the address. Shaders that reach a pool through the device address table re
 brings every pool of the table up to date (`vk_mem_shadow_sync()`).
 
 - `resolve_off`: `resolve_locked()` met a pool whose import was given back (`tex_pool_back()`).
+- `resolve_lazy`: that pool was never imported (`lazy`): only a resolve for the GPU imports it, a lookup leaves it as a
+  pool without a GPU buffer (`pool_lazy_back()`).
 - `ub_miss`, `ub_miss_size`: `resolve_locked()` met an imported pool with no GPU buffer (not one given back as
   texture storage): its address and size, for `ub_note()`. A failed `vk_mem_resolve()` there counts in `ub_lookups`;
   `vk_mem_lookup()` does not, since its callers read guest memory themselves.
@@ -2461,6 +2467,48 @@ Completion thread.
 The replaying thread, no lock held: imports the pool at addr again; 1 when it was given back and now is not.
 
 - `mem_thaw(r->lo, r->size)`: the import may need write access to the pages.
+- A pool another thread imported in the meantime answers 1 too, so its resolve is tried again.
+- A pool that waited for its first GPU use (`lazy`) and whose import fails gets the room `pool_init()` would ask for
+  (`vk_mem_tex_pools_now()`, then `vk_texture_host_room()`, both without `pool_lock`) and one more try; if that fails
+  too it becomes a pool without a GPU buffer for good: counted in `n_import_failures` and `ub_pool_bytes` as when an
+  import fails in `pool_init()`, so no later resolve tries the import again. One given back as texture storage stays
+  given back, and the next resolve tries again, as before.
+
+### `pool_back_locked()`
+
+`pool_lock` held exclusively: one try at importing the pool at addr; `give_up` turns a waiting pool whose import fails
+into one without a GPU buffer.
+
+### Pools imported at their first GPU use
+
+`NX2SARIA_POOL_LAZY_MB` (default 1024, 0 off; host-pointer imports only, not dma-bufs or shadow storage).
+
+On Windows every CPU-visible pool is a host-pointer import, and the driver counts it in its host heap, whose budget is
+half of the installed memory. A Windows log (RX 7800 XT, 2026-11) had 4,355 MiB imported in 2,393 pools at frame 600 and
+4,883 MiB at frame 3600, the driver's host heap use 4,496 to 5,196 MiB; the first video memory fatal lines with numbers
+(0.28.0-rc.5, RX 550, 16 GB) had 4.6 to 4.8 GiB of the host heap outside VMA. One pool is half of it: the game makes a
+pool of 2,432 MiB (`0x98000000` bytes, flags `0x24`) at boot, before the first frame of the intro movie, and its import
+stayed for the whole session (the texture storage release gave back 261 MiB in two other pools). On Linux the same pool
+gets no GPU buffer at all (over the 1 GiB a dma-buf may hold, "dma-buf imports" above), and in 30 bench rounds of up to
+9,000 frames, from boot to Hyrule Field, `mem: pools without a GPU buffer at exit` counted no lookup that met it. The
+sessions that end in an out-of-memory submit (`upload submit failed`) on Windows are AMD cards on the 2.0.279 driver
+with 4 GB of video memory or less (28.7% of their 443 sessions in 30 days, against 1.3% with more), most before the
+first frame, and 77 to 79% of the sessions on such PCs with 8 GB of RAM, whose host heap budget is smaller than those
+imports alone.
+
+A pool larger than the limit is therefore not imported when the game makes it: `pool_init()` puts it into the index
+already given back (`tex_off`, with `lazy`), and the first resolve for the GPU (`vk_mem_resolve()`, a binding the
+submission being recorded uses) imports it through `tex_pool_back()`. A lookup (`vk_mem_lookup()`, a caller that reads
+guest memory itself) does not import it: the pool then answers as a pool without a GPU buffer, as it does on Linux. Its
+first use logs a line, and the session's counts are in `mem: pools imported at their first GPU use at exit`.
+
+If that import fails (the host heap full by then), it asks for room as `pool_init()` does (the texture storage pools,
+then the textures in system memory that nothing reaches) and tries once more. If that fails too, the pool is from then
+on a pool without a GPU buffer, the state an import that fails in `pool_init()` leaves: the same failure as at boot,
+later. The resolve that met it fails as a resolve of such a pool does (`ub_miss` is not set, so it does not count in
+`ub_lookups`), and no later resolve tries the import again. Shaders that read through the device address table reach only pools in the table, and a
+waiting pool is not in it until it is imported: the exposure a Linux session has to this pool, which is never in the
+table there.
 
 ### `vk_mem_tex_pools_now()`
 
@@ -2764,6 +2812,26 @@ The text of `runtime/vk/vk_memory.c` `lost_host_report()`'s line: for each heap 
 size and budget; whose figures they are; the dma-buf spans, or that there are none. Its words differ from the video
 memory line's, which `tests/device_lost_check.py` counts once. Returns the length written, cut to the buffer.
 `tests/lost_mem_check.py` checks it.
+
+## `runtime/vk/vk_pool_lazy.h`
+
+The rules of the pools imported at their first GPU use (`runtime/vk/vk_memory.c` `pool_init()`, `mem_resolve()`; why:
+"pools imported at their first GPU use" above). `tests/pool_lazy_check.py` checks them.
+
+### `pool_lazy_mb()`
+
+`NX2SARIA_POOL_LAZY_MB`: unset or empty is the default, 1024; 0, a negative number or one that does not parse turns it
+off.
+
+### `pool_lazy()`
+
+Whether a pool of `size` bytes waits: only above the limit, and never with dma-buf imports or shadow storage, which
+have their own rules.
+
+### `pool_lazy_back()`
+
+Whether a resolve that met a pool whose import is off imports it: a waiting pool only for the GPU (`touch`), one given
+back as texture storage for any resolve, as before.
 
 ## `runtime/vk/vk_span_budget.h`
 

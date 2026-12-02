@@ -248,6 +248,7 @@ The lazy write-back (`memory.c` "Lazy write-back") is on where it has run: its f
 - `VRAM_PAGEABLE`: `vk_device.c`: pageable video memory with priorities
 - `TEX_RESIDENCY`: `vk_texture.c` residency_step
 - `POOL_TEX_RELEASE`: `vk_memory.c` vk_mem_tex_pools
+- `POOL_LAZY_MB`: `vk_memory.c` pool_init: CPU-visible pools over this many MiB are imported at their first GPU use; 0 off
 - `PASS_CRUMBS`: `vk_crumbs.c` pass marks; unset: VK_AMD_buffer_marker only
 - `DRAW_CRUMBS`: `vk_crumbs.c` draw marks: a mark at each change of shaders inside a pass
 - `STAGING_FAIL_AT`: `vk_memory.c` staging_fail_now: a test of give_back

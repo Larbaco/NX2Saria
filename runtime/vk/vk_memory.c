@@ -20,6 +20,7 @@
 #include "vk_exec.h"
 #include "vk_gpa.h"
 #include "vk_mem_heap.h"
+#include "vk_pool_lazy.h"
 #include "vk_lost_mem.h"
 #include "vk_span_budget.h"
 #include "vk_span_cap.h"
@@ -57,6 +58,7 @@ typedef struct PoolRec {
     uint64_t npages;
     volatile int32_t used;
     uint8_t tex_off;
+    uint8_t lazy;
     uint32_t bound_sub;
     uint64_t synced_gen;
     uint8_t bufbound;
@@ -135,6 +137,7 @@ static PoolRec **phys_list;
 static int nphys, cap_phys;
 static int32_t n_imports, n_import_failures;
 static uint64_t ub_pool_bytes;
+static uint64_t lazy_mb, lz_n, lz_bytes, lz_in, lz_in_bytes, lz_fail;
 static PFN_vkGetMemoryHostPointerPropertiesEXT p_host_props;
 
 static VkBufferUsageFlags pool_usage(const VkCtx *c) {
@@ -651,21 +654,32 @@ static int pool_init(pool_t *p) {
         ok = alloc_physical(c, r);
     } else {
         r->kind = POOL_IMPORT;
-        mem_thaw((uintptr_t)p->mem, p->size);
-        ok = import_pool(c, r, (uintptr_t)p->mem, p->size);
-        if (!ok && vk_mem_tex_pools_now()) ok = import_pool(c, r, (uintptr_t)p->mem, p->size);
-        if (!ok && vk_texture_host_room(p->size)) ok = import_pool(c, r, (uintptr_t)p->mem, p->size);
-        if (!ok) {
-            long n = plat_inc32(&n_import_failures);
-            __atomic_add_fetch(&ub_pool_bytes, p->size, __ATOMIC_RELAXED);
-            if (n <= 8) {
-                char why[200];
-                vk_unbacked_why(why, sizeof why, dmabuf_on, p->size, dmabuf_limit, udmabuf_limit);
-                rt_log("vk: pool %p (flags %#x, %#llx bytes) has no GPU buffer (%ld so far): %s", (void *)p->mem, p->flags,
-                       (unsigned long long)p->size, n, why);
-            }
-            r->buf = VK_NULL_HANDLE;
+        if (pool_lazy(p->size, lazy_mb, dmabuf_on, shadow_on)) {
+            r->tex_off = 1, r->lazy = 1;
+            uint64_t n = __atomic_add_fetch(&lz_n, 1, __ATOMIC_RELAXED);
+            __atomic_add_fetch(&lz_bytes, p->size, __ATOMIC_RELAXED);
+            if (n <= 8)
+                rt_log("vk: pool %p (flags %#x, %llu MiB) is imported at its first GPU use, not now (%llu so far; "
+                       "NX2SARIA_POOL_LAZY_MB=%llu)", (void *)p->mem, p->flags, (unsigned long long)(p->size >> 20),
+                       (unsigned long long)n, (unsigned long long)lazy_mb);
             ok = 1;
+        } else {
+            mem_thaw((uintptr_t)p->mem, p->size);
+            ok = import_pool(c, r, (uintptr_t)p->mem, p->size);
+            if (!ok && vk_mem_tex_pools_now()) ok = import_pool(c, r, (uintptr_t)p->mem, p->size);
+            if (!ok && vk_texture_host_room(p->size)) ok = import_pool(c, r, (uintptr_t)p->mem, p->size);
+            if (!ok) {
+                long n = plat_inc32(&n_import_failures);
+                __atomic_add_fetch(&ub_pool_bytes, p->size, __ATOMIC_RELAXED);
+                if (n <= 8) {
+                    char why[200];
+                    vk_unbacked_why(why, sizeof why, dmabuf_on, p->size, dmabuf_limit, udmabuf_limit);
+                    rt_log("vk: pool %p (flags %#x, %#llx bytes) has no GPU buffer (%ld so far): %s", (void *)p->mem, p->flags,
+                           (unsigned long long)p->size, n, why);
+                }
+                r->buf = VK_NULL_HANDLE;
+                ok = 1;
+            }
         }
     }
     if (!ok) { free(r->pt); free(r); return 0; }
@@ -833,7 +847,7 @@ static int resolve_check_on(void) {
 
 static int resolve_locked(uint64_t addr, uint64_t size, VkMemSpan *out, int touch);
 
-static _Thread_local int resolve_off;
+static _Thread_local int resolve_off, resolve_lazy;
 static _Thread_local uint64_t ub_miss, ub_miss_size;
 static volatile int64_t ub_lookups, ub_vertex;
 static int tex_pool_back(uint64_t addr);
@@ -873,7 +887,8 @@ static int mem_resolve(uint64_t addr, uint64_t size, VkMemSpan *out, int touch) 
         return 1;
     }
     int ok = resolve_locked(addr, size, out, touch);
-    if (!ok && resolve_off && tex_pool_back(addr)) ok = resolve_locked(addr, size, out, touch);
+    if (!ok && resolve_off && pool_lazy_back(resolve_lazy, touch) && tex_pool_back(addr))
+        ok = resolve_locked(addr, size, out, touch);
     if (!ok && ub_miss && touch) ub_note(0, addr);
     return ok;
 }
@@ -888,6 +903,7 @@ static int resolve_locked(uint64_t addr, uint64_t size, VkMemSpan *out, int touc
     PoolRec *r = e ? e->buf : NULL;
     int ok = 0;
     resolve_off = r && r->kind == POOL_IMPORT && r->tex_off;
+    resolve_lazy = resolve_off && r->lazy;
     ub_miss = r && r->kind == POOL_IMPORT && !r->buf && !r->tex_off ? r->lo : 0;
     ub_miss_size = ub_miss ? r->size : 0;
     if (r && (r->kind == POOL_IMPORT ? r->buf != VK_NULL_HANDLE : r->kind == POOL_PHYS)) {
@@ -2398,6 +2414,16 @@ static void mirror_mode(int discrete, int nvidia_own) {
                s_check ? "; NX2SARIA_SHADOW_CHECK counts the overwrites" : "");
     rt_log("mem: mode %s (%s): %s", mode == 2 ? "verify" : mode ? "mirror" : "import", why,
            mode ? "pools used as buffers get a device-local mirror" : "every CPU-visible pool is imported host memory");
+    lazy_mb = pool_lazy_mb(cfg_get("NX2SARIA_POOL_LAZY_MB"));
+    if (dmabuf_on || shadow_on)
+        rt_log("mem: every CPU-visible pool gets its %s as it is made (NX2SARIA_POOL_LAZY_MB is for host-pointer imports)",
+               dmabuf_on ? "dma-buf import" : "shadow copy");
+    else if (lazy_mb)
+        rt_log("mem: CPU-visible pools over %llu MiB are imported at their first GPU use, not as they are made "
+               "(NX2SARIA_POOL_LAZY_MB)", (unsigned long long)lazy_mb);
+    else
+        rt_log("mem: every CPU-visible pool is imported as it is made (NX2SARIA_POOL_LAZY_MB=0)");
+    if (dmabuf_on || shadow_on) lazy_mb = 0;
     if (!mode && discrete)
         rt_log("mem: warning: import on a discrete GPU: the GPU reads the game's pools over PCIe on every draw, far "
                "slower than mirror (the auto default on a discrete GPU); use memory = auto unless testing");
@@ -5588,6 +5614,11 @@ void vk_mem_exit_log(void) {
     snprintf(when, sizeof when, "at exit (frame %llu)", (unsigned long long)__atomic_load_n(&span_frame, __ATOMIC_RELAXED));
     span_report(when, 200);
     vk_mem_unbacked_log("at exit");
+    if (lazy_mb)
+        rt_log("mem: pools imported at their first GPU use at exit: %llu waited (%llu MiB), %llu imported at a use (%llu "
+               "MiB), %llu whose import then failed (NX2SARIA_POOL_LAZY_MB=%llu)", (unsigned long long)lz_n,
+               (unsigned long long)(lz_bytes >> 20), (unsigned long long)lz_in, (unsigned long long)(lz_in_bytes >> 20),
+               (unsigned long long)lz_fail, (unsigned long long)lazy_mb);
     vk_mem_gtt_log("at exit");
 }
 
@@ -6085,6 +6116,7 @@ void vk_mem_sizes(PerfSizes *s) {
 #define TEX_POOL_MIN ((uint64_t)16 << 20)
 typedef struct { VkBuffer buf; VkDeviceMemory mem; } TexPoolGone;
 static uint64_t tp_n, tp_bytes, tp_back, tp_back_bytes;
+typedef struct { int lazy, imported, failed; uint64_t lo, size, n; uint32_t flags; } PoolBack;
 
 static void tex_pool_free(void *arg) {
     TexPoolGone *g = arg;
@@ -6093,25 +6125,54 @@ static void tex_pool_free(void *arg) {
     free(g);
 }
 
-static int tex_pool_back(uint64_t addr) {
-    VkCtx *c = vk_ctx();
-    int ok = 0;
-    plat_mutex_lock(&pool_lock);
+static int pool_back_locked(VkCtx *c, uint64_t addr, int give_up, PoolBack *out) {
     const pidx_ent *e = pidx_find(&pool_index, (uintptr_t)addr, 1);
     PoolRec *r = e ? e->buf : NULL;
-    if (c && r && r->kind == POOL_IMPORT && r->tex_off) {
-        mem_thaw(r->lo, r->size);
-        if (import_pool(c, r, r->lo, r->size)) {
-            r->tex_off = 0, ok = 1;
-            r->gpa_rec = vk_gpa_map(r->import_lo, r->import_hi, r->buf, r->import_lo);
-            __atomic_add_fetch(&pool_gen, 1, __ATOMIC_RELEASE);
-            tp_back++, tp_back_bytes += r->import_hi - r->import_lo;
-        }
+    if (!c || !r || r->kind != POOL_IMPORT) return 0;
+    if (!r->tex_off) return r->buf != VK_NULL_HANDLE;
+    out->lazy = r->lazy, out->lo = r->lo, out->size = r->size, out->flags = r->flags;
+    mem_thaw(r->lo, r->size);
+    if (import_pool(c, r, r->lo, r->size)) {
+        r->tex_off = 0, r->lazy = 0, out->imported = 1;
+        r->gpa_rec = vk_gpa_map(r->import_lo, r->import_hi, r->buf, r->import_lo);
+        __atomic_add_fetch(&pool_gen, 1, __ATOMIC_RELEASE);
+        if (out->lazy) out->n = ++lz_in, lz_in_bytes += r->import_hi - r->import_lo;
+        else out->n = ++tp_back, tp_back_bytes += r->import_hi - r->import_lo;
+        return 1;
     }
+    if (out->lazy && give_up) {
+        r->tex_off = 0, r->lazy = 0, out->failed = 1;
+        __atomic_add_fetch(&pool_gen, 1, __ATOMIC_RELEASE);
+        out->n = ++lz_fail;
+        plat_inc32(&n_import_failures);
+        __atomic_add_fetch(&ub_pool_bytes, out->size, __ATOMIC_RELAXED);
+    }
+    return 0;
+}
+
+static int tex_pool_back(uint64_t addr) {
+    VkCtx *c = vk_ctx();
+    PoolBack pb = {0};
+    plat_mutex_lock(&pool_lock);
+    int ok = pool_back_locked(c, addr, 0, &pb);
     plat_mutex_unlock(&pool_lock);
-    if (ok && tp_back <= 8)
+    if (!ok && pb.lazy) {
+        (void)vk_mem_tex_pools_now();
+        (void)vk_texture_host_room(pb.size);
+        plat_mutex_lock(&pool_lock);
+        ok = pool_back_locked(c, addr, 1, &pb);
+        plat_mutex_unlock(&pool_lock);
+    }
+    if (pb.imported && pb.n <= 8 && pb.lazy)
+        rt_log("mem: pool %#llx (%llu MiB) met its first GPU use and is imported now (%llu so far)",
+               (unsigned long long)pb.lo, (unsigned long long)(pb.size >> 20), (unsigned long long)pb.n);
+    else if (pb.imported && pb.n <= 8)
         rt_log("mem: a pool given back as texture storage was resolved and is imported again (%#llx; %llu so far)",
-               (unsigned long long)addr, (unsigned long long)tp_back);
+               (unsigned long long)addr, (unsigned long long)pb.n);
+    if (pb.failed && pb.n <= 8)
+        rt_log("vk: pool %#llx (flags %#x, %llu MiB) met its first GPU use and its import failed, also after making room "
+               "(%llu so far): it has no GPU buffer from now on, as when an import fails as the pool is made",
+               (unsigned long long)pb.lo, pb.flags, (unsigned long long)(pb.size >> 20), (unsigned long long)pb.n);
     return ok;
 }
 

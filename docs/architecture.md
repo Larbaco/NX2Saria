@@ -463,7 +463,8 @@ keeps per-core data without locks and relies on that, so the host models it (`ru
   heaps that hold what moved out are guarded too: the moves stop 1 GiB short of their budget, and a pool import that
   finds them full first frees textures there that nothing reaches. Pools that hold only the storage of CPU-provided
   textures and that no submission ever resolved give their import back (`NX2SARIA_POOL_TEX_RELEASE`, `vk_memory.c`
-  "texture storage pools") and are imported again when resolved.
+  "texture storage pools") and are imported again when resolved. A pool over 1 GiB (the game's 2,432 MiB one) is not
+  imported until its first GPU use (`NX2SARIA_POOL_LAZY_MB`, "pools imported at their first GPU use").
 - Memory report: beside each `mem: holes` line, `mem: by owner` splits the device-local memory the driver counts into
   VMA's allocations by the file that made them (`vk_vma_budget.c`, "owners"; the textures further by the texture
   cache's census), the free space inside VMA's blocks and what VMA never allocated (pipelines, descriptor memory, the

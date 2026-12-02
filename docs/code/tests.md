@@ -4018,6 +4018,14 @@ string literals read as one.
 - The line comes when the counts moved, and once for them. More ends than begins never leave a negative count of
   builders at rest, which would count no frame again.
 
+## `tests/pool_lazy_check.py`
+
+Builds and runs `tests/pool_lazy_check.c` on `runtime/vk/vk_pool_lazy.h`: the 2,432 MiB pool of 1.1.1 and a pool one
+page over 1024 MiB wait for their first GPU use, a pool of exactly 1024 MiB and a 64 MiB one are imported when made;
+`NX2SARIA_POOL_LAZY_MB` unset is 1024, 0 or a negative number turns the waiting off, 512 lowers the limit; dma-buf
+imports and shadow storage never wait; a resolve for the GPU imports a waiting pool, a lookup does not, and a pool given
+back as texture storage comes back on either. No GPU, no game files, any Python.
+
 ## `tests/present_held_check.py`
 
 Builds and runs `tests/present_held_check.c`, with `stand_ins()` of `tests/platform_stand_ins.py` for what the
