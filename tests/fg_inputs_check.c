@@ -90,6 +90,8 @@ static void old_publish(uint64_t f, uint64_t presents) {
     *(volatile uint64_t *)&O.at = presents, *(volatile int *)&O.fresh = 1;
 }
 
+static void meet(void);
+
 static int old_take(uint64_t presents, VkDlaaFgSet *out) {
     if (!*(volatile int *)&O.fresh) return 0;
     *(volatile int *)&O.fresh = 0;
@@ -98,6 +100,7 @@ static int old_take(uint64_t presents, VkDlaaFgSet *out) {
     out->depth = *(volatile VkFfxImage *)&O.depth, out->mv = *(volatile VkFfxImage *)&O.mv;
     out->depth_view = *(volatile VkImageView *)&O.depth_view, out->mv_view = *(volatile VkImageView *)&O.mv_view;
     out->jx = *(volatile float *)&O.jx, out->jy = *(volatile float *)&O.jy;
+    meet();
     if (!*(volatile int *)&O.cam_ok) return 1;
     volatile const float *s = (volatile const float *)&O.cam;
     float *d = (float *)&out->cam;
@@ -115,15 +118,41 @@ static int old_take_hudless(uint64_t presents, VkDlaaFgHudless *out) {
 }
 
 #define ROUNDS 2000
+#define MEET_EVERY 4
 static FgiBox B;
 static int snapshot, two_threads;
 static pthread_mutex_t pl = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t pcv = PTHREAD_COND_INITIALIZER;
 static uint64_t job, handed, replayed, presents;
+static uint64_t drained_at, mid_at, written_at, presented_at, cur_job;
 static int pending, busy, done, reading;
 static struct {
-    int got, lost, mixed, other_frame, hl_got, hl_other, overlaps;
+    int got, lost, mixed, other_frame, hl_got, hl_other, overlaps, met;
 } R;
+
+static int meets(uint64_t f) {
+    return two_threads && f >= MEET_EVERY && f % MEET_EVERY == 0;
+}
+
+static void wait_until(const uint64_t *v, uint64_t at) {
+    pthread_mutex_lock(&pl);
+    while (*v < at) pthread_cond_wait(&pcv, &pl);
+    pthread_mutex_unlock(&pl);
+}
+
+static void set_to(uint64_t *v, uint64_t at) {
+    pthread_mutex_lock(&pl);
+    *v = at;
+    pthread_cond_broadcast(&pcv);
+    pthread_mutex_unlock(&pl);
+}
+
+static void meet(void) {
+    const uint64_t f = __atomic_load_n(&cur_job, __ATOMIC_RELAXED);
+    if (!meets(f + 1)) return;
+    set_to(&mid_at, f);
+    wait_until(&written_at, f + 1);
+}
 
 static void drain(void) {
     pthread_mutex_lock(&pl);
@@ -149,12 +178,18 @@ static void replay_frame(uint64_t f) {
     while (handed + 1 < f - 1 && f > 1) pthread_cond_wait(&pcv, &pl);
     pthread_mutex_unlock(&pl);
     drain();
+    if (meets(f)) {
+        set_to(&drained_at, f);
+        wait_until(&mid_at, f - 1);
+        R.met++;
+    }
     spin_ns(100000);
     overlap();
     VkDlaaCamera cam = stamp_cam(f);
     if (!snapshot) old_camera(f);
     spin_ns(150000);
     overlap();
+    if (meets(f + 1)) wait_until(&presented_at, f - 1);
     const uint64_t made = __atomic_load_n(&presents, __ATOMIC_RELAXED);
     if (snapshot) {
         VkDlaaFgSet s = stamp_set(f, made);
@@ -165,6 +200,7 @@ static void replay_frame(uint64_t f) {
     } else {
         old_publish(f, made);
     }
+    if (meets(f)) set_to(&written_at, f);
 }
 
 static void *game(void *arg) {
@@ -192,6 +228,7 @@ static void *game_presents(void *arg) {
         pthread_mutex_unlock(&pl);
         rnd = rnd * 1103515245u + 12345u;
         spin_ns((rnd >> 8) % 200000);
+        if (meets(f + 1)) wait_until(&drained_at, f + 1);
         present_call(f);
     }
     return NULL;
@@ -208,6 +245,7 @@ static void *present_thread(void *arg) {
             return NULL;
         }
         const uint64_t f = job;
+        __atomic_store_n(&cur_job, f, __ATOMIC_RELAXED);
         pending = 0, busy = 1;
         pthread_cond_broadcast(&pcv);
         pthread_mutex_unlock(&pl);
@@ -220,6 +258,7 @@ static void *present_thread(void *arg) {
             R.hl_got++, R.hl_other += (uintptr_t)h.img != f;
         spin_ns(5000);
         VkDlaaFgSet s;
+        if (snapshot) meet();
         if (snapshot ? fgi_take(&B, now, &s) : old_take(now, &s)) {
             R.got++;
             R.mixed += mixed(&s);
@@ -230,7 +269,7 @@ static void *present_thread(void *arg) {
         spin_ns(20000);
         __atomic_store_n(&reading, 0, __ATOMIC_RELEASE);
         pthread_mutex_lock(&pl);
-        busy = 0;
+        busy = 0, presented_at = f;
         pthread_cond_broadcast(&pcv);
         pthread_mutex_unlock(&pl);
     }
@@ -240,6 +279,7 @@ static void run(int with_snapshot, int threads) {
     memset(&O, 0, sizeof O), memset(&B, 0, sizeof B), memset(&R, 0, sizeof R);
     snapshot = with_snapshot, two_threads = threads == 2;
     job = handed = replayed = presents = 0, pending = busy = done = reading = 0;
+    drained_at = mid_at = written_at = presented_at = cur_job = 0;
     pthread_t g, gp = 0, p;
     pthread_create(&p, NULL, present_thread, NULL);
     pthread_create(&g, NULL, game, NULL);
@@ -256,8 +296,9 @@ static void run(int with_snapshot, int threads) {
 
 static void report(const char *how) {
     printf("fg_inputs_check: %s, %d presents: %d took inputs, %d none; %d sets mixed two frames, %d another frame's than "
-           "the one presented; %d HUD-less pictures, %d another frame's; %d replay writes while the present read\n",
-           how, ROUNDS, R.got, R.lost, R.mixed, R.other_frame, R.hl_got, R.hl_other, R.overlaps);
+           "the one presented; %d HUD-less pictures, %d another frame's; %d replay writes while the present read, %d of "
+           "them frames where the replay waited for the present to be half through its read\n",
+           how, ROUNDS, R.got, R.lost, R.mixed, R.other_frame, R.hl_got, R.hl_other, R.overlaps, R.met);
 }
 
 static void unit(void) {
@@ -303,7 +344,7 @@ int main(void) {
     unit();
     run(0, 1);
     report("one game thread, fields as the replay wrote them up to 0.28.0");
-    CHECK(!R.mixed && !R.other_frame && !R.lost && !R.hl_other && !R.overlaps,
+    CHECK(!R.mixed && !R.other_frame && !R.lost && !R.hl_other && !R.overlaps && !R.met,
           "the drain before each submission keeps the replay out of the present's reads");
     run(1, 1);
     report("one game thread, one snapshot a frame");
@@ -312,10 +353,14 @@ int main(void) {
     run(0, 2);
     report("two game threads, fields as the replay wrote them up to 0.28.0");
     const int old_mixed = R.mixed;
-    CHECK(R.overlaps > 0 && R.mixed > 0, "the detector must see the replay write while the present reads (it works)");
+    CHECK(R.met == ROUNDS / MEET_EVERY && R.overlaps >= 2 * R.met && R.mixed >= R.met,
+          "the detector must see the replay write while the present reads (it works): %d of %d frames met, %d writes "
+          "during a read, %d mixed sets", R.met, ROUNDS / MEET_EVERY, R.overlaps, R.mixed);
     run(1, 2);
     report("two game threads, one snapshot a frame");
-    CHECK(R.overlaps > 0, "the replay still writes while the present reads");
+    CHECK(R.met == ROUNDS / MEET_EVERY && R.overlaps >= 2 * R.met,
+          "the replay still writes while the present reads: %d of %d frames met, %d writes during a read", R.met,
+          ROUNDS / MEET_EVERY, R.overlaps);
     CHECK(!R.mixed, "%d sets mixed two frames", R.mixed);
     printf("fg_inputs_check: sets that mixed two frames with two game threads: %d without the snapshot, %d with it\n",
            old_mixed, R.mixed);

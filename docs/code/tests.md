@@ -1179,6 +1179,16 @@ replay to the present thread. No GPU, no game files; needs the Vulkan headers fo
     mix two frames (it works); through the box none does. It prints both counts, the sets of another frame than the one
     presented (the box hands out the newest whole set, which can be the next frame's) and the writes made while the
     present read.
+  - The overlap does not wait on timing. For every fourth frame m (`MEET_EVERY`, `meets()`):
+    1. The replay of m-1 publishes only once the present of m-2 is done, so the present of m-1 finds m-1's set fresh.
+    2. The present call of m-1 waits until the replay of m has passed its drain.
+    3. The present thread stops half through its read of m-1 (`meet()`: after the images, before the camera; before the
+       box's take), and the replay of m waits for that before it writes m's camera.
+    4. The present of m-1 goes on once the replay has published m.
+  - On those 500 frames the old fields always mix two frames, so the checks ask for 500 meetings, at least two writes
+    during a read each, and at least 500 mixed sets over the old fields. On a slow CI runner (pull request #161) the
+    race alone did not happen, and the check failed on "the detector must see the replay write while the present
+    reads".
 
 ## `tests/fg_reset_check.py`
 
