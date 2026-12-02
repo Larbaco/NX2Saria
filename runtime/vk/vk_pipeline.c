@@ -727,6 +727,19 @@ static VkPipelineCache cache_make(VkCtx *c, const void *data, size_t size, size_
 
 static int pg_draws_min(void);
 
+static uint64_t pc_base;
+static uint8_t pc_from[32];
+static char pc_note[PLAT_PATH_MAX * 2 + 16];
+
+static const uint8_t *stamp_identity(int *forced) {
+    static uint8_t id[32];
+    const char *t = cfg_env("NX2SARIA_TEST_PCACHE_STAMP");
+    *forced = t && *t;
+    if (!*forced) return gfx_shader_identity();
+    if (!cache_stamp_parse(t, strlen(t), id)) rt_sha256(t, strlen(t), id);
+    return id;
+}
+
 static void cache_stamp_check(void) {
     if (!P.cache_path[0]) return;
     if (!cfg_bool("NX2SARIA_PIPELINE_CACHE_STAMP")) {
@@ -735,34 +748,57 @@ static void cache_stamp_check(void) {
         return;
     }
     static const uint8_t zero[32];
-    const uint8_t *cur = gfx_shader_identity();
+    int forced = 0;
+    const uint8_t *cur = stamp_identity(&forced);
     if (!memcmp(cur, zero, 32)) {
         rt_log("vk: pipeline cache stamp none: no translator identity, so the files are read and not stamped");
         return;
     }
+    if (forced) {
+        const uint8_t *real = gfx_shader_identity();
+        rt_log("pcache: the stamp is %02x%02x%02x%02x, forced by NX2SARIA_TEST_PCACHE_STAMP (a test: the shaders' "
+               "translator stays %02x%02x%02x%02x)", cur[0], cur[1], cur[2], cur[3], real[0], real[1], real[2], real[3]);
+    }
     char stamp[sizeof P.cache_path + 8], play[sizeof P.play_path];
     cache_stamp_sibling(P.cache_path, ".id", stamp, sizeof stamp);
     cache_stamp_sibling(P.cache_path, "-play.bin", play, sizeof play);
+    cache_stamp_sibling(P.cache_path, "-carry.txt", pc_note, sizeof pc_note);
     uint64_t n = 0;
     char *text = (char *)plat_file_read(stamp, &n);
     uint8_t was[32] = {0};
     int state = cache_stamp_state(text, text ? (size_t)n : 0, cur, was);
     free(text);
+    text = (char *)plat_file_read(pc_note, &n);
+    uint64_t base = 0;
+    int had = cache_carry_parse(text, text ? (size_t)n : 0, pc_from, &base);
+    free(text);
     int act = cache_stamp_action(state, state == CACHE_STAMP_DIFFERS && gfx_shader_carries(was), prep_mode);
     int64_t s0 = plat_file_size(P.cache_path), s1 = plat_file_size(play);
-    double mb = ((s0 > 0 ? s0 : 0) + (s1 > 0 ? s1 : 0)) / 1048576.0;
+    uint64_t total = (uint64_t)(s0 > 0 ? s0 : 0) + (uint64_t)(s1 > 0 ? s1 : 0);
+    double mb = total / 1048576.0;
+    act = cache_carry_prune(act, had, total, base);
     const char *left = "";
-    if (act == CACHE_STAMP_DROP) {
+    if (act == CACHE_STAMP_DROP || act == CACHE_STAMP_PRUNE) {
         plat_file_delete(P.cache_path);
         plat_file_delete(play);
         if (plat_file_exists(P.cache_path) || plat_file_exists(play))
             act = CACHE_STAMP_READ, left = " (not deleted: a file is in use; read, the stamp kept)";
+        else
+            plat_file_delete(pc_note);
     }
-    if (act == CACHE_STAMP_DROP || act == CACHE_STAMP_READ_STAMP) {
+    if (act == CACHE_STAMP_DROP || act == CACHE_STAMP_READ_STAMP || act == CACHE_STAMP_MOVE) {
         char line[66];
         cache_stamp_format(cur, line);
         if (!plat_file_write_atomic(stamp, line, 65)) left = " (the stamp could not be written)";
     }
+    uint64_t carried = cache_carry_base(had, base, total);
+    if (act == CACHE_STAMP_MOVE && total) {
+        char note[96];
+        size_t k = cache_carry_format(was, carried, note);
+        if (k && plat_file_write_atomic(pc_note, note, k)) memcpy(pc_from, was, 32);
+        else carried = 0;
+    }
+    pc_base = act == CACHE_STAMP_MOVE && total ? carried : act == CACHE_STAMP_READ && had ? base : 0;
     char was_text[40] = "";
     if (state == CACHE_STAMP_DIFFERS)
         snprintf(was_text, sizeof was_text, "the files' translator %02x%02x%02x%02x; ", was[0], was[1], was[2], was[3]);
@@ -770,6 +806,28 @@ static void cache_stamp_check(void) {
     rt_log("vk: pipeline cache stamp %02x%02x%02x%02x %s: %s%s, %.1f MB (%s%s%s)", cur[0], cur[1], cur[2], cur[3],
            cache_stamp_state_name(state), cache_stamp_action_name(act), left, mb, was_text,
            at_exit ? "pipeline-cache.bin is written at this run's exit; " : "", stamp);
+    double cap = cache_carry_cap(pc_base) / 1048576.0, cb = pc_base / 1048576.0;
+    if (act == CACHE_STAMP_MOVE && pc_base)
+        rt_log("pcache: carried from stamp %02x%02x%02x%02x to %02x%02x%02x%02x: %.1f MiB (pipeline-cache.bin %.1f, "
+               "pipeline-cache-play.bin %.1f; the driver's data does not count its entries: the hits at the first save "
+               "say how many served); %s %.1f MiB, so a start that finds the files over %.1f MiB (1.25x) deletes them",
+               was[0], was[1], was[2], was[3], cur[0], cur[1], cur[2], cur[3], mb, (s0 > 0 ? s0 : 0) / 1048576.0,
+               (s1 > 0 ? s1 : 0) / 1048576.0, had ? "the base of an earlier carry stays" : "the base is", cb, cap);
+    else if (act == CACHE_STAMP_MOVE)
+        rt_log("pcache: not carried from stamp %02x%02x%02x%02x to %02x%02x%02x%02x: %s", was[0], was[1], was[2],
+               was[3], cur[0], cur[1], cur[2], cur[3], total ? "the carry's note could not be written" : "no files");
+    else if (act == CACHE_STAMP_DROP && state == CACHE_STAMP_DIFFERS)
+        rt_log("pcache: not carried from stamp %02x%02x%02x%02x to %02x%02x%02x%02x: a preparation builds every "
+               "pipeline under the current translator", was[0], was[1], was[2], was[3], cur[0], cur[1], cur[2], cur[3]);
+    else if (act == CACHE_STAMP_PRUNE)
+        rt_log("pcache: pruned: the files held %.1f MiB, over %.1f MiB (1.25x of the %.1f MiB carried from stamp "
+               "%02x%02x%02x%02x): both deleted, and this run writes pipeline-cache.bin at its exit with the pipelines "
+               "it builds and those the driver's own cache gives", mb, cache_carry_cap(base) / 1048576.0,
+               base / 1048576.0, pc_from[0], pc_from[1], pc_from[2], pc_from[3]);
+    else if (pc_base)
+        rt_log("pcache: %.1f MiB, %s the cap of %.1f MiB (1.25x of the %.1f MiB carried from stamp %02x%02x%02x%02x)%s",
+               mb, cache_carry_over(total, pc_base) ? "over" : "under", cap, cb, pc_from[0], pc_from[1], pc_from[2],
+               pc_from[3], cache_carry_over(total, pc_base) ? ": a file is in use, so it is pruned at a later start" : "");
 }
 
 static void cache_load(VkCtx *c) {
@@ -784,6 +842,13 @@ static void cache_load(VkCtx *c) {
     size_t size = 0, kept = 0;
     void *data = cache_data_read(c, P.cache_path, &size);
     int base_over = cache_over_cap;
+    if (cache_foreign && pc_base) {
+        plat_file_delete(pc_note);
+        rt_log("pcache: the carry's note is dropped: %s was written by another device or driver, so this run's saves "
+               "replace what was carried from stamp %02x%02x%02x%02x", P.cache_path, pc_from[0], pc_from[1], pc_from[2],
+               pc_from[3]);
+        pc_base = 0;
+    }
     P.cache = cache_make(c, data, size, &kept);
     free(data);
     P.cache_loaded = kept;
@@ -8036,6 +8101,21 @@ static int cache_save_one(int which, uint32_t wait_ms, int exiting) {
     return failed ? -1 : 1;
 }
 
+static void carry_save_note(void) {
+    static int said, over_said;
+    if (!pc_base) return;
+    int64_t s0 = plat_file_size(P.cache_path), s1 = P.play_path[0] ? plat_file_size(P.play_path) : -1;
+    uint64_t total = (uint64_t)(s0 > 0 ? s0 : 0) + (uint64_t)(s1 > 0 ? s1 : 0);
+    int over = cache_carry_over(total, pc_base);
+    if (said && (!over || over_said)) return;
+    said = 1, over_said |= over;
+    rt_log("pcache: saved: the files hold %.1f MiB (pipeline-cache.bin %.1f, pipeline-cache-play.bin %.1f), %+.1f MiB "
+           "against the %.1f MiB carried from stamp %02x%02x%02x%02x; the cap is %.1f MiB (1.25x): %s", total / 1048576.0,
+           (s0 > 0 ? s0 : 0) / 1048576.0, (s1 > 0 ? s1 : 0) / 1048576.0, ((double)total - (double)pc_base) / 1048576.0,
+           pc_base / 1048576.0, pc_from[0], pc_from[1], pc_from[2], pc_from[3], cache_carry_cap(pc_base) / 1048576.0,
+           over ? "over it, so the next start prunes them" : "under it");
+}
+
 static int cache_save(uint32_t wait_ms, int exiting) {
     if (!P.ready || !P.cache || !P.cache_path[0]) return 1;
     plat_mutex_lock(&save_lock);
@@ -8054,6 +8134,7 @@ static int cache_save(uint32_t wait_ms, int exiting) {
     } else if (P.play && (r = cache_save_one(1, wait_ms, exiting)) < ok) {
         ok = r;
     }
+    carry_save_note();
     plat_mutex_unlock(&save_lock);
     return ok;
 }

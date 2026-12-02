@@ -9,7 +9,7 @@ DESCRIPTION = 'Package a built nx2saria.exe into a folder that runs from anywher
 ROOT = Path(__file__).resolve().parent.parent
 EXE = '.exe' if os.name == 'nt' else ''
 DLLS = ('SDL3.dll', 'libopus-0.dll', 'libiconv-2.dll') if os.name == 'nt' else ()
-STATE = ('romfs-index.bin', 'pipeline-cache.bin', 'pipeline-cache-play.bin', 'pipeline-cache.id', 'pipeline-keys.bin', 'shader-answers.bin',
+STATE = ('romfs-index.bin', 'pipeline-cache.bin', 'pipeline-cache-play.bin', 'pipeline-cache.id', 'pipeline-cache-carry.txt', 'pipeline-keys.bin', 'shader-answers.bin',
          'shader-programs.bin', 'shader-prepared.bin', 'seed-answers.bin', 'seed-programs.bin')
 
 def copy(src, dst):

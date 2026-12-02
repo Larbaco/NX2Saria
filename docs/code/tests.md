@@ -425,8 +425,15 @@ start would refuse while the file no longer counts as missing.
 - What the runtime writes is what it reads back: the identity's 64 lowercase hex digits and a line end, as
   `tools/build_xlate.py` writes `<translator>.id`. The same digits in upper case with a CRLF line end (a file edited
   on Windows) read the same. Text that names no identity is no stamp, and the start reads the files and stamps them.
-- Actions: the same translator reads; another one carried reads and keeps the stamp; another one not carried drops; no
-  stamp reads and stamps. Carry never changes what a matching or missing stamp does.
+- Actions: the same translator reads; another one whose shaders are carried reads and keeps the stamp; another one not
+  carried moves the files to the current stamp; no stamp reads and stamps. Carry never changes what a matching or
+  missing stamp does. Over an update the files are moved once and never dropped.
+- The carry's cap: 1.25x of the base, 750 MiB for 600 exactly (a byte more is over); no base never caps. A second
+  carry keeps the first's base, so dead entries cannot add up under a cap that grows with them. Only a start that
+  would read prunes: a carry of shaders, a move and a preparation do as before. The note
+  (`pipeline-cache-carry.txt`): 64 hex digits, a space, the base and a line end, read back; a note without its size,
+  a stamp, a size with a letter or of 20 digits are no note. Six updates of three starts each, every start adding
+  40 MiB: the files are pruned at least once and never pass twice a full cache.
 - A preparation translates everything under the current translator and carries nothing: another translator's files go
   even while the carry lists it, or the stamp would keep naming it and a later start would delete what the preparation
   built. A matching stamp or none is read in a preparation as anywhere.
@@ -2892,12 +2899,14 @@ events give. No game files, no GPU (Vulkan headers only; the pinned ones of `too
 `toolchain/vulkan-headers/include` when they were fetched).
 
 - `runtime/vk/vk_pipeline.c` `cache_stamp_check()` over the starts of an update and a preparation under yet another
-  translator: "vk: pipeline cache stamp <id> none|matches|differs: <action>, <MB>", the files deleted or kept as the
-  line says. The starts: none; matches; differs, kept for the carry; differs, read while a file is held open; differs,
-  deleted (650 MB, both files); matches with the file still due (its run ended before its exit); matches once
-  written; a preparation's deletion (it writes the file itself); off. Only a start in play without
-  `pipeline-cache.bin` says that its exit writes it (which saves write it: `tests/cache_stamp_check.c`). The files
-  are kept while one is held open (start 4) and gone at start 5.
+  translator: "vk: pipeline cache stamp <id> none|matches|differs: <action>, <MB>" and the `pcache:` lines, the files
+  kept, carried or deleted as the lines say. The starts: none; matches; differs, kept for the shader carry; differs,
+  carried to the new stamp (650 MiB, both files, the note written, the cap 812.5 MiB); matches at 750 MiB, under the
+  cap; matches at 850 MiB, over it, while a file is held open (read, a prune left to a later start); the prune (both
+  files and the note gone); matches with the file still due (its run ended before its exit); matches once written; a
+  preparation's deletion (it writes the file itself, and says it carried nothing); off. Only a start in play without
+  `pipeline-cache.bin` says that its exit writes it (which saves write it: `tests/cache_stamp_check.c`). The stand-in
+  `stamp_identity()` gives the harness's identity, as the runtime does without `NX2SARIA_TEST_PCACHE_STAMP`.
 - The play gate (the part of `vk_pipeline.c` from "the play gate" to `vk_pipeline_probe_buildgate`): the start's line,
   then frames shown while builders rest, and "vk: background builds paused in play: N frames, M builds deferred" with
   those counts; with the setting at 0 the start's "off" line and no other. In the test the gate is on at 600 and rests

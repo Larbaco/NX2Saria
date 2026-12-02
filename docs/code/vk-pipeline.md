@@ -407,25 +407,51 @@ A pipeline cache from data (may be NULL: empty); `VK_NULL_HANDLE` when the drive
 data it holds afterwards. A driver may drop initial data it does not accept without failing the create, which leaves
 every build of the run compiling while the cache file looks valid.
 
+### `stamp_identity()`
+
+The identity the pipeline cache files are stamped with: the translator's (`runtime/gfx/gfx_shader.c`
+`gfx_shader_identity()`), or, when `NX2SARIA_TEST_PCACHE_STAMP` is in the environment, its 64 hex digits or the SHA-256
+of its text. `*forced` says which. A test: two runs with different values see a translator change of which no shader's
+SPIR-V changed, the case where every carried pipeline still serves, without translating anything again. Not read from
+`nx2saria.ini`, so it cannot stay on by mistake.
+
 ### `cache_stamp_check()`
 
 The translator stamp of the two pipeline cache files (`runtime/vk/vk_cache_stamp.h`, where the rules are):
-`pipeline-cache.id` beside `pipeline-cache.bin` names the translator whose pipelines the files hold. Called by
-`cache_load()` before either file is read. A stamp of another translator whose shaders the carry no longer serves (or
-any other translator in a preparation: `prep_mode`) deletes both files, so their dead entries are neither read nor held
-twice in memory nor carried on by the next save; the play file goes too, since what one run compiled under the earlier
-translator is as dead. After a deletion outside a preparation the run writes `pipeline-cache.bin` again at its exit
-(`cache_load()` sets `P.base_at_exit` by `runtime/vk/vk_cache_stamp.h` `cache_base_at_exit()`), and the line says so.
-One log line says what a start that reads the files did and how many MB they held. `NX2SARIA_PIPELINE_CACHE_STAMP`
-(default 1); 0 reads the files whichever translator wrote them and leaves the stamp as it is.
+`pipeline-cache.id` beside `pipeline-cache.bin` names the translator whose pipelines the files hold, and
+`pipeline-cache-carry.txt` (`pc_note`), when there is one, the stamp they were last carried from and their size then
+(`pc_base`). Called by `cache_load()` before either file is read.
 
-- A file that is still there after the deletion is held open elsewhere: the files are read as before and the stamp is
-  kept.
-- The line also applies the rule `cache_load()` then sets `P.base_at_exit` by: a start without `pipeline-cache.bin`
-  writes it at its exit.
+- A stamp of another translator whose shaders the carry no longer serves: the files are carried. They are read, the
+  stamp names the current translator, and the note is written with the files' size as the base, or keeps the base of
+  an earlier carry, so dead entries cannot add up over several updates under a cap that grows with them. The
+  pipelines of shaders whose SPIR-V the update left as it was are still found: the driver looks a pipeline up by the
+  modules and the state it was made from, not by the translator. A start with no files carries nothing, and
+  neither does one whose note cannot be written.
+- A start whose stamp matches and whose files are over 1.25x of the base prunes them: both files and the note are
+  deleted, and the run writes `pipeline-cache.bin` at its exit with what it builds and what the driver's own cache
+  gives (`P.base_at_exit`), the pipelines it used. Each pipeline the update changed adds a new entry beside the dead
+  one of the earlier translator, so the growth over the base is about what died.
+- Any other translator in a preparation (`prep_mode`) deletes both files and the note: it builds everything under the
+  current translator into that file itself.
+- A file that is still there after a deletion is held open elsewhere: the files are read as before and the stamp is
+  kept; a prune is then left to a later start.
+- After a deletion outside a preparation the run writes `pipeline-cache.bin` again at its exit (`cache_load()` sets
+  `P.base_at_exit` by `runtime/vk/vk_cache_stamp.h` `cache_base_at_exit()`), and the line says so.
+- `NX2SARIA_PIPELINE_CACHE_STAMP` (default 1); 0 reads the files whichever translator wrote them and leaves the stamp
+  and the note as they are.
 - The line: `vk: pipeline cache stamp <id> matches|differs|none: <action>, <MB>`, then what the numbers need to be
   checked (the files' translator when it differs, whether `pipeline-cache.bin` is written at the exit, the stamp's
-  path).
+  path). Then a `pcache:` line when there is a carry to speak of: the carry (both files' MiB and the cap), a start
+  under or over the cap, the prune with its numbers, or why a translator change carried nothing. The driver's data
+  does not count its entries; the hits line at the first save (`fb_log()`) says how many pipelines came from the
+  files.
+
+### `carry_save_note()`
+
+After a save, while the files hold a carry (`pc_base`): one `pcache:` line with both files' size, the growth over the
+base, the cap and whether the files are over it, so the next start prunes. Written at the session's first save and at
+the first save over the cap; the other saves say nothing more. Called by `cache_save()` under `save_lock`.
 
 ### `cache_load()`
 
@@ -437,7 +463,8 @@ Reads the two cache files and decides what the run does with the play file, in t
    before writing the file again): the save at exit writes it (`P.base_at_exit`; `cache_save()`,
    `runtime/vk/vk_cache_stamp.h` `cache_base_at_exit()`).
 3. `pipeline-cache.bin` into `P.cache`. An oversized file is never read again: the play file takes its place at once
-   (`base_over`). `P.saved[0]`: the file holds this data when the driver took all of it, so a save is due only once the
+   (`base_over`). A file written by another device or driver is not read, and the saves of this run replace it, so a
+   carry's note goes (`pc_base`): the base no longer describes the files. `P.saved[0]`: the file holds this data when the driver took all of it, so a save is due only once the
    cache has grown (`cache_save()`). Without data read from the file the empty cache's own size counts as saved, as the
    play cache's does in step 7: a run that took nothing into it does not write a file of a header alone, which the next
    start would refuse as too short (`runtime/vk/vk_cache_file.h` `cache_file_read()`) while it no longer counts as
@@ -3163,19 +3190,29 @@ keeps the files.
   whole session): the files are read, since the pipelines of those carried shaders are in them, and the stamp keeps
   naming the earlier translator, so the files are dropped at the first start after the carry pass has removed its
   translations.
-- **Another translator, not carried, or any other translator in a preparation** (`CACHE_STAMP_DROP`;
-  `--prepare-shaders` and the like translate everything under the current translator and carry nothing): the files are
-  deleted before they are read and the stamp names the current one.
+- **Another translator, not carried** (`CACHE_STAMP_MOVE`): the files are read, the stamp names the current
+  translator, and `pipeline-cache-carry.txt` names the stamp they came from and their size then (the base). A shader
+  whose SPIR-V the update left as it was finds its pipelines there.
+- **A start of the same translator with the files over 1.25x of the base** (`CACHE_STAMP_PRUNE`): the files and the
+  note are deleted before they are read; the run writes `pipeline-cache.bin` at its exit with what it used.
+- **Any other translator in a preparation** (`CACHE_STAMP_DROP`; `--prepare-shaders` and the like translate everything
+  under the current translator and build every pipeline into the file): the files are deleted before they are read and
+  the stamp names the current one.
 - **No stamp** (`CACHE_STAMP_NONE`, `CACHE_STAMP_READ_STAMP`; files from before the stamp, none at all, or a stamp file
   that names no identity): the files are read and the stamp then names the current translator.
 
-The cost: what the runs under a carry compiled for the current translator went into the same files, and goes with them
-at the deletion. The carry pass usually ends in the first session after an update, so that is what that one session
-compiled, and the driver's own cache mostly still has it: the run that deletes the files takes those pipelines from
-there and writes `pipeline-cache.bin` again at its exit (`cache_base_at_exit()`), so the start after it reads them from
-the file once more. What the driver no longer has is compiled again. A deletion is not a driver change: the start that
-follows builds in the background as any other (`runtime/vk/vk_pipeline.c` `bf_decide()`), as it did when the files were
-read and none of their pipelines matched the new translator's SPIR-V.
+Why a carry and not a deletion: a translator change gives other SPIR-V only to the shaders its change touches, and the
+pipelines of the others are as good as before. Deleting the files
+made every player compile all of them again after an update, minutes of skipped draws. The driver checks a cache's
+header before it uses any of it, and `runtime/vk/vk_pipeline.c` `cache_data_read()` refuses a file whose header names
+another vendor, device or `pipelineCacheUUID` before the driver sees it: a driver update changes the UUID (RADV's is
+made from its build, NVIDIA's from its version), so a carry never hands a driver another driver's data. Inside a cache
+of the same driver an entry is found by a hash of the modules and the state, so one of a shader the update changed is
+never found again: that dead weight is what the cap bounds.
+
+The cost of the cap: a prune keeps only what the pruning run used, so a pipeline of a place it did not visit compiles
+again when it is next met, unless the driver's own cache still has it. With the cap at 1.25x that happens once the
+updates since the last prune have added more than a quarter of the base.
 
 ### `cache_stamp_hexval()`, `cache_stamp_parse()`, `cache_stamp_format()`
 
@@ -3186,13 +3223,29 @@ read and none of their pipelines matched the new translator's SPIR-V.
 - `cache_stamp_format()`: the text a stamp file holds for `id`: 64 lowercase hex digits and a line end, 65 bytes,
   terminated (`out[66]`).
 
+### `cache_carry_cap()`, `cache_carry_over()`, `cache_carry_base()`, `cache_carry_prune()`
+
+- `cache_carry_cap()`: 1.25x of `base`, the most the files may hold after a carry.
+- `cache_carry_over()`: whether `total` bytes are past the cap; never without a base.
+- `cache_carry_base()`: the base a carry writes: the one of the note when there is one (`had`), else the files' size
+  now.
+- `cache_carry_prune()`: `CACHE_STAMP_PRUNE` for a start that would read (`CACHE_STAMP_READ`) files over the cap of
+  their note; any other action as it is (a carry of shaders, a move and a preparation do not prune).
+
+### `cache_carry_parse()`, `cache_carry_format()`
+
+`pipeline-cache-carry.txt`: the stamp the files were carried from (64 hex digits), a space, the base in bytes as a
+decimal number and a line end. `cache_carry_parse()` takes nothing else (19 digits at most, whitespace after them):
+1 with `from` and `*base`; 0 and `*base` 0 for a missing, cut or altered note, which carries no cap. `cache_carry_format()`
+writes it into `out` and gives its length, 0 when it does not fit.
+
 ### `cache_stamp_state()`, `cache_stamp_action()`
 
 `cache_stamp_state()`: the stamp file's state against the current identity `cur`; `text` NULL means no file.
 
 `cache_stamp_action()`: what the start does. `carried`: the stamped translator's translations are still served (the
-shader cache's carry is on and lists it among the previous translators). `prep`: the start is a preparation, which
-carries nothing.
+shader cache's carry is on and lists it among the previous translators): the files are read and the stamp kept. Not
+carried: the files move to the current stamp. `prep`: the start is a preparation, which builds everything again.
 
 ### `cache_base_at_exit()`
 
