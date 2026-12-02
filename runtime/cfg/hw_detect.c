@@ -11,6 +11,7 @@
 #include "hw_detect.h"
 #include "platform/platform.h"
 #include "vk_dlssg.h"
+#include "vk_layers.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -57,6 +58,7 @@ static void probe_gpu(PresetHw *hw, char *note, size_t note_cap) {
                              .pEngineName = "NX2Saria", .apiVersion = VK_API_VERSION_1_3};
     VkInstanceCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app};
     VkInstance inst;
+    vk_layers_env();
     VkResult r = vkCreateInstance(&ci, NULL, &inst);
     if (r != VK_SUCCESS) {
         snprintf(note, note_cap, "no Vulkan 1.3 instance (%d)", (int)r);

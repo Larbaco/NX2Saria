@@ -17,6 +17,7 @@
 #include "platform/platform.h"
 #include "sha256.h"
 #include "stderr_log.h"
+#include "vk_layers.h"
 
 #define MAX_MODULES 16
 #define CRASH_LINE_MAX 1024
@@ -314,7 +315,8 @@ static int foreign_hook(const char *module) {
     low[n] = 0;
     if (strstr(low, "vklayer_khronos")) return 0;
     return strstr(low, "vk_layer") || strstr(low, "vklayer") || strstr(low, "hook") || strstr(low, "overlay") ||
-           strstr(low, "reshade") || strstr(low, "obs-vulkan") || strstr(low, "nvspcap");
+           strstr(low, "reshade") || strstr(low, "obs-vulkan") || strstr(low, "nvspcap") ||
+           vk_recording_program(low, NULL);
 }
 
 enum { CRASH_NOTE_NONE, CRASH_NOTE_FOREIGN, CRASH_NOTE_RTSS };
@@ -354,7 +356,11 @@ static void crash_handler(const PlatCrash *x) {
     const char *thread = plat_thread_name();
     int on_rtss = thread && !strcmp(thread, "rtss");
     int module_note = crash_module_note(x->module, on_rtss);
-    if (module_note == CRASH_NOTE_FOREIGN)
+    if (module_note == CRASH_NOTE_FOREIGN && vk_recording_program(x->module, NULL))
+        rt_logf("  %s is the Vulkan layer of %s, a recording program: it is not part of the game. Close that program "
+                "or turn off its Vulkan capture, or set vk_layers_off = recording in nx2saria.ini, then start the "
+                "game again\n", x->module, vk_recording_program(x->module, NULL));
+    else if (module_note == CRASH_NOTE_FOREIGN)
         rt_logf("  %s is not part of the game: a recording, overlay or capture program put it into the game. Close that "
                 "program or turn off its Vulkan capture, then start the game again\n", x->module);
     else if (module_note == CRASH_NOTE_RTSS)

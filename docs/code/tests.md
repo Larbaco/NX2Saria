@@ -3287,8 +3287,11 @@ can be given back. No GPU, no game files, any Python.
 ## `tests/mem_commit_launcher_test.py`
 
 The launcher commit warning's pure threshold and message, with the system probe and the dialog stubbed. Yes is the
-default button: `MessageBoxW` returns 6 (IDYES) and the flags carry neither `MB_DEFBUTTON2` nor `MB_DEFBUTTON3`
-(`flags & 0x300` is 0).
+default button: `MessageBoxW` returns 6 (IDYES) and the flags carry neither `MB_DEFBUTTON2` nor `MB_DEFBUTTON3` (`flags
+& 0x300` is 0). The RAM part: under 10240 MiB it is asked with a system-managed page file too, without the page-file
+advice; at 10240 MiB or more nothing is asked; with too little commit as well both parts are in one question; the
+setting and `mem_need_mb = 0` hide it and the log says so; a request made the older way reads as a commit warning; Linux
+only logs it.
 
 ## `tests/mem_commit_message_check.py`
 
@@ -5669,6 +5672,15 @@ its instructions are OpCapability Shader (17), OpMemoryModel Logical GLSL450 (14
 OpReturn (253), OpFunctionEnd (56). `cut_module()` is a module whose last instruction says three words and has one:
 what a write cut short leaves. The cut cases: not a whole number of words, and a last instruction that runs past the
 end.
+
+## `tests/vk_layers_check.py`
+
+Builds and runs `tests/vk_layers_check.c`: `runtime/vk/vk_layers.h`'s recording programs (by name, library and
+description), the words of `vk_layers_off` and their filters, and a filter the player set kept first. On Linux with a
+Vulkan loader the check also builds `runtime/vk/vk_layers.c` against it and writes an implicit test layer into a
+temporary `XDG_DATA_HOME` (a manifest whose library does not exist; the loader lists it all the same): with
+`vk_layers_off = 0` it is in the implicit layers line and named as Bandicam's, and with `recording` it is kept out and
+gone from the loader's list.
 
 ## `tests/vkmem_lifetime_check.c`
 

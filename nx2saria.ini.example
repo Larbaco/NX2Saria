@@ -600,6 +600,12 @@
 # Vulkan.
 # Vulkan validation layer: checks every call and slows the game down a lot. Needs the layer installed (Vulkan SDK).
 # vk_validation = 0
+# Vulkan layers other programs install load into every game without being asked (implicit layers); the log's
+# "vk: implicit layers" line lists them. Those of recording programs (Bandicam, Mirillis Action!) have ended the game
+# on other PCs. 0 (default): the loader decides, as for any game. recording: those of recording programs are kept out.
+# implicit: every implicit layer is kept out (overlays and recorders stop working in the game). Needs a Vulkan loader
+# of 1.3.234 or newer.
+# vk_layers_off = 0
 # A thread of its own makes the Vulkan calls of each frame, 0 or 1. Default: on, except on AMD GPUs.
 # vk_recorder = 1
 # Dynamic vertex input, 0 or 1. Default: on, except on Intel's older integrated GPU drivers (Vulkan 1.3.215 and older)
