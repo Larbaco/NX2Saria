@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 enum {
@@ -14,6 +15,8 @@ enum {
     CACHE_STAMP_READ_STAMP = 1,
     CACHE_STAMP_CARRY = 2,
     CACHE_STAMP_DROP = 3,
+    CACHE_STAMP_MOVE = 4,
+    CACHE_STAMP_PRUNE = 5,
 };
 
 static inline int cache_stamp_hexval(char c, int *v) {
@@ -49,9 +52,44 @@ static inline int cache_stamp_state(const char *text, size_t n, const uint8_t cu
 static inline int cache_stamp_action(int state, int carried, int prep) {
     switch (state) {
     case CACHE_STAMP_MATCHES: return CACHE_STAMP_READ;
-    case CACHE_STAMP_DIFFERS: return carried && !prep ? CACHE_STAMP_CARRY : CACHE_STAMP_DROP;
+    case CACHE_STAMP_DIFFERS: return prep ? CACHE_STAMP_DROP : carried ? CACHE_STAMP_CARRY : CACHE_STAMP_MOVE;
     default: return CACHE_STAMP_READ_STAMP;
     }
+}
+
+static inline uint64_t cache_carry_cap(uint64_t base) { return base + base / 4; }
+
+static inline int cache_carry_over(uint64_t total, uint64_t base) { return base && total > cache_carry_cap(base); }
+
+static inline uint64_t cache_carry_base(int had, uint64_t base, uint64_t total) { return had && base ? base : total; }
+
+static inline int cache_carry_prune(int action, int had, uint64_t total, uint64_t base) {
+    return action == CACHE_STAMP_READ && had && cache_carry_over(total, base) ? CACHE_STAMP_PRUNE : action;
+}
+
+static inline int cache_carry_parse(const char *text, size_t n, uint8_t from[32], uint64_t *base) {
+    *base = 0;
+    if (!text || n < 66 || text[64] != ' ' || !cache_stamp_parse(text, 64, from)) return 0;
+    size_t k = 65;
+    uint64_t v = 0;
+    int digits = 0;
+    for (; k < n && text[k] >= '0' && text[k] <= '9'; k++, digits++) {
+        if (digits >= 19) return 0;
+        v = v * 10 + (uint64_t)(text[k] - '0');
+    }
+    if (!digits) return 0;
+    for (; k < n; k++)
+        if (text[k] != '\n' && text[k] != '\r' && text[k] != ' ' && text[k] != '\t') return 0;
+    *base = v;
+    return 1;
+}
+
+static inline size_t cache_carry_format(const uint8_t from[32], uint64_t base, char out[96]) {
+    char id[66];
+    cache_stamp_format(from, id);
+    id[64] = 0;
+    int n = snprintf(out, 96, "%s %llu\n", id, (unsigned long long)base);
+    return n > 0 && n < 96 ? (size_t)n : 0;
 }
 
 static inline int cache_base_at_exit(int prep, int64_t base_size) { return !prep && base_size <= 0; }
@@ -80,6 +118,8 @@ static inline const char *cache_stamp_action_name(int action) {
     case CACHE_STAMP_READ: return "read";
     case CACHE_STAMP_READ_STAMP: return "read, stamped for the next start";
     case CACHE_STAMP_CARRY: return "read for the carried shaders, stamp kept";
+    case CACHE_STAMP_MOVE: return "read, carried to this translator's stamp";
+    case CACHE_STAMP_PRUNE: return "deleted, over the carry's cap; starting empty";
     default: return "deleted, starting empty";
     }
 }

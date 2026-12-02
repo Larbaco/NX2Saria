@@ -882,11 +882,12 @@ about 2 GB of memory for a few seconds.
 A change to the translator stamp of the pipeline cache files (`runtime/vk/vk_cache_stamp.h`, `runtime/vk/vk_pipeline.c`
 `cache_stamp_check`) passes `python tests\cache_stamp_check.py`, which builds the header alone: how
 `pipeline-cache.id` is written and read back (cut, empty or foreign text is no stamp), and what a start does with the
-files for a stamp that matches, one of another translator that the carry still serves, one that it does not serve,
-and none, through the starts of a translator update, and which saves write `pipeline-cache.bin` (in play, the exit of
-a run that started without it, again after a run that ended before that save). What a start did shows in the log's
-`vk: pipeline cache stamp <id> matches|differs|none: <action>, <MB>` line, which the check finds in the source; no
-game files, no GPU.
+files for a stamp that matches, one of another translator that the carry still serves, one that it does not serve
+(carried to the new stamp), and none, through the starts of a translator update; the carry's note
+(`pipeline-cache-carry.txt`), its 1.25x cap and the prune past it, also over several updates; and which saves write
+`pipeline-cache.bin` (in play, the exit of a run that started without it, again after a run that ended before that
+save). What a start did shows in the log's `vk: pipeline cache stamp <id> matches|differs|none: <action>, <MB>` and
+`pcache:` lines, which the check finds in the source; no game files, no GPU.
 
 A change to how `pipeline-binaries.bin` is indexed or cut back (`runtime/vk/vk_pipeline.c` `pb_index`, `pb_keep`,
 `pb_init`) passes `python tests\pb_torn_check.py`, which cuts the record layout, the index walk and `pb_keep` out of

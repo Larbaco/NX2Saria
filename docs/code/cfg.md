@@ -198,7 +198,10 @@ The lazy write-back (`memory.c` "Lazy write-back") is on where it has run: its f
 - `PIPELINE_CACHE_MAX_MB`: `vk_pipeline.c` cache_cap: unset, from the RAM (1024 to 4096)
 - `FFX_PIPE_CACHE`: `vk_ffx.cpp` vk_ffx_proc_addr: FSR 3.1's pipelines through the pipeline caches
 - `PIPELINE_CACHE_PLAY`, `PIPELINE_CACHE_PLAY_MB`: `vk_pipeline.c` "the play cache": what a run compiles goes into a file of its own
-- `PIPELINE_CACHE_STAMP`: `vk_pipeline.c` cache_stamp_check: files of a translator nothing serves any more are deleted
+- `PIPELINE_CACHE_STAMP`: `vk_pipeline.c` cache_stamp_check: files of a translator nothing serves any more are carried
+  to the current stamp, and deleted at a start that finds them over 1.25x of what was carried
+- `TEST_PCACHE_STAMP`: `vk_pipeline.c` stamp_identity: from the environment only, a test: the stamp the pipeline cache
+  files are checked against, in place of the translator's identity
 - `NVIDIA_CACHE_DIR`: `vk_device.c` nvidia_cache_beside_exe: NVIDIA's shader disk cache in nvidia-cache beside the exe
 - `BUILD_FREE_MB`, `BUILD_RESERVE_MB`: `vk_pipeline.c` gate_enter
 - `BG_BUILD_PLAY_DRAWS`: `vk_pipeline.c` play_rest: background builds rest in heavy frames

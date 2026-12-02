@@ -258,6 +258,7 @@ Files are under `runtime/`; the first three by number of lines, `...` when there
 | `par_jobs:` | Parallel jobs for large texture copies | `par_jobs.c` |
 | `pause_tab:` | The settings tab in the game's pause menu (docs/pause-settings-tab.md) | `pause_tab.c` |
 | `patches:` | The patch sets and whether each is on, at start | `patches.c` |
+| `pcache:` | The pipeline cache carried from one translator stamp to the next: the carry, its cap and its prune | `vk_pipeline.c` |
 | `pctl:` | Parental controls service (none) | `ov_system.c` |
 | `perf:` | Performance windows: waits, bound verdicts, counters | `vk_exec.c`, `vk_texture.c`, `vk_sync.c`, ... |
 | `perfmon:` | GPU monitoring through NVML | `perfmon.c` |
