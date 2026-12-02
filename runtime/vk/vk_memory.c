@@ -21,6 +21,7 @@
 #include "vk_gpa.h"
 #include "vk_mem_heap.h"
 #include "vk_lost_mem.h"
+#include "vk_span_budget.h"
 #include "vk_span_cap.h"
 #include "wb_lazy_choice.h"
 #include "wb_merge_spv.h"
@@ -161,6 +162,11 @@ typedef struct Span { uint64_t lo, hi; VkDeviceMemory mem; int32_t refs; uint64_
 static int dmabuf_on;
 static int dmabuf_exts;
 static uint64_t dmabuf_limit, udmabuf_limit;
+static int gtt_heap = -1;
+static uint64_t gtt_size, gtt_limit, gtt_margin_b;
+static uint64_t gtt_cut_n, gtt_cut_saved, gtt_refused_n, gtt_refused_bytes, gtt_peak, gtt_peak_budget;
+static _Thread_local int gtt_refused;
+static _Thread_local uint64_t gtt_refused_used, gtt_refused_budget;
 static uint64_t span_size = 64ull << 20;
 static PlatMutex span_lock = PLAT_MUTEX_INIT;
 static Span **spans;
@@ -310,8 +316,36 @@ static Span *span_create(VkCtx *c, uint64_t lo, uint64_t hi) {
     return s;
 }
 
+static int gtt_now(VkCtx *c, uint64_t *used, uint64_t *budget) {
+    if (gtt_heap < 0) return 0;
+    uint64_t u, b;
+    if (c->has_memory_budget) {
+        VkPhysicalDeviceMemoryBudgetPropertiesEXT bp = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+        VkPhysicalDeviceMemoryProperties2 p2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, .pNext = &bp};
+        vkGetPhysicalDeviceMemoryProperties2(c->phys, &p2);
+        u = bp.heapUsage[gtt_heap], b = bp.heapBudget[gtt_heap];
+    } else {
+        VmaBudget vb[VK_MAX_MEMORY_HEAPS];
+        vmaGetHeapBudgets(c->vma, vb);
+        u = vb[gtt_heap].statistics.blockBytes + (uint64_t)(sp_live_bytes > 0 ? sp_live_bytes : 0), b = gtt_size;
+    }
+    *used = u, *budget = gtt_budget(b, gtt_limit);
+    if (u > gtt_peak) gtt_peak = u, gtt_peak_budget = *budget;
+    return 1;
+}
+
+static void gtt_note_cut(uint64_t lo, uint64_t hi, uint64_t aligned, uint64_t used, uint64_t budget) {
+    gtt_cut_n++, gtt_cut_saved += aligned - (hi - lo);
+    if (gtt_cut_n == 1)
+        rt_log("mem: GTT budget: a new span cut to its pool's pages, %#llx+%.1f MiB instead of %.0f MiB: host heap %.0f MiB of "
+               "a budget of %.0f MiB, less %.0f (frame %llu; the session's count is in the line `mem: GTT budget` at the end)",
+               (unsigned long long)lo, (hi - lo) / 1048576.0, aligned / 1048576.0, used / 1048576.0, budget / 1048576.0,
+               gtt_margin_b / 1048576.0, (unsigned long long)__atomic_load_n(&span_frame, __ATOMIC_RELAXED));
+}
+
 static Span *span_get(VkCtx *c, uint64_t lo, uint64_t hi, uint64_t al) {
     Span *best = NULL;
+    gtt_refused = 0;
     for (int i = 0; i < nspans; i++)
         if (spans[i]->lo <= lo && hi <= spans[i]->hi && (!best || spans[i]->hi - spans[i]->lo > best->hi - best->lo))
             best = spans[i];
@@ -323,8 +357,15 @@ static Span *span_get(VkCtx *c, uint64_t lo, uint64_t hi, uint64_t al) {
             if (s->hi > hi && s->lo < b) b = s->lo > hi ? s->lo : hi;
         }
         if (al > 1) a = lo - (lo - a) / al * al;
-        if (b - a <= dmabuf_limit) best = span_create(c, a, b);
-        if (!best && (a != lo || b != hi) && hi - lo <= dmabuf_limit) best = span_create(c, lo, hi);
+        uint64_t used = 0, budget = 0;
+        int on = gtt_now(c, &used, &budget);
+        int plan = gtt_span_plan(on, used, budget, gtt_margin_b, b - a, hi - lo);
+        if (plan == GTT_SPAN_WHOLE && b - a <= dmabuf_limit) best = span_create(c, a, b);
+        if (!best && plan != GTT_SPAN_NONE && (a != lo || b != hi) && hi - lo <= dmabuf_limit) {
+            best = span_create(c, lo, hi);
+            if (best && plan == GTT_SPAN_CUT) gtt_note_cut(lo, hi, b - a, used, budget);
+        }
+        if (plan == GTT_SPAN_NONE) gtt_refused = 1, gtt_refused_used = used, gtt_refused_budget = budget;
     }
     if (best) best->refs++;
     return best;
@@ -575,6 +616,18 @@ static void destroy_rec(VkCtx *c, PoolRec *r) {
     free(r);
 }
 
+static void gtt_note_refused(uint64_t lo, uint64_t size) {
+    plat_mutex_lock(&span_lock);
+    uint64_t n = ++gtt_refused_n;
+    gtt_refused_bytes += size;
+    plat_mutex_unlock(&span_lock);
+    if (n == 1)
+        rt_log("mem: GTT budget: pool %#llx (%.1f MiB) gets no span, so no GPU buffer: host heap %.0f MiB of a budget of "
+               "%.0f MiB, less %.0f (frame %llu; the session's count is in the line `mem: GTT budget` at the end)",
+               (unsigned long long)lo, size / 1048576.0, gtt_refused_used / 1048576.0, gtt_refused_budget / 1048576.0,
+               gtt_margin_b / 1048576.0, (unsigned long long)__atomic_load_n(&span_frame, __ATOMIC_RELAXED));
+}
+
 static int pool_init(pool_t *p) {
     VkCtx *c = vk_ctx();
     if (!c) { rt_log("vk: MemoryPoolInitialize before vk_init"); return 0; }
@@ -604,9 +657,10 @@ static int pool_init(pool_t *p) {
         if (!ok) {
             long n = plat_inc32(&n_import_failures);
             __atomic_add_fetch(&ub_pool_bytes, p->size, __ATOMIC_RELAXED);
+            if (gtt_refused) gtt_note_refused((uint64_t)(uintptr_t)p->mem, p->size);
             if (n <= 8) {
                 char why[200];
-                vk_unbacked_why(why, sizeof why, dmabuf_on, p->size, dmabuf_limit, udmabuf_limit);
+                vk_unbacked_why(why, sizeof why, dmabuf_on, gtt_refused, p->size, dmabuf_limit, udmabuf_limit);
                 rt_log("vk: pool %p (flags %#x, %#llx bytes) has no GPU buffer (%ld so far): %s", (void *)p->mem, p->flags,
                        (unsigned long long)p->size, n, why);
             }
@@ -2223,6 +2277,45 @@ static PlatMutex mirror_stat_lock = PLAT_MUTEX_INIT;
 static volatile int64_t m_live_n, m_live_bytes, m_refused_n[MR_N], m_refused_bytes[MR_N];
 static volatile int64_t m_flush_calls, m_flush_bytes, v_pages, v_skipped, v_mismatch;
 
+static void gtt_setup(const VkPhysicalDeviceMemoryProperties *m) {
+    gtt_heap = -1, gtt_size = 0;
+    for (uint32_t h = 0; h < m->memoryHeapCount && h < VK_MAX_MEMORY_HEAPS; h++)
+        if (!(m->memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && m->memoryHeaps[h].size > gtt_size)
+            gtt_heap = (int)h, gtt_size = m->memoryHeaps[h].size;
+    const char *e = cfg_env("NX2SARIA_GTT_LIMIT_MB");
+    gtt_limit = e && atoi(e) > 0 ? (uint64_t)atoi(e) << 20 : 0;
+    gtt_margin_b = gtt_margin(gtt_effective(gtt_size, gtt_limit));
+}
+
+static void gtt_start_log(int asked) {
+    const char *ini = cfg_get("NX2SARIA_GTT_LIMIT_MB");
+    if (gtt_heap < 0) {
+        rt_log("mem: GTT budget: off: every heap is device-local; spans of %llu MiB", (unsigned long long)(span_size >> 20));
+        return;
+    }
+    char test[160] = "";
+    if (gtt_limit)
+        snprintf(test, sizeof test, "; NX2SARIA_GTT_LIMIT_MB=%llu from the environment, a test ceiling: the budget is taken "
+                 "as at most that", (unsigned long long)(gtt_limit >> 20));
+    else if (ini && *ini)
+        snprintf(test, sizeof test, "; NX2SARIA_GTT_LIMIT_MB in nx2saria.ini is not used: a test ceiling counts only from "
+                 "the environment");
+    rt_log("mem: GTT budget: heap %d, %llu MiB (the largest heap without device-local memory)%s; a new span stays under "
+           "the driver's budget less %llu MiB (512 MiB or 1/16 of the heap); spans of %llu MiB (%s)", gtt_heap,
+           (unsigned long long)(gtt_size >> 20), test, (unsigned long long)(gtt_margin_b >> 20),
+           (unsigned long long)(span_size >> 20),
+           asked > 0 ? "NX2SARIA_DMABUF_MB"
+           : gtt_effective(gtt_size, gtt_limit) < GTT_SMALL ? "16 under 12 GiB of GTT" : "64 from 12 GiB of GTT");
+}
+
+void vk_mem_gtt_log(const char *when) {
+    if (!dmabuf_on || gtt_heap < 0) return;
+    rt_log("mem: GTT budget %s: %llu spans cut to their pools (%.0f MiB not pinned), %llu pools refused (%.0f MiB), the "
+           "host heap at most %.0f MiB of a budget of %.0f MiB, margin %.0f MiB", when, (unsigned long long)gtt_cut_n,
+           gtt_cut_saved / 1048576.0, (unsigned long long)gtt_refused_n, gtt_refused_bytes / 1048576.0,
+           gtt_peak / 1048576.0, gtt_peak_budget / 1048576.0, gtt_margin_b / 1048576.0);
+}
+
 static void mirror_mode(int discrete, int nvidia_own) {
     const char *e = cfg_value("NX2SARIA_MEMORY");
     int mode = discrete ? 1 : 0;
@@ -2265,8 +2358,9 @@ static void mirror_mode(int discrete, int nvidia_own) {
         udmabuf_limit = lim;
         dmabuf_limit = vk_span_cap(lim);
         const char *mbs = cfg_get("NX2SARIA_DMABUF_MB");
-        int mb = mbs && *mbs ? atoi(mbs) : 64;
-        span_size = (uint64_t)(mb > 0 ? mb : 64) << 20;
+        int asked = mbs && *mbs ? atoi(mbs) : 0;
+        int mb = gtt_span_mb(gtt_effective(gtt_size, gtt_limit), asked);
+        span_size = (uint64_t)mb << 20;
         if (span_size > dmabuf_limit) span_size = dmabuf_limit & ~0xfffull;
         if (span_size < (2ull << 20)) span_size = 2ull << 20;
         if (dmabuf_on)
@@ -2275,7 +2369,8 @@ static void mirror_mode(int discrete, int nvidia_own) {
                    "udmabuf's limit and %llu MiB)", (unsigned long long)(span_size >> 20),
                    (unsigned long long)(udmabuf_limit >> 20), (unsigned long long)(dmabuf_limit >> 20),
                    (unsigned long long)(VK_SPAN_CAP >> 20));
-        else
+        if (dmabuf_on) gtt_start_log(asked);
+        if (!dmabuf_on)
             rt_log("mem: guest memory is a memfd's, but its pools get shadow copies: %s",
                    forced ? "NX2SARIA_SHADOW asks for them"
                    : !dmabuf_exts ? "the device cannot import dma-bufs (VK_KHR_external_memory_fd, VK_EXT_external_memory_dma_buf)"
@@ -4720,6 +4815,7 @@ void vk_mem_lost_report(void) {
                exact ? "the driver's figures, every program counted in the budget" : "this game's own allocations only");
     lost_host_report();
     vk_mem_unbacked_log("when the device was lost");
+    vk_mem_gtt_log("when the device was lost");
 }
 
 void vk_mem_fatal_note(char *out, size_t n) {
@@ -4831,6 +4927,7 @@ void vk_mem_class_log(const VkPhysicalDeviceProperties *p, const VkPhysicalDevic
                               f & VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT ? " LAZY" : "");
     }
     rt_log("%s", line);
+    gtt_setup(m);
     mirror_mode(discrete, vk_caps.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY);
 }
 
@@ -5449,6 +5546,7 @@ void vk_mem_exit_log(void) {
     snprintf(when, sizeof when, "at exit (frame %llu)", (unsigned long long)__atomic_load_n(&span_frame, __ATOMIC_RELAXED));
     span_report(when, 200);
     vk_mem_unbacked_log("at exit");
+    vk_mem_gtt_log("at exit");
 }
 
 void vk_mem_unbacked_log(const char *when) {
