@@ -158,16 +158,22 @@ the same opening on the bench peaks at 5,870 MiB of host heap; with it, the Vega
 With the pool left out, Hyrule Field still took 7,225 MiB of host heap at frame 600 and about 7,090 MiB later (RX 6700
 bench, 64 MiB spans): about 850 MiB under the GTT of a 16 GB machine, with the desktop's share and the driver's own
 buffers still to come. So the spans also keep to a budget (`span_get()`, `runtime/vk/vk_span_budget.h`):
-- `gtt_setup()`: the largest heap without device-local memory is the GTT (RADV). `NX2SARIA_GTT_LIMIT_MB`, read from the
+- `gtt_setup()`: on a discrete GPU, the largest heap without device-local memory is the GTT (RADV). An integrated GPU
+  gets no budget: RADV splits one memory into heaps of its own making there, and the budget of the heap without
+  device-local memory is about a third of what is free, so spans would stop long before the GTT is full.
+  `NX2SARIA_GTT_LIMIT_MB`, read from the
   environment only (`cfg_env`), is a test ceiling: the budget is taken as at most that, so the bench (32 GB of RAM)
   behaves as a 16 GB machine. The margin is 512 MiB or 1/16 of that heap, whichever is larger: the staging pool, the
   arenas, the headroom blocks and what the compositor and the driver still allocate.
 - Below 12 GiB of GTT (under 24 GB of RAM) the spans are 16 MiB, not 64: in the opening that pins 1.6 GiB less, and
   the 80 more memory objects cost about 0.05 ms a submission (0.6 us each).
 - Before each new span, `gtt_now()` reads the driver's use and budget of that heap (`VK_EXT_memory_budget`; without it
-  VMA's blocks there and the spans, against the heap's size). A span that does not fit under the budget less the
+  VMA's blocks there and the spans, against the heap's size). A driver budget of 0 without a test ceiling turns the
+  budget off for that span rather than refuse everything. A span that does not fit under the budget less the
   margin is cut to the pool's own pages. If those do not fit either, the pool gets no span and no GPU buffer, as the
-  2.4 GiB pool, a path every 1024 MiB-udmabuf system has run for weeks. Pools that already have a span keep it.
+  2.4 GiB pool, a path every 1024 MiB-udmabuf system has run for weeks. Pools that already have a span keep it. A
+  refused pool tries nothing else: not the host-pointer import (`import_pool()`), which RADV refuses for these pages
+  and which logs each failure, and not the texture room of `pool_init()`.
   A shadow copy for such a pool would be the better answer, but shadow storage is one mode for the whole run
   (`shadow_on`).
 - The start line gives the heap, the ceiling if any, the margin and the span size. The first cut and the first refusal
@@ -248,7 +254,9 @@ the peak for the end line. One `vkGetPhysicalDeviceMemoryProperties2` per new sp
 
 Count a span cut to its pool and a pool refused; the first of each in the session gets a line with the pool, the heap's
 use, the budget, the margin and the frame. `gtt_note_refused()` runs in `pool_init()`, once the import has finally
-failed, so that the retries of one pool count once.
+failed, so that the retries of one pool count once; `pool_init()` clears `gtt_refused` first, so a value left by another
+import on the thread (`tex_pool_back()`) is not taken for this pool's, and a pool over `dmabuf_limit` counts as that, not
+as a refusal.
 
 ### `gtt_setup()`, `gtt_start_log()`, `vk_mem_gtt_log()`
 

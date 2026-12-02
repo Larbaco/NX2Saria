@@ -329,6 +329,7 @@ static int gtt_now(VkCtx *c, uint64_t *used, uint64_t *budget) {
         vmaGetHeapBudgets(c->vma, vb);
         u = vb[gtt_heap].statistics.blockBytes + (uint64_t)(sp_live_bytes > 0 ? sp_live_bytes : 0), b = gtt_size;
     }
+    if (!b && !gtt_limit) return 0;
     *used = u, *budget = gtt_budget(b, gtt_limit);
     if (u > gtt_peak) gtt_peak = u, gtt_peak_budget = *budget;
     return 1;
@@ -475,6 +476,7 @@ static int import_dmabuf(VkCtx *c, PoolRec *r, uint64_t addr, uint64_t size) {
 static int import_pool(VkCtx *c, PoolRec *r, uint64_t addr, uint64_t size) {
     if (shadow_on) return shadow_pool(c, r, addr, size);
     if (dmabuf_on && import_dmabuf(c, r, addr, size)) return 1;
+    if (dmabuf_on && gtt_refused) return 0;
     if (!p_host_props)
         p_host_props = (PFN_vkGetMemoryHostPointerPropertiesEXT)vk_dpa(c->device, "vkGetMemoryHostPointerPropertiesEXT");
     uint64_t al = c->min_imported_host_alignment ? c->min_imported_host_alignment : 0x1000;
@@ -651,13 +653,14 @@ static int pool_init(pool_t *p) {
     } else {
         r->kind = POOL_IMPORT;
         mem_thaw((uintptr_t)p->mem, p->size);
+        gtt_refused = 0;
         ok = import_pool(c, r, (uintptr_t)p->mem, p->size);
-        if (!ok && vk_mem_tex_pools_now()) ok = import_pool(c, r, (uintptr_t)p->mem, p->size);
-        if (!ok && vk_texture_host_room(p->size)) ok = import_pool(c, r, (uintptr_t)p->mem, p->size);
+        if (!ok && !gtt_refused && vk_mem_tex_pools_now()) ok = import_pool(c, r, (uintptr_t)p->mem, p->size);
+        if (!ok && !gtt_refused && vk_texture_host_room(p->size)) ok = import_pool(c, r, (uintptr_t)p->mem, p->size);
         if (!ok) {
             long n = plat_inc32(&n_import_failures);
             __atomic_add_fetch(&ub_pool_bytes, p->size, __ATOMIC_RELAXED);
-            if (gtt_refused) gtt_note_refused((uint64_t)(uintptr_t)p->mem, p->size);
+            if (gtt_refused && p->size <= dmabuf_limit) gtt_note_refused((uint64_t)(uintptr_t)p->mem, p->size);
             if (n <= 8) {
                 char why[200];
                 vk_unbacked_why(why, sizeof why, dmabuf_on, gtt_refused, p->size, dmabuf_limit, udmabuf_limit);
@@ -2277,9 +2280,11 @@ static PlatMutex mirror_stat_lock = PLAT_MUTEX_INIT;
 static volatile int64_t m_live_n, m_live_bytes, m_refused_n[MR_N], m_refused_bytes[MR_N];
 static volatile int64_t m_flush_calls, m_flush_bytes, v_pages, v_skipped, v_mismatch;
 
-static void gtt_setup(const VkPhysicalDeviceMemoryProperties *m) {
-    gtt_heap = -1, gtt_size = 0;
-    for (uint32_t h = 0; h < m->memoryHeapCount && h < VK_MAX_MEMORY_HEAPS; h++)
+static int gtt_integrated;
+
+static void gtt_setup(const VkPhysicalDeviceMemoryProperties *m, int discrete) {
+    gtt_heap = -1, gtt_size = 0, gtt_integrated = !discrete;
+    for (uint32_t h = 0; h < m->memoryHeapCount && h < VK_MAX_MEMORY_HEAPS && discrete; h++)
         if (!(m->memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && m->memoryHeaps[h].size > gtt_size)
             gtt_heap = (int)h, gtt_size = m->memoryHeaps[h].size;
     const char *e = cfg_env("NX2SARIA_GTT_LIMIT_MB");
@@ -2290,7 +2295,11 @@ static void gtt_setup(const VkPhysicalDeviceMemoryProperties *m) {
 static void gtt_start_log(int asked) {
     const char *ini = cfg_get("NX2SARIA_GTT_LIMIT_MB");
     if (gtt_heap < 0) {
-        rt_log("mem: GTT budget: off: every heap is device-local; spans of %llu MiB", (unsigned long long)(span_size >> 20));
+        rt_log("mem: GTT budget: off: %s; spans of %llu MiB",
+               gtt_integrated ? "not a discrete GPU (an integrated GPU's heaps are the driver's split of one memory, "
+                                "and its budgets are not the GTT's)"
+                              : "every heap is device-local",
+               (unsigned long long)(span_size >> 20));
         return;
     }
     char test[160] = "";
@@ -4927,7 +4936,7 @@ void vk_mem_class_log(const VkPhysicalDeviceProperties *p, const VkPhysicalDevic
                               f & VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT ? " LAZY" : "");
     }
     rt_log("%s", line);
-    gtt_setup(m);
+    gtt_setup(m, discrete);
     mirror_mode(discrete, vk_caps.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY);
 }
 
