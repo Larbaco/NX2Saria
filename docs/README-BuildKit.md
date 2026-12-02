@@ -197,17 +197,18 @@ beside the game.
   driver keeps the prepared shaders' libraries in that cache, and a smaller limit drops the oldest as new ones come in
   (a 2048 MB cache could not hold them): every start then builds them again in the background, and play stutters, with
   some things missing for a few frames, until that is done. The log's `library warm` lines say when this happens.
-- With 16 GB of RAM, give Windows a fixed page file whose initial size is at least 32 GB (System, About, Advanced
-  system settings, Performance Settings, Advanced, Virtual memory: untick the automatic management, Custom size with
-  an initial size of 32768 MB or more, Set, then restart). Windows counts the game's video memory
-  against RAM plus page file, and a page file Windows sizes itself grows too slowly for Hyrule Field: the game then
-  lets textures go and the ground can flash white or black. The log says `system commit low` when this happens. Before
-  Play, the launcher warns only when Windows' remaining commit is below what the game typically needs and the page
-  file is disabled or fixed-size; with a system-managed page file it only logs the figures, since Windows grows that
-  file on demand. You can turn off **Warn About Low Commit** in launcher Settings, or set `mem_need_mb = 0` in
-  `nx2saria.ini`, to hide the prompt. If a memory commit fails, the fatal line names the Windows error and reports the
-  requested range, size and system commit used and limit. Close memory-heavy programs, enable or enlarge the page file
-  as above, and restart Windows.
+- With 16 GB of RAM, give Windows a fixed page file whose initial size is at least 32 GB (System, About, Advanced system
+  settings, Performance Settings, Advanced, Virtual memory: untick the automatic management, Custom size with an initial
+  size of 32768 MB or more, Set, then restart). Windows counts the game's video memory against RAM plus page file, and a
+  page file Windows sizes itself grows too slowly for Hyrule Field: the game then lets textures go and the ground can
+  flash white or black. The log says `system commit low` when this happens. Before Play, the launcher warns only when
+  Windows' remaining commit is below what the game typically needs and the page file is disabled or fixed-size; with a
+  system-managed page file it only logs the figures, since Windows grows that file on demand. On a PC with less than 10
+  GB of RAM it also says so before Play, with any page file: the game keeps about 12 GB in RAM while you play, and three
+  in four sessions on PCs with 8 GB did not end normally. You can turn off **Warn About Low Commit** in launcher
+  Settings, or set `mem_need_mb = 0` in `nx2saria.ini`, to hide the prompt. If a memory commit fails, the fatal line
+  names the Windows error and reports the requested range, size and system commit used and limit. Close memory-heavy
+  programs, enable or enlarge the page file as above, and restart Windows.
 - **Screen** in the menu has Texture filtering (anisotropic, up to 16x, at once), Texture detail (Reduced and Low
   leave out the largest versions of the big surface textures so that the game fits the video memory of 6 and 8 GB
   cards; Automatic picks by the card), Upscaling (DLSS on NVIDIA RTX cards,

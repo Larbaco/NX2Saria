@@ -182,6 +182,17 @@ The Windows commit check before Play, kept independent of the launcher's window 
 
 `DEFAULT_MEM_NEED_MB` (24576) is `MEM_NEED_DEFAULT_MB` of `runtime/mem_need.h`. All amounts are in MiB.
 
+`RAM_MIN_MB` (10240): below it the question before Play also says the PC has too little RAM, whatever the page file. In
+the telemetry of 30 days up to 2026-12-02, Windows sessions ended normally in 6.5% of 31 on PCs under 7 GB (5 machines),
+24.3% of 148 on PCs of 7 to 9 GB (19 machines; the lost graphics card more than anything), and 81.6 to 82.2% on PCs of 9
+to 17 GB. The game's process commits about 5.9 GB before the game sizes its heap (a 0.21.2 log on Windows: 5883 MB after
+the recorded pipelines' prebuild), then the heap's 6910 MiB at once and the game's physical maps (1.2 to 2.7 GiB in that
+log), and kept 11,953 to 12,563 MiB in RAM (its working set) in play on a 32 GB PC. A page file adds commit, not RAM, so
+the RAM part is said with any page file; it is a question with Play as its default, as the commit one is, and Warn About
+Low Commit and `mem_need_mb = 0` hide both. `MemoryRequest` holds `ram` (set when the RAM part is to be said) and
+`commit` (whether the commit part is), both with defaults so that a request made the older way reads as a commit
+warning.
+
 ### `game_commit_need()`
 
 The game's estimated commit in play, with the same precedence of environment and settings file as `runtime/cfg/cfg.c`.
@@ -190,6 +201,13 @@ The game's estimated commit in play, with the same precedence of environment and
 
 The text of the optional question before Play, from the system's commit headroom at that moment and the game's
 estimate; empty when `needs_commit_warning()` says there is enough.
+
+### `ram_warning()`, `ram_short()`, `linux_ram_mb()`
+
+The RAM part of the question; `ram_short()` is below `RAM_MIN_MB` and above 0 (an unknown amount says nothing). On Linux
+there is no question: `play_memory_request()` logs `play memory: <n> MiB RAM, below the 10240 MiB the game needs in play
+(log only here)` from `/proc/meminfo`'s `MemTotal`. On Windows the `play memory:` line gets `; RAM below the 10240 MiB
+the game needs in play, asked`, or `, not shown` when the setting or `mem_need_mb = 0` hides the question.
 
 ### `fatal_summary()`
 

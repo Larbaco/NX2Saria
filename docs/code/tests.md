@@ -3278,8 +3278,11 @@ can be given back. No GPU, no game files, any Python.
 ## `tests/mem_commit_launcher_test.py`
 
 The launcher commit warning's pure threshold and message, with the system probe and the dialog stubbed. Yes is the
-default button: `MessageBoxW` returns 6 (IDYES) and the flags carry neither `MB_DEFBUTTON2` nor `MB_DEFBUTTON3`
-(`flags & 0x300` is 0).
+default button: `MessageBoxW` returns 6 (IDYES) and the flags carry neither `MB_DEFBUTTON2` nor `MB_DEFBUTTON3` (`flags
+& 0x300` is 0). The RAM part: under 10240 MiB it is asked with a system-managed page file too, without the page-file
+advice; at 10240 MiB or more nothing is asked; with too little commit as well both parts are in one question; the
+setting and `mem_need_mb = 0` hide it and the log says so; a request made the older way reads as a commit warning; Linux
+only logs it.
 
 ## `tests/mem_commit_message_check.py`
 
