@@ -603,7 +603,8 @@ optimiser (`noopt_flag_for()`): a fragment library shared with vertex pipelines 
   boot built 4,273 pipelines in 0.9 s. The price is more pipelines, one per vertex layout (787 records against 692 for
   that boot); records written with dynamic vertex input still prebuild, each for the layout of the draw that recorded
   it.
-- AMD's Windows driver for RDNA 2 and older (`vk_caps.amd_sc`: RX 400 to RX 6000), with the same failure.
+- AMD's Windows driver for RDNA 1 and 2 (`vk_caps.amd_sc` with a 32-64 lane range: RX 5000 and RX 6000), with the
+  same failure.
   - An RX 6700 on 0.12.1, three starts with dynamic vertex input:
     - the play file was read whole and taken whole by the driver (1.2 MB read, 1.2 MB held);
     - no shader was translated again, so the SPIR-V was the earlier start's;
@@ -613,8 +614,9 @@ optimiser (`noopt_flag_for()`): a fragment library shared with vertex pipelines 
     - after those starts the play file held 1.3 MB for about 1,200 graphics and 4,000 compute pipelines.
   - In 30 days of telemetry (2026-12), every one of the 37 Windows machines with an RDNA 1 or 2 card built its recorded
     pipelines again at every start, 20 to 60 ms each.
-  - GCN cards on the same driver version took theirs from the file in 0.2 to 0.6 ms. Whether that driver exposes
-    `VK_EXT_vertex_input_dynamic_state` there is not known; where it does not, the default changes nothing on them.
+  - GCN cards (RX 400, RX 500, Vega: 64 lanes only) share that driver branch and keep dynamic vertex input: on the
+    same driver version they took their pipelines from the file in 0.2 to 0.6 ms. Turning it off there would only cost
+    them a rebuild and one pipeline per vertex layout.
   - The first start after the change builds every pipeline again, one per vertex layout.
 
 `NX2SARIA_VK_DYN_A2C=0`/1 forces dynamic alpha to coverage off or on. Default off on AMD's Windows driver branch for
@@ -3569,9 +3571,11 @@ refused a folder; `stopped`, `NVC_MAX_ENTRIES` or `NVC_MAX_DEPTH` came first.
 
 Whether pipelines take their vertex layout as dynamic state (`VK_EXT_vertex_input_dynamic_state`), given
 `vk_dyn_vertex` (`NX2SARIA_VK_DYN_VERTEX`; unset or empty: the default), the device's vendor and Vulkan version, and
-`vk_caps.amd_llpc` and `vk_caps.amd_sc`. Off by default on Intel's Windows driver for its older integrated GPUs and on
-both AMD Windows drivers; `why` is the reason for the start line (`vk_pipeline: dynamic vertex input off (...)`). The
-cases are under "`NX2SARIA_VK_DYN_VERTEX`" above; `tests/dyn_vertex_check.py` checks them.
+`vk_caps.amd_llpc` and whether the device is RDNA 1 or 2 on AMD's other Windows driver (`dyn_vertex_rdna12()`:
+`vk_caps.amd_sc` with subgroup size control over a range that holds 32; GCN runs 64 lanes only). Off by default on
+Intel's Windows driver for its older integrated GPUs, AMD's LLPC driver and RDNA 1 and 2; on for GCN. `why` is the
+reason for the start line (`vk_pipeline: dynamic vertex input off (...)`). The cases are under
+"`NX2SARIA_VK_DYN_VERTEX`" above; `tests/dyn_vertex_check.py` checks them.
 
 ## `runtime/vk/vk_mesh_path.h`
 

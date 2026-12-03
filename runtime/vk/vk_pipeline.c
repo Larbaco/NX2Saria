@@ -1103,7 +1103,8 @@ static int ensure_init(void) {
     }
     const char *dv_why = NULL;
     int dv_on = dyn_vertex_wanted(cfg_get("NX2SARIA_VK_DYN_VERTEX"), c->props.vendorID, c->props.apiVersion,
-                                  vk_caps.amd_llpc, vk_caps.amd_sc, &dv_why);
+                                  vk_caps.amd_llpc, dyn_vertex_rdna12(vk_caps.amd_sc, sg_max != 0, sg_min, sg_max),
+                                  &dv_why);
     P.dyn_vi = dv_on && c->has_vertex_input_dynamic_state && PROC(set_vi, "vkCmdSetVertexInputEXT");
     if (!dv_on && c->has_vertex_input_dynamic_state)
         rt_log("vk_pipeline: dynamic vertex input off (%s): the vertex layout is part of each pipeline", dv_why);
