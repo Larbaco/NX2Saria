@@ -1527,9 +1527,17 @@ is looked up in that list (`runtime/vk/vk_fg_pose.inc` `pose_owner()`), and the 
 into the motion vectors DLSS, FSR 3.1 and frame generation read.
 
 `NX2SARIA_MOTION_OWNER_HOLD` (default 1; 0: a hold per read, as before): a capture holds guest memory once for its whole
-walk (`read_at()`), and the start line says which. The lazily committed heap (`NX2SARIA_HEAP_LAZY`) commits a page at
-its first read through `runtime/memory.c` `mem_kernel_access()`, which takes another lock than the hold's, so with it
-every read holds on its own.
+walk (`read_at()`). The lazily committed heap commits a page at its first read through `runtime/memory.c`
+`mem_kernel_access()`, which takes another lock than the hold's, so with it every read holds on its own.
+
+### `hold_decide()`
+
+Whether the capture holds once (`runtime/heap_lazy_auto.h` `motion_hold_on()`), from the knob and whether the heap
+went lazy (`runtime/memory.c` `mem_heap_lazy()`), not from `NX2SARIA_HEAP_LAZY`: `auto`, the default, makes the heap
+lazy only on a machine short of commit, at the game's first SetHeapSize, and `cfg_bool()` reads `auto` as on. It runs at
+each capture, under `owner_lock`; the line says the choice at the first capture and again if it changes. A capture
+before the first SetHeapSize finds the heap not lazy "so far"; the heap turns lazy under `memory.c`'s exclusive `lock`,
+so never inside a capture's hold, and the next capture sees it. The 43200-capture line names the last choice.
 
 ### `held_check()`
 

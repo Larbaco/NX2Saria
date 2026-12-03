@@ -1753,6 +1753,14 @@ the heap up front, less than the heap and the margin (by 1 MB, or less than the 
 exactly the heap and the margin does not, 0 and 1 win either way, and a limit of -1 or 0, a NaN or no heap keeps it up
 front. No Windows needed.
 
+## `tests/motion_hold_check.py`
+
+Builds and runs `tests/motion_hold_check.c`, `runtime/heap_lazy_auto.h` alone: with `auto` and room the heap is
+committed whole and a capture of `runtime/input/motion_owner.c` holds guest memory once; with `auto` short of commit
+the heap is lazy and each read holds on its own; `heap_lazy` 1 and 0 and `NX2SARIA_MOTION_OWNER_HOLD=0` as they say.
+Then statically: `motion_owner.c` asks `runtime/memory.c` `mem_heap_lazy()`, chooses with `motion_hold_on()`, does not
+read `NX2SARIA_HEAP_LAZY`, and chooses the hold inside `motion_owner_capture()`. No Windows needed.
+
 ## `tests/heap_lazy_copy_check.py`
 
 Builds and runs `tests/heap_lazy_copy_check.c`: `runtime/memory.c` `mem_copy_readable()` with the lazy heap

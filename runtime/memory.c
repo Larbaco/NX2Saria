@@ -1658,6 +1658,8 @@ int mem_read_hold(uint64_t a, uint64_t n) {
 
 void mem_read_release(void) { plat_mutex_unlock_shared(&lock); }
 
+int mem_heap_lazy(void) { return __atomic_load_n(&heap_lazy, __ATOMIC_ACQUIRE); }
+
 void mem_read_hold_map(void) { plat_mutex_lock_shared(&lock); }
 
 int mem_readable_held(uint64_t a, uint64_t n) { return readable_locked(a, n); }

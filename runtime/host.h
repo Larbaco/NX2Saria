@@ -177,6 +177,7 @@ uint32_t mem_map_gen(void);
 int mem_read_hold(uint64_t a, uint64_t n);
 void mem_read_release(void);
 void mem_read_hold_map(void);
+int mem_heap_lazy(void);
 int mem_readable_held(uint64_t a, uint64_t n);
 uint32_t mem_map_physical(uint64_t a, uint64_t n);
 uint32_t mem_unmap_physical(uint64_t a, uint64_t n);
