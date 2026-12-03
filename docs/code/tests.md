@@ -1087,6 +1087,15 @@ with two functions and a data slot, a small sdk, and plugins whose `DT_INIT` sto
   against Unicorn: x0, x30 and sp must match. The game adds 13; with the slot set and the set on, the plugin's hook
   makes it 101.
 
+## `tests/area_name_check.py`
+
+Builds and runs `tests/area_name_check.c`, `runtime/hle/area_name.h` alone: an area's static placement, with and without
+`.zs`, gives its name; a dynamic placement, a longer suffix, a file outside `Banc/` and a bare `Banc/` give none; a short
+buffer is cut. Then statically: `runtime/hle/romfs.c` `romfs_open()` notes every file whatever the trace,
+`scene_note()` names the area with `perf_scene_name()` and keeps `perf_scene()` for the traced sessions,
+`runtime/diag/perf.c` `perf_scene_name()` sets the name and leaves the load stamp alone, and
+`runtime/vk/vk_device.c` reads the name for a lost device's line. No game files, any Python.
+
 ## `tests/exit_order_check.py`
 
 The orderly end of the process (`runtime/gfx/gfx_present.c` `rt_exit_begin()` and `rt_exit_steps()`): the steps run in
