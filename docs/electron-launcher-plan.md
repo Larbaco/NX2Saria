@@ -109,6 +109,15 @@ executables in place. The private archive disables real report and crash-log sen
 even when the environment of its parent would enable it. The browser presents the
 same Play decision for low commit and physical memory as the shared Python core.
 
+Local validation passed the Linux worker, Node and Electron window suites. Under Wine,
+the Windows binary's Node mode exercised the packaged discovery, runtime selection and
+worker client against the rc.9 app and Python 3.14.9. It found the legacy root by default,
+launched the external stand-in to code zero, preserved the shared settings, and forced
+the report switch off despite an inherited opt-in. The published Tk then took the same
+lock and opened Home for that game and channel. The Windows GUI did not finish startup
+under Wine. The native Windows window and the hosted CI runs for this head remain
+pending. The archive includes the tested launcher and its third-party notices.
+
 ### Rebuild after an interrupted app update
 
 Match the Tk home screen for a completed build made with a different kit.
