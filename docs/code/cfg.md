@@ -39,6 +39,8 @@ Cfg_reload_file: the file's lines as a list of (key, value), a repeated key keep
 - `CAPTURE_AT`, `CAPTURE_DIR`, `CAPTURE_REPLAY`, `CAPTURE_REPLAY_CAMERA`: bug captures and their replays (`bugcap.c`)
 - `BOOT_MAP`, `BOOT_MAP_SLOT`, `BOOT_MAP_AGE`, `BOOT_MAP_TIME`: the game started in an area from a save (`boot_map.c`)
 - `MOTION_GUARD_DEGREES`, `MOTION_POLICY_TRACE`, `SELECTIVE_MOTION`, `SELECTIVE_MOTION_RAW`: `motion_owner.c`, `vk_fg_pose.inc`
+- `MOTION_OWNER_HOLD`: `motion_owner.c` owner_init: a capture holds guest memory once and checks each page once (1), or
+  holds per read (0)
 - `SKIN_MOTION`: `vk_skin_motion.inc`
 - `CURSOR_HIDE`: `input_sdl.c` `cursor_idle_apply()` and `input_win.c` `cursor_idle_check()`; `BACKGROUND_MUTE`:
   `audio_mixer.c` `background_gain()`. Both in the ini only (no menu row), live; `input.c` `window_idle_log()` says them.

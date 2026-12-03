@@ -97,7 +97,7 @@ listed as they are; search for all of a group when you look at one subsystem:
   `set-at:`, `SEQ`, `cs`, `evo:`, `mvbanks:`.
 - Upscaling and frame generation: `dlaa:`, `dlaa survey:`, `dlaa times:`, `dlssg:`, `ngxfg:`, `fsr3:`, `fsr3fg:`,
   `ffx:`, `ffx4:`, `fg:`, `fg4:`, `aa:`, `lowlat:`, `motion policy:`, `selective motion:`, `motion direct:`,
-  `motion ownership:`, `mv_check:`, `mv_check total:`, `mv_prev:`, `mv_survey:`.
+  `motion owner:`, `motion ownership:`, `mv_check:`, `mv_check total:`, `mv_prev:`, `mv_survey:`.
 - Errors: `FATAL:` is the line the launcher reads, `fatal:` the notes after it, `exit:` a fault at the end.
 - Frame rate and timing: `frame rate:`, `frame step:`, `frame` (per-frame GPU counts), `frametime:`, `fps:`,
   `present:`, `perf:`, `segment:`, `scene:`, `stutter:`, `stutter map:`, `stutter` (the map's lines), `time`.
@@ -235,6 +235,7 @@ Files are under `runtime/`; the first three by number of lines, `...` when there
 | `mods:` | Mods folder; per ExeFS patch file built in with code caves, their bytes | `mods.c`, `romfs.c` |
 | `motion:` | Gyro motion settings and calibration (docs/gyro.md) | `input.c`, `motion_fusion.c` |
 | `motion direct:` | Motion vectors: direct shape bindings | `motion_owner.c` |
+| `motion owner:` | Motion vectors: how the player's models are read before each submission, and what it costs | `motion_owner.c` |
 | `motion ownership:` | Motion vectors: model ownership | `motion_owner.c` |
 | `motion policy:` | Frame generation motion guard | `vk_fg_pose.inc` |
 | `mouse:` | Direct mouse camera input | `mouse_direct.c` |

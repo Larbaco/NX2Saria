@@ -3684,6 +3684,14 @@ little noise looks like a still controller with a bias; (e) samples with values 
 poison nothing; (f) a wrong bias (a smooth pan of 3.5 s learned as one) is learned again once the controller lies
 truly still (60 s, no bias).
 
+## `tests/motion_read_cache_check.py`
+
+Builds and runs `tests/motion_read_cache_check.c` on `runtime/input/motion_read_cache.h`, the pages a motion-owner capture
+has found readable under its one hold (`runtime/input/motion_owner.c` `read_at()`): a page is checked whole at its
+first read and not again; a read across two pages checks the span each time; an unreadable page is never kept, and a
+read running into one fails; address 0, an empty read and a wrapping one fail; a page that takes another's slot drops
+it; 600 reads spread over 40 pages make 40 checks. No game files, no GPU.
+
 ## `tests/mouse_direct_check.py`
 
 Checks the direct camera hook's register contract and raw-count routing without game data

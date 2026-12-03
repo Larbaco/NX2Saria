@@ -1526,6 +1526,24 @@ submission walks the player's actor, equipment and models in guest memory (`moti
 is looked up in that list (`runtime/vk/vk_fg_pose.inc` `pose_owner()`), and the player's meshes are drawn a second time
 into the motion vectors DLSS, FSR 3.1 and frame generation read.
 
+`NX2SARIA_MOTION_OWNER_HOLD` (default 1; 0: a hold per read, as before): a capture holds guest memory once for its whole
+walk (`read_at()`), and the start line says which. The lazily committed heap (`NX2SARIA_HEAP_LAZY`) commits a page at
+its first read through `runtime/memory.c` `mem_kernel_access()`, which takes another lock than the hold's, so with it
+every read holds on its own.
+
+### `held_check()`
+
+The readability of a page under the capture's hold (`runtime/memory.c` `mem_readable_held()`), for
+`runtime/input/motion_read_cache.h` `mrc_readable()`.
+
+### `read_at()`
+
+A read of guest memory. In a capture with the hold (`held`, `in_capture`: per thread, so a read on another thread
+never skips its own hold): the bytes are copied once the page is known readable, each page checked once per capture
+(`rc`, `runtime/input/motion_read_cache.h`). The map cannot change under the shared lock: unmapping waits for it
+(`runtime/memory.c` `mem_read_hold()`), so a page found readable stays readable until the hold ends. Elsewhere, and
+without the hold: the heap's first-use commit, then a hold, a check and a release for each read.
+
 ### `actor_link()`
 
 A slot replaced during the read is rejected (the link and the table's generation are read again). This is not a
@@ -1554,10 +1572,36 @@ Both inline binding paths keep the shape object in their stack frame: the saved 
 registers reused during binding. An entry is never evicted during this producer frame: a collision must not erase an
 ambiguity.
 
+### `motion_owner_capture()`
+
+Before each guest submission (7 a frame in Kokiri Forest and Hyrule Field): the walk of `refresh()` and the model
+buffers, about 580 reads of guest memory. Each read held guest memory, checked its range and let go: 0.12 ms a capture,
+0.7 to 0.8 ms of the submitting thread a frame (RX 6700 bench, 2026-12-03). With the hold the capture takes the lock
+once, and checks each of the pages it reads once. The list the walk gives was the same at every later capture of a
+frame, in more than 50,000 later captures across Kokiri Forest, Hyrule Field, sword swings and a warp; still each
+capture walks again, as reusing the list would need a check of every byte the walk read, which costs what the walk
+costs. Every 43,200 captures a line gives the captures, their average time, and the reads, page checks and reads on a
+page checked before.
+
 ### `motion_owner_present()`
 
 On by default, so the summary line comes every 7200 presents: every minute or two, not every two seconds.
 
+
+## `runtime/input/motion_read_cache.h`
+
+The pages a capture of `runtime/input/motion_owner.c` has found readable under its hold, so each is checked once per
+capture. `tests/motion_read_cache_check.py` checks it without the game.
+
+### `mrc_reset()`, `mrc_known()`, `mrc_readable()`
+
+- `mrc_reset()`: no page known, the counts at 0; at each capture's start, as the hold before it has ended.
+- `mrc_known()`: whether `page` (a page's first address) is the one its slot holds.
+- `mrc_readable()`: whether n bytes at a are readable. A read within one page checks the page once and keeps it in a
+  slot of `MRC_SLOTS` (64, by page number: a page that takes a slot drops the one there, which is then checked again);
+  a read across two pages checks the whole span every time, and keeps nothing; a page found unreadable is not kept, so
+  it is checked again. Address 0, an empty read and one that wraps are not readable. `checks` and `hits` count the
+  checks made and the reads on a page kept.
 ## `runtime/input/window_idle.c`
 
 The two window settings that act on their own, as functions of the state and the time given to them, so
