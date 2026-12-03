@@ -138,14 +138,15 @@ const installedBootstrap = 'import os, runpy, sys; sys.version_info[:2] == (3, 1
   'source, app = sys.argv[1:3]; del sys.argv[1:3]; sys.path[:0] = [source, app, os.path.join(app, "tools")]; ' +
   'runpy.run_module("launcher.worker", run_name="__main__")';
 
-export async function openWorker(root: string, python: string, source: string, installed?: { version: string; app: string }): Promise<WorkerClient> {
+export async function openWorker(root: string, python: string, source: string, installed?: { version: string; app: string }, suppressReports = false): Promise<WorkerClient> {
   const windows = process.platform === 'win32';
   const args = installed
     ? ['-I', '-c', installedBootstrap, source, installed.app, '--app-version', installed.version]
     : ['-m', 'launcher.worker'];
   args.push('--root', root);
   if (windows) args.push('--parent-pid', String(process.pid));
-  const worker = new WorkerClient(spawn(python, args, { cwd: source, detached: windows }));
+  const env = suppressReports ? { ...process.env, NX2SARIA_ELECTRON_TEST_SEND_REPORTS: '0' } : process.env;
+  const worker = new WorkerClient(spawn(python, args, { cwd: source, detached: windows, env }));
   try {
     worker.handshake = parseHandshake(await worker.request('hello', { protocol: PROTOCOL_VERSION }));
     return worker;

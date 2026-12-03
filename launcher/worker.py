@@ -192,6 +192,14 @@ def pending_rebuild(ctx, game):
     return {}
 
 
+def memory_decision(memory, attempt):
+    view = {'remaining': memory.remaining, 'need': memory.need, 'unbounded': memory.unbounded}
+    if memory.ram is not None:
+        view['ram'] = memory.ram
+        view['commit'] = memory.commit
+    return {'status': 'memory', 'attempt': attempt, 'memory': view}
+
+
 def prepare_worker_play(ctx, game, run, failed_mods, built=False):
     rebuild = pending_rebuild(ctx, game)
     if rebuild and 'build_version' not in rebuild:
@@ -805,12 +813,9 @@ def main(argv=None):
                         if prepared.status == 'memory':
                             attempt += 1
                             pending = (attempt, prepared, job_game_dir)
-                            memory = prepared.memory
                             sequence += 1
                             emit({'event': 'memory_required', 'sequence': sequence, 'session': session,
-                                  'decision': {'status': 'memory', 'attempt': attempt,
-                                               'memory': {'remaining': memory.remaining, 'need': memory.need,
-                                                          'unbounded': memory.unbounded}}})
+                                  'decision': memory_decision(prepared.memory, attempt)})
                         elif prepared.status == 'ready':
                             window_log = GameWindowLog(job_game_dir)
                             run, failure = start_worker_play(ctx, prepared, job_game_dir)
@@ -940,10 +945,7 @@ def main(argv=None):
                         continue
                     if prepared.status == 'memory':
                         pending = (attempt, prepared, game_dir)
-                        memory = prepared.memory
-                        emit({'id': request['id'], 'result': {'status': 'memory', 'attempt': attempt,
-                              'memory': {'remaining': memory.remaining, 'need': memory.need,
-                                         'unbounded': memory.unbounded}}})
+                        emit({'id': request['id'], 'result': memory_decision(prepared.memory, attempt)})
                         continue
                 else:
                     if (not pending or type(request.get('attempt')) is not int or

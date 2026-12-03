@@ -112,10 +112,14 @@ app.whenReady().then(() => {
   async function answerMemory(active: WorkerClient, result: Extract<PlayResult, { status: 'memory' }>): Promise<PlayResult> {
     const memory = result.memory;
     const estimate = memory.unbounded ? tr("ilimitada") : `${memory.need} MiB`;
+    const ramNotice = memory.ram
+      ? tr("Este PC tem {value1} GB de RAM. O jogo usa cerca de 12 GB de RAM enquanto você joga. Fechar outros programas ajuda. Mais RAM reduz o risco de falha.", { value1: (memory.ram / 1024).toFixed(1) }) : '';
+    const commitNotice = memory.commit === false ? '' :
+      tr("Disponível: {value1} MiB de memória comprometida (RAM e arquivo de paginação). Estimativa do jogo: {value2}. Feche programas que usam muita memória e ative ou aumente o arquivo de paginação do Windows. Para 16 GB de RAM, use 32 GB fixos (32768 MB) e reinicie o Windows. Para não mostrar este aviso novamente, desative o aviso de memória em Configurações ou ajuste mem_need_mb = 0 em nx2saria.ini.", { value1: Math.trunc(memory.remaining), value2: estimate });
     let answer: { accept: boolean } | { dialog_error: true };
     try {
       const response = await dialog.showMessageBox(window, { type: 'warning', buttons: [tr("Cancelar"), tr("Jogar")], defaultId: 1, cancelId: 0,
-        message: tr("A memória disponível pode ser insuficiente."), detail: tr("Disponível: {value1} MiB de memória comprometida (RAM e arquivo de paginação). Estimativa do jogo: {value2}. Feche programas que usam muita memória e ative ou aumente o arquivo de paginação do Windows. Para 16 GB de RAM, use 32 GB fixos (32768 MB) e reinicie o Windows. Para não mostrar este aviso novamente, desative o aviso de memória em Configurações ou ajuste mem_need_mb = 0 em nx2saria.ini.", { value1: Math.trunc(memory.remaining), value2: estimate }) });
+        message: tr("A memória disponível pode ser insuficiente."), detail: [ramNotice, commitNotice].filter(Boolean).join('\n\n') });
       answer = { accept: response.response === 1 };
     } catch { answer = { dialog_error: true }; }
     return parsePlayResult(await active.request('memory_response', { attempt: result.attempt, ...answer }));
@@ -140,8 +144,8 @@ app.whenReady().then(() => {
       return result;
     }
     try {
-      const { source, python, installed } = runtimePaths(app.isPackaged, process.resourcesPath, __dirname, process.env, process.platform, root);
-      current = await openWorker(root, python, source, installed);
+      const { source, python, installed, suppressReports } = runtimePaths(app.isPackaged, process.resourcesPath, __dirname, process.env, process.platform, root);
+      current = await openWorker(root, python, source, installed, suppressReports);
       if (!current.handshake.capabilities.includes('inspect') || !current.handshake.capabilities.includes('play')) throw new Error('Unsupported worker');
       const active = current;
       worker = active;

@@ -40,6 +40,10 @@ test('validates play results and memory estimates without passing extra fields',
   const { parsePlayResult } = require('../dist/worker-protocol.js');
   assert.deepEqual(parsePlayResult({status:'memory', attempt:1, memory:{remaining:100, need:null, unbounded:true}, secret:'hidden'}),
     {status:'memory', attempt:1, memory:{remaining:100, need:null, unbounded:true}});
+  const memory = { remaining: 35000, need: 24000, unbounded: false, ram: 8192, commit: false };
+  assert.deepEqual(parsePlayResult({ status: 'memory', attempt: 2, memory: { ...memory, private: 'hidden' } }),
+    { status: 'memory', attempt: 2, memory });
+  assert.throws(() => parsePlayResult({ status: 'memory', attempt: 2, memory: { ...memory, ram: Infinity } }));
   assert.deepEqual(parsePlayResult({status:'started', secret:'hidden'}), {status:'started'});
   assert.deepEqual(parsePlayResult({status:'rebuild_required'}), {status:'rebuild_required'});
   for (const bad of [{status:'unknown'}, {status:'memory',attempt:0,memory:{remaining:1,need:2,unbounded:false}},

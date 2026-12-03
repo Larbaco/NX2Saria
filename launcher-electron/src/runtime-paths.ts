@@ -5,7 +5,14 @@ export class InstallationRuntimeError extends Error {
   constructor(readonly code: 'installation_required' | 'runtime_incompatible') { super(code); }
 }
 
-export function runtimePaths(packaged: boolean, resources: string, dirname: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform, root: string) {
+type RuntimePaths = {
+  source: string;
+  python: string;
+  installed?: { version: string; app: string };
+  suppressReports?: boolean;
+};
+
+export function runtimePaths(packaged: boolean, resources: string, dirname: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform, root: string): RuntimePaths {
   if (!packaged) {
     return { source: path.resolve(dirname, '../..'), python: env.NX2SARIA_PYTHON || (platform === 'win32' ? 'python' : 'python3') };
   }
@@ -24,5 +31,6 @@ export function runtimePaths(packaged: boolean, resources: string, dirname: stri
   for (const file of [python, path.join(app, 'VERSION'), path.join(app, 'tools', 'make_game.py')]) {
     if (!statSync(file, { throwIfNoEntry: false })?.isFile()) throw new InstallationRuntimeError('runtime_incompatible');
   }
-  return { source: resources, python, installed: { version, app } };
+  const suppressReports = statSync(path.join(resources, 'disable-report-sending'), { throwIfNoEntry: false })?.isFile();
+  return { source: resources, python, installed: { version, app }, ...(suppressReports && { suppressReports }) };
 }

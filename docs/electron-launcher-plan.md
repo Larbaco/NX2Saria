@@ -98,6 +98,17 @@ build the game. The local full suite remains on hold.
 - Windows `NX2Saria-Electron-Worker-Windows-x64-4bbd8059.zip`, 147,006,384 bytes.
   SHA-256 `af50c215e2fcc819a981fd14eb8aa1ad2123710f2ed57d48466890544a92e197`.
 
+### Windows desktop private test for 0.29.0-rc.9
+
+Test a renamed-era installation in a scratch Windows root with the released app and
+runtime, the saved Preview channel and a game folder outside the launcher tree.
+The Electron window discovers the legacy install without a selector, runs a stand-in
+game from the configured path, and closes with the shared lock released. A subsequent
+Tk window uses the same settings and game folder. Keep the installed Tk updater and
+executables in place. The private archive disables real report and crash-log sending
+even when the environment of its parent would enable it. The browser presents the
+same Play decision for low commit and physical memory as the shared Python core.
+
 ### Rebuild after an interrupted app update
 
 Match the Tk home screen for a completed build made with a different kit.

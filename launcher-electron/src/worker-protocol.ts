@@ -21,7 +21,7 @@ export function parseHandshake(input: unknown): WorkerHandshake {
 }
 
 export type PlayResult = { status: 'started' | 'not_built' | 'rebuild_required' | 'own_game' | 'external_game' | 'rebuild' | 'building' | 'declined' } |
-  { status: 'memory'; attempt: number; memory: { remaining: number; need: number | null; unbounded: boolean } };
+  { status: 'memory'; attempt: number; memory: { remaining: number; need: number | null; unbounded: boolean; ram?: number; commit?: boolean } };
 
 export function parsePlayResult(input: unknown): PlayResult {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid Play result');
@@ -37,8 +37,14 @@ export function parsePlayResult(input: unknown): PlayResult {
       (memory.unbounded ? memory.need !== null : typeof memory.need !== 'number' || !Number.isFinite(memory.need))) {
     throw new Error('Invalid Play result');
   }
-  return { status: 'memory', attempt: value.attempt as number,
-    memory: { remaining: memory.remaining, need: memory.need as number | null, unbounded: memory.unbounded } };
+  const view = { remaining: memory.remaining, need: memory.need as number | null, unbounded: memory.unbounded };
+  if (memory.ram === undefined && memory.commit === undefined) {
+    return { status: 'memory', attempt: value.attempt as number, memory: view };
+  }
+  if (typeof memory.ram !== 'number' || !Number.isFinite(memory.ram) || memory.ram <= 0 || typeof memory.commit !== 'boolean') {
+    throw new Error('Invalid physical memory warning');
+  }
+  return { status: 'memory', attempt: value.attempt as number, memory: { ...view, ram: memory.ram, commit: memory.commit } };
 }
 
 export type UpdateCheck = { status: 'available' | 'up_to_date'; version: string; notes: string[] } |

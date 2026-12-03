@@ -1,27 +1,49 @@
 NX2Saria Electron — teste privado para Windows x64
 
-Extraia o ZIP e abra NX2Saria-Electron-Teste.exe.
-O build usa o Python 3.14 e as ferramentas da instalação selecionada.
-A referência desta rodada é a versão 0.27.0-rc.3 (canal Prévia). Use
-o launcher instalado para atualizar e feche-o antes de abrir o
-Electron. Os dois usam o mesmo lock.
+1. No launcher atual (Tk), use o canal Prévia para atualizar para
+   a 0.29.0-rc.9. Conclua a atualização e feche o Tk e o jogo.
+2. Extraia todo o ZIP em uma pasta separada, fora da instalação atual.
+   Abra NX2Saria-Electron-Teste.exe. O teste usa o Python e as
+   ferramentas da instalação existente. Se a seleção não for automática,
+   escolha a pasta do launcher que contém app e data.
+3. Confira se a janela encontra a instalação e a pasta do jogo já
+   configurada. Clique em Jogar. Confira “Abrindo o jogo…”, a ocultação
+   se estiver habilitada e a volta da janela quando o jogo fechar.
+4. Abra Configurações e confira o canal Prévia. Use Buscar atualizações
+   ou Ver atualização para conferir a versão e as notas. A consulta lê
+   metadados. Para baixar e aplicar a atualização, feche o Electron
+   e use o Tk. Os dois usam a mesma trava.
+5. Confira o caminho do jogo e do dump, o idioma e a opção de ocultar.
+   Em Saves, experimente exportar para uma pasta separada. Se importar,
+   use uma cópia e confira o backup. Em Mods, use um mod de teste
+   descartável para conferir a lista, as opções e a ordem.
 
-O que testar nesta rodada
+O que é lido ou escrito
 
-1. Em Steam, confira o estado e adicione ou atualize o atalho.
-   Confira se os outros atalhos continuam na biblioteca.
-   Se a Steam estiver aberta, o launcher pode fechá-la e reabri-la.
-2. Em Personalizar, troque o tema, ajuste uma cor personalizada
-   e use o botão para restaurá-la. Escolha uma imagem de fundo,
-   altere o escurecimento e remova a imagem.
-3. Confira animações e sons. Quando a instalação tiver a fonte e
-   os sons do próprio jogo, o launcher os carrega. Alterne o volume
-   e escolha Desligados para conferir a preferência.
+- O Electron lê a versão ativa, o Python, as ferramentas e as preferências
+  da instalação. Confere o executável, os dados do jogo e seus mods.
+- A abertura usa a trava compartilhada e grava data/logs/launcher.log
+  e data/logs/launcher-electron.log. Consultas bem-sucedidas atualizam
+  last_check e, quando há versão no canal, last_seen no launcher.json.
+- Mudanças nas opções compartilhadas usam o mesmo launcher.json do Tk.
+  O idioma do Electron fica em data/electron-preferences.json. O tema
+  pode usar o cache de fonte, imagens e sons da instalação.
+- Jogar usa as rotinas Python existentes. Elas podem preparar os mods,
+  atualizar caches e configurações do jogo e, se houver código de mod
+  pendente, usar a rotina de recompilação compartilhada com o Tk. O jogo grava seus saves, ajustes
+  e logs normalmente. Recompilar, mudar mods ou importar saves altera os
+  arquivos correspondentes; a importação cria o backup previsto pelo Tk.
+- O envio de relatórios de sessão, comentários e logs de queda está
+  desligado neste pacote. Resumos e avisos de queda locais podem ficar
+  para processamento pelo Tk conforme as preferências já existentes.
 
-O launcher instalado aplica as atualizações. O envio de relatórios,
-comentários e logs permanece suspenso por padrão no modo privado.
+Depois do teste
 
-Depois do teste, copie para a pasta privada de logs de sempre:
-- Na pasta do launcher, data/logs/launcher-electron.log.
-- Na pasta do launcher, data/logs/launcher.log.
-- Na pasta do jogo, logs/nx2saria.log.
+Da pasta do launcher, copie data/logs/launcher-electron.log e
+data/logs/launcher.log. Da pasta do jogo, copie logs/nx2saria.log.
+
+Para voltar ao Tk, feche o Electron e o jogo, e abra o launcher instalado.
+Para remover o teste, apague apenas a pasta onde extraiu este ZIP. Se quiser
+limpar a preferência de idioma exclusiva do Electron, remova
+data/electron-preferences.json na pasta do launcher. Preserve data/launcher.json,
+a pasta app, o runtime Python, os executáveis instalados e a pasta do jogo.

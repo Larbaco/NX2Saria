@@ -2810,7 +2810,7 @@ class WorkerTest(unittest.TestCase):
                   "mock.patch.object(saves,'game_running',return_value=False), "
                   "mock.patch.object(mods,'prepare',return_value=[]), "
                   "mock.patch.object(build,'can_rebuild',return_value=False), "
-                  "mock.patch.object(commit,'play_memory_request',return_value=commit.MemoryRequest(100,None,True)):\n"
+                  "mock.patch.object(commit,'play_memory_request',return_value=commit.MemoryRequest(35000,24000,False,8192,False)):\n"
                   " runpy.run_module('launcher.worker',run_name='__main__')\n")
         worker = subprocess.Popen([sys.executable, '-c', script, str(self.root)], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=ROOT)
@@ -2822,7 +2822,8 @@ class WorkerTest(unittest.TestCase):
         worker.stdin.flush()
         response = json.loads(worker.stdout.readline())
         self.assertEqual(response['result']['status'], 'memory')
-        self.assertEqual(response['result']['memory'], {'remaining': 100, 'need': None, 'unbounded': True})
+        self.assertEqual(response['result']['memory'], {'remaining': 35000, 'need': 24000, 'unbounded': False,
+                                                       'ram': 8192, 'commit': False})
         attempt = response['result']['attempt']
         worker.stdin.write(json.dumps({'id': 3, 'method': 'memory_response', 'attempt': attempt, 'accept': False}) + '\n')
         worker.stdin.flush()

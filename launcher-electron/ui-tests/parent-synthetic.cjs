@@ -37,8 +37,10 @@ async function workerPids(root) {
 
 async function main() {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'nx2-parent-ui-'));
-  const root = path.join(base, ...(windows ? ['Programs', 'NX2Saria'] : ['nx2saria']));
-  const game = path.join(root, 'game');
+  const root = path.join(base, ...(windows ? ['Programs', 'NX2navi'] : ['nx2saria']));
+  const game = windows ? path.join(base, 'Library', 'Synthetic Quest') : path.join(root, 'game');
+  const settings = path.join(root, 'data', 'launcher.json');
+  const dump = path.join(path.dirname(game), 'scratch.nup');
   const logPath = path.join(root, 'data', 'logs', 'launcher.log');
   const readLog = () => fs.readFile(logPath, 'utf8').catch(() => '');
   const env = { ...process.env, [windows ? 'LOCALAPPDATA' : 'XDG_DATA_HOME']: base,
@@ -81,7 +83,10 @@ async function main() {
     await fs.writeFile(path.join(root, 'data', 'electron-preferences.json'), '{"locale":"pt-BR"}');
     await fs.mkdir(path.join(root, 'app'), { recursive: true });
     await fs.mkdir(path.join(game, 'build-cache'), { recursive: true });
-    await fs.writeFile(path.join(root, 'data', 'launcher.json'), JSON.stringify({ auto_check: false, game_dir: game, hide_while_playing: true, warn_low_commit: false }));
+    const saved = JSON.stringify({ auto_check: false, game_dir: game, dump, channel: 'preview',
+      hide_while_playing: true, warn_low_commit: false, telemetry: 'off' });
+    await fs.writeFile(settings, saved);
+    await fs.writeFile(dump, 'synthetic dump sentinel');
     await fs.writeFile(path.join(root, 'app', 'current.txt'), '0.25.0');
     await fs.writeFile(path.join(game, 'build-cache', 'state.json'), JSON.stringify({ kit: 'test', steps: { compile: {} } }));
     if (windows) {
@@ -134,8 +139,13 @@ async function main() {
     await fs.writeFile(path.join(game, 'finish-game'), '');
     await waitFor(async () => (await readLog()).includes('worker: game ended'), 'worker did not record game end');
     await waitFor(async () => !(await workerPids(root)).includes(playingPid), 'worker did not exit after the game');
-    const [, reopened] = await launch();
+    const [reopenedApp, reopened] = await launch();
     await ready(reopened);
+    await reopenedApp.close();
+    assert.equal(await fs.readFile(settings, 'utf8'), saved);
+    assert.equal(await fs.readFile(dump, 'utf8'), 'synthetic dump sentinel');
+    if (windows) assert.match(await fs.readFile(path.join(root, 'data', 'logs', 'launcher-electron.log'), 'utf8'),
+      /electron: root picked origin=default brand=NX2navi/);
     assert.equal((await readLog()).match(/worker: spawn started/g).length, 1);
     console.log(`Parent-exit synthetic regressions passed on ${process.platform}`);
   } catch (error) {

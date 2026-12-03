@@ -6439,7 +6439,9 @@ installation on Linux and Windows. It checks that the idle worker PID disappears
 With a synthetic game held open by a test file, it checks that the same worker and game survive and a second window
 reports busy until the fixture ends the game. The Linux case requires real pipe EOF. The Windows case validates
 the executable path of the worker's parent before killing it because Playwright can report the PID of a command
-wrapper. On the Windows CI runner the test uses the pinned development Electron and Python with the
+wrapper. The Windows fixture uses the legacy install folder, a separate game path,
+and a Preview preference. The test compares the settings and dump bytes after closing.
+On the Windows CI runner the test uses the pinned development Electron and Python with the
 `tests/fixtures/worker_held_game.c` executable. For package validation it instead uses the packaged Electron, release Python,
 and a packaged Electron app. A separate Python test keeps the protocol writer open while the worker's parent dies
 and requires the native parent-exit path to close output and release the lock.

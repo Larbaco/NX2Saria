@@ -4064,6 +4064,16 @@ import and can open the game saves folder through the existing platform function
 Import and export wait for the copy result rather than using the short request deadline.
 
 
+The worker's memory decision includes the physical RAM and whether the shared core
+also requests a commit warning. Electron shows the RAM warning without the commit
+advice for a RAM-only decision. Both launchers keep the same memory check and
+resume-or-cancel behavior.
+
+A portable Electron test archive can contain a `disable-report-sending` file under
+its resources. The launcher then starts the worker with the report switch off,
+overriding an inherited opt-in for that package. Both report send paths use the
+same worker switch.
+
 For Play, a memory decision has an attempt number. The worker rejects a stale answer and checks for another
 game before resuming. Mod rebuilds use the shared completion policy and wait for `finished` before resuming
 Play or reporting the result. Sequenced game events identify the session. They mark confirmed spawn, window

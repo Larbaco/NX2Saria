@@ -21,6 +21,8 @@ test('packaged worker uses the selected installation interpreter and the current
   assert.throws(resolve, { code: 'installation_required' });
   fs.writeFileSync(path.join(root, 'app', 'current.txt'), '0.25.0\n');
   assert.deepEqual(resolve(), { source: resources, python, installed: { version: '0.25.0', app: active } });
+  fs.writeFileSync(path.join(resources, 'disable-report-sending'), '');
+  assert.equal(resolve().suppressReports, true);
   fs.unlinkSync(python);
   assert.throws(resolve, { code: 'runtime_incompatible' });
 });
