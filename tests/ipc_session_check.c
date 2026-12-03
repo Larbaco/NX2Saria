@@ -206,6 +206,20 @@ static void domain_check(void) {
     kern_handle_close(h);
     T_CHECK(ipc_sessions_live() == live0, "closing the domain frees its objects (%ld live, %ld before)", ipc_sessions_live(),
             live0);
+    h = ipc_session_new("appletOE", applet_oe_handler, NULL, NULL);
+    call(&c, h, &conv, &r);
+    dom_call(&c, h, 1, 0, 0, &res, &proxy);
+    uint32_t creator = 0, accessor = 0xFFFFFFFFu;
+    dom_call(&c, h, 1, proxy, 11, &res, &creator);
+    T_CHECK(!res && creator, "GetLibraryAppletCreator gives an object (%u, %#x)", creator, res);
+    long before = ipc_sessions_live();
+    dom_call(&c, h, 1, creator, 0, &res, &accessor);
+    T_CHECK(res == ((701u << 9) | 128u), "CreateLibraryApplet fails with am 2128-0701 (%#x), not success with no accessor",
+            res);
+    T_CHECK(ipc_sessions_live() == before, "and makes no object (%ld live, %ld before)", ipc_sessions_live(), before);
+    kern_handle_close(h);
+    T_CHECK(ipc_sessions_live() == live0, "the creator goes with the domain (%ld live, %ld before)", ipc_sessions_live(),
+            live0);
 }
 
 int main(void) {
