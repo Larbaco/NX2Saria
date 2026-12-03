@@ -1,5 +1,6 @@
 // Contains code Copyright (c) 2026 Peiikai, Copyright (c) 2026 Revivedx and the Savage Wind Recomp contributors (MIT; see
 // THIRD_PARTY_NOTICES.md).
+#include <algorithm>
 #include <atomic>
 #include <limits.h>
 #include <math.h>
@@ -22,6 +23,7 @@ static int g_font_bad;
 #include "menu_sound.h"
 #include "menu_assets.h"
 #include "ui/menu_art.h"
+#include "ui/imgui_nav.h"
 #include "ui/menu_skin.h"
 #pragma clang diagnostic pop
 #include "ui/amiibo_page.h"
@@ -56,6 +58,7 @@ extern "C" {
 #include "vk_lowlat.h"
 #include "hw_detect.h"
 #include "vram_fit.h"
+#include "ram_warn.h"
 #include "vram_warn.h"
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void vk_queue_lock(void);
@@ -68,6 +71,7 @@ void wide_picture(unsigned *w, unsigned *h);
 int ov_movie_live(void);
 int wide_menu_open(void);
 int gfx_picture_rect(float out[4]);
+int gfx_surface_hdr10(void);
 int wide_loading_open(void);
 int64_t frame_step_world_us(void);
 double wide_scene_share(void);
@@ -124,6 +128,7 @@ static int ev_n;
 
 static std::atomic<int> g_pause_tab{0};
 static const char *g_pause_why = "closed";
+static uint64_t g_more_open;
 
 static int change_open(int want) {
     plat_mutex_lock(&open_lock);
@@ -148,6 +153,7 @@ static int change_open(int want) {
         rt_log("menu: %s%s", open ? "open" : "closed", g_pause_tab.load() ? " (the pause menu's tab)" : "");
         if (g_pause_tab.load()) pause_tab_set_open(open, g_pause_why);
         if (!open) g_pause_tab.store(0);
+        if (!open && g_more_open) pause_tab_more(0, (plat_now_ns() - g_more_open) / 1000000ull), g_more_open = 0;
     }
     plat_mutex_unlock(&open_lock);
     return open;
@@ -270,7 +276,7 @@ static void pad_events(ImGuiIO &io, int reset) {
     uint64_t b;
     int32_t lx, ly;
     int have = input_pad_read(&b, &lx, &ly);
-    if (g_pause_tab.load(std::memory_order_relaxed)) input_script_buttons(&b), have = 1;
+    if (g_pause_tab.load(std::memory_order_relaxed) || g_more_open) input_script_buttons(&b), have = 1;
     if (have) io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
     else io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
     stick_dir = stick_to_dpad(lx, ly);
@@ -321,7 +327,9 @@ static void make_context(void) {
     io.LogFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
     io.BackendPlatformName = "nx2navi_menu";
-    GImGui->ConfigNavWindowingKeyNext = GImGui->ConfigNavWindowingKeyPrev = 0;
+    imgui_nav_setup(GImGui);
+    rt_log("menu: Dear ImGui %s; the menu-layer toggle starts on Left Alt, so the pad's Menu button with a key "
+           "held does not end the game", IMGUI_VERSION);
     skin_style(g_base_style);
     ImGui::GetStyle() = g_base_style;
     g_ctx_ok = 1;
@@ -415,6 +423,40 @@ static void add_row_glyphs(void *ctx, const char *text) {
     static_cast<ImFontGlyphRangesBuilder *>(ctx)->AddText(text);
 }
 
+enum { WANT_MAX = 4096 };
+static std::vector<ImWchar> g_want;
+static bool g_want_new, g_want_off;
+static unsigned g_want_over, g_atlas_n;
+static uint64_t g_want_built_ns;
+
+extern "C" void menu_glyphs_want(const char *text) {
+    if (!text || g_want_off) return;
+    ImFontAtlas *fa = g_ctx_ok ? ImGui::GetIO().Fonts : nullptr;
+    ImFont *font = fa && fa->IsBuilt() && fa->Fonts.Size ? fa->Fonts[0] : nullptr;
+    for (const char *p = text; *p;) {
+        unsigned c = 0;
+        int n = ImTextCharFromUtf8(&c, p, nullptr);
+        if (n <= 0) break;
+        p += n;
+        if (c < 0x80 || c > IM_UNICODE_CODEPOINT_MAX) continue;
+        if (font && font->FindGlyphNoFallback((ImWchar)c)) continue;
+        auto at = std::lower_bound(g_want.begin(), g_want.end(), (ImWchar)c);
+        if (at != g_want.end() && *at == (ImWchar)c) continue;
+        if (g_want.size() >= WANT_MAX) {
+            g_want_over++;
+            continue;
+        }
+        g_want.insert(at, (ImWchar)c);
+        g_want_new = true;
+    }
+}
+
+static bool in_ranges(const ImWchar *r, unsigned c) {
+    for (; r[0]; r += 2)
+        if (c >= r[0] && c <= r[1]) return true;
+    return false;
+}
+
 static uint8_t *g_game_font, *g_title_font_data;
 static size_t g_game_font_n, g_title_font_n;
 static ImFont *g_title_font;
@@ -433,30 +475,21 @@ static void game_fonts_read(void) {
 
 static int fonts_up(float scale) {
     enum { N = sizeof kCjk / sizeof *kCjk };
+    uint64_t t0 = plat_now_ns();
+    g_want_new = false;
     ImFontAtlas *fa = ImGui::GetIO().Fonts;
     fa->Clear();
     game_fonts_read();
     g_title_font = nullptr;
-    ImFontConfig fc;
-    fc.FontDataOwnedByAtlas = false;
-    if (g_game_font) {
-        fa->AddFontFromMemoryTTF(g_game_font, (int)g_game_font_n, 25.5f * scale, &fc, kRanges);
-        ImFontConfig rc;
-        rc.MergeMode = true;
-        rc.FontDataOwnedByAtlas = false;
-        fa->AddFontFromMemoryTTF((void *)roboto_ttf, (int)sizeof roboto_ttf, 26.0f * scale, &rc, kRanges);
-    } else {
-        fa->AddFontFromMemoryTTF((void *)roboto_ttf, (int)sizeof roboto_ttf, 26.0f * scale, &fc, kRanges);
-    }
     uint8_t *data[N] = {};
     uint64_t sizes[N] = {};
-    ImVector<ImWchar> ranges[N], title_ranges[N];
+    stbtt_fontinfo info[N], roboto;
     int merged = 0;
     for (int i = 0; i < N; i++) {
         char path[512];
         uint64_t &size = sizes[i];
         if (!plat_font_path(kCjk[i].lang, path, sizeof path) || !(data[i] = plat_file_read(path, &size))) continue;
-        if (!font_usable(data[i], size)) {
+        if (!font_usable(data[i], size) || !stbtt_InitFont(&info[i], data[i], stbtt_GetFontOffsetForIndex(data[i], 0))) {
             rt_log("menu: system font %s left out: the font parser cannot read it (%llu bytes)", path,
                    (unsigned long long)size);
             free(data[i]);
@@ -464,7 +497,47 @@ static int fonts_up(float scale) {
             continue;
         }
         merged++;
-        ImFontGlyphRangesBuilder b;
+    }
+    int first = -1;
+    const char *lang = ui_text_menu_lang();
+    for (int i = 0; i < N; i++)
+        if (data[i] && !strcmp(kCjk[i].lang, lang)) first = i;
+    int roboto_ok = stbtt_InitFont(&roboto, roboto_ttf, 0);
+    ImFontGlyphRangesBuilder roboto_b, cjk_b[N];
+    roboto_b.AddRanges(kRanges);
+    int extra = 0, none = 0;
+    for (ImWchar c : g_want) {
+        if (in_ranges(kRanges, c)) continue;
+        int at = -2;
+        if (roboto_ok && stbtt_FindGlyphIndex(&roboto, c)) at = -1;
+        for (int k = -1; at == -2 && k < N; k++) {
+            int i = k < 0 ? first : k;
+            if (i >= 0 && data[i] && stbtt_FindGlyphIndex(&info[i], c)) at = i;
+        }
+        if (at == -2) {
+            none++;
+            continue;
+        }
+        extra++;
+        if (at < 0) roboto_b.AddChar(c);
+        else cjk_b[at].AddChar(c);
+    }
+    ImVector<ImWchar> roboto_ranges, ranges[N], title_ranges[N];
+    roboto_b.BuildRanges(&roboto_ranges);
+    ImFontConfig fc;
+    fc.FontDataOwnedByAtlas = false;
+    if (g_game_font) {
+        fa->AddFontFromMemoryTTF(g_game_font, (int)g_game_font_n, 25.5f * scale, &fc, kRanges);
+        ImFontConfig rc;
+        rc.MergeMode = true;
+        rc.FontDataOwnedByAtlas = false;
+        fa->AddFontFromMemoryTTF((void *)roboto_ttf, (int)sizeof roboto_ttf, 26.0f * scale, &rc, roboto_ranges.Data);
+    } else {
+        fa->AddFontFromMemoryTTF((void *)roboto_ttf, (int)sizeof roboto_ttf, 26.0f * scale, &fc, roboto_ranges.Data);
+    }
+    for (int i = 0; i < N; i++) {
+        if (!data[i]) continue;
+        ImFontGlyphRangesBuilder &b = cjk_b[i];
         b.AddText(ui_text_in("en", kCjk[i].name));
         ui_text_visit(kCjk[i].lang, add_row_glyphs, &b);
         for (int k = 0; k < cheats_count(); k++)
@@ -475,7 +548,7 @@ static int fonts_up(float scale) {
         ImFontConfig mc;
         mc.MergeMode = true;
         mc.FontDataOwnedByAtlas = false;
-        fa->AddFontFromMemoryTTF(data[i], (int)size, 26.0f * scale, &mc, ranges[i].Data);
+        fa->AddFontFromMemoryTTF(data[i], (int)sizes[i], 26.0f * scale, &mc, ranges[i].Data);
     }
     if (g_title_font_data) {
         ImFontConfig tc;
@@ -511,7 +584,14 @@ static int fonts_up(float scale) {
     fa->ClearInputData();
     fa->ClearTexData();
     for (uint8_t *d : data) free(d);
-    rt_log("menu: font atlas at %.1f px, language names from %d of %d system fonts", 26.0f * scale, merged, (int)N);
+    g_want_built_ns = plat_now_ns();
+    g_atlas_n++;
+    if (g_atlas_n <= 8 || !(g_atlas_n & (g_atlas_n - 1)))
+        rt_log("menu: font atlas %u at %.1f px, language names from %d of %d system fonts; %d glyphs added for names "
+               "and text read at run time, %d characters in no font (drawn as ?)%s; atlas %dx%d (%.1f MiB), made in "
+               "%.1f ms", g_atlas_n, 26.0f * scale, merged, (int)N, extra, none,
+               g_want_over ? ", more left out past the limit" : "", aw, ah, aw * ah * 4.0 / 1048576.0,
+               (plat_now_ns() - t0) / 1e6);
     g_font_scale = ok ? scale : 0;
     return ok;
 }
@@ -523,7 +603,12 @@ static int fonts_for(float scale, uint64_t now) {
     ImGuiIO &io = ImGui::GetIO();
     if (g_font_scale == scale) {
         io.FontGlobalScale = 1;
-        return 1;
+        if (!g_want_new || now - g_want_built_ns < 500000000ull || fonts_up(scale)) return 1;
+        rt_log("menu: the font atlas with %d added glyphs could not be made; it is made again without them, and no "
+               "more are added this session", (int)g_want.size());
+        g_want_off = true;
+        g_want.clear();
+        return fonts_up(scale);
     }
     if (scale != g_scale_seen) g_scale_seen = scale, g_scale_seen_ns = now;
     if (g_font_scale > 0 && now - g_scale_seen_ns < 250000000ull) {
@@ -608,6 +693,13 @@ static void test_apply_sets(uint64_t frame) {
         } else if (!strcmp(t.key, "NX2SARIA_APPLY")) {
             const int n = opt_draft_any();
             rt_log("menu: test hook: Apply of the draft's %d change(s) %s", n, opt_draft_apply() ? "saved" : "failed");
+        } else if (!strcmp(t.key, "NX2SARIA_RESTART")) {
+            cfg_setenv("NX2SARIA_MENU_TEST_SET", NULL);
+            cfg_setenv("NX2SARIA_MENU_TEST", NULL);
+            cfg_setenv("NX2SARIA_MENU_TEST_CLICK", NULL);
+            rt_log("menu: test hook: Restart now, as the restart box's button does; the menu's test settings leave the "
+                   "environment first, so the new process does not repeat them");
+            gfx_window_request_restart();
         } else if (!strcmp(t.key, "NX2SARIA_FOCUS")) {
             char row[80];
             snprintf(row, sizeof row, "%s%s", !strncmp(t.value, "BIND_", 5) || !strncmp(t.value, "NX2SARIA_", 9)
@@ -1529,9 +1621,7 @@ static void rows_saves(void) {
     if (line[0]) opt_text_str(line, warn);
 }
 
-static void tab_game(float scale) {
-    opt_begin("##game", scale);
-    row_fps_limit();
+static void rows_game(void) {
     row_game_lang();
     static const UiTextId mode[] = {UI_MENU_MODE_DOCKED, UI_MENU_MODE_HANDHELD};
     opt_choice("NX2SARIA_OPERATION_MODE", UI_MENU_OPERATION_MODE, mode, 2, UI_MENU_OPERATION_MODE_DESC);
@@ -1543,8 +1633,14 @@ static void tab_game(float scale) {
     if (amiibo_daily_available())
         opt_toggle("NX2SARIA_AMIIBO_DAILY_LIMIT", UI_MENU_AMIIBO_DAILY_LIMIT, UI_MENU_AMIIBO_DAILY_LIMIT_DESC);
     opt_toggle("NX2SARIA_DISCORD_RPC", UI_MENU_DISCORD_RPC, UI_MENU_DISCORD_RPC_DESC);
+}
+
+static void tab_game(float scale) {
+    opt_begin("##game", scale);
+    row_fps_limit();
+    rows_game();
     rows_saves();
-    opt_group_text("Testing");
+    opt_group(UI_MENU_GROUP_TESTING);
     {
         static const char *const vals[] = {"auto", "0", "1", "2", "3", "4", "5", "6", "7", "8"};
         static char auto_name[64];
@@ -1572,12 +1668,16 @@ static void tab_game(float scale) {
     opt_end();
 }
 
-static void tab_sound(float scale) {
-    opt_begin("##sound", scale);
+static void rows_sound(void) {
     opt_slider("NX2SARIA_VOLUME", UI_MENU_VOLUME, 0, 100, UI_MENU_VOLUME_DESC, 5, "%.0f %%");
     opt_slider("NX2SARIA_MENU_SOUND_VOLUME", UI_MENU_MENU_SOUNDS, 0, 100, UI_MENU_MENU_SOUNDS_DESC, 5, "%.0f %%");
     static const UiTextId channels[] = {UI_MENU_CHANNELS_AUTO, UI_MENU_CHANNELS_STEREO, UI_MENU_CHANNELS_51};
     opt_choice("NX2SARIA_AUDIO_CHANNELS", UI_MENU_AUDIO_CHANNELS, channels, 3, UI_MENU_AUDIO_CHANNELS_DESC);
+}
+
+static void tab_sound(float scale) {
+    opt_begin("##sound", scale);
+    rows_sound();
     opt_end();
 }
 
@@ -2129,8 +2229,7 @@ static void rows_gyro(void) {
     opt_toggle("NX2SARIA_GYRO_TILT_INVERT", UI_MENU_GYRO_TILT_INVERT, UI_MENU_GYRO_TILT_INVERT_DESC);
 }
 
-static void tab_controls(float scale) {
-    opt_begin("##controls", scale);
+static void rows_controls(void) {
     if (input_direct_mouse_available()) {
         static const UiTextId mouse_mode[] = {UI_MENU_MOUSE_STICK, UI_MENU_MOUSE_DIRECT};
         opt_choice("NX2SARIA_MOUSE_MODE", UI_MENU_MOUSE_MODE, mouse_mode, 2, UI_MENU_MOUSE_MODE_DESC);
@@ -2170,6 +2269,11 @@ static void tab_controls(float scale) {
     opt_slider("NX2SARIA_STICK_SENS", UI_MENU_STICK_SENS, 0.1f, 3, UI_MENU_STICK_SENS_DESC, 0.05f, "%.2f");
     row_walk_key();
     opt_slider("NX2SARIA_WALK_SCALE", UI_MENU_WALK_SCALE, 0.2f, 0.9f, UI_MENU_WALK_SCALE_DESC, 0.01f, "%.2f");
+}
+
+static void tab_controls(float scale) {
+    opt_begin("##controls", scale);
+    rows_controls();
     binds_rows(scale);
     opt_end();
     binds_after_page();
@@ -2212,18 +2316,36 @@ static void pause_tab_close(const char *why) {
     set_open(0);
 }
 
+static bool g_more_req;
+
 static void pause_tab_rows(void) {
     opt_group(UI_MENU_GRAPHICS);
+    row_preset();
     row_fps_limit();
     opt_toggle_value("NX2SARIA_VK_PRESENT", UI_MENU_PRESENT_VSYNC, UI_MENU_PRESENT_DESC, "mailbox", "immediate", vsync_note());
     row_upscaling();
+    row_aa();
     row_framegen();
+    if (gfx_surface_hdr10() || opt_bool("NX2SARIA_HDR")) row_hdr();
     int dl = opt_bool("NX2SARIA_DLAA"), fsr3 = dl && !strcmp(opt_value("NX2SARIA_TAA"), "fsr3") && vk_ffx_available();
     if (!fsr3 && (strcmp(opt_value("NX2SARIA_UPSCALER"), "fsr") || dl)) opt_disable_next(UI_MENU_SHARPNESS_NEEDS_FSR);
     opt_slider("NX2SARIA_SHARPNESS", UI_MENU_SHARPNESS, 0, 100, UI_MENU_SHARPNESS_DESC, 5, "%.0f %%");
     static const char *const aniso[] = {"game", "2", "4", "8", "16"};
     const char *aniso_names[] = {menu_text(UI_MENU_ANISO_GAME), "2x", "4x", "8x", "16x"};
     opt_choice_list("NX2SARIA_ANISO", UI_MENU_ANISO, aniso, aniso_names, 5, UI_MENU_ANISO_DESC);
+    if (wide_available()) {
+        static const UiTextId wide[] = {UI_MENU_GAME_ASPECT_16_9, UI_MENU_GAME_ASPECT_WINDOW, UI_MENU_GAME_ASPECT_16_10,
+                                        UI_MENU_GAME_ASPECT_3_2, UI_MENU_GAME_ASPECT_21_9, UI_MENU_GAME_ASPECT_32_9};
+        opt_choice("NX2SARIA_GAME_ASPECT", UI_MENU_GAME_ASPECT, wide, 6, UI_MENU_GAME_ASPECT_DESC);
+        row_wide_placement();
+    }
+    opt_group(UI_MENU_TAB_SOUND);
+    rows_sound();
+    opt_group(UI_MENU_TAB_CONTROLS);
+    rows_controls();
+    opt_group(UI_MENU_TAB_GAME);
+    rows_game();
+    if (opt_button("##more", UI_MENU_MORE_SETTINGS, UI_MENU_MORE_SETTINGS_DESC)) g_more_req = true;
 }
 
 static const char *pause_tab_label(void) {
@@ -2241,12 +2363,14 @@ static void pause_tab_header(uint32_t w, uint32_t h, float scale, bool current) 
     ImFontAtlas *atlas = ImGui::GetIO().Fonts;
     ImFont *font = atlas->Fonts.Size ? atlas->Fonts[0] : ImGui::GetFont();
     const char *label = pause_tab_label();
-    float px = bh * 0.28f;
-    const float wide = font->CalcTextSizeA(px, FLT_MAX, 0, label).x;
-    if (wide > bw * 0.92f) px *= bw * 0.92f / wide;
-    const float top = r[1] * h, bottom = cy + bh * 0.545f;
-    skin_header_tab(ImGui::GetBackgroundDrawList(), ImVec2(x0, top), ImVec2(x1, bottom), ImVec2(cx, cy), scale, current,
-                    label, font, px, v.alpha);
+    bool cjk = false;
+    for (const unsigned char *c = (const unsigned char *)label; *c; c++) cjk |= *c >= 0xe3 && *c <= 0xe9;
+    float px = bh * (cjk ? 0.38f : 0.28f);
+    float wide = font->CalcTextSizeA(px, FLT_MAX, 0, label).x;
+    if (wide > bw * 0.94f) px *= bw * 0.94f / wide, wide = bw * 0.94f;
+    const float plate = fminf(bw, wide + bh * 0.5f), top = r[1] * h, bottom = cy + bh * 0.545f;
+    skin_header_tab(ImGui::GetBackgroundDrawList(), ImVec2(cx - plate * 0.5f, top), ImVec2(cx + plate * 0.5f, bottom),
+                    ImVec2(cx, cy + bh * 0.06f), scale, current, label, font, px, v.alpha);
 }
 
 static void layout_pause_tab(uint32_t w, uint32_t h, float scale) {
@@ -2276,9 +2400,21 @@ static void layout_pause_tab(uint32_t w, uint32_t h, float scale) {
     pause_tab_rows();
     opt_end();
     apply_confirm(scale);
+    preset_confirm(scale);
     post_confirm(scale);
     menu_sounds_frame();
     const bool was_modal = g_modal || g_post != POST_NONE || ImGui::GetIO().WantTextInput;
+    if (g_more_req && !was_modal) {
+        g_more_req = false;
+        g_pause_tab.store(0);
+        g_more_open = plat_now_ns();
+        g_tab_request = TAB_CONTROLS;
+        pause_tab_set_open(0, "More settings");
+        pause_tab_more(1, 0);
+        ImGui::End();
+        return;
+    }
+    g_more_req = false;
     const bool plus = g_pad_plus != 0;
     g_pad_plus = 0;
     const char *key = ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false) ? "L"
@@ -2477,14 +2613,43 @@ static void preset_notice_tick(bool busy) {
     cfg_preset_notice_done();
 }
 
+static void write_watch_notice_tick(bool busy) {
+    static bool done;
+    if (done || busy || g_notice_until_ns) return;
+    char release[72];
+    const int state = plat_write_watch_state(release, sizeof release);
+    if (state < 0) return;
+    done = true;
+    if (state == 0) return;
+    char text[sizeof g_notice];
+    snprintf(text, sizeof text, menu_text(UI_MENU_WW_OFF_NOTICE), release);
+    notice(text);
+    g_notice_until_ns = plat_now_ns() + 12000000000ull;
+    rt_log("menu: notice shown: the write watch is off (kernel %s, %s): the game runs very slowly; it asks for Linux 6.7 "
+           "or later", release, state == 1 ? "older than 6.7" : "the kernel refused it");
+}
+
+static int memory_notice_wait(bool busy) {
+    return g_open.load(std::memory_order_relaxed) ? VRAM_WAIT_SETTINGS
+           : ov_movie_live() ? VRAM_WAIT_MOVIE
+           : frame_step_world_us() < 0 ? VRAM_WAIT_TITLE
+           : wide_menu_open() ? VRAM_WAIT_PAUSE
+           : wide_loading_open() ? VRAM_WAIT_LOADING
+           : busy || g_notice_until_ns ? VRAM_WAIT_NOTICE : VRAM_WAIT_NONE;
+}
+
+static void ram_warn_tick(bool busy) {
+    if (!ram_warn_due()) return;
+    const int why = memory_notice_wait(busy);
+    if (why != VRAM_WAIT_NONE) return ram_warn_waits(why);
+    notice(menu_text(UI_MENU_RAM_WARN));
+    g_notice_until_ns = plat_now_ns() + VRAM_WARN_SHOW_MS * 1000000ull;
+    ram_warn_shown();
+}
+
 static void vram_warn_tick(const MenuTarget *t, bool busy) {
     if (!vram_warn_due()) return;
-    const int why = g_open.load(std::memory_order_relaxed) ? VRAM_WAIT_SETTINGS
-                    : ov_movie_live() ? VRAM_WAIT_MOVIE
-                    : frame_step_world_us() < 0 ? VRAM_WAIT_TITLE
-                    : wide_menu_open() ? VRAM_WAIT_PAUSE
-                    : wide_loading_open() ? VRAM_WAIT_LOADING
-                    : busy || g_notice_until_ns ? VRAM_WAIT_NOTICE : VRAM_WAIT_NONE;
+    const int why = memory_notice_wait(busy);
     if (why != VRAM_WAIT_NONE) return vram_warn_waits(why);
     unsigned pw = 0, ph = 0;
     wide_picture(&pw, &ph);
@@ -2732,7 +2897,9 @@ static int overlay_frame(uint64_t frame, const MenuTarget *t, const char **shot)
     const bool capture_shows = bugcap_note(&cap_number, &cap_ok, cap_name) != 0;
     if (g_booting.load(std::memory_order_relaxed)) g_booting.store(0, std::memory_order_release);
     preset_notice_tick(capture_shows || g_open.load(std::memory_order_relaxed));
+    write_watch_notice_tick(capture_shows || g_open.load(std::memory_order_relaxed));
     vram_warn_tick(t, capture_shows || amiibo_note_shows());
+    ram_warn_tick(capture_shows || amiibo_note_shows());
     bool open = g_open.load(std::memory_order_relaxed);
     static bool was_open;
     bool opened = open && !was_open;
@@ -2836,7 +3003,8 @@ static int overlay_frame(uint64_t frame, const MenuTarget *t, const char **shot)
     } else if (open) {
         layout_menu(t->width, t->height, scale);
     }
-    if (pause_tab_on()) pause_tab_header(t->width, t->height, scale, open && g_pause_tab.load(std::memory_order_relaxed));
+    const bool tab_mode = g_pause_tab.load(std::memory_order_relaxed) != 0;
+    if (pause_tab_on() && (!open || tab_mode)) pause_tab_header(t->width, t->height, scale, open && tab_mode);
     perf_draw(t, scale);
     capture_note(t, scale);
     amiibo_note_draw(t->width, scale);

@@ -422,6 +422,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_AMIIBO_DAILY_LIMIT_DESC] = "On, as in the game: a figure gives its items once a day, and after that the "
                                         "game says you cannot use it again today. Off: it gives items every time it is "
                                         "tapped. The two figures that give a mask have no limit either way.",
+    [UI_MENU_GROUP_TESTING] = "Testing",
     [UI_MENU_REPLAY_WORKERS] = "CPU helper threads (experimental)",
     [UI_MENU_REPLAY_WORKERS_DESC] = "Uses more of your CPU's cores to prepare each frame for the graphics card. Automatic "
                                     "picks the number for your CPU: half its cores less one, none on four cores or fewer "
@@ -468,6 +469,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_OV_FMT_FSR] = "AMD FSR 1, sharpness %d%%",
     [UI_MENU_TAB_CHEATS] = "Cheats",
     [UI_MENU_PAUSE_TAB] = "Settings",
+    [UI_MENU_MORE_SETTINGS] = "More settings…",
+    [UI_MENU_MORE_SETTINGS_DESC] = "Closes this tab and opens the whole settings menu over the paused game, on its Controls tab: the button bindings, the saves, amiibo and the rest. Leaving it brings you back to the pause menu.",
     [UI_MENU_CHEATS_NONE] = "No cheats for this game version. A mod's cheats are an Atmosphere cheat file in its "
                             "cheats folder, named after the game's build: mods\\<mod>\\cheats\\%s. Restart the game to "
                             "read them. For cheats that change the game's code, the game rebuilds itself at start (a "
@@ -594,6 +597,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_PRESET_REC_NOTE] = "Recommended for this PC: %s",
     [UI_MENU_PRESET_HW_NOTE] = "New hardware: the recommended preset is in use",
     [UI_MENU_PRESET_NOTICE] = "Quality preset Recommended (%s) is in use for this PC (Settings > Screen). For the game as before, choose High there.",
+    [UI_MENU_WW_OFF_NOTICE] = "This Linux kernel (%s) cannot track the memory the game writes, so the game runs very slowly. Linux 6.7 or later fixes it: update the system.",
     [UI_MENU_PRESET_CONFIRM] = "These settings were changed by hand. The preset sets them to its own values:",
     [UI_MENU_PRESET_CONFIRM_YES] = "Use the preset",
     [UI_MENU_SCENE_RES] = "Scene resolution",
@@ -621,6 +625,9 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_VRAM_WARN_MODE] = "- %s: choose a lighter mode than %s",
     [UI_MENU_VRAM_WARN_FRAMEGEN] = "- %s: turn it off",
     [UI_MENU_VRAM_WARN_PRESET] = "- %s: choose a lower one",
+    [UI_MENU_RAM_WARN] = "System memory is almost full, so the game may stop with an out-of-memory error. Close programs "
+                         "you are not using; on a PC with 16 GB of RAM, a fixed page file of 32 GB (32768 MB) gives "
+                         "Windows the room the game needs.",
     [UI_MENU_VRAM_FIT_MEASURED] = "Video memory is already %d%% in use (%llu of %llu MiB). These use more video memory: %s.",
     [UI_MENU_VRAM_FIT_NOTICED] = "Video memory ran out earlier in this session (now %d%% in use, %llu of %llu MiB). These use more video memory: %s.",
     [UI_MENU_VRAM_FIT_PRESET] = "This card has %u GiB of video memory. The recommended preset for it uses: %s.",
@@ -655,12 +662,41 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_LOW_LATENCY_NO_DRIVER] = "у этого драйвера нет режима низкой задержки",
     [UI_MENU_LOW_LATENCY_DLSSG] = "генерация кадров DLSS использует свой режим",
     [UI_MENU_LOW_LATENCY_FG] = "выключено, пока на этой видеокарте работает генерация кадров",
+    [UI_MENU_FRAMEGEN_NEEDS_DLSS] = "сначала выберите режим DLSS в «Масштабировании»",
+    [UI_MENU_FRAMEGEN_DESC_NONE] = "Добавляет сгенерированные кадры для более плавного движения. Нужен DLSS или FSR "
+                                   "3.1, а здесь не работает ни то, ни другое.",
+    [UI_MENU_FRAMEGEN_NEEDS_NONE] = "нужен DLSS или FSR 3.1, а они здесь не работают",
+    [UI_MENU_FRAMEGEN_DESC_FSR_WIN] = "Добавляет сгенерированные кадры для более плавного движения. Масштабирование "
+                                      "FSR 3.1 работает здесь через собственную сборку его проходов в игре, но "
+                                      "генерации кадров FSR 3.1 нужна библиотека AMD, которую может загрузить "
+                                      "только версия для Windows. Здесь для генерации кадров нужен NVIDIA DLSS на "
+                                      "видеокарте GeForce RTX 40 или 50.",
+    [UI_MENU_FRAMEGEN_NEEDS_FSR_WIN] = "генерация кадров FSR 3.1 работает только в Windows",
+    [UI_MENU_FRAMEGEN_OFF_FSR_WIN] = "сейчас: выкл., генерация кадров FSR 3.1 работает только в Windows",
+    [UI_MENU_FRAMEGEN_FSR3_NATIVE] = "2x, собственные проходы FSR 3.1 игры",
+    [UI_MENU_FRAMEGEN_OFF_HDR] = "сейчас: выкл., пока включён HDR (только SDR)",
+    [UI_MENU_FRAMEGEN_MULT] = "Множитель DLSS",
+    [UI_MENU_FRAMEGEN_MULT_DESC] = "Сколько кадров на экране приходится на каждый кадр, который рисует игра: 2x "
+                                   "добавляет один сгенерированный кадр, 3x — два, 4x — три. Чем больше, тем "
+                                   "плавнее, но немного растёт задержка. «Лимит кадров» считает кадры, которые рисует "
+                                   "игра, поэтому на экране будет этот лимит, умноженный на множитель. Для 2x нужна "
+                                   "видеокарта GeForce RTX 40 или новее, для 3x и 4x — RTX 50.",
+    [UI_MENU_FG_MULT_DESC] = "Сколько кадров на экране приходится на каждый кадр, который рисует игра, с DLSS Frame "
+                             "Generation: 2x добавляет один сгенерированный кадр, до 6x на видеокартах RTX 50. "
+                             "«Динамический» добавляет только те кадры, которые нужны, чтобы достичь частоты "
+                             "обновления экрана. Изменения действуют сразу.",
+    [UI_MENU_FG_MULT_DYNAMIC] = "Динамический",
+    [UI_MENU_FRAMEGEN_MULT_RTX50] = "для 3x и 4x нужна видеокарта RTX 50",
+    [UI_MENU_FRAMEGEN_MULT_UPTO] = "до %dx на этой видеокарте и драйвере",
+    [UI_MENU_FRAMEGEN_MULT_OLD_DLL] = "только 2x: обновите файлы генерации кадров DLSS",
+    [UI_MENU_FRAMEGEN_UNAVAILABLE] = "сейчас: выкл.: нужна RTX 40 или новее; если она у вас есть, см. dlssg в "
+                                     "журнале",
+    [UI_MENU_FRAMEGEN_OFF_FILES] = "сейчас: выкл., её файлы отсутствуют",
     [UI_MENU_FRAMEGEN_DESC_ANY] = "Добавляет сгенерированные кадры для более плавного движения, с любым выбором в "
-                                  "Upscaling.",
+                                  "«Масштабировании».",
     [UI_MENU_FRAMEGEN_DESC_NGX] = "Добавляет сгенерированные кадры для более плавного движения. Для NVIDIA DLSS "
-                                  "нужен режим DLSS в Upscaling при запуске игры; после этого генерация работает с "
-                                  "любым "
-                                  "выбором в Upscaling.",
+                                  "нужен режим DLSS в «Масштабировании» при запуске игры; после этого генерация "
+                                  "работает с любым выбором в «Масштабировании».",
     [UI_MENU_FRAMEGEN_NOTE_NGX] = "нужен DLSS при запуске игры",
     [UI_MENU_LOW_LATENCY_FAILED] = "сейчас: выкл., драйвер отказал (см. lowlat в журнале)",
     [UI_MENU_GPU] = "Видеокарта", [UI_MENU_GPU_DESC] = "Видеокарта, на которой работает игра.",
@@ -673,7 +709,9 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_OUTPUT_RES] = "Разрешение игры",
     [UI_MENU_OUTPUT_RES_DESC] = "Разрешение, в котором рисуется игра. Чем выше, тем больше нагрузка на видеокарту.",
     [UI_MENU_UPSCALER_FSR] = "AMD FSR 1", [UI_MENU_UPSCALER_BILINEAR] = "Билинейное",
+    [UI_MENU_FSR3_OFF] = "сейчас: выкл., FSR 3.1 недоступен",
     [UI_MENU_UPSCALING_NATIVE] = "Родное (100%)",
+    [UI_MENU_UPSCALING] = "Масштабирование",
     [UI_MENU_UPSCALING_DESC] = "Как картинка сглаживается и масштабируется под окно. «Родное» рисует 3D-сцену в "
                                "полном размере картинки без апскейлера: самая чёткая картинка и самая большая "
                                "нагрузка на видеокарту.",
@@ -761,11 +799,12 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                   "жёлтому и белому. 0 сохраняет их оттенок.",
     [UI_MENU_DLSS_DLAA] = "DLAA (родное)", [UI_MENU_DLSS_QUALITY] = "Качество", [UI_MENU_DLSS_BALANCED] = "Баланс",
     [UI_MENU_DLSS_PERFORMANCE] = "Производительность", [UI_MENU_DLSS_ULTRA] = "Макс. производительность",
+    [UI_MENU_FSR3_NATIVE] = "Родное AA",
     [UI_MENU_AA] = "Сглаживание",
     [UI_MENU_AA_DESC] = "Как сглаживаются края 3D-картинки. SMAA игры — собственное, как на консоли. «Выкл.» оставляет края "
                         "как есть. FXAA быстрое и слегка мягкое. SMAA находит больше краёв, чем игровое, и сохраняет "
                         "чёткость. TAA — это DLSS или FSR в полном размере: самые устойчивые края в движении; задаёт "
-                        "масштабирование. Когда в Upscaling выбран DLSS или FSR, их TAA работает всегда, а "
+                        "масштабирование. Когда в «Масштабировании» выбран DLSS или FSR, их TAA работает всегда, а "
                         "выбранное здесь — вместе с ним. Действует сразу.",
     [UI_MENU_AA_GAME] = "SMAA игры",
     [UI_MENU_AA_FXAA] = "FXAA",
@@ -773,9 +812,9 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_AA_TAA_DLSS] = "TAA (NVIDIA DLAA)",
     [UI_MENU_AA_TAA_FSR] = "TAA (AMD FSR 3.1)",
     [UI_MENU_AA_TAA_FSR4] = "TAA (%s)",
-    [UI_MENU_AA_WITH_TAA] = "плюс TAA из Upscaling",
+    [UI_MENU_AA_WITH_TAA] = "плюс TAA из «Масштабирования»",
 
-    [UI_MENU_FPS_LIMIT] = "Ограничение частоты кадров",
+    [UI_MENU_FPS_LIMIT] = "Лимит кадров",
     [UI_MENU_FPS_LIMIT_DESC] = "Максимальная частота кадров, которые рисует игра. Генерация кадров добавляет свои сверх неё.",
     [UI_MENU_FPS_DISPLAY] = "Как у монитора", [UI_MENU_FPS_DISPLAY_HZ] = "Как у монитора (%.0f Гц)",
     [UI_MENU_FPS_UNLIMITED] = "Без ограничения",
@@ -803,6 +842,21 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_CHANNELS_AUTO] = "Автоматически", [UI_MENU_CHANNELS_STEREO] = "Стерео", [UI_MENU_CHANNELS_51] = "Объёмный 5.1",
 
     [UI_MENU_MOTION] = "Управление движением", [UI_MENU_MOTION_DESC] = "Прицеливание гироскопом контроллера.",
+    [UI_MENU_SPRINT_BUTTON] = "Кнопка бега",
+    [UI_MENU_SPRINT_BUTTON_DESC] = "Кнопка, с которой Линк бежит, не делая сначала кувырок. У L3, нажатия левого "
+                                   "стика, нет другой функции. Кнопка B игры включает бег, только пока Линк "
+                                   "движется, а в остальное время, как обычно, убирает оружие; если в игре кнопки "
+                                   "прыжка поменяны местами, B — это прыжок, поэтому используйте L3.",
+    [UI_MENU_SPRINT_OFF] = "Выкл.",
+    [UI_MENU_SPRINT_B] = "Кнопка B игры",
+    [UI_MENU_SPRINT_L3] = "L3 (левый стик)",
+    [UI_MENU_SPRINT_MODE] = "Режим бега",
+    [UI_MENU_SPRINT_MODE_DESC] = "Переключение: нажмите один раз, чтобы бежать, и ещё раз, чтобы остановиться. Бег "
+                                 "продолжается в прыжках и заканчивается, когда Линк останавливается, атакует, "
+                                 "делает кувырок, берёт цель, использует предмет, плывёт или карабкается. "
+                                 "Удержание: Линк бежит, пока кнопка нажата.",
+    [UI_MENU_SPRINT_TOGGLE] = "Переключение",
+    [UI_MENU_SPRINT_HOLD] = "Удержание",
     [UI_MENU_RUMBLE_STRENGTH] = "Сила вибрации",
     [UI_MENU_RUMBLE_STRENGTH_DESC] = "Сила вибрации.",
     [UI_MENU_RUMBLE_CURVE] = "Кривая вибрации",
@@ -871,6 +925,24 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_RESTART_COUNT] = "Перезапустить (%d)",
     [UI_MENU_RESTART_SAVING] = "Игра сохраняется: перезапуск будет доступен через мгновение.",
     [UI_MENU_QUIT_SAVING] = "Игра сохраняется: выход будет доступен через мгновение.",
+    [UI_MENU_DRAFT_TITLE] = "Применить изменения?",
+    [UI_MENU_DRAFT_APPLY] = "Применить",
+    [UI_MENU_DRAFT_DISCARD] = "Отменить",
+    [UI_MENU_DRAFT_KEEP] = "Продолжить редактирование",
+    [UI_MENU_DRAFT_RESTART_NOTE] = "Сделанные изменения сначала применяются и сохраняются.",
+    [UI_MENU_DRAFT_QUIT_NOTE] = "Неприменённые изменения будут потеряны.",
+    [UI_MENU_KEEP_TITLE] = "Оставить эти настройки экрана?",
+    [UI_MENU_KEEP_COUNTDOWN] = "Возврат через %d с",
+    [UI_MENU_KEEP_YES] = "Оставить",
+    [UI_MENU_KEEP_REVERT] = "Вернуть",
+    [UI_MENU_RESTART_NOW_TITLE] = "Некоторые изменения вступят в силу после перезапуска",
+    [UI_MENU_RESTART_NOW] = "Перезапустить сейчас",
+    [UI_MENU_RESTART_LATER] = "Позже",
+    [UI_MENU_RELOAD_NONE] = "nx2saria.ini перечитан: изменений нет",
+    [UI_MENU_RELOAD_DONE] = "nx2saria.ini перечитан: изменено: %d, после перезапуска: %d",
+    [UI_MENU_RELOAD_REJECTED] = "nx2saria.ini перечитан: изменено: %d, после перезапуска: %d, отклонено: %d",
+    [UI_MENU_RELOAD_FAILED] = "Не удалось прочитать nx2saria.ini",
+    [UI_MENU_RELOAD_BUSY] = "Закройте меню настроек, чтобы перечитать nx2saria.ini",
     [UI_MENU_GROUP_STICKS] = "Стики",
     [UI_MENU_LSTICK_DEADZONE] = "Мёртвая зона левого стика", [UI_MENU_RSTICK_DEADZONE] = "Мёртвая зона правого стика",
     [UI_MENU_STICK_DEADZONE_DESC] = "Насколько нужно сдвинуть стик, чтобы он сработал. Увеличьте при дрейфе.",
@@ -1020,10 +1092,34 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                  "в nx2saria.ini или NX2SARIA_DISCORD_APP_ID; Discord показывает имя, зарегистрированное "
                                  "для этого ID.",
 
+    [UI_MENU_GROUP_TESTING] = "Тестирование",
+    [UI_MENU_REPLAY_WORKERS] = "Доп. потоки ЦП (эксп.)",
+    [UI_MENU_REPLAY_WORKERS_DESC] = "Задействует больше ядер процессора, чтобы готовить каждый кадр для видеокарты. "
+                                    "«Автоматически» подбирает число под ваш процессор: половина ядер минус одно, "
+                                    "ни одного при четырёх ядрах и меньше и ни одного на видеокартах Radeon RX 6000 "
+                                    "и более старых. 0 выключает. 3 дали примерно на 20% больше кадров в секунду на "
+                                    "8-ядерном процессоре. Если игра вылетает с этой настройкой, поставьте 0.",
+    [UI_MENU_REPLAY_PIPE] = "Работа наперёд (эксп.)",
+    [UI_MENU_REPLAY_PIPE_DESC] = "Игра продолжает остальную часть кадра, пока вспомогательные потоки ещё заняты, а "
+                                 "не ждёт их. Число — сколько пакетов работы помощники могут держать одновременно; "
+                                 "0 выключает. Небольшой выигрыш: 4 дали на 1–2% больше кадров в секунду.",
+    [UI_MENU_REPLAY_SMALL] = "Мелкие пакеты (эксп.)",
+    [UI_MENU_REPLAY_SMALL_DESC] = "Отдаёт вспомогательным потокам и мелкие пакеты работы по отрисовке, а не только "
+                                  "крупные. Число — наименьший пакет, который берёт помощник, в вызовах отрисовки; "
+                                  "0 выключает. Небольшой выигрыш: 16 дали примерно на 2% больше кадров в секунду.",
+    [UI_MENU_TAIL_EARLY] = "Ранний старт кадра (эксп.)",
+    [UI_MENU_TAIL_EARLY_DESC] = "Игра начинает следующий кадр, пока видеокарта ещё заканчивает текущий. Самый "
+                                "большой выигрыш из этих настроек: на 19–29% больше кадров в секунду с FSR 4 на "
+                                "Radeon RX 7900 XT — единственной видеокарте, на которой это измеряли. Нужны TAA, "
+                                "DLSS, FSR 3.1 или FSR 4 и пока видеокарта AMD. Без них ничего не меняет.",
+    [UI_MENU_NEEDS_WORKERS] = "нужны «Доп. потоки ЦП»",
+    [UI_MENU_NEEDS_PIPE] = "нужно «Работа наперёд»",
     [UI_MENU_RESET_NO] = "Отмена",
 
     [UI_MENU_OV_FPS] = "%.0f FPS", [UI_MENU_OV_FRAME_MS] = "%.1f мс", [UI_MENU_OV_GAME_PCT] = "игра %.0f%%",
     [UI_MENU_OV_MAX_MS] = "макс. %.1f мс",
+    [UI_MENU_OV_FG_LABEL] = "FG",
+    [UI_PERF_LINE_FPS_FG] = "%.0f к/с (%.0f с генерацией кадров)",
     [UI_MENU_OV_FPS_LABEL] = "FPS", [UI_MENU_OV_FRAME_LABEL] = "Кадр", [UI_MENU_OV_FMT_FPS] = "%.0f",
     [UI_MENU_OV_LOW1] = "1%% худших %.0f", [UI_MENU_OV_LOW01] = "0.1%% худших %.0f",
     [UI_MENU_OV_GPU] = "GPU", [UI_MENU_OV_CPU] = "ЦП", [UI_MENU_OV_RAM] = "ОЗУ", [UI_MENU_OV_VRAM] = "Видеопамять",
@@ -1040,6 +1136,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_OV_FMT_FSR] = "AMD FSR 1, резкость %d%%",
     [UI_MENU_TAB_CHEATS] = "Читы",
     [UI_MENU_PAUSE_TAB] = "Настройки",
+    [UI_MENU_MORE_SETTINGS] = "Другие настройки…",
+    [UI_MENU_MORE_SETTINGS_DESC] = "Закрывает эту вкладку и открывает полное меню настроек поверх игры на паузе, на вкладке «Управление»: назначение кнопок, сохранения, amiibo и остальное. После выхода из него вы вернётесь в меню паузы.",
     [UI_MENU_CHEATS_NONE] = "Для этой версии игры читов нет. Читы мода — это файл читов Atmosphere в его папке cheats "
                             "с именем по сборке игры: mods\\<мод>\\cheats\\%s. Перезапустите игру, чтобы они "
                             "прочитались. Для читов, меняющих код игры, игра пересоберётся сама при запуске (несколько "
@@ -1101,6 +1199,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_COUNT_CODE_CHEATS] = "%d чит, меняющий код|%d чита, меняющих код|%d читов, меняющих код",
     [UI_MENU_COUNT_EXEFS_FILES] = "%d файл патчей ExeFS|%d файла патчей ExeFS|%d файлов патчей ExeFS",
     [UI_MENU_COUNT_CHEATS] = "%d чит|%d чита|%d читов",
+    [UI_MENU_TEX_CLOBBER] = "Исправлять текстуры",
+    [UI_MENU_TEX_CLOBBER_DESC] = "Сохраняет текстуры целыми, когда игра рисует другое изображение в той же памяти. "
+                                 "Это убирает зелёные квадраты в тумане, но может занимать больше видеопамяти.",
+    [UI_MENU_TEX_CLOBBER_NOTE] = "убирает зелёные квадраты в тумане",
     [UI_MENU_PRESET] = "Пресет качества",
     [UI_MENU_PRESET_DESC] = "Задаёт все настройки графики сразу. «Рекомендуемый» — пресет, который этот ПК получает по своей "
         "видеокарте, памяти и процессору. «Высокий» — игра в том виде, в каком она вышла; «Низкий» и «Средний» "
@@ -1117,8 +1219,14 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_PRESET_REC_NOTE] = "Рекомендуется для этого ПК: %s",
     [UI_MENU_PRESET_HW_NOTE] = "Новое оборудование: используется рекомендуемый пресет",
     [UI_MENU_PRESET_NOTICE] = "Для этого ПК используется пресет качества «Рекомендуемый (%s)» (Настройки > Экран). Чтобы вернуть игру как раньше, выберите там «Высокий».",
+    [UI_MENU_WW_OFF_NOTICE] = "Это ядро Linux (%s) не умеет отслеживать память, в которую пишет игра, поэтому игра работает очень медленно. Это исправляет Linux 6.7 или новее: обновите систему.",
     [UI_MENU_PRESET_CONFIRM] = "Эти настройки изменены вручную. Пресет задаст им свои значения:",
     [UI_MENU_PRESET_CONFIRM_YES] = "Применить пресет",
+    [UI_MENU_FRAMEGEN] = "Генерация кадров",
+    [UI_MENU_FRAMEGEN_OFF] = "Выкл.",
+    [UI_MENU_FRAMEGEN_NOTE] = "нужен DLSS или FSR 3.1",
+    [UI_MENU_HDR_TONEMAPPED] = "RenoDX",
+    [UI_MENU_HDR_NATIVE] = "Родной",
     [UI_MENU_GAME_RES] = "Разрешение",
     [UI_MENU_GAME_RES_NATIVE] = "Родное",
     [UI_MENU_GAME_RES_DESC] = "Размер картинки игры; вне полноэкранного режима его принимает и окно. Чем выше, тем "
@@ -1148,6 +1256,9 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_VRAM_WARN_MODE] = "- %s: выберите режим легче, чем %s",
     [UI_MENU_VRAM_WARN_FRAMEGEN] = "- %s: отключите",
     [UI_MENU_VRAM_WARN_PRESET] = "- %s: выберите ниже",
+    [UI_MENU_RAM_WARN] = "Системная память почти заполнена, и игра может остановиться с ошибкой нехватки памяти. "
+                         "Закройте ненужные программы; на ПК с 16 ГБ ОЗУ фиксированный файл подкачки 32 ГБ (32768 МБ) "
+                         "даёт Windows нужный игре запас.",
     [UI_MENU_VRAM_FIT_MEASURED] = "Видеопамять уже занята на %d%% (%llu из %llu МиБ). Больше видеопамяти требуют: %s.",
     [UI_MENU_VRAM_FIT_NOTICED] = "В этой сессии видеопамять уже заканчивалась (сейчас занято %d%%, %llu из %llu МиБ). Больше видеопамяти требуют: %s.",
     [UI_MENU_VRAM_FIT_PRESET] = "У этой видеокарты %u ГиБ видеопамяти. Рекомендуемый пресет для неё использует: %s.",
@@ -1182,12 +1293,32 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_LOW_LATENCY_NO_DRIVER] = "este driver de vídeo não tem modo de baixa latência",
     [UI_MENU_LOW_LATENCY_DLSSG] = "a geração de quadros DLSS usa o seu próprio",
     [UI_MENU_LOW_LATENCY_FG] = "desligado enquanto a geração de quadros roda nesta placa",
+    [UI_MENU_FRAMEGEN_MULT] = "Multiplicador do DLSS",
+    [UI_MENU_FRAMEGEN_MULT_DESC] = "Quadros na tela para cada quadro que o jogo desenha: 2x adiciona um quadro "
+                                   "gerado, 3x dois, 4x três. Mais alto é mais suave, mas adiciona um pouco de "
+                                   "atraso. O limite de quadros conta os quadros que o jogo desenha, então a tela "
+                                   "mostra o limite vezes este valor. 2x precisa de uma GPU GeForce RTX 40 ou mais "
+                                   "nova; 3x e 4x, de uma RTX 50.",
+    [UI_MENU_FG_MULT_DESC] = "Quadros na tela para cada quadro que o jogo desenha com o DLSS Frame Generation: 2x "
+                             "adiciona um quadro gerado, até 6x numa placa RTX 50. Dinâmico adiciona só os quadros "
+                             "necessários para chegar à taxa de atualização da sua tela. As mudanças valem na hora.",
+    [UI_MENU_FG_MULT_DYNAMIC] = "Dinâmico",
+    [UI_MENU_FRAMEGEN_MULT_RTX50] = "3x e 4x precisam de uma GPU RTX 50",
+    [UI_MENU_FRAMEGEN_MULT_UPTO] = "até %dx nesta GPU e driver",
+    [UI_MENU_FRAMEGEN_MULT_OLD_DLL] = "só 2x: atualize os arquivos da geração de quadros do DLSS",
+    [UI_MENU_FRAMEGEN_UNAVAILABLE] = "em uso: desligada: precisa de uma RTX 40 ou mais nova; se você tem uma, veja "
+                                     "dlssg no log",
+    [UI_MENU_FRAMEGEN_OFF_FILES] = "em uso: desligada, faltam os arquivos dela",
     [UI_MENU_FRAMEGEN_DESC_ANY] = "Adiciona quadros gerados para um movimento mais suave, com qualquer opção em "
-                                  "Upscaling.",
+                                  "Escalonamento.",
     [UI_MENU_FRAMEGEN_DESC_NGX] = "Adiciona quadros gerados para um movimento mais suave. O NVIDIA DLSS precisa de um "
-                                  "modo DLSS em Upscaling quando o jogo inicia; depois funciona com qualquer opção em "
-                                  "Upscaling.",
+                                  "modo DLSS em Escalonamento quando o jogo inicia; depois funciona com qualquer opção em "
+                                  "Escalonamento.",
     [UI_MENU_FRAMEGEN_NOTE_NGX] = "precisa do DLSS ao iniciar o jogo",
+    [UI_MENU_FRAMEGEN_NEEDS_DLSS] = "escolha antes um modo DLSS em Escalonamento",
+    [UI_MENU_FRAMEGEN_DESC_NONE] = "Adiciona quadros gerados para um movimento mais suave. Precisa de DLSS ou FSR "
+                                   "3.1, e nenhum dos dois roda aqui.",
+    [UI_MENU_FRAMEGEN_NEEDS_NONE] = "precisa de DLSS ou FSR 3.1, que não rodam aqui",
     [UI_MENU_FRAMEGEN_DESC_FSR_WIN] = "Adiciona quadros gerados para um movimento mais suave. O upscaling FSR 3.1 roda "
                                       "aqui pelas passagens que o próprio jogo compila, mas a geração de quadros do FSR "
                                       "3.1 precisa da biblioteca da AMD, que só a versão para Windows carrega. Aqui a "
@@ -1211,7 +1342,9 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_OUTPUT_RES] = "Resolução do jogo",
     [UI_MENU_OUTPUT_RES_DESC] = "A resolução do jogo. Mais alta exige mais da placa de vídeo.",
     [UI_MENU_UPSCALER_FSR] = "AMD FSR 1", [UI_MENU_UPSCALER_BILINEAR] = "Bilinear",
+    [UI_MENU_FSR3_OFF] = "em uso: desligado, o FSR 3.1 não está disponível",
     [UI_MENU_UPSCALING_NATIVE] = "Nativo (100%)",
+    [UI_MENU_UPSCALING] = "Escalonamento",
     [UI_MENU_UPSCALING_DESC] = "Como a imagem é suavizada e ajustada à janela. Nativo desenha a cena 3D no tamanho "
                                "total da imagem, sem upscaler: a mais nítida, e a que mais exige da GPU.",
     [UI_MENU_UPSCALING_DESC_FSR] = "Como a imagem é suavizada e ajustada à janela. Nativo desenha a cena 3D no "
@@ -1264,7 +1397,26 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
 
     [UI_MENU_VOLUME] = "Volume", [UI_MENU_VOLUME_DESC] = "Volume geral do jogo.", [UI_MENU_MENU_SOUNDS] = "Sons do menu", [UI_MENU_MENU_SOUNDS_DESC] = "Volume dos sons deste menu.",
 
+    [UI_MENU_AUDIO_CHANNELS] = "Alto-falantes",
+    [UI_MENU_AUDIO_CHANNELS_DESC] = "Som estéreo ou surround 5.1.",
+    [UI_MENU_CHANNELS_AUTO] = "Automático",
+    [UI_MENU_CHANNELS_STEREO] = "Estéreo",
+    [UI_MENU_CHANNELS_51] = "Surround 5.1",
     [UI_MENU_MOTION] = "Controles de movimento", [UI_MENU_MOTION_DESC] = "Mira com o giroscópio do controle.",
+    [UI_MENU_SPRINT_BUTTON] = "Botão de corrida",
+    [UI_MENU_SPRINT_BUTTON_DESC] = "Um botão que faz o Link correr sem rolar antes. O L3, o clique do analógico "
+                                   "esquerdo, não tem outro uso. O botão B do jogo só faz correr enquanto o Link se "
+                                   "move e, fora isso, guarda a arma como de costume; com a troca do botão de pulo "
+                                   "do jogo ligada, o B é o pulo, então use o L3.",
+    [UI_MENU_SPRINT_OFF] = "Desligado",
+    [UI_MENU_SPRINT_B] = "Botão B do jogo",
+    [UI_MENU_SPRINT_L3] = "L3 (analógico esquerdo)",
+    [UI_MENU_SPRINT_MODE] = "Modo de corrida",
+    [UI_MENU_SPRINT_MODE_DESC] = "Alternar: aperte uma vez para correr e de novo para parar. A corrida continua nos "
+                                 "pulos e acaba quando o Link para, ataca, rola, mira um alvo, usa um item, nada ou "
+                                 "escala. Segurar: o Link corre enquanto o botão estiver apertado.",
+    [UI_MENU_SPRINT_TOGGLE] = "Alternar",
+    [UI_MENU_SPRINT_HOLD] = "Segurar",
     [UI_MENU_RUMBLE_STRENGTH] = "Intensidade da vibração",
     [UI_MENU_RUMBLE_STRENGTH_DESC] = "Intensidade da vibração.",
     [UI_MENU_RUMBLE_CURVE] = "Curva da vibração",
@@ -1446,10 +1598,36 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
                                  "discord_app_id no nx2saria.ini ou NX2SARIA_DISCORD_APP_ID; o Discord mostra o nome "
                                  "registrado para esse ID.",
 
+    [UI_MENU_GROUP_TESTING] = "Testes",
+    [UI_MENU_REPLAY_WORKERS] = "Threads auxiliares (experimental)",
+    [UI_MENU_REPLAY_WORKERS_DESC] = "Usa mais núcleos do processador para preparar cada quadro para a placa de "
+                                    "vídeo. Automático escolhe o número para o seu processador: metade dos núcleos "
+                                    "menos um, nenhum com quatro núcleos ou menos e nenhum em placas Radeon RX 6000 "
+                                    "e mais antigas. 0 desliga. 3 deram cerca de 20% mais quadros por segundo numa "
+                                    "CPU de 8 núcleos. Se o jogo fechar com erro com isto ligado, ponha 0.",
+    [UI_MENU_REPLAY_PIPE] = "Trabalho adiantado (experimental)",
+    [UI_MENU_REPLAY_PIPE_DESC] = "O jogo segue com o resto do quadro enquanto as threads auxiliares ainda estão "
+                                 "ocupadas, em vez de esperar por elas. O número é quantos lotes de trabalho os "
+                                 "auxiliares podem ter ao mesmo tempo; 0 desliga. Ganho pequeno: 4 deram de 1 a 2% "
+                                 "mais quadros por segundo.",
+    [UI_MENU_REPLAY_SMALL] = "Lotes pequenos (experimental)",
+    [UI_MENU_REPLAY_SMALL_DESC] = "Passa também os lotes menores de trabalho de desenho para as threads auxiliares, "
+                                  "não só os grandes. O número é o menor lote que um auxiliar pega, contado em "
+                                  "chamadas de desenho; 0 desliga. Ganho pequeno: 16 deram cerca de 2% mais quadros "
+                                  "por segundo.",
+    [UI_MENU_TAIL_EARLY] = "Próximo quadro cedo (experimental)",
+    [UI_MENU_TAIL_EARLY_DESC] = "O jogo começa o próximo quadro enquanto a placa de vídeo ainda termina o atual. O "
+                                "maior ganho destas opções: de 19 a 29% mais quadros por segundo com FSR 4 numa "
+                                "Radeon RX 7900 XT, a única placa em que foi medido. Precisa de TAA, DLSS, FSR 3.1 "
+                                "ou FSR 4 e, por enquanto, de uma placa de vídeo AMD. Sem eles não muda nada.",
+    [UI_MENU_NEEDS_WORKERS] = "precisa das Threads auxiliares",
+    [UI_MENU_NEEDS_PIPE] = "precisa de Trabalho adiantado",
     [UI_MENU_RESET_NO] = "Cancelar",
 
     [UI_MENU_OV_FPS] = "%.0f FPS", [UI_MENU_OV_FRAME_MS] = "%.1f ms", [UI_MENU_OV_GAME_PCT] = "jogo %.0f%%",
     [UI_MENU_OV_MAX_MS] = "máx. %.1f ms",
+    [UI_MENU_OV_FG_LABEL] = "FG",
+    [UI_PERF_LINE_FPS_FG] = "%.0f fps (%.0f com geração de quadros)",
     [UI_MENU_OV_FPS_LABEL] = "FPS", [UI_MENU_OV_FRAME_LABEL] = "Quadro", [UI_MENU_OV_FMT_FPS] = "%.0f",
     [UI_MENU_OV_LOW1] = "1%% piores %.0f", [UI_MENU_OV_LOW01] = "0.1%% piores %.0f",
     [UI_MENU_OV_GPU] = "GPU", [UI_MENU_OV_CPU] = "CPU", [UI_MENU_OV_RAM] = "RAM", [UI_MENU_OV_VRAM] = "VRAM",
@@ -1540,6 +1718,7 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_PROMPTS_NINTENDO] = "Nintendo",
     [UI_MENU_PROMPTS_XBOX] = "Xbox",
     [UI_MENU_PROMPTS_PLAYSTATION] = "PlayStation",
+    [UI_MENU_PROMPTS_STEAMDECK] = "Steam Deck",
     [UI_MENU_PROMPTS_PC] = "Teclado e mouse",
     [UI_MENU_MOUSE_MODE] = "Câmera com o mouse",
     [UI_MENU_MOUSE_MODE_DESC] = "Direta: a câmera gira o quanto o mouse se move, como num jogo de PC, sem zona morta nem curva do analógico (jogos 1.1.1 e 1.4.3; as outras versões usam a emulação do analógico). Emulação do analógico: o mouse age como o analógico direito.",
@@ -1589,11 +1768,12 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_DLSS_QUALITY] = "Qualidade",
     [UI_MENU_DLSS_BALANCED] = "Equilibrado",
     [UI_MENU_DLSS_PERFORMANCE] = "Desempenho", [UI_MENU_DLSS_ULTRA] = "Ultra Desempenho",
+    [UI_MENU_FSR3_NATIVE] = "AA nativo",
     [UI_MENU_AA] = "Antisserrilhado",
     [UI_MENU_AA_DESC] = "Como as bordas da imagem 3D são suavizadas. SMAA do jogo é o próprio, como no console. Desligado "
                         "deixa as bordas como desenhadas. FXAA é rápido e um pouco suave. SMAA encontra mais bordas que o do "
                         "jogo e mantém os detalhes nítidos. TAA é o DLSS ou o FSR em tamanho cheio: as bordas mais "
-                        "estáveis em movimento; define o escalonamento. Com DLSS ou FSR em Upscaling, o TAA deles "
+                        "estáveis em movimento; define o escalonamento. Com DLSS ou FSR em Escalonamento, o TAA deles "
                         "sempre roda, e a escolha daqui roda junto. Vale na hora.",
     [UI_MENU_AA_GAME] = "SMAA do jogo",
     [UI_MENU_AA_FXAA] = "FXAA",
@@ -1601,9 +1781,11 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_AA_TAA_DLSS] = "TAA (NVIDIA DLAA)",
     [UI_MENU_AA_TAA_FSR] = "TAA (AMD FSR 3.1)",
     [UI_MENU_AA_TAA_FSR4] = "TAA (%s)",
-    [UI_MENU_AA_WITH_TAA] = "mais o TAA do Upscaling",
+    [UI_MENU_AA_WITH_TAA] = "mais o TAA do Escalonamento",
     [UI_MENU_TAB_CHEATS] = "Cheats",
     [UI_MENU_PAUSE_TAB] = "Configurações",
+    [UI_MENU_MORE_SETTINGS] = "Mais configurações…",
+    [UI_MENU_MORE_SETTINGS_DESC] = "Fecha esta aba e abre o menu de configurações completo sobre o jogo pausado, na aba Controles: os botões, os saves, os amiibo e o resto. Ao sair dele, você volta ao menu de pausa.",
     [UI_MENU_CHEATS_NONE] = "Nenhum cheat para esta versão do jogo. Os cheats de um mod são um arquivo de cheats do "
                             "Atmosphere na pasta cheats dele, com o nome da build do jogo: mods\\<mod>\\cheats\\%s. "
                             "Reinicie o jogo para lê-los. Para cheats que alteram o código do jogo, o jogo se recompila "
@@ -1680,8 +1862,14 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_PRESET_REC_NOTE] = "Recomendado para este PC: %s",
     [UI_MENU_PRESET_HW_NOTE] = "Hardware novo: o preset recomendado está em uso",
     [UI_MENU_PRESET_NOTICE] = "O preset de qualidade Recomendado (%s) está em uso neste PC (Configurações > Tela). Para o jogo como antes, escolha Alto ali.",
+    [UI_MENU_WW_OFF_NOTICE] = "Este kernel Linux (%s) não consegue acompanhar a memória que o jogo escreve, e o jogo fica muito lento. O Linux 6.7 ou mais novo resolve: atualize o sistema.",
     [UI_MENU_PRESET_CONFIRM] = "Estas opções foram mudadas à mão. O preset vai trocá-las pelos valores dele:",
     [UI_MENU_PRESET_CONFIRM_YES] = "Usar o preset",
+    [UI_MENU_FRAMEGEN] = "Geração de quadros",
+    [UI_MENU_FRAMEGEN_OFF] = "Desligada",
+    [UI_MENU_FRAMEGEN_NOTE] = "precisa de DLSS ou FSR 3.1",
+    [UI_MENU_HDR_TONEMAPPED] = "RenoDX",
+    [UI_MENU_HDR_NATIVE] = "Nativo",
     [UI_MENU_GAME_RES] = "Resolução",
     [UI_MENU_GAME_RES_NATIVE] = "Nativa",
     [UI_MENU_GAME_RES_DESC] = "Tamanho da imagem do jogo; fora da tela cheia, a janela também fica com ele. Maior é mais "
@@ -1711,6 +1899,9 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_VRAM_WARN_MODE] = "- %s: escolha um modo mais leve que %s",
     [UI_MENU_VRAM_WARN_FRAMEGEN] = "- %s: desligue",
     [UI_MENU_VRAM_WARN_PRESET] = "- %s: escolha um mais baixo",
+    [UI_MENU_RAM_WARN] = "A memória do sistema está quase cheia, e o jogo pode parar com um erro de falta de memória. "
+                         "Feche os programas que não estiver usando; num PC com 16 GB de RAM, um arquivo de paginação "
+                         "fixo de 32 GB (32768 MB) dá ao Windows o espaço de que o jogo precisa.",
     [UI_MENU_VRAM_FIT_MEASURED] = "A memória de vídeo já está em %d%% (%llu de %llu MiB). Usam mais memória de vídeo: %s.",
     [UI_MENU_VRAM_FIT_NOTICED] = "A memória de vídeo acabou mais cedo nesta sessão (agora em %d%%, %llu de %llu MiB). Usam mais memória de vídeo: %s.",
     [UI_MENU_VRAM_FIT_PRESET] = "Esta placa tem %u GiB de memória de vídeo. O preset recomendado para ela usa: %s.",
@@ -1752,9 +1943,31 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_LOW_LATENCY_NO_DRIVER] = "此显卡驱动没有低延迟模式",
     [UI_MENU_LOW_LATENCY_DLSSG] = "DLSS 帧生成使用自带的低延迟",
     [UI_MENU_LOW_LATENCY_FG] = "此显卡运行帧生成时关闭",
-    [UI_MENU_FRAMEGEN_DESC_ANY] = "添加生成的帧，使动作更流畅，可搭配 Upscaling 中的任意选项。",
-    [UI_MENU_FRAMEGEN_DESC_NGX] = "添加生成的帧，使动作更流畅。NVIDIA DLSS 需要在游戏启动时于 Upscaling 中选择 DLSS "
-                                  "模式；之后可搭配 Upscaling 中的任意选项。",
+    [UI_MENU_FRAMEGEN_NEEDS_DLSS] = "请先在“画面放大”中选择 DLSS 模式",
+    [UI_MENU_FRAMEGEN_DESC_NONE] = "添加生成的帧，使动作更流畅。需要 DLSS 或 FSR 3.1，而这里两者都无法运行。",
+    [UI_MENU_FRAMEGEN_NEEDS_NONE] = "需要 DLSS 或 FSR 3.1，但这里无法运行",
+    [UI_MENU_FRAMEGEN_DESC_FSR_WIN] = "添加生成的帧，使动作更流畅。FSR 3.1 放大在这里通过游戏自行构建的渲染通道运行"
+                                      "，但 FSR 3.1 的帧生成需要 AMD 的库，只有 Windows 版能加载。在这里，帧生成需"
+                                      "要 GeForce RTX 40 或 50 系列显卡上的 NVIDIA DLSS。",
+    [UI_MENU_FRAMEGEN_NEEDS_FSR_WIN] = "FSR 3.1 的帧生成仅在 Windows 上运行",
+    [UI_MENU_FRAMEGEN_OFF_FSR_WIN] = "使用中：关闭，FSR 3.1 的帧生成仅在 Windows 上运行",
+    [UI_MENU_FRAMEGEN_FSR3_NATIVE] = "2x，游戏自带的 FSR 3.1 渲染通道",
+    [UI_MENU_FRAMEGEN_OFF_HDR] = "使用中：开启 HDR 时关闭（仅限 SDR）",
+    [UI_MENU_FRAMEGEN_MULT] = "DLSS 倍数",
+    [UI_MENU_FRAMEGEN_MULT_DESC] = "游戏每绘制一帧，屏幕上显示的帧数：2x 添加一个生成帧，3x 两个，4x 三个。越高越流"
+                                   "畅，但会略微增加延迟。帧率上限按游戏绘制的帧计算，因此屏幕上的帧率是上限乘以此"
+                                   "倍数。2x 需要 GeForce RTX 40 或更新的显卡，3x 和 4x 需要 RTX 50。",
+    [UI_MENU_FG_MULT_DESC] = "使用 DLSS Frame Generation 时，游戏每绘制一帧屏幕上显示的帧数：2x 添加一个生成帧，RTX"
+                             " 50 显卡最高可达 6x。动态：只添加达到显示器刷新率所需的帧。更改立即生效。",
+    [UI_MENU_FG_MULT_DYNAMIC] = "动态",
+    [UI_MENU_FRAMEGEN_MULT_RTX50] = "3x 和 4x 需要 RTX 50 显卡",
+    [UI_MENU_FRAMEGEN_MULT_UPTO] = "此显卡和驱动最高 %dx",
+    [UI_MENU_FRAMEGEN_MULT_OLD_DLL] = "仅 2x：请更新 DLSS 帧生成文件",
+    [UI_MENU_FRAMEGEN_UNAVAILABLE] = "使用中：关闭：需要 RTX 40 或更新的显卡；如果你有，请查看日志中的 dlssg",
+    [UI_MENU_FRAMEGEN_OFF_FILES] = "使用中：关闭，缺少其文件",
+    [UI_MENU_FRAMEGEN_DESC_ANY] = "添加生成的帧，使动作更流畅，可搭配“画面放大”中的任意选项。",
+    [UI_MENU_FRAMEGEN_DESC_NGX] = "添加生成的帧，使动作更流畅。NVIDIA DLSS 需要在游戏启动时于“画面放大”中选择 DLSS "
+                                  "模式；之后可搭配“画面放大”中的任意选项。",
     [UI_MENU_FRAMEGEN_NOTE_NGX] = "需要在游戏启动时开启 DLSS",
     [UI_MENU_LOW_LATENCY_FAILED] = "使用中：关闭，驱动拒绝了（见日志中的 lowlat）",
     [UI_MENU_GPU] = "显卡",
@@ -1773,7 +1986,9 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_OUTPUT_RES_DESC] = "游戏的渲染分辨率。越高越吃显卡。",
     [UI_MENU_UPSCALER_FSR] = "AMD FSR 1",
     [UI_MENU_UPSCALER_BILINEAR] = "双线性",
+    [UI_MENU_FSR3_OFF] = "使用中：关闭，FSR 3.1 不可用",
     [UI_MENU_UPSCALING_NATIVE] = "原生（100%）",
+    [UI_MENU_UPSCALING] = "画面放大",
     [UI_MENU_UPSCALING_DESC] = "画面如何平滑并缩放到窗口。原生：以画面的完整尺寸绘制 3D 场景，不使用超分辨率："
                                "最清晰，GPU 负担也最大。",
     [UI_MENU_UPSCALING_DESC_FSR] = "画面如何平滑并缩放到窗口。原生：以画面的完整尺寸绘制 3D 场景，不使用超分辨率："
@@ -1829,8 +2044,25 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_VOLUME] = "音量",
     [UI_MENU_MENU_SOUNDS] = "菜单音效", [UI_MENU_MENU_SOUNDS_DESC] = "本菜单的音效音量。",
     [UI_MENU_VOLUME_DESC] = "游戏总音量。",
+    [UI_MENU_AUDIO_CHANNELS] = "扬声器",
+    [UI_MENU_AUDIO_CHANNELS_DESC] = "立体声或 5.1 环绕声。",
+    [UI_MENU_CHANNELS_AUTO] = "自动",
+    [UI_MENU_CHANNELS_STEREO] = "立体声",
+    [UI_MENU_CHANNELS_51] = "5.1 环绕声",
     [UI_MENU_MOTION] = "体感操作",
     [UI_MENU_MOTION_DESC] = "使用手柄陀螺仪瞄准。",
+    [UI_MENU_SPRINT_BUTTON] = "冲刺键",
+    [UI_MENU_SPRINT_BUTTON_DESC] = "让林克无需先翻滚即可冲刺的按键。L3（按下左摇杆）没有其他用途。游戏的 B 键只在林"
+                                   "克移动时冲刺，其他时候照常收起武器；若在游戏中交换了跳跃键，B 就是跳跃，请使用 "
+                                   "L3。",
+    [UI_MENU_SPRINT_OFF] = "关",
+    [UI_MENU_SPRINT_B] = "游戏的 B 键",
+    [UI_MENU_SPRINT_L3] = "L3（左摇杆）",
+    [UI_MENU_SPRINT_MODE] = "冲刺方式",
+    [UI_MENU_SPRINT_MODE_DESC] = "切换：按一次开始冲刺，再按一次停止。冲刺在跳跃中持续，在林克停下、攻击、翻滚、锁"
+                                 "定目标、使用道具、游泳或攀爬时结束。按住：按住按键时林克冲刺。",
+    [UI_MENU_SPRINT_TOGGLE] = "切换",
+    [UI_MENU_SPRINT_HOLD] = "按住",
     [UI_MENU_RUMBLE_STRENGTH] = "振动强度",
     [UI_MENU_RUMBLE_STRENGTH_DESC] = "震动强度。",
     [UI_MENU_RUMBLE_CURVE] = "振动曲线",
@@ -1866,6 +2098,24 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_PAD_LAYOUT_XBOX] = "Xbox（A 在下）",
     [UI_MENU_PAD_LAYOUT_PLAYSTATION] = "PlayStation（A 在下）",
     [UI_MENU_PAD_LAYOUT_IN_USE] = "使用中：%s",
+    [UI_MENU_DRAFT_TITLE] = "应用更改？",
+    [UI_MENU_DRAFT_APPLY] = "应用",
+    [UI_MENU_DRAFT_DISCARD] = "放弃",
+    [UI_MENU_DRAFT_KEEP] = "继续编辑",
+    [UI_MENU_DRAFT_RESTART_NOTE] = "所做的更改会先应用并保存。",
+    [UI_MENU_DRAFT_QUIT_NOTE] = "未应用的更改将会丢失。",
+    [UI_MENU_KEEP_TITLE] = "保留这些显示设置？",
+    [UI_MENU_KEEP_COUNTDOWN] = "%d 秒后还原",
+    [UI_MENU_KEEP_YES] = "保留",
+    [UI_MENU_KEEP_REVERT] = "还原",
+    [UI_MENU_RESTART_NOW_TITLE] = "部分更改需重启后生效",
+    [UI_MENU_RESTART_NOW] = "立即重启",
+    [UI_MENU_RESTART_LATER] = "稍后",
+    [UI_MENU_RELOAD_NONE] = "已重新载入 nx2saria.ini：没有更改",
+    [UI_MENU_RELOAD_DONE] = "已重新载入 nx2saria.ini：%d 项已更改，%d 项重启后生效",
+    [UI_MENU_RELOAD_REJECTED] = "已重新载入 nx2saria.ini：%d 项已更改，%d 项重启后生效，%d 项被拒绝",
+    [UI_MENU_RELOAD_FAILED] = "无法读取 nx2saria.ini",
+    [UI_MENU_RELOAD_BUSY] = "请先关闭设置菜单，再重新载入 nx2saria.ini",
     [UI_MENU_GROUP_STICKS] = "摇杆",
     [UI_MENU_LSTICK_DEADZONE] = "左摇杆死区", [UI_MENU_RSTICK_DEADZONE] = "右摇杆死区",
     [UI_MENU_STICK_DEADZONE_DESC] = "摇杆需要推动多少才生效。摇杆漂移时请调高。",
@@ -2053,11 +2303,30 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_DISCORD_RPC] = "Discord Rich Presence",
     [UI_MENU_DISCORD_RPC_DESC] = "向 Discord 发送活动和游戏时长。请先在 nx2saria.ini 或 NX2SARIA_DISCORD_APP_ID "
                                  "中设置自己的应用 ID；Discord 会显示该 ID 注册的名称。",
+    [UI_MENU_GROUP_TESTING] = "测试",
+    [UI_MENU_REPLAY_WORKERS] = "CPU 辅助线程（实验性）",
+    [UI_MENU_REPLAY_WORKERS_DESC] = "使用更多 CPU 核心为显卡准备每一帧。自动：按你的 CPU 选择数量，即核心数的一半减"
+                                    "一；四核及以下不启用，Radeon RX 6000 及更早的显卡也不启用。0 为关闭。在 8 核 C"
+                                    "PU 上，3 让帧率提高约 20%。如果开启后游戏崩溃，请设为 0。",
+    [UI_MENU_REPLAY_PIPE] = "辅助线程提前工作（实验性）",
+    [UI_MENU_REPLAY_PIPE_DESC] = "辅助线程仍在忙碌时，游戏继续处理这一帧的其余部分，而不是等待它们。数值是辅助线程"
+                                 "可同时持有的工作批次数；0 为关闭。提升较小：4 让帧率提高 1% 到 2%。",
+    [UI_MENU_REPLAY_SMALL] = "辅助线程处理小任务（实验性）",
+    [UI_MENU_REPLAY_SMALL_DESC] = "把较小的绘制工作批次也交给辅助线程，而不只是大批次。数值是辅助线程接手的最小批次"
+                                  "，以绘制调用数计；0 为关闭。提升较小：16 让帧率提高约 2%。",
+    [UI_MENU_TAIL_EARLY] = "提前开始下一帧（实验性）",
+    [UI_MENU_TAIL_EARLY_DESC] = "显卡还在完成当前帧时，游戏就开始下一帧。这是这几项设置中提升最大的一项：在 Radeon "
+                                "RX 7900 XT（唯一测过的显卡）上配合 FSR 4，帧率提高 19% 到 29%。需要 TAA、DLSS、FSR"
+                                " 3.1 或 FSR 4，目前还需要 AMD 显卡。不满足时不起作用。",
+    [UI_MENU_NEEDS_WORKERS] = "需要 CPU 辅助线程",
+    [UI_MENU_NEEDS_PIPE] = "需要“辅助线程提前工作”",
     [UI_MENU_RESET_NO] = "取消",
     [UI_MENU_OV_FPS] = "%.0f FPS",
     [UI_MENU_OV_FRAME_MS] = "%.1f ms",
     [UI_MENU_OV_GAME_PCT] = "游戏 %.0f%%",
     [UI_MENU_OV_MAX_MS] = "最长 %.1f ms",
+    [UI_MENU_OV_FG_LABEL] = "FG",
+    [UI_PERF_LINE_FPS_FG] = "%.0f fps（帧生成 %.0f）",
     [UI_MENU_OV_FPS_LABEL] = "FPS", [UI_MENU_OV_FRAME_LABEL] = "帧时间", [UI_MENU_OV_FMT_FPS] = "%.0f",
     [UI_MENU_OV_LOW1] = "1%% 低 %.0f", [UI_MENU_OV_LOW01] = "0.1%% 低 %.0f",
     [UI_MENU_OV_GPU] = "GPU",
@@ -2145,6 +2414,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_PROMPTS_NINTENDO] = "Nintendo",
     [UI_MENU_PROMPTS_XBOX] = "Xbox",
     [UI_MENU_PROMPTS_PLAYSTATION] = "PlayStation",
+    [UI_MENU_PROMPTS_STEAMDECK] = "Steam Deck",
     [UI_MENU_PROMPTS_PC] = "键盘和鼠标",
     [UI_MENU_MOUSE_MODE] = "鼠标视角",
     [UI_MENU_MOUSE_MODE_DESC] = "直接：镜头按鼠标移动的距离转动，与电脑游戏相同，没有摇杆死区和响应曲线（游戏 1.1.1 和 1.4.3；其他版本使用摇杆模拟）。摇杆模拟：鼠标相当于右摇杆。",
@@ -2176,9 +2446,10 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_DLSS_BALANCED] = "平衡",
     [UI_MENU_DLSS_PERFORMANCE] = "性能",
     [UI_MENU_DLSS_ULTRA] = "超级性能",
+    [UI_MENU_FSR3_NATIVE] = "原生抗锯齿",
     [UI_MENU_AA] = "抗锯齿",
     [UI_MENU_AA_DESC] = "3D 画面边缘的平滑方式。游戏 SMAA 是游戏自带的，与主机相同。关闭则保留原始边缘。FXAA 快速，略显柔和。SMAA 比游戏自带的找到更多边缘，并保持细节清晰。TAA 即全尺寸的 DLSS 或 "
-                        "FSR：运动中边缘最稳定；它会设置放大方式。在 Upscaling 中选择 DLSS 或 FSR 时，它们的 TAA 始终运行，"
+                        "FSR：运动中边缘最稳定；它会设置放大方式。在“画面放大”中选择 DLSS 或 FSR 时，它们的 TAA 始终运行，"
                         "此处的选择与其一同运行。立即生效。",
     [UI_MENU_AA_GAME] = "游戏 SMAA",
     [UI_MENU_AA_FXAA] = "FXAA",
@@ -2186,9 +2457,11 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_AA_TAA_DLSS] = "TAA（NVIDIA DLAA）",
     [UI_MENU_AA_TAA_FSR] = "TAA（AMD FSR 3.1）",
     [UI_MENU_AA_TAA_FSR4] = "TAA（%s）",
-    [UI_MENU_AA_WITH_TAA] = "另加 Upscaling 的 TAA",
+    [UI_MENU_AA_WITH_TAA] = "另加“画面放大”的 TAA",
     [UI_MENU_TAB_CHEATS] = "金手指",
     [UI_MENU_PAUSE_TAB] = "设置",
+    [UI_MENU_MORE_SETTINGS] = "更多设置…",
+    [UI_MENU_MORE_SETTINGS_DESC] = "关闭此标签页，在暂停的游戏上打开完整的设置菜单（“控制”标签页）：按键绑定、存档、amiibo 等。退出后回到暂停菜单。",
     [UI_MENU_CHEATS_NONE] = "此游戏版本没有金手指。模组的金手指是它的 cheats 文件夹中以游戏构建命名的 Atmosphere "
                             "金手指文件：mods\\<模组>\\cheats\\%s。重启游戏后才会读取。对于修改游戏代码的金手指，"
                             "游戏会在启动时自行重新构建（几分钟）。",
@@ -2245,6 +2518,10 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_COUNT_CODE_CHEATS] = "%d 个修改代码的金手指",
     [UI_MENU_COUNT_EXEFS_FILES] = "%d 个 ExeFS 补丁文件",
     [UI_MENU_COUNT_CHEATS] = "%d 个金手指",
+    [UI_MENU_TEX_CLOBBER] = "修复被覆盖的纹理",
+    [UI_MENU_TEX_CLOBBER_DESC] = "当游戏在同一块内存上绘制另一张图像时，保持纹理完整。这能修复雾中的绿色方块，但可"
+                                 "能占用更多显存。",
+    [UI_MENU_TEX_CLOBBER_NOTE] = "修复雾中的绿色方块",
     [UI_MENU_PRESET] = "画质预设",
     [UI_MENU_PRESET_DESC] = "一次性设置各项图形选项。“推荐”是本机根据显卡、内存和处理器得到的预设。“高”即游戏发售时的原样；“低”和“中”绘制更少，适合较慢的电脑和掌机；“极高”绘制更多，显示器越大越多；它从不被推荐，只能手动选择。之后手动更改的选项会保持你的设置，预设随即显示为自定义。",
     [UI_MENU_PRESET_RECOMMENDED] = "推荐（%s）",
@@ -2257,8 +2534,14 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_PRESET_REC_NOTE] = "本机推荐：%s",
     [UI_MENU_PRESET_HW_NOTE] = "硬件已更换：正在使用推荐预设",
     [UI_MENU_PRESET_NOTICE] = "本机正在使用画质预设“推荐（%s）”（设置 > 显示）。如需恢复之前的游戏画面，请在那里选择“高”。",
+    [UI_MENU_WW_OFF_NOTICE] = "此 Linux 内核（%s）无法跟踪游戏写入的内存，因此游戏运行非常缓慢。Linux 6.7 或更新版本可以解决：请更新系统。",
     [UI_MENU_PRESET_CONFIRM] = "以下设置曾被手动更改。预设会把它们改为预设的值：",
     [UI_MENU_PRESET_CONFIRM_YES] = "使用预设",
+    [UI_MENU_FRAMEGEN] = "帧生成",
+    [UI_MENU_FRAMEGEN_OFF] = "关",
+    [UI_MENU_FRAMEGEN_NOTE] = "需要 DLSS 或 FSR 3.1",
+    [UI_MENU_HDR_TONEMAPPED] = "RenoDX",
+    [UI_MENU_HDR_NATIVE] = "原生",
     [UI_MENU_GAME_RES] = "分辨率",
     [UI_MENU_GAME_RES_NATIVE] = "原生",
     [UI_MENU_GAME_RES_DESC] = "游戏画面的尺寸；非全屏时窗口也采用该尺寸。越高越清晰，但对显卡的负担也越大。",
@@ -2279,6 +2562,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_VRAM_WARN_MODE] = "- %s：选择比 %s 更轻的模式",
     [UI_MENU_VRAM_WARN_FRAMEGEN] = "- %s：关闭",
     [UI_MENU_VRAM_WARN_PRESET] = "- %s：选择更低的一档",
+    [UI_MENU_RAM_WARN] = "系统内存即将用尽，游戏可能因内存不足而停止。请关闭不用的程序；在 16 GB 内存的电脑上，设置 32 GB"
+                         "（32768 MB）的固定页面文件，可为 Windows 留出游戏所需的空间。",
     [UI_MENU_VRAM_FIT_MEASURED] = "显存已使用 %d%%（%llu / %llu MiB）。以下设置会占用更多显存：%s。",
     [UI_MENU_VRAM_FIT_NOTICED] = "本次游戏中显存曾经用尽（当前已使用 %d%%，%llu / %llu MiB）。以下设置会占用更多显存：%s。",
     [UI_MENU_VRAM_FIT_PRESET] = "这块显卡有 %u GiB 显存。为它推荐的预设使用：%s。",
@@ -2406,6 +2691,7 @@ static const char *menu_lang(void) {
 }
 
 const char *menu_text(UiTextId id) { return ui_text_in(menu_lang(), id); }
+const char *ui_text_menu_lang(void) { return menu_lang(); }
 
 int ui_text_plural_form(const char *lang, int n) {
     unsigned u = n < 0 ? 0u - (unsigned)n : (unsigned)n;

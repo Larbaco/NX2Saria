@@ -3,8 +3,8 @@
 The memory side of the Vulkan back end: the game's memory pools as Vulkan buffers (host memory imports, shadow storage,
 VRAM mirrors and the write-back of what the GPU wrote), the page write generations that decide what is uploaded again,
 the upload batch and the memory report (`vk_memory.c`); the allocator and where its allocations land (`vk_vma.cpp`,
-`vk_vma_budget.c`, `vk_headroom.c`); and three small rules kept in headers so that a test checks them without a device
-(`vk_mem_heap.h`, `vk_scratch_lru.h`, `vk_up_defer.h`). [README.md](README.md#the-pages-of-runtimevk) lists the pages of
+`vk_vma_budget.c`, `vk_headroom.c`); and four small rules kept in headers so that a test checks them without a device
+(`vk_mem_heap.h`, `vk_scratch_lru.h`, `vk_up_defer.h`, `vk_span_cap.h`, `vk_pool_lazy.h`). [README.md](README.md#the-pages-of-runtimevk) lists the pages of
 `runtime/vk/`.
 
 What the Switch's GPU and NVN do with memory pools that a port must reproduce: [maxwell.md](../maxwell.md). Where the
@@ -42,6 +42,8 @@ Timestamps for the tracking cost, in ns; `qpc_ms()` converts.
 - `volatile int32_t used`: resolved at least once: the GPU may still read it at finalize.
 - `uint8_t tex_off`: `POOL_IMPORT`: its import was given back, as texture storage ("texture storage pools" below); a
   resolve imports it again.
+- `uint8_t lazy`: `POOL_IMPORT`, with `tex_off`: never imported yet, waiting for its first GPU use ("pools imported at
+  their first GPU use" below).
 - `NX2SARIA_TRACE=perf` dirty census (`vk_mem_dirty_submit()`), replay thread under the submit lock only:
 - `uint32_t bound_sub`: last submit that bound it as a buffer (`dirty_sub`), 0 never.
 - `uint64_t synced_gen`: page generation its lazy-mirror count covers; `DIRTY_UNSYNCED` until scanned.
@@ -130,7 +132,7 @@ in Kokiri Forest), which is why Linux had shadow storage. A dma-buf's pages are 
 tables never matter to it again: the write watch, the freezes and the lazy write-back's armed pages leave the GPU alone.
 RADV puts every imported memory object in every submission, at about 0.6 us each (RX 6800 XT, Linux 7.3, Mesa 26.2: 2.6
 ms a `vkQueueSubmit` with 4096 of them, 0.04 ms with 64), and the game keeps over 4,000 pools, so a pool does not get a
-dma-buf of its own: guest addresses are cut into aligned spans of `NX2SARIA_DMABUF_MB` (64 by default), the first pool
+dma-buf of its own: guest addresses are cut into aligned spans of `NX2SARIA_DMABUF_MB` (by default 64, 16 under 12 GiB of GTT), the first pool
 made in a span imports the span's dma-buf, and every pool is a buffer bound into the memory of a span that holds it, at
 its offset. A pool that no span holds gets a new one over the aligned range around it, cut back at the spans already
 there (`span_get()`): spans overlap only where such a pool itself lies in an older span, because every span's pages
@@ -138,13 +140,58 @@ count in amdgpu's GTT use (an overlap twice) and stay pinned. A span whose last 
 for the pools the game makes again at the same addresses, then is freed (`span_gc()`); its dma-buf goes with the memory.
 
 A new span pins its pages: about 13 us per MiB the game had touched and 260 us per MiB it had not, which are allocated
-then (the same RX 6800 XT machine), so a 64 MiB span costs 1-17 ms once. A span over udmabuf's size limit
-(/sys/module/udmabuf/parameters/`size_limit_mb`) is not made; such a pool, or one outside the memfd, falls back to a
-host-pointer import, which a shared mapping's pages refuse on RADV: it gets no GPU buffer (logged).
+then (the same RX 6800 XT machine), so a 64 MiB span costs 1-17 ms once. A span over `dmabuf_limit` is not made; such a
+pool, or one outside the memfd, falls back to a host-pointer import, which a shared mapping's pages refuse on RADV: it
+gets no GPU buffer (logged with the reason, `vk_unbacked_why()` in `runtime/vk/vk_span_cap.h`).
+
+`dmabuf_limit` is the least of udmabuf's size limit (/sys/module/udmabuf/parameters/`size_limit_mb`) and 1 GiB
+(`vk_span_cap()`). Every span counts in amdgpu's GTT use, and the GTT is half the RAM: 7,937 MiB with 16 GB. 1.1.1 makes
+one pool of 2,432 MiB (flags 0x24, CPU_CACHED|GPU_CACHED) at boot. Where udmabuf has no limit (Bazzite: 2147483647 MiB)
+it got a span of its own: on a Vega 56 with 16 GB the spans were 6,206 MiB at the title screen, and in the opening
+movie the GTT ran out. The kernel then refused a submission (`-ENOMEM`), and RADV, after retrying it for 1 s, reported
+the device lost. With udmabuf at 1,024 MiB, as on most systems, that pool gets no GPU buffer. An RX 6700 bench ran that
+way in every session (547 logs in 8 areas). None of them has a "not backed", "not one backed span" or "leaves backed
+memory" line from the replay. On machines where the pool was imported (host pointers, before the dma-bufs), the VRAM
+mirrors at frame 1800 came to 687 and 886 MiB in hundreds of pools. So the pool was never used as a vertex, index,
+uniform, storage or indirect buffer: its first such use would have mirrored its whole range. With the pool left out,
+the same opening on the bench peaks at 5,870 MiB of host heap; with it, the Vega 56 machine would have needed about
+8,300 MiB. Reads of the pool through the device address table cannot be counted on the CPU: the GPU makes them.
+
+With the pool left out, Hyrule Field still took 7,225 MiB of host heap at frame 600 and about 7,090 MiB later (RX 6700
+bench, 64 MiB spans): about 850 MiB under the GTT of a 16 GB machine, with the desktop's share and the driver's own
+buffers still to come. So the spans also keep to a budget (`span_get()`, `runtime/vk/vk_span_budget.h`):
+- `gtt_setup()`: on a discrete GPU, the largest heap without device-local memory is the GTT (RADV). An integrated GPU
+  gets no budget: RADV splits one memory into heaps of its own making there, and the budget of the heap without
+  device-local memory is about a third of what is free, so spans would stop long before the GTT is full.
+  `NX2SARIA_GTT_LIMIT_MB`, read from the
+  environment only (`cfg_env`), is a test ceiling: the budget is taken as at most that, so the bench (32 GB of RAM)
+  behaves as a 16 GB machine. The margin is 512 MiB or 1/16 of that heap, whichever is larger: the staging pool, the
+  arenas, the headroom blocks and what the compositor and the driver still allocate.
+- Below 12 GiB of GTT (under 24 GB of RAM) the spans are 16 MiB, not 64: in the opening that pins 1.6 GiB less, and
+  the 80 more memory objects cost about 0.05 ms a submission (0.6 us each).
+- Before each new span, `gtt_now()` reads the driver's use and budget of that heap (`VK_EXT_memory_budget`; without it
+  VMA's blocks there and the spans, against the heap's size). A driver budget of 0 without a test ceiling turns the
+  budget off for that span rather than refuse everything. A span that does not fit under the budget less the
+  margin is cut to the pool's own pages. If those do not fit either, the span of the pool's pages is made anyway
+  (`gtt_note_over()`): over the budget, the risk of a refused submission is back, but no pool loses its GPU buffer.
+  A first version left such a pool without a GPU buffer, as the 2.4 GiB pool. With a test ceiling of 4,500 and
+  3,800 MiB in Hyrule Field (RX 6700, build of 2026-12-02), it refused 927 and 1,962 pools (595 and 796 MiB). The GPU
+  asked for them about 4.8 and 11.3 million times, 2.6 and 3.4 million of them vertex bindings, and the picture lost
+  the gate's pillars, the paving and the water, then the water, the town, the mountains and Link's sword and shield.
+  The 2.4 GiB pool is safe to leave out only because the GPU never uses it. Pools that already have a span keep it.
+  A device-local copy of such a pool, fed from guest memory, is what would save a machine whose GTT is too small even
+  then; shadow storage is one mode for the whole run (`shadow_on`).
+- The start line gives the heap, the ceiling if any, the margin and the span size. The first cut and the first span
+  over the budget get a line of their own, and `vk_mem_gtt_log()` gives the totals at exit and when the device is lost.
 
 - `static int dmabuf_on`: `mirror_mode()`.
 - `static int dmabuf_exts`: `vk_mem_dmabuf_caps()`: the device has `VK_KHR_external_memory_fd` and `_dma_buf`.
-- `static uint64_t dmabuf_limit`: udmabuf's size limit, bytes.
+- `static uint64_t dmabuf_limit, udmabuf_limit`: the largest span, `vk_span_cap()` of udmabuf's size limit; that
+  limit itself, bytes.
+- `static int gtt_heap`, `static uint64_t gtt_size, gtt_limit, gtt_margin_b`: `gtt_setup()`; -1 when every heap is
+  device-local (then no budget).
+- `static uint64_t gtt_cut_n, gtt_cut_saved, gtt_over_n, gtt_over_bytes, gtt_peak, gtt_peak_budget`: `span_lock` (all
+  in `span_get()`); read unlocked for the end line.
 - `static PlatMutex span_lock = PLAT_MUTEX_INIT`: after `pool_lock`.
 - `static Span **spans`: `span_lock`.
 - `static uint32_t dmabuf_type = UINT32_MAX`: `span_lock`: the memory type of the imports, asked at the first one.
@@ -196,6 +243,28 @@ whole aligned range, Hyrule Field's area loads left 11.5-11.7 GiB of spans count
 - `for (int i = 0; i < nspans; i++)`: no span holds [lo, hi): none reaches below lo and above hi at once.
 - `if (al > 1) a = lo - (lo - a) / al * al`: the pool's offset in the span a multiple of al.
 - The aligned range may leave the memfd's reservation: the pool's own pages then.
+
+- `gtt_span_plan()`: the whole aligned span, the pool's own pages (`gtt_note_cut()`), or the smallest span the pool
+  can have over the budget (`gtt_note_over()`): its own pages, or the aligned span when it fills it.
+  Without a budget (`gtt_now()` 0) the plan is the whole span, as before, and a span over `dmabuf_limit` still falls
+  back to the pool's pages.
+
+### `gtt_now()`
+
+`span_lock` held: the GTT heap's use and the budget (`gtt_budget()` of the driver's figure and the test ceiling), and
+the peak for the end line. One `vkGetPhysicalDeviceMemoryProperties2` per new span: a few dozen a session.
+
+### `gtt_note_cut()`, `gtt_note_over()`
+
+`span_lock` held: count a span cut to its pool and a span made over the budget; the first of each in the session gets a
+line with the pool, the heap's use, the budget, the margin and the frame.
+
+### `gtt_setup()`, `gtt_start_log()`, `vk_mem_gtt_log()`
+
+`gtt_setup()` from the heaps' report, before `mirror_mode()` picks the span size; `gtt_start_log()` writes the start
+line after the dma-buf line, and says when `NX2SARIA_GTT_LIMIT_MB` is in `nx2saria.ini` only: the ceiling counts only
+from the environment. `vk_mem_gtt_log()`: the cuts, the spans over the budget and the peak, at exit and when the device
+is lost.
 
 ### `span_gc()`
 
@@ -250,9 +319,13 @@ Physical pool: device-local memory of the pool size that both buffers and optima
   would import 0 bytes (invalid usage; the driver refuses the memory) and put an empty range into the index at the
   pool's address, where a lookup of the pool that starts there found the empty one first. `vk_pool_fini()` finds no
   record for it and does nothing.
+- A pool over `NX2SARIA_POOL_LAZY_MB` with host-pointer imports is not imported here: it goes into the index as waiting
+  (`tex_off` and `lazy`), and its first GPU use imports it ("pools imported at their first GPU use" below).
 - `mem_thaw((uintptr_t)p->mem, p->size)`: the import may need write access to the pages.
 - The host heap full: what holds only texture storage makes room, and the import is tried once more.
-- Not fatal for the game: the pool works for the CPU, and `vk_mem_resolve()` reports its addresses as unbacked.
+- Not fatal for the game: the pool works for the CPU, and `vk_mem_resolve()` reports its addresses as unbacked. The
+  first 8 such pools are logged with the reason; `ub_pool_bytes` adds up their sizes for
+  `vk_mem_unbacked_log()`.
 - The imported pages, or the shadow that stands for them, go into the device address table: shaders that read a pointer
   from memory reach them there. A shadow in the table is kept up to date for the table's readers whether or not the
   replay resolves it (`vk_mem_shadow_sync()`).
@@ -310,6 +383,19 @@ backs the address. Shaders that reach a pool through the device address table re
 brings every pool of the table up to date (`vk_mem_shadow_sync()`).
 
 - `resolve_off`: `resolve_locked()` met a pool whose import was given back (`tex_pool_back()`).
+- `resolve_lazy`: that pool was never imported (`lazy`): only a resolve for the GPU imports it, a lookup leaves it as a
+  pool without a GPU buffer (`pool_lazy_back()`).
+- `ub_miss`, `ub_miss_size`: `resolve_locked()` met an imported pool with no GPU buffer (not one given back as
+  texture storage): its address and size, for `ub_note()`. A failed `vk_mem_resolve()` there counts in `ub_lookups`;
+  `vk_mem_lookup()` does not, since its callers read guest memory themselves.
+
+### `ub_note()`
+
+A lookup (`ub_lookups`) or a vertex binding (`ub_vertex`, `vk_mem_unbacked_vertex()`) met a pool with no GPU buffer:
+the first of each kind in the session is logged, with the address, the pool and the frame; the totals go into
+`vk_mem_unbacked_log()`. The vertex bindings are also counted as lookups: `runtime/vk/vk_exec_draw.c`
+`bind_vertex_buffers()` and `mo_vertex_buffers()` call `vk_mem_unbacked_vertex()` after their failed `vk_mem_resolve()`, on the
+same thread, which is what `ub_miss` needs.
 
 ### `resolve_locked()`
 
@@ -1922,7 +2008,18 @@ they start.
 
 With the device lost report (`runtime/vk/vk_device.c`): the video memory in use and the budget the driver gives the
 game. A lost device with the memory at or over its budget points at the memory; one far below it does not, and the
-report of a card with 8 GB that ended this way held neither number.
+report of a card with 8 GB that ended this way held neither number. Then `lost_host_report()`,
+`vk_mem_unbacked_log()` and `vk_mem_gtt_log()`.
+
+### `lost_host_report()`
+
+The heaps without device-local memory, which on Linux are amdgpu's GTT, and the game's dma-buf spans, in one line
+(`runtime/vk/vk_lost_mem.h` `vk_lost_host_line()`). The GTT is half the RAM. Its own budget is not in the video
+memory line, and a full GTT makes the kernel refuse a submission (`-ENOMEM`), which RADV reports as a lost device
+after it has retried for 1 s. A Vega 56 with 16 GB lost its device that way in the opening movie, with 1,005 MiB of
+VRAM in use. Its report gave no figure for the GTT, so only a reading of the spans on another machine pointed at it.
+The span count and size are read without `span_lock`: another thread may hold it when the device is lost, and the
+line reports them as they are.
 
 ### `vk_mem_fatal_note()`
 
@@ -2074,6 +2171,24 @@ An out-of-memory failure of a submit: every heap's use against its budget (the d
 `VK_EXT_memory_budget`), VMA's blocks and allocations on it, and the upload batches, so the log names what ran out.
 Takes no lock but the allocator's own: it may run with `cmd_lock` held.
 
+### `vk_mem_oom_note()`
+
+A short text for an out-of-memory fatal line, made when called: the fullest heap by use against budget (its index, kind
+and size, use and budget, VMA's blocks on it); then, when it is not that heap, the VRAM heap, the largest device-local
+one, with the same numbers; then the VRAM mirrors. It is read without `cmd_lock` (the budgets and `m_live_bytes` only),
+so it is safe on the replay's threads. The fatal lines of the upload submit, the replay's submit
+(`runtime/vk/vk_sync.c` `hold_flush_locked()`) and the transient buffers (`runtime/vk/vk_exec_draw.c`) end with it,
+whatever their error, `VK_ERROR_UNKNOWN` (-13) included. The fullest heap comes first, not the VRAM heap: a transient
+buffer lives in a host-visible heap, and on an AMD APU the carve-out marked device-local may not be the heap that fills.
+The VRAM heap comes too because the fullest alone does not say whether the card's own memory ran out: the first lines
+with the note, from 0.28.0-rc.5 on an RX 550 with 16 GB of RAM, named the host heap at 65% of its budget and nothing
+else. The telemetry keeps the first 300 characters of a fatal line and no log: in its 30 days up to 2026-12-02, 71
+Windows sessions of 0.27.0 and 0.28.0-rc.1 on 16 machines ended in one of those three lines, 61 of them with
+`VK_ERROR_OUT_OF_DEVICE_MEMORY`, and nothing said how full the card was; most ended before the first frame, on cards of
+4 GB or less. The widest note, with both heaps, ends at character 290 of the replay's line
+(`tests/fatal_numbers_check.py`). `oom_note` is one buffer for every thread: two failures at once can mix their
+numbers, in a line the run ends on anyway.
+
 ### The staging pool
 
 Staging memory comes from a pool of its own that keeps `STG_MIN_BLOCKS` blocks from its first use (at boot). In the
@@ -2178,6 +2293,19 @@ The game's memory imported for the GPU (`VK_EXT_external_memory_host`): the driv
   walk is a term of its own.
 - `mem_budget_text(room, sizeof room)`: the levels the owners that give memory back go by (`runtime/mem_budget.h`).
 - `uint32_t handles = plat_handle_count()`: they rose at area loads and never fell in a session of 2026-11-13.
+- `last_parts`: the line's terms in MB (the device-local memory with the driver's views beyond it, the heap, the physical
+  maps, VMA's host blocks, the C runtime heap, the pipeline cache data, other) and when, under `parts_lock`, for
+  `vk_mem_commit_parts()`.
+
+### `vk_mem_commit_parts()`, `parts_sample()`
+
+The terms of the last `system_log()` line, named for a fatal line (`runtime/memory.c` `commit_failed()`), and when they
+were measured; none before the first report. `system_log()` runs only with `NX2SARIA_TRACE=perf`, so without it
+`vk_mem_census()` takes `parts_sample()` every 600 frames instead: the device-local figure Windows charges
+(`vk_mem_device_used_mb()`), the heap and the physical maps (`runtime/memory.c` `mem_guest_usage()`), VMA's host blocks,
+and the rest of the process's commit as other (the C runtime heap, the pipelines and the caches are in it). It logs
+nothing; its cost is VMA's budget, one budget query of the driver and one of the process's memory. A commit that fails takes `parts_lock` for a copy; `system_log()` holds it
+only to store, with no commit inside, so a commit failing on the reporting thread itself does not wait on it.
 
 ### Growth bookkeeping
 
@@ -2192,6 +2320,13 @@ At the process's end (the window's close, the game's exit, a timed run's end): t
 play, from the figures of the last report; nothing is asked of the device here.
 
 - `char when[48]`: the dma-buf spans of the run's end, which the lines at frames 600 and 1800 leave out.
+- Then `vk_mem_unbacked_log()` and `vk_mem_gtt_log()`.
+
+### `vk_mem_unbacked_log()`
+
+One line: the pools that got no GPU buffer this session and their size, the lookups that met one and how many of them
+were vertex bindings. A session where something used such a pool shows a number other than 0 here, and its first use
+in a line of its own (`ub_note()`).
 
 ### `vk_mem_rank_log()`
 
@@ -2345,6 +2480,48 @@ Completion thread.
 The replaying thread, no lock held: imports the pool at addr again; 1 when it was given back and now is not.
 
 - `mem_thaw(r->lo, r->size)`: the import may need write access to the pages.
+- A pool another thread imported in the meantime answers 1 too, so its resolve is tried again.
+- A pool that waited for its first GPU use (`lazy`) and whose import fails gets the room `pool_init()` would ask for
+  (`vk_mem_tex_pools_now()`, then `vk_texture_host_room()`, both without `pool_lock`) and one more try; if that fails
+  too it becomes a pool without a GPU buffer for good: counted in `n_import_failures` and `ub_pool_bytes` as when an
+  import fails in `pool_init()`, so no later resolve tries the import again. One given back as texture storage stays
+  given back, and the next resolve tries again, as before.
+
+### `pool_back_locked()`
+
+`pool_lock` held exclusively: one try at importing the pool at addr; `give_up` turns a waiting pool whose import fails
+into one without a GPU buffer.
+
+### Pools imported at their first GPU use
+
+`NX2SARIA_POOL_LAZY_MB` (default 1024, 0 off; host-pointer imports only, not dma-bufs or shadow storage).
+
+On Windows every CPU-visible pool is a host-pointer import, and the driver counts it in its host heap, whose budget is
+half of the installed memory. A Windows log (RX 7800 XT, 2026-11) had 4,355 MiB imported in 2,393 pools at frame 600 and
+4,883 MiB at frame 3600, the driver's host heap use 4,496 to 5,196 MiB; the first video memory fatal lines with numbers
+(0.28.0-rc.5, RX 550, 16 GB) had 4.6 to 4.8 GiB of the host heap outside VMA. One pool is half of it: the game makes a
+pool of 2,432 MiB (`0x98000000` bytes, flags `0x24`) at boot, before the first frame of the intro movie, and its import
+stayed for the whole session (the texture storage release gave back 261 MiB in two other pools). On Linux the same pool
+gets no GPU buffer at all (over the 1 GiB a dma-buf may hold, "dma-buf imports" above), and in 30 bench rounds of up to
+9,000 frames, from boot to Hyrule Field, `mem: pools without a GPU buffer at exit` counted no lookup that met it. The
+sessions that end in an out-of-memory submit (`upload submit failed`) on Windows are AMD cards on the 2.0.279 driver
+with 4 GB of video memory or less (28.7% of their 443 sessions in 30 days, against 1.3% with more), most before the
+first frame, and 77 to 79% of the sessions on such PCs with 8 GB of RAM, whose host heap budget is smaller than those
+imports alone.
+
+A pool larger than the limit is therefore not imported when the game makes it: `pool_init()` puts it into the index
+already given back (`tex_off`, with `lazy`), and the first resolve for the GPU (`vk_mem_resolve()`, a binding the
+submission being recorded uses) imports it through `tex_pool_back()`. A lookup (`vk_mem_lookup()`, a caller that reads
+guest memory itself) does not import it: the pool then answers as a pool without a GPU buffer, as it does on Linux. Its
+first use logs a line, and the session's counts are in `mem: pools imported at their first GPU use at exit`.
+
+If that import fails (the host heap full by then), it asks for room as `pool_init()` does (the texture storage pools,
+then the textures in system memory that nothing reaches) and tries once more. If that fails too, the pool is from then
+on a pool without a GPU buffer, the state an import that fails in `pool_init()` leaves: the same failure as at boot,
+later. The resolve that met it fails as a resolve of such a pool does (`ub_miss` is not set, so it does not count in
+`ub_lookups`), and no later resolve tries the import again. Shaders that read through the device address table reach only pools in the table, and a
+waiting pool is not in it until it is imported: the exposure a Linux session has to this pool, which is never in the
+table there.
 
 ### `vk_mem_tex_pools_now()`
 
@@ -2383,7 +2560,11 @@ bookkeeping compares.
 
 The implementation of the Vulkan Memory Allocator (VMA), compiled from its header `vk_mem_alloc.h` with the Vulkan
 functions bound statically. VMA is C++ only, so its implementation is compiled here as C++; the rest of the runtime uses
-the header's C interface. The file's first line is its attribution and stays in the code.
+the header's C interface.
+
+Before the header, `VMA_LEAK_LOG_FORMAT` and `VMA_ASSERT_LEAK` are bound to `runtime/vk/vk_device.c`
+`vk_vma_leak_line()` and `vk_vma_leak_found()`: allocations still in use when the allocator is destroyed are logged
+(`vk: teardown:` lines, `vma_destroy_logged()` in [vk-exec.md](vk-exec.md)) instead of failing VMA's leak assert.
 
 ## `runtime/vk/vk_vma_budget.c`
 
@@ -2621,3 +2802,53 @@ The highest fence among the entries (0: none named by a submission), for a fallb
 ### `upd_count()`
 
 The entries of kind still waiting, or of every kind for a kind below 0.
+
+## `runtime/vk/vk_span_cap.h`
+
+The largest dma-buf span of guest memory, and the reason a pool gets no GPU buffer (`runtime/vk/vk_memory.c`
+`mirror_mode()`, `pool_init()`; why the cap is 1 GiB: "Dma-buf imports" above). `tests/span_cap_check.py` checks it.
+
+### `vk_span_cap()`
+
+The least of udmabuf's size limit and `VK_SPAN_CAP`, 1 GiB.
+
+### `vk_unbacked_why()`
+
+"larger than the N MiB a dma-buf of guest memory may hold here" for a pool over the cap with dma-bufs on, with udmabuf's
+own limit beside it; "the import failed" otherwise.
+
+## `runtime/vk/vk_lost_mem.h`
+
+### `vk_lost_host_line()`
+
+The text of `runtime/vk/vk_memory.c` `lost_host_report()`'s line: for each heap without device-local memory, its use,
+size and budget; whose figures they are; the dma-buf spans, or that there are none. Its words differ from the video
+memory line's, which `tests/device_lost_check.py` counts once. Returns the length written, cut to the buffer.
+`tests/lost_mem_check.py` checks it.
+
+## `runtime/vk/vk_pool_lazy.h`
+
+The rules of the pools imported at their first GPU use (`runtime/vk/vk_memory.c` `pool_init()`, `mem_resolve()`; why:
+"pools imported at their first GPU use" above). `tests/pool_lazy_check.py` checks them.
+
+### `pool_lazy_mb()`
+
+`NX2SARIA_POOL_LAZY_MB`: unset or empty is the default, 1024; 0, a negative number or one that does not parse turns it
+off.
+
+### `pool_lazy()`
+
+Whether a pool of `size` bytes waits: only above the limit, and never with dma-buf imports or shadow storage, which
+have their own rules.
+
+### `pool_lazy_back()`
+
+Whether a resolve that met a pool whose import is off imports it: a waiting pool only for the GPU (`touch`), one given
+back as texture storage for any resolve, as before.
+
+## `runtime/vk/vk_span_budget.h`
+
+The GTT budget's rules (`runtime/vk/vk_memory.c` `span_get()`, `gtt_setup()`): the heap as the test ceiling leaves it
+(`gtt_effective()`), the margin (`gtt_margin()`: 512 MiB or 1/16), the budget (`gtt_budget()`: the driver's, at most the
+ceiling), whether a size fits (`gtt_fits()`), the span size (`gtt_span_mb()`: 16 MiB under 12 GiB of GTT, else 64,
+`NX2SARIA_DMABUF_MB` first) and the plan for a new span (`gtt_span_plan()`). `tests/gtt_budget_check.py` checks them.

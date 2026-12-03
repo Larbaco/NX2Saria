@@ -39,6 +39,17 @@ static int has_file_cb(const char *name, int kind, uint64_t size, void *ctx) {
     return !c->found;
 }
 
+static void find_root(const char *mod, const char *part, char *out, size_t cap);
+static int holds_parts(const char *path) {
+    static const char *const parts[] = {"romfs", "romfslite", "exefs", "cheats"};
+    char out[2100];
+    for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
+        find_root(path, parts[i], out, sizeof out);
+        if (out[0]) return 1;
+    }
+    return 0;
+}
+
 static void find_root(const char *mod, const char *part, char *out, size_t cap) {
     static const char *const forms[] = {"%s/%s", "%s/atmosphere/contents/" TITLE "/%s", "%s/contents/" TITLE "/%s",
                                         "%s/" TITLE "/%s"};
@@ -58,7 +69,8 @@ static int exefs_cb(const char *name, int kind, uint64_t size, void *ctx) {
     int *k = ctx;
     if (kind != PLAT_FS_FILE) return 1;
     if (ends_with_ci(name, ".ips") || ends_with_ci(name, ".pchtxt")) *k |= MOD_EXEFS;
-    else if (!strncasecmp(name, "subsdk", 6) || !strcasecmp(name, "main")) *k |= MOD_SUBSDK;
+    else if (!strcasecmp(name, "main")) *k |= MOD_SUBSDK | MOD_MAIN;
+    else if (strlen(name) == 7 && !strncasecmp(name, "subsdk", 6) && isdigit((unsigned char)name[6])) *k |= MOD_SUBSDK;
     return 1;
 }
 
@@ -103,7 +115,9 @@ static int by_order(const void *a, const void *b) {
 static const char *problem_name(ModProblem p) {
     switch (p) {
     case MOD_EMPTY: return "empty";
-    case MOD_PLUGIN: return "has a code module (subsdk or main), not supported; the whole mod stays off";
+    case MOD_PLUGIN: return "has a code module the port cannot run; the whole mod stays off";
+    case MOD_PLUGIN_LATER: return "its code module waits for a rebuild of the game code; the whole mod stays off";
+    case MOD_PLUGIN_FAILED: return "its code stopped the game last time (the log of that session says where); the whole mod stays off this time";
     case MOD_EXEFS_LATER: return "ExeFS patches wait for a rebuild of the game code; the whole mod stays off";
     case MOD_EXEFS_UNSUPPORTED: return "an ExeFS patch file cannot be applied; the whole mod stays off";
     case MOD_EXEFS_OTHER: return "its ExeFS patches are for another game version";
@@ -169,25 +183,37 @@ static int pchtxt_build(const char *data, size_t n, const char **id, size_t *len
     return found;
 }
 
-static const char *exefs_status(void) {
-    static char *text;
-    if (text) return text;
-    char path[2100];
-    uint64_t n = 0;
-    if (plat_exe_path(path, sizeof path)) {
-        char *cut = strrchr(path, '/'), *back = strrchr(path, '\\');
-        if (back > cut) cut = back;
-        if (cut) snprintf(cut + 1, sizeof path - (size_t)(cut + 1 - path), "build-cache/exefs.status");
-        text = (char *)plat_file_read(path, &n);
-    }
-    if (!text) text = calloc(1, 1);
-    return text;
+static int build_cache_path(const char *file, char *out, size_t cap) {
+    if (!plat_exe_path(out, cap)) return 0;
+    char *cut = strrchr(out, '/'), *back = strrchr(out, '\\');
+    if (back > cut) cut = back;
+    if (!cut) return 0;
+    return snprintf(cut + 1, cap - (size_t)(cut + 1 - out), "build-cache/%s", file) < (int)(cap - (size_t)(cut + 1 - out));
 }
 
-static int status_line(const char *key, const char *content, char *kind, char *over, char *note) {
+static const char *status_text(const char *file, char **text) {
+    if (*text) return *text;
+    char path[2100];
+    uint64_t n = 0;
+    if (build_cache_path(file, path, sizeof path)) *text = (char *)plat_file_read(path, &n);
+    if (!*text) *text = calloc(1, 1);
+    return *text;
+}
+
+static const char *exefs_status(void) {
+    static char *text;
+    return status_text("exefs.status", &text);
+}
+
+static const char *plugins_status(void) {
+    static char *text;
+    return status_text("plugins.status", &text);
+}
+
+static int status_line_in(const char *text, const char *key, const char *content, char *kind, char *over, char *note) {
     char want[20];
     snprintf(want, sizeof want, "%s\t%s\t", key, content);
-    for (const char *line = exefs_status(); *line;) {
+    for (const char *line = text; *line;) {
         const char *end = strchr(line, '\n');
         size_t len = end ? (size_t)(end - line) : strlen(line);
         if (len > 18 && !memcmp(line, want, 18)) {
@@ -207,6 +233,10 @@ static int status_line(const char *key, const char *content, char *kind, char *o
         line = end ? end + 1 : line + len;
     }
     return 0;
+}
+
+static int status_line(const char *key, const char *content, char *kind, char *over, char *note) {
+    return status_line_in(exefs_status(), key, content, kind, over, note);
 }
 
 typedef struct {
@@ -258,6 +288,7 @@ static int exefs_file_cb(const char *leaf, int kind, uint64_t size, void *ctx) {
         w->unsupported = 1;
     } else if (!strcmp(kind_s, "code") && m->nsets < (int)(sizeof m->sets / sizeof *m->sets)) {
         m->sets[m->nsets++] = (uint32_t)strtoul(key, NULL, 16);
+        if (*note) rt_log("mods: %s: ExeFS %s/%s: built in (%s)", m->name, w->rel, leaf, note);
         size_t k = strlen(m->overrides);
         if (*over) snprintf(m->overrides + k, sizeof m->overrides - k, "%s%s", k ? "," : "", over);
     } else if (!strcmp(kind_s, "other")) {
@@ -279,6 +310,71 @@ static int exefs_patches_cb(const char *leaf, int kind, uint64_t size, void *ctx
     return 1;
 }
 
+static int is_plugin_name(const char *leaf) {
+    return strlen(leaf) == 7 && !strncasecmp(leaf, "subsdk", 6) && isdigit((unsigned char)leaf[6]);
+}
+
+static void mod_mark_path(const char *mod, char *out, size_t cap) {
+    char file[64];
+    snprintf(file, sizeof file, "mod-stopped-%08X", fnv(mod, strlen(mod)));
+    if (!build_cache_path(file, out, cap)) out[0] = 0;
+}
+
+static void plugin_mark_path(const char *name, char *out, size_t cap) {
+    char file[64];
+    snprintf(file, sizeof file, "plugin-init-%s", name);
+    if (!build_cache_path(file, out, cap)) out[0] = 0;
+}
+
+typedef struct {
+    ModInfo *m;
+    const char *rel;
+    int refused, failed;
+} PluginWalk;
+
+static int plugin_file_cb(const char *leaf, int kind, uint64_t size, void *ctx) {
+    (void)size;
+    PluginWalk *w = ctx;
+    ModInfo *m = w->m;
+    if (kind != PLAT_FS_FILE || !is_plugin_name(leaf)) return 1;
+    char path[4300], rel[600], key[9], content[9], kind_s[16], name[256], note[256];
+    snprintf(path, sizeof path, "%s/%s", m->exefs, leaf);
+    snprintf(rel, sizeof rel, "%s/%s/%s", m->name, w->rel, leaf);
+    uint64_t n = 0;
+    char *data = (char *)plat_file_read(path, &n);
+    if (!data) {
+        rt_log("mods: %s: cannot read %s", m->name, path);
+        return 1;
+    }
+    snprintf(key, sizeof key, "%08X", fnv(rel, strlen(rel)));
+    snprintf(content, sizeof content, "%08X", fnv(data, (size_t)n));
+    free(data);
+    if (!status_line_in(plugins_status(), key, content, kind_s, name, note)) {
+        m->pending++;
+        m->pending_key = (m->pending_key ^ fnv(key, 8)) * 0x01000193u;
+        m->pending_key = (m->pending_key ^ fnv(content, 8)) * 0x01000193u;
+    } else if (strcmp(kind_s, "lifted")) {
+        if (!w->refused) snprintf(m->note, sizeof m->note, "%s: %s", leaf, note);
+        w->refused = 1;
+    } else if (m->nplugins < (int)(sizeof m->plugins / sizeof *m->plugins)) {
+        snprintf(m->plugin_files[m->nplugins], sizeof m->plugin_files[0], "%s", leaf);
+        snprintf(m->plugins[m->nplugins++], sizeof m->plugins[0], "%s", name);
+        char mark[2100];
+        plugin_mark_path(name, mark, sizeof mark);
+        if (mark[0] && plat_file_exists(mark)) {
+            int kept = plat_fs_unlink(mark) != PLAT_FS_OK;
+            snprintf(m->note, sizeof m->note, "%s did not finish its DT_INIT last time (the log of that session says "
+                     "where it stopped); %s", name, kept ? "its mark cannot be removed, so the mod stays off until it is"
+                                                         : "it is tried again at the next start");
+            if (kept) rt_log("mods: %s: cannot remove %s; its mod stays off until the file is gone", m->name, mark);
+            w->failed = 1;
+        } else {
+            rt_log("mods: %s: plugin %s built in (%s)", m->name, name, note);
+        }
+    }
+    return 1;
+}
+
 static int exefs_check(ModInfo *m, const char *path) {
     ExefsWalk w = {m, m->exefs, m->exefs + strlen(path) + 1, 0};
     if (m->exefs[0]) plat_fs_list(m->exefs, exefs_file_cb, &w);
@@ -289,9 +385,13 @@ static int exefs_check(ModInfo *m, const char *path) {
     return w.unsupported || at.unsupported;
 }
 
+typedef struct { const char *disabled, *base; } ScanCtx;
+static char lichii[2100];
+
 static int scan_cb(const char *name, int kind, uint64_t size, void *ctx) {
     (void)size;
-    const char *disabled = ctx;
+    const ScanCtx *sc = ctx;
+    const char *disabled = sc->disabled;
     if (kind != PLAT_FS_DIR && kind != PLAT_FS_LINK) return 1;
     if (nmods == MAX_MODS) {
         rt_log("mods: more than %d folders in %s; the rest are left out", MAX_MODS, dir);
@@ -301,11 +401,20 @@ static int scan_cb(const char *name, int kind, uint64_t size, void *ctx) {
     memset(m, 0, sizeof *m);
     char path[2100];
     if (snprintf(m->name, sizeof m->name, "%s", name) >= (int)sizeof m->name ||
-        snprintf(path, sizeof path, "%s/%s", dir, name) >= (int)sizeof path) {
+        snprintf(path, sizeof path, "%s/%s", sc->base, name) >= (int)sizeof path) {
         rt_log("mods: %s: name too long, left out", name);
         return 1;
     }
     if (kind == PLAT_FS_LINK && !plat_dir_exists(path)) return 1;
+    if (!strcasecmp(name, TITLE) && sc->base == dir && !holds_parts(path)) {
+        snprintf(lichii, sizeof lichii, "%s", path);
+        return 1;
+    }
+    for (int i = 0; i < nmods; i++)
+        if (!strcmp(mods[i].name, name)) {
+            rt_log("mods: %s: a second folder of this name (%s), left out", name, path);
+            return 1;
+        }
     find_root(path, "romfs", m->romfs, sizeof m->romfs);
     if (!m->romfs[0]) find_root(path, "romfslite", m->romfs, sizeof m->romfs);
     find_root(path, "exefs", m->exefs, sizeof m->exefs);
@@ -314,13 +423,29 @@ static int scan_cb(const char *name, int kind, uint64_t size, void *ctx) {
     if (m->exefs[0]) plat_fs_list(m->exefs, exefs_cb, &m->kind);
     if (m->cheats[0]) plat_fs_list(m->cheats, cheats_cb, &m->kind);
     int unsupported = exefs_check(m, path);
+    PluginWalk pw = {m, m->exefs + strlen(path) + 1, 0, 0};
+    uint32_t exefs_pending = m->pending;
+    if (m->kind & MOD_SUBSDK) plat_fs_list(m->exefs, plugin_file_cb, &pw);
+    char stopped[2100];
+    mod_mark_path(m->name, stopped, sizeof stopped);
+    if (stopped[0] && plat_file_exists(stopped)) {
+        snprintf(m->note, sizeof m->note, "it jumped into its code caves where the build lifted nothing; it is tried "
+                 "again at the next start");
+        if (plat_fs_unlink(stopped) != PLAT_FS_OK) rt_log("mods: %s: cannot remove %s", m->name, stopped);
+        pw.failed = 1;
+    }
     m->problem = strchr(m->name, '|')                                ? MOD_BAD_NAME
-               : m->kind & MOD_SUBSDK                                ? MOD_PLUGIN
+               : m->kind & MOD_MAIN                                  ? MOD_PLUGIN
+               : pw.refused                                          ? MOD_PLUGIN
+               : pw.failed                                           ? MOD_PLUGIN_FAILED
                : unsupported                                         ? MOD_EXEFS_UNSUPPORTED
+               : m->pending > exefs_pending                          ? MOD_PLUGIN_LATER
                : m->pending                                          ? MOD_EXEFS_LATER
-               : m->nsets || m->kind & (MOD_ROMFS | MOD_CHEATS)     ? MOD_OK
+               : m->nsets || m->nplugins || m->kind & (MOD_ROMFS | MOD_CHEATS) ? MOD_OK
                : m->kind & MOD_EXEFS                                 ? MOD_EXEFS_OTHER
                                                                      : MOD_EMPTY;
+    if (m->kind & MOD_MAIN && !m->note[0])
+        snprintf(m->note, sizeof m->note, "its exefs/main would replace the game's own code, which is lifted ahead of time");
     m->enabled = m->start_enabled = !listed(disabled, m->name);
     nmods++;
     return 1;
@@ -354,8 +479,14 @@ void mods_scan(void) {
     }
     mods = calloc(MAX_MODS, sizeof *mods);
     if (!mods) return;
-    if (plat_fs_list(dir, scan_cb, (void *)cfg_get("NX2SARIA_MODS_DISABLED")) != PLAT_FS_OK)
+    ScanCtx top = {cfg_get("NX2SARIA_MODS_DISABLED"), dir};
+    if (plat_fs_list(dir, scan_cb, &top) != PLAT_FS_OK)
         rt_log("mods: cannot list %s (error %d); no mods", dir, plat_fs_os_error());
+    if (lichii[0]) {
+        ScanCtx inner = {top.disabled, lichii};
+        rt_log("mods: %s holds mods as an emulator lays them out: each of its folders is a mod", lichii);
+        plat_fs_list(lichii, scan_cb, &inner);
+    }
     order_list = cfg_get("NX2SARIA_MODS_ORDER");
     qsort(mods, nmods, sizeof *mods, by_order);
     order_list = NULL;
@@ -393,6 +524,11 @@ void mods_exefs_switch(void) {
             int set = rt_patch_set(name);
             if (set >= 0) rt_patch_switch(set, 1);
             else rt_log("mods: %s: patch set %s is not in this build", m->name, name);
+            if (set >= 0 && m->nplugins) {
+                int words = rt_patch_write_sites(set);
+                rt_log("mods: %s: %d words of patch set %s written into main, where its plugin checks them", m->name,
+                       words, name);
+            }
         }
         char over[256];
         snprintf(over, sizeof over, "%s", m->overrides);
@@ -408,11 +544,51 @@ void mods_exefs_switch(void) {
 int mods_exefs_pending(uint32_t *key) {
     int n = 0;
     for (int i = 0; i < nmods; i++) {
-        if (!mods[i].start_enabled || mods[i].problem != MOD_EXEFS_LATER) continue;
+        if (!mods[i].start_enabled || (mods[i].problem != MOD_EXEFS_LATER && mods[i].problem != MOD_PLUGIN_LATER)) continue;
         n += (int)mods[i].pending;
         *key = (*key ^ mods[i].pending_key) * 0x01000193u;
     }
     return n;
+}
+
+const ModInfo *mods_plugin(const char *name) {
+    mods_scan();
+    for (int i = 0; i < nmods; i++) {
+        const ModInfo *m = &mods[i];
+        for (int k = 0; k < m->nplugins; k++)
+            if (!strcmp(m->plugins[k], name)) return m->start_enabled && m->problem == MOD_OK ? m : NULL;
+    }
+    return NULL;
+}
+
+const char *mods_cave_dispatch_fail(uint64_t pc) {
+    int set = rt_patch_cave_set(pc);
+    const char *name = set >= 0 ? rt_patch_set_name(set) : "";
+    if (strncmp(name, "mod_", 4)) return NULL;
+    uint32_t key = (uint32_t)strtoul(name + 4, NULL, 16);
+    for (int i = 0; i < nmods; i++) {
+        const ModInfo *m = &mods[i];
+        for (int k = 0; k < m->nsets; k++) {
+            if (m->sets[k] != key) continue;
+            char mark[2100];
+            mod_mark_path(m->name, mark, sizeof mark);
+            if (mark[0]) plat_file_write(mark, m->name, strlen(m->name));
+            rt_log("mods: %s: the mod's plugin jumped into its own cave at a place the build did not lift (%#llx, patch "
+                   "set %s); the mod stays off at the next start", m->name, (unsigned long long)pc, name);
+            return m->name;
+        }
+    }
+    return NULL;
+}
+
+void mods_plugin_init_mark(const char *name, int running) {
+    char mark[2100];
+    plugin_mark_path(name, mark, sizeof mark);
+    if (!mark[0]) return;
+    if (running && !plat_file_write(mark, name, strlen(name)))
+        rt_log("mods: plugin %s: cannot write %s, so a stop in its DT_INIT would not keep its mod off at the next start",
+               name, mark);
+    if (!running) plat_fs_unlink(mark);
 }
 
 const char *mods_dir(void) { return dir; }

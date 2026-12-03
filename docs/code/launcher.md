@@ -84,10 +84,16 @@ version that last built the game folder ('' when none finished). `scan_report()`
 found (`tools/romfs_check.py` writes `<game>/romfs-check.json`): the paths of the damaged files and how many of them
 got a stand-in, or None when the folder has no readable report.
 
-### `unpacked()`, `installed()`
+### `unpacked()`, `builds_on()`, `installed()`
 
 `unpacked()`: true when the game files a rebuild reads are in the game folder (`tools/make_game.py` `BuiltSource`
 names the same ones): the unpacked ExeFS, the RomFS image and its index.
+
+`builds_on()`: the folder has a build on record that unpacked the game (`can_rebuild()`) with the identity of its
+input, and the files `tools/make_game.py` `BuiltSource` reads are there (the five ExeFS files of `REBUILD_EXEFS`, the
+RomFS image and its index), so an install there rebuilds from them and reads no dump (`launcher/jobs.py`
+`InstallJob.args()`, `launcher/ui/app.py` `App.begin_install()`). A folder that passes here and failed in
+`BuiltSource` would tell the player "Not needed" for the dump and then ask for the game files.
 
 `installed()`: true when the game folder holds a game the player can start: a finished build, or the exe of the last
 finished build beside a build that stopped later. `make_game.py` drops a step's record when a step before it runs
@@ -183,6 +189,17 @@ The Windows commit check before Play, kept independent of the launcher's window 
 
 `DEFAULT_MEM_NEED_MB` (24576) is `MEM_NEED_DEFAULT_MB` of `runtime/mem_need.h`. All amounts are in MiB.
 
+`RAM_MIN_MB` (10240): below it the question before Play also says the PC has too little RAM, whatever the page file. In
+the telemetry of 30 days up to 2026-12-02, Windows sessions ended normally in 6.5% of 31 on PCs under 7 GB (5 machines),
+24.3% of 148 on PCs of 7 to 9 GB (19 machines; the lost graphics card more than anything), and 81.6 to 82.2% on PCs of 9
+to 17 GB. The game's process commits about 5.9 GB before the game sizes its heap (a 0.21.2 log on Windows: 5883 MB after
+the recorded pipelines' prebuild), then the heap's 6910 MiB at once and the game's physical maps (1.2 to 2.7 GiB in that
+log), and kept 11,953 to 12,563 MiB in RAM (its working set) in play on a 32 GB PC. A page file adds commit, not RAM, so
+the RAM part is said with any page file; it is a question with Play as its default, as the commit one is, and Warn About
+Low Commit and `mem_need_mb = 0` hide both. `MemoryRequest` holds `ram` (set when the RAM part is to be said) and
+`commit` (whether the commit part is), both with defaults so that a request made the older way reads as a commit
+warning.
+
 ### `game_commit_need()`
 
 The game's estimated commit in play, with the same precedence of environment and settings file as `runtime/cfg/cfg.c`.
@@ -191,6 +208,13 @@ The game's estimated commit in play, with the same precedence of environment and
 
 The text of the optional question before Play, from the system's commit headroom at that moment and the game's
 estimate; empty when `needs_commit_warning()` says there is enough.
+
+### `ram_warning()`, `ram_short()`, `linux_ram_mb()`
+
+The RAM part of the question; `ram_short()` is below `RAM_MIN_MB` and above 0 (an unknown amount says nothing). On Linux
+there is no question: `play_memory_request()` logs `play memory: <n> MiB RAM, below the 10240 MiB the game needs in play
+(log only here)` from `/proc/meminfo`'s `MemTotal`. On Windows the `play memory:` line gets `; RAM below the 10240 MiB
+the game needs in play, asked`, or `, not shown` when the setting or `mem_need_mb = 0` hides the question.
 
 ### `fatal_summary()`
 
@@ -404,6 +428,29 @@ shutdown) waited for that event, and a window that got none never closed.
   the timer anywhere (tests). The timer stops by itself when the window is gone.
 - It returns `(how, undo)`: `how`, for the log, is `woken through a socket` or `checked every 0.25 s`; `undo()` puts
   back what was there before, and is called after the event loop.
+
+## `launcher/fatal_symbols.py`
+
+Names the address of a crash in the game's own executable (`nx2saria+0x...` in the FATAL line) from the map its build
+wrote beside it (`nx2navi.map`; `tools/build_game.py` links with `--Map`, and `tools/make_game.py` `write_runtime_map()`
+leaves out the lifted functions). The executable is made on the player's PC, but the same version puts the same code at
+the same place: the telemetry of 30 days up to 2026-12-02 had `nx2saria+0xea33ac3` on 8 machines and three versions and
+an `abort` at `nx2saria+0x105a1ee5` on two different machines of 0.27.0, with nothing to say what they were.
+
+- `name_fatal()`: the line with `= <function>+<offset>` inside the parentheses after the address, `in lifted function
+  f_<address>` when the log's line after the FATAL line names one (the crash handler, `runtime/main.c`
+  `crash_handler()`, writes it only for lifted code), or `in <object>` for lifted code without that line. The map's
+  static helpers inside a lifted object (`nan2_s` and the like) are never taken for a name, and an address in no `.text`
+  object of the map gets none (the nearest symbol before it would be a confident wrong name). Unchanged, with a
+  `telemetry:` line saying why, when there is no map, when the file has no linker map header, when the map is more than
+  `STALE_S` (60 s) older than the executable (another build's), or when the address is outside every object. Names
+  longer than `NAME_MAX` (60) lose their parameter list, or are cut at their last `::` within the 60.
+- `name_layer()`: a crash in a recording program's Vulkan layer (`RECORDING_LAYERS`, by a word of the file's name) gets `=
+  Vulkan layer of <program>` after its address, for any module the address is in.
+- `parse_map()`: lld's map in both forms, by the columns of its header: the COFF one of Windows (addresses relative to
+  the image, as the crash offset is) and the ELF one of Linux (link addresses: the crash offset counts from the first
+  section's page, 0x200000; a crash at host 0x11627870 was `nx2saria+0x11427870`). A line whose text starts in the
+  `Symbol` column is a symbol, in the `In` column an input section (`.text` ones give the objects).
 
 ## `launcher/feed.py`
 
@@ -1128,7 +1175,9 @@ one.
 | `patches` | ExeFS patch files for this game's `main` |
 | `other_version` | ExeFS patch files for another version |
 | `cheat_file` | its cheat file for this game's `main` |
-| `code_module` | `subsdk*` or `main` in its `exefs`: code the port cannot run |
+| `code_module` | `main` in its `exefs`: it would replace the game's code |
+| `plugins` | code modules (`subsdk*`) in its `exefs`: code the game is translated with |
+| `plugin_refused` | why the last build could not take a code module (`subsdk*`) of it (`build-cache/plugins.status`) |
 | `other_game` | the title id of another game its Atmosphere folders name |
 | `several` | folders that each hold a mod (a download with options) |
 | `unsupported` | why the last build could not take an ExeFS patch file of it |
@@ -2297,6 +2346,9 @@ Apply can be far from the start.
 - The line: `telemetry: the last run ended in a crash; a summary was made from its FATAL line, with the hardware and
   settings of logs/session-start.json (<n> of <m> fields null)`, or `..., without hardware or settings: <why> (<n> of
   <m> fields null)`, where `<why>` says which of the four it was.
+- The FATAL line goes through `launcher/fatal_symbols.py` `name_fatal()` first, so an address in the game's own executable
+  reaches the telemetry with the function it fell in; anything that fails there leaves the line unnamed and logs
+  `telemetry: the crash address was not named: <error>`, and the summary is made all the same.
 
 `session_header()` returns `(the header, '')` or `(None, why there is none)`. `_take_header()` copies the header's
 values of `HEADER_KEYS` into the summary.
@@ -2435,6 +2487,13 @@ The lock a release ships: the resolved package files of the repository's current
 
 The release's `toolchain.lock.json`, or a lock resolved from the live database in a checkout.
 
+### `download_due()`
+
+Whether a build would download the build tools first (Windows: the installed packages are not this release's lock's);
+an unreadable lock counts as yes, and so does no lock file: a checkout's `load_lock()` would resolve one from the
+network, and the first-run screen asks this as it draws. Elsewhere the system's tools are used and nothing is
+downloaded.
+
 ### `_wanted()`
 
 Whether a package member is unpacked: UCRT64's files without the documentation; of CLANG64's, `clang.exe`, the DLLs
@@ -2558,7 +2617,16 @@ All in logical pixels unless said otherwise.
 
 ### `Row`
 
-`parts`, for a row of kind `pair`, is `[(rect, label, callback)]`.
+`parts`, for a row of kind `pair`, is `[(rect, label, callback)]`. `short` holds shorter forms of the value, longest
+first, and `shown` the text the last drawing put on screen (`App.value_text()`).
+
+### `App.value_text()`
+
+The value of a row with a value cell, as it fits the cell: the value, or the first of its shorter forms (`Row.short`)
+that fits at the font `App.fit_font()` gives it, down to 0.8 of its size; only when none fits is the last one cut in the
+middle (`fit()`). A middle cut suits a path; it broke a version: with the game's font, "Up to Date · 0.27.0-rc.1" in the
+Updates cell came out as "Up to Dat…27.0-rc.1". The Updates row offers "Latest · <version>" and then "Up to Date",
+"Ready", "Downloading…" or the version alone.
 
 ### `measure()` and `fit()`
 
@@ -2758,6 +2826,14 @@ window was up and what it offered.
 ### `App.rows_first_run()` and `App.begin_install()`
 
 - The free space shown counts the partial image (`partial_image_gb()`), because Begin Installation removes it.
+- An install folder that holds the game files of an earlier build (`launcher/build.py` `builds_on()`: a launcher
+  installed again over a kept game folder, an install that stopped after unpacking) is built again from them, as
+  `jobs.InstallJob.args()` already did. There Begin Installation needs no dump: the Game Dump row reads "Not needed",
+  and Begin's text is a rebuild's, `UPDATE_TAKES` (a few minutes to half an hour or more), with the 170 MB of build
+  tools only when they are to be downloaded (`launcher/toolchain.py` `download_due()`). Before, it asked for a dump the
+  rebuild never read and promised 20 to 45 minutes and 170 MB in any case. `App.begin_install()` logs `install: <folder>
+  holds the game files of an earlier build: the game is built again from them` (`, with no dump chosen` when there is
+  none).
 - `App.begin_install()` tells a path too long for Windows there (`launcher/paths.py` `long_path_problem()`), not as a
   missing file halfway through the build, and removes the partial image before the free space is measured.
 
@@ -3470,6 +3546,11 @@ update screens show "Up to Date" instead (a fixed 0.3.11 did from 0.4.0 on).
 
 The made-up states, one inner function each. The ones with notes:
 
+- `home_long_versions`: the home screen of launchers with long version names (`LONG_VERSIONS`, given to the layout
+  through a subclass whose `version` is fixed), up to date: the Updates cell must show one of its forms whole, never one
+  cut in the middle, and the log says which (`selftest: Updates of ... shows ...`). The fonts of a selftest without the
+  game's are narrower, so 0.27.0-rc.1 fits there in full; 0.127.10-rc.12 does not, and it showed
+  "Up to Date ·…127.10-rc.12" before `App.value_text()`.
 - `rc2_release`: a release with the notes of a real release file, kept newer than the installed launcher without
   editing its `VERSION` file.
 - `shaders`: the counts and the wording that `tools/make_game.py` `shader_progress()` sends.
@@ -3620,8 +3701,20 @@ Back to the version of `previous.txt`; false when there is none to go back to.
 ### `prune()`
 
 Removes every app version but the current and the previous one and a staged release newer than the current one
-(`_waiting()`), and stale downloads (`.part`, `.zip` and `.of` files). `python.old` is not removed here: it is the
-rollback runtime until the launcher's wrapper confirms that the new version started.
+(`_waiting()`), and stale downloads (`.part`, `.zip` and `.of` files).
+
+It leaves the Python an update replaced: `python.old` on Linux (`install_staged()`), `python.old-<n>` on Windows
+(`launcher/native/nx2saria.c` `swap_python()`). On Linux the installed wrapper puts `python.old` back when the new
+version exits with an error within six seconds (`tools/appimage_install.py` `_write_wrapper()`). Nothing confirms the
+start: `launcher/ui/app.py` `App.start()` of the version whose window opens next removes every `python.old*` and
+`python.failed*`. Successive updates do not pile Pythons up on either path: on Linux `install_staged()` replaces a
+`python.old` that is still there (an update from `launcher/cli.py` `update` does not go through `App.start()`, so its
+`python.old` stays until the window next opens), and on Windows the stub makes a `python.old-<n>` only when it swaps a
+staged `python.next` in, which a window then removes. The app folder holds the current version, the previous one and
+one staged release newer than the current one (`stage()` removes the staged releases it supersedes) once `prune()`
+ran; `switch_to()` leaves the version before the previous one, and only `launcher/jobs.py` `ContinueUpdateJob.run()`
+calls `prune()`, after the rebuild. An update whose rebuild fails leaves that version too, so updates that all fail
+their rebuild keep one more folder each until one finishes.
 
 ## `launcher/versions.py`
 

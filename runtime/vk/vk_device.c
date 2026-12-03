@@ -7,6 +7,7 @@
 #include <unistd.h>
 #endif
 
+#include "fatal_text.h"
 #include "cfg.h"
 #include "gpu_choice.h"
 #include "host.h"
@@ -14,6 +15,7 @@
 #include "log_stall.h"
 #include "mem_budget.h"
 #include "nvidia_cache.h"
+#include "submit_thread.h"
 #include "vk.h"
 #include "platform/platform.h"
 #include "session_summary.h"
@@ -27,6 +29,7 @@
 #include "mesh_pipeline_check.h"
 #include "vk_mesh_path.h"
 #include "vk_mesh_fb.h"
+#include "vk_layers.h"
 
 PFN_vkGetDeviceProcAddr vk_dpa = vkGetDeviceProcAddr;
 
@@ -190,17 +193,14 @@ static void nvidia_cache_beside_exe(void) {
 static const char *submit_thread_why;
 
 static void mesa_submit_thread(void) {
-    char cur[16];
-    if (plat_getenv("MESA_VK_ENABLE_SUBMIT_THREAD", cur, sizeof cur)) {
-        submit_thread_why = "MESA_VK_ENABLE_SUBMIT_THREAD is set in the environment";
-        return;
-    }
-    if (!cfg_bool("NX2SARIA_SUBMIT_THREAD")) {
-        submit_thread_why = "NX2SARIA_SUBMIT_THREAD=0: the driver's own choice";
-        return;
-    }
-    plat_setenv("MESA_VK_ENABLE_SUBMIT_THREAD", "1");
-    submit_thread_why = "every one on the queue's own thread (NX2SARIA_SUBMIT_THREAD=0 leaves the driver's own choice)";
+    static char why[200];
+    char cur[16], mark[8];
+    int has_cur = plat_getenv(SUBMIT_THREAD_VAR, cur, sizeof cur), has_mark = plat_getenv(SUBMIT_THREAD_MARK, mark, sizeof mark);
+    int act = submit_thread_plan(has_cur ? cur : NULL, has_mark ? mark : NULL, cfg_bool("NX2SARIA_SUBMIT_THREAD"), why,
+                                 sizeof why);
+    if (act & SUBMIT_THREAD_CLEAR) plat_setenv(SUBMIT_THREAD_VAR, NULL), plat_setenv(SUBMIT_THREAD_MARK, NULL);
+    if (act & SUBMIT_THREAD_SET) plat_setenv(SUBMIT_THREAD_VAR, "1"), plat_setenv(SUBMIT_THREAD_MARK, "1");
+    submit_thread_why = why;
 }
 
 void vk_driver_cache_env(void) {
@@ -217,6 +217,7 @@ void vk_driver_cache_env(void) {
 static int create_instance(void) {
     vk_driver_cache_env();
     vk_dlssg_early();
+    vk_layers_env();
     const char *ext[12];
     uint32_t n_ext = (uint32_t)gfx_window_vk_extensions(ext, 7);
     const char *layers[] = {"VK_LAYER_KHRONOS_validation"};
@@ -698,7 +699,7 @@ static int create_device(void) {
             char until[64] = "";
             if (radv_bug && radv_fixed == MESH_RADV_NO_FIX)
                 snprintf(until, sizeof until, "; no release of this series has the fix yet");
-            else if (radv_bug)
+            else if (radv_fixed != MESH_RADV_NO_FIX)
                 snprintf(until, sizeof until, "; this series has it from %u.%u.%u", dv >> 22, dv >> 12 & 0x3ff, radv_fixed);
             rt_log("vk: mesh path: RADV %u.%u.%u is %s the releases whose task shaders lose the device (Mesa 26.2 and 26.3 "
                    "before their fix%s): mesh_fallback = auto %s", dv >> 22, dv >> 12 & 0x3ff, dv & 0xfff,
@@ -839,6 +840,52 @@ static int create_device(void) {
 
 static long g_errors_total;
 
+enum { VMA_LEAK_LINES = 16 };
+static uint32_t vma_leak_lines, vma_leak_found;
+static volatile int32_t vma_teardown;
+
+void vk_vma_teardown_begin(void) {
+    if (__atomic_exchange_n(&vma_teardown, 1, __ATOMIC_ACQ_REL)) return;
+    vma_leak_lines = vma_leak_found = 0;
+}
+
+void vk_vma_leak_line(const char *fmt, ...) {
+    if (++vma_leak_lines > VMA_LEAK_LINES) return;
+    char line[400];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    rt_log("vk: teardown: %s", line);
+}
+
+void vk_vma_leak_found(void) {
+    if (__atomic_load_n(&vma_teardown, __ATOMIC_ACQUIRE)) {
+        vma_leak_found++;
+        return;
+    }
+    rt_log("vk: VMA's leak check failed during the run (an allocation freed while still mapped, or a memory block freed "
+           "with allocations in it): ending as VMA's assert does");
+    rt_log_sync();
+    abort();
+}
+
+static void vma_destroy_logged(VmaAllocator vma) {
+    vk_vma_teardown_begin();
+    VmaTotalStatistics st;
+    vmaCalculateStatistics(vma, &st);
+    uint32_t n = st.total.statistics.allocationCount;
+    if (n)
+        rt_log("vk: teardown: %u allocations (%llu bytes) were still in use when the memory allocator was destroyed: their "
+               "memory goes with it, and the first %d are listed below", n,
+               (unsigned long long)st.total.statistics.allocationBytes, VMA_LEAK_LINES);
+    vmaDestroyAllocator(vma);
+    if (n || vma_leak_found)
+        rt_log("vk: teardown: the allocator found %u memory blocks or lists not empty and listed %u allocations", vma_leak_found,
+               vma_leak_lines);
+    __atomic_store_n(&vma_teardown, 0, __ATOMIC_RELEASE);
+}
+
 static void destroy_all(void) {
     gfx_window_release_vk();
     if (g_vk.device) vkDeviceWaitIdle(g_vk.device);
@@ -852,7 +899,7 @@ static void destroy_all(void) {
     lost_fence = VK_NULL_HANDLE;
     vk_headroom_stop();
     if (g_vk.vma) vk_mem_ballast_release(g_vk.vma);
-    if (g_vk.vma) vmaDestroyAllocator(g_vk.vma);
+    if (g_vk.vma) vma_destroy_logged(g_vk.vma);
     if (g_vk.device) vkDestroyDevice(g_vk.device, NULL);
     if (g_vk.messenger) {
         PFN_vkDestroyDebugUtilsMessengerEXT f =
@@ -869,6 +916,7 @@ long vk_validation_errors_total(void) { return g_errors_total + (g_ready ? g_vk.
 int vk_init(void) {
     plat_mutex_lock(&g_lock);
     if (!g_ready) {
+        __atomic_store_n(&vma_teardown, 0, __ATOMIC_RELEASE);
         memset(&g_vk, 0, sizeof g_vk);
         if (create_instance() && pick_device() && create_device())
             g_ready = 1, vk_headroom_start(), vk_dlaa_init(), mem_budget_vram(1);
@@ -960,8 +1008,10 @@ void vk_device_lost_check(VkResult r, const char *where) {
     log_stamp(at, sizeof at, 0);
     rt_log("vk: device lost at %s local time (seen at: %s)", at, where);
     device_fault_report();
-    rt_fatal_code(RT_LOST_EXIT, "vk: the GPU device was lost (seen at: %s). The run ends here; the lines above name what "
-                                "the GPU was doing", where);
+    char scene[64], pass[96];
+    perf_scene_now(scene, sizeof scene);
+    vk_pass_marks_hung(pass, sizeof pass);
+    rt_fatal_code(RT_LOST_EXIT, VK_LOST_FATAL, where, scene, pass);
 }
 
 

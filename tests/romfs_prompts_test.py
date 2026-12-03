@@ -246,6 +246,7 @@ def polygon(*points):
 def cff_font(name, glyphs):
     names = {cp: f'uni{cp:04X}' for cp in glyphs}
     fb = FontBuilder(1000, isTTF=False)
+    fb.updateHead(created=0, modified=0)
     fb.setupGlyphOrder(['.notdef'] + list(names.values()))
     fb.setupCharacterMap(names)
     charstrings, metrics = {}, {}

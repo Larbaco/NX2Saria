@@ -1181,14 +1181,18 @@ through the real `nvnp_*` procs with a synthetic `Cpu` (AAPCS64 arguments in x0.
 thread, on the null back end whatever `NX2SARIA_GPU` says (the choice is made once, at the first object call, so
 `probe_nvn()` sets it first). Its licence notice stays; the golden metadata holds no game bytes. It checks, in order:
 
+- the device's ABI version against the title's own (`rt_nvn_api_version`: 55.15 for the Switch build, 231.40 for the
+  Switch 2 one);
 - pool, buffer, texture, sampler, sync and event objects against the expected NVN semantics, and the texture storage
   sizes against original-SDK goldens;
 - every op kind recorded through the CommandBuffer procs and parsed back with `nvn_op_first()`, `nvn_op_next()` and
-  the payloads, and CallCommands inlining a recording;
+  the payloads (NVN2's PushComputeConstants, DrawMeshTasks and DrawMeshTasksIndirect among them; the recording is
+  never submitted), and CallCommands inlining a recording;
 - the null back end's CPU-visible side effects (event write and add, counter report, buffer copy, uniform update, in
   stream order across handles) landing in guest memory at submit, and not before;
-- the proc table: every name of `runtime/nvn/nvn_procs.inc` resolves to its own synthetic address, and an unknown name
-  to NULL (what its check expects; see `nvn_proc_address()` in `runtime/nvn/nvn_procs.c` for the traps);
+- the proc table: every name of `runtime/nvn/nvn_procs.inc` resolves to its own synthetic address; an unknown name to
+  a trap of its own (`nvn:unknown proc <n>`, `nvn_proc_address()`), the same one when asked again, none shared with a
+  proc, also through nvnDeviceGetProcAddress; a NULL name to NULL;
 - named fatal stubs stop with their name, each in a child process (this executable again,
   `NX2SARIA_PROBE_NVN_CHILD`).
 

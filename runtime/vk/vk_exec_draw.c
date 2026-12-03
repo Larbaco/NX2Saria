@@ -27,6 +27,7 @@
 #include "stutter_map.h"
 #include "vk_dlaa.h"
 #include "mesh_emu_spirv.h"
+#include "fatal_text.h"
 
 #define MAX_BINDINGS 128
 #define MAX_DESC 1024
@@ -360,7 +361,7 @@ static uint8_t *scratch(VkExec *ex, uint64_t size, VkBuffer *buf, VkDeviceSize *
                        (int)res, freed / 1048576.0, again == VK_SUCCESS ? "made at the second try" : "refused again");
             res = again;
         }
-        if (res != VK_SUCCESS) rt_fatal("vk: transient buffer of %llu bytes failed (%d)", (unsigned long long)n, (int)res);
+        if (res != VK_SUCCESS) rt_fatal(VK_TRANSIENT_FATAL, (unsigned long long)n, (int)res, vk_mem_oom_note());
         c->map = info.pMappedData, c->size = n, c->used = 0;
         r->nchunks++;
     }
@@ -511,14 +512,16 @@ static void twins_release(VkCtx *c);
 
 static void mesh_ring_release(VkCtx *c);
 static void pool_marks_release(VkCtx *c);
+static void pool_set_release(VkCtx *c);
 
 static void pose_shutdown(void);
 static void skin_shutdown(void);
 void vk_exec_draw_shutdown(void) {
+    vk_completion_flush_idle();
     pose_shutdown();
     skin_shutdown();
     vk_meshfb_shutdown();
-    if (vk_ctx()) mesh_ring_release(vk_ctx()), pool_marks_release(vk_ctx());
+    if (vk_ctx()) mesh_ring_release(vk_ctx()), pool_marks_release(vk_ctx()), pool_set_release(vk_ctx());
     if (!Z.ready) return;
     VkCtx *c = vk_ctx();
     twins_release(c);
@@ -1887,6 +1890,17 @@ VkDescriptorSetLayout vk_empty_set_layout(void) {
     }
     plat_mutex_unlock(&pool_lock_);
     return PL.empty;
+}
+
+static void pool_set_release(VkCtx *c) {
+    plat_mutex_lock(&pool_lock_);
+    if (PL.dpool) vkDestroyDescriptorPool(c->device, PL.dpool, NULL);
+    if (PL.layout) vkDestroyDescriptorSetLayout(c->device, PL.layout, NULL);
+    if (PL.empty) vkDestroyDescriptorSetLayout(c->device, PL.empty, NULL);
+    PL.dpool = VK_NULL_HANDLE, PL.layout = PL.empty = VK_NULL_HANDLE, PL.set = VK_NULL_HANDLE;
+    memset(PL.sets, 0, sizeof PL.sets);
+    PL.nsets = 0, PL.ready = 0;
+    plat_mutex_unlock(&pool_lock_);
 }
 
 static uint16_t pool_kind_type(int k) {
@@ -3482,7 +3496,11 @@ static void bind_vertex_buffers(VkExec *ex) {
             continue;
         }
         VkMemSpan sp;
-        if (!r->address || !vk_mem_resolve(r->address, 1, &sp)) continue;
+        if (!r->address) continue;
+        if (!vk_mem_resolve(r->address, 1, &sp)) {
+            vk_mem_unbacked_vertex(r->address);
+            continue;
+        }
         VK_MEM_USE(sp);
         uint64_t n = r->size && r->size < sp.avail ? r->size : sp.avail;
         vb[b] = sp.buffer, vo[b] = sp.offset, vsz[b] = n, vcls[b] = sp.cls, vpool[b] = sp.pool;
@@ -4389,7 +4407,11 @@ static uint32_t mo_vertex_buffers(VkExec *ex) {
         if (b == VK_PIPE_ZERO_BINDING) continue;
         const NVNbufferRange *r = &ex->vbuf[b];
         VkMemSpan sp;
-        if (!r->address || !vk_mem_resolve(r->address, 1, &sp)) continue;
+        if (!r->address) continue;
+        if (!vk_mem_resolve(r->address, 1, &sp)) {
+            vk_mem_unbacked_vertex(r->address);
+            continue;
+        }
         VK_MEM_USE(sp);
         v->b[b] = sp.buffer, v->o[b] = sp.offset, v->sz[b] = r->size && r->size < sp.avail ? r->size : sp.avail;
     }

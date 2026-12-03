@@ -16,13 +16,10 @@
              context.GetOp<InstAtomsCas>();
 --- a/src/Ryujinx.Graphics.Shader/Instructions/InstEmitMemory.cs
 +++ b/src/Ryujinx.Graphics.Shader/Instructions/InstEmitMemory.cs
-@@ -24,6 +24,24 @@
+@@ -24,6 +24,21 @@
              context.Copy(GetDest(op.Dest), res);
          }
  
-+        // NX2NAVI: ATOM.E.CAS Rd, [Ra], Rb, Rb + 1 (32-bit): the word at the address is replaced by Rb + 1 where it
-+        // equals Rb, and Rd gets its old value. tools/xlate/AmpereLowering.cs AtomgCas lowers SM86 ATOMG.CAS to it.
-+        // BcRz 1 and 2 read the compare and the new value as zero.
 +        public static void AtomCas(EmitterContext context)
 +        {
 +            InstAtomCas op = context.GetOp<InstAtomCas>();

@@ -67,6 +67,59 @@ static void cb_loader_ready(Cpu *c) {
     rt_log("boot: rtld callback: modules linked");
 }
 
+static const char *volatile plugin_running;
+static volatile int32_t plugin_done;
+
+static void plugin_fatal_note(void) {
+    const char *p = plugin_running;
+    if (p) rt_log("fatal: this happened in the DT_INIT of the mods' plugin %s; its mod stays off at the next start", p);
+}
+
+static void plugin_watch(void *arg) {
+    const char *name = arg;
+    for (int ms = 0; ms < 10000; ms += 100) {
+        if (plat_cas32(&plugin_done, 0, 0)) return;
+        plat_sleep_ms(100);
+    }
+    if (!plat_cas32(&plugin_done, 0, 0))
+        rt_log("mods: plugin %s: its DT_INIT is still running after 10 s; if the game stays stopped here, its mod "
+               "stays off at the next start", name);
+}
+
+static void plugin_inits(Cpu *c) {
+    for (int i = 0; i < ldr_count(); i++) {
+        const RtLoaded *m = ldr_module(i);
+        if (!m->plugin_of) continue;
+        const RtLoaded *main = module_named("main");
+        uint64_t lo = main->base + main->data_off, n = (main->size - main->data_off) / 8;
+        uint64_t *before = malloc(n * 8);
+        if (before) memcpy(before, (const void *)(uintptr_t)lo, n * 8);
+        mods_plugin_init_mark(m->name, 1);
+        rt_fatal_note_add(plugin_fatal_note);
+        plugin_running = m->name;
+        plat_xchg32(&plugin_done, 0);
+        PlatThread *watch = plat_thread_new(plugin_watch, (void *)m->name, "plugin watch");
+        uint64_t t0 = plat_now_ns();
+        rt_log("mods: plugin %s of %s: DT_INIT at %#llx", m->name, m->plugin_of, (unsigned long long)m->init);
+        rt_call(c, m->init, 0);
+        uint64_t us = (plat_now_ns() - t0) / 1000;
+        plat_xchg32(&plugin_done, 1);
+        plugin_running = NULL;
+        if (watch) plat_thread_join(watch);
+        mods_plugin_init_mark(m->name, 0);
+        uint64_t changed = 0;
+        const uint64_t *now = (const uint64_t *)(uintptr_t)lo;
+        for (uint64_t k = 0; before && k < n; k++) changed += before[k] != now[k];
+        if (before)
+            rt_log("mods: plugin %s of %s: DT_INIT done in %llu us; %llu words of main's data and bss changed (where it "
+                   "hooks in)", m->name, m->plugin_of, (unsigned long long)us, (unsigned long long)changed);
+        else
+            rt_log("mods: plugin %s of %s: DT_INIT done in %llu us (main's data was not compared: no memory for a copy)",
+                   m->name, m->plugin_of, (unsigned long long)us);
+        free(before);
+    }
+}
+
 static void cb_module_inits(Cpu *c) {
     kern_seed_tls();
     {
@@ -90,6 +143,7 @@ static void cb_module_inits(Cpu *c) {
             rt_logf("boot: %s has %llu init_array entries (this title, not the %llu of the expected version)\n",
                     m->name, (unsigned long long)entries, (unsigned long long)expected_inits[k].entries);
     }
+    plugin_inits(c);
     plat_xchg32(&inits_done, 1);
 }
 

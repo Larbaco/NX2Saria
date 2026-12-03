@@ -127,6 +127,8 @@ void vk_completion_add(uint64_t fence, void (*fn)(void *), void *arg) {
 void vk_texstat_time(int kind, uint64_t t0) { (void)kind, (void)t0; }
 void vk_texture_range_gone(uint64_t lo, uint64_t size, VmaAllocation alloc) { (void)lo, (void)size, (void)alloc; }
 void vk_texture_want_room(uint64_t bytes) { (void)bytes; }
+int vk_texture_host_room(uint64_t bytes) { (void)bytes; return 0; }
+uint64_t *vk_texture_cpu_ranges(int *n) { *n = 0; return NULL; }
 static uint64_t next_handle = 0x1000;
 static uint64_t destroyed[4096];
 static int ndestroyed;

@@ -36,6 +36,9 @@ C_LIKE = {'.c', '.h', '.cpp', '.hpp', '.cc', '.inc', '.cs', '.comp', '.vert', '.
           '.geom', '.tesc', '.tese', '.rc'}
 PYTHON = {'.py', '.pyw'}
 SPVASM = {'.spvasm'}
+XML = {'.csproj', '.props', '.targets'}
+PATCH = {'.patch'}
+PATCH_TREE = 'tools/xlate/'
 
 EXCLUDED = (
     ('tools/vendor/*', 'vendored code, kept byte-identical to its source (AGENTS.md, "Reusing code")'),
@@ -45,9 +48,6 @@ EXCLUDED = (
     ('runtime/nvn/nvn.h', 'the NVN type definitions, another project\'s header, unmodified (MIT, '
                           'THIRD_PARTY_NOTICES.md)'),
     ('runtime/shaders/smaa.glsl', 'the SMAA reference implementation, unmodified (MIT, THIRD_PARTY_NOTICES.md)'),
-    ('tools/xlate/*', 'the shader translator: its identity (tools/build_xlate.py identity()) reads the patch files '
-                      'byte for byte, and a new identity makes every player prepare the shaders again; its comments '
-                      'go with the shader translator\'s next identity change'),
     ('recomp/patches-*.txt', 'data, not code: recomp/patches.py reads these files, # lines included'),
     ('generated/*', 'generated from game code, never committed (AGENTS.md, "Game content boundary")'),
     ('build/*', 'build output, never committed'),
@@ -60,11 +60,6 @@ OWED = (
      'every lifted object depends on them and tools/make_game.py compares an object\'s dependencies by SHA-256, so '
      'one changed byte makes every player\'s PC recompile the lifted code',
      'they leave with the next change that rebuilds the lifted code'),
-    (('tools/cheats.py', 'tools/exefs_patches.py', 'tools/mod_files.py'), '2026-11-24',
-     'inputs of the lift key of a game folder with mod code',
-     'tools/make_game.py mod_digest() hashes their bytes into that key, so one changed byte makes the PC of every '
-     'player with code cheats or ExeFS patches lift the game again',
-     'they leave with the next change that alters that key'),
 )
 
 KEPT_REASONS = {
@@ -72,6 +67,8 @@ KEPT_REASONS = {
     'generated': 'the GENERATED_MARKER of tools/check_content.py, which the content guard looks for',
     'shebang': 'the #! line the system reads to start the script',
     'encoding': 'the coding line Python reads to decode the file (PEP 263)',
+    'moved': 'a comment of the vendored code on a line a patch adds: the same text is on a line the patch removes from '
+             'the same file, so the patch moves or re-indents it and it stays the vendor\'s',
     'directive': 'a line a tool or compiler reads: # noqa, # type: ignore, # pragma, # fmt:, # pylint:, the '
                  'tests/run.py markers (# needs:, # args:), // clang-format off/on, // NOLINT, // IWYU pragma, '
                  '// build_shaders: keep functions (tools/build_shaders.py), a fall-through marker (GCC '
@@ -248,6 +245,78 @@ def spvasm_comments(text):
     return out
 
 
+def xml_comments(text):
+    return [(m.start(), m.end()) for m in re.finditer(r'<!--.*?(?:-->|\Z)', text, re.S)]
+
+
+HUNK = re.compile(r'^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@')
+
+
+def patch_sections(text):
+    sections = []
+    rows = text.split('\n')
+    i = 0
+    while i < len(rows):
+        if rows[i].startswith('--- ') and i + 1 < len(rows) and rows[i + 1].startswith('+++ '):
+            name = rows[i + 1][4:].split('\t')[0]
+            name = name[2:] if name.startswith('b/') else name
+            hunks = []
+            i += 2
+            while i < len(rows):
+                m = HUNK.match(rows[i])
+                if not m:
+                    if rows[i].startswith('--- ') and i + 1 < len(rows) and rows[i + 1].startswith('+++ '):
+                        break
+                    i += 1
+                    continue
+                old = int(m.group(1)) if m.group(1) is not None else 1
+                new = int(m.group(2)) if m.group(2) is not None else 1
+                i += 1
+                hunk = []
+                while i < len(rows) and (old > 0 or new > 0):
+                    row = rows[i]
+                    kind = row[:1] if row[:1] in ' +-' else ' '
+                    if row.startswith('\\'):
+                        i += 1
+                        continue
+                    if kind in ' -':
+                        old -= 1
+                    if kind in ' +':
+                        new -= 1
+                    hunk.append((kind, row[1:], i + 1))
+                    i += 1
+                hunks.append(hunk)
+            sections.append((name, hunks))
+            continue
+        i += 1
+    return sections
+
+
+def patch_lines(text):
+    ours, moved = {}, {}
+    for name, hunks in patch_sections(text):
+        suffix = Path(name).suffix.lower()
+        removed = {c.strip() for hunk in hunks for kind, c, _ in hunk if kind == '-' and c.strip()}
+        for hunk in hunks:
+            side = [(c, no, kind) for kind, c, no in hunk if kind != '-']
+            body = '\n'.join(c for c, _, _ in side) + '\n'
+            if suffix in C_LIKE:
+                spans = c_comments(body, csharp=suffix == '.cs')
+            elif suffix in XML:
+                spans = xml_comments(body)
+            else:
+                continue
+            for idx, content in comment_lines(body, spans).items():
+                src, no, kind = side[idx - 1]
+                if kind != '+':
+                    continue
+                if src.strip() in removed:
+                    moved[no] = content
+                else:
+                    ours[no] = f'{ours[no]} {content}'.strip() if no in ours else content
+    return ours, moved
+
+
 def comment_lines(text, spans):
     starts = line_starts(text)
     lines = {}
@@ -258,8 +327,8 @@ def comment_lines(text, spans):
             s = max(a, starts[ln - 1])
             e = min(b, starts[ln] - 1 if ln < len(starts) else len(text))
             piece = text[s:e]
-            piece = re.sub(r'^\s*(?://+|/\*+|;+)', '', piece) if s == a else re.sub(r'^\s*\*+(?!/)', '', piece)
-            piece = re.sub(r'\*+/\s*$', '', piece)
+            piece = re.sub(r'^\s*(?://+|/\*+|;+|<!-+)', '', piece) if s == a else re.sub(r'^\s*\*+(?!/)', '', piece)
+            piece = re.sub(r'(?:\*+/|-+>)\s*$', '', piece)
             piece = piece.rstrip('\\').strip()
             lines[ln] = f'{lines[ln]} {piece}'.strip() if ln in lines else piece
     return lines
@@ -375,13 +444,18 @@ def classify(rel, text, root=None):
             elif ln not in kept:
                 counted[ln] = body
         return counted, kept, parsed
-    if suffix in C_LIKE:
-        spans = c_comments(text, csharp=suffix == '.cs')
+    if suffix in PATCH and rel.startswith(PATCH_TREE):
+        lines, moved = patch_lines(text)
+        for ln, content in moved.items():
+            kept[ln] = ('moved', content)
+    elif suffix in C_LIKE:
+        lines = comment_lines(text, c_comments(text, csharp=suffix == '.cs'))
     elif suffix in SPVASM:
-        spans = spvasm_comments(text)
+        lines = comment_lines(text, spvasm_comments(text))
+    elif suffix in XML:
+        lines = comment_lines(text, xml_comments(text))
     else:
         return counted, kept, True
-    lines = comment_lines(text, spans)
     lic = license_lines(lines) | {ln for ln, content in lines.items() if names_license_file(content, rel, root)}
     for ln, content in lines.items():
         if C_DIRECTIVE.search(content):
@@ -416,7 +490,7 @@ def scan(root):
     for rel in source_files(root):
         suffix = Path(rel).suffix.lower()
         ex = excluded(rel)
-        if suffix not in C_LIKE | PYTHON | SPVASM:
+        if suffix not in C_LIKE | PYTHON | SPVASM | XML and not (suffix in PATCH and rel.startswith(PATCH_TREE)):
             if ex:
                 report['excluded'].setdefault(ex[0], [0, 0])
                 report['excluded'][ex[0]][0] += 1
@@ -575,7 +649,31 @@ def self_test():
             '#' + ' args: --self-test\n'
             'X = 1\n'),
         'tools/vendor/lib/plant.c': '// vendored, not read\n',
-        'tools/xlate/Plant.cs': '// the translator, not read\n',
+        'tools/xlate/Plant.cs': '// a comment in the translator, counted\nint x;   // and a trailing one, counted\n',
+        'tools/xlate/plant.csproj': (
+            '<!-- Copyright (c) 2026 Ana Souza (MIT; see THIRD_PARTY_NOTICES.md). -->\n'
+            '<Project>\n'
+            '  <!-- a plain MSBuild comment, counted -->\n'
+            '</Project>\n'),
+        'tools/xlate/patches/0001-plant.patch': (
+            '--- a/src/A.cs\n'
+            '+++ b/src/A.cs\n'
+            '@@ -1,4 +1,8 @@\n'
+            ' // a vendor comment in a context line, not ours\n'
+            ' int a;\n'
+            '-// moved vendor comment\n'
+            '+int b;   // a trailing comment of ours, counted\n'
+            '+// ours, counted\n'
+            '+// moved vendor comment\n'
+            '+/* a block\n'
+            '+   of ours, counted */\n'
+            ' int c;\n'),
+        'tools/hactool/plant.patch': (
+            '--- a/a.c\n'
+            '+++ b/a.c\n'
+            '@@ -1,1 +1,2 @@\n'
+            ' int a;\n'
+            '+// a patch of another tool, not read\n'),
         'recomp/patches-v999.txt': '# data the generator reads\n',
         'runtime/third_party/lib/plant.h': '// third party, not read\n',
         'runtime/shaders/ffx/plant.h': '// AMD, not read\n',
@@ -593,6 +691,9 @@ def self_test():
         'tools/plant.py': {3, 4, 5, 6, 8, 14},
         'tools/whole.py': {1, 2, 3},
         'tests/plant_check.py': set(),
+        'tools/xlate/Plant.cs': {1, 2},
+        'tools/xlate/plant.csproj': {3},
+        'tools/xlate/patches/0001-plant.patch': {7, 8, 10, 11},
         'runtime/gen_plant.c': set(),
         'runtime/simd_fp.h': set(),
         'runtime/plant_top.c': {1},
@@ -608,6 +709,7 @@ def self_test():
         ('runtime/shaders/plant.frag', 6): 'license', ('runtime/shaders/plant.frag', 8): 'license',
         ('tools/plant.py', 1): 'shebang', ('tools/plant.py', 2): 'encoding', ('tools/plant.py', 7): 'directive',
         ('tests/plant_check.py', 1): 'directive', ('tests/plant_check.py', 2): 'directive',
+        ('tools/xlate/plant.csproj', 1): 'license', ('tools/xlate/patches/0001-plant.patch', 9): 'moved',
     }
     bad = 0
     with tempfile.TemporaryDirectory() as tmp:
@@ -627,9 +729,9 @@ def self_test():
             ok = kept.get(key) == reason
             print(f'self-test: {key[0]}:{key[1]} kept as {reason}: {"ok" if ok else f"WRONG ({kept.get(key)})"}')
             bad += not ok
-        for rel in ('tools/vendor/lib/plant.c', 'tools/xlate/Plant.cs', 'runtime/third_party/lib/plant.h',
+        for rel in ('tools/vendor/lib/plant.c', 'tools/hactool/plant.patch', 'runtime/third_party/lib/plant.h',
                     'runtime/shaders/ffx/plant.h', 'runtime/nvn/nvn.h', 'runtime/shaders/smaa.glsl'):
-            ok = rel not in report['files'] and excluded(rel) is not None
+            ok = not report['files'].get(rel) and (excluded(rel) is not None) == (rel != 'tools/hactool/plant.patch')
             print(f'self-test: {rel} not read: {"ok" if ok else "WRONG"}')
             bad += not ok
         ok = excluded('recomp/patches-v999.txt') is not None and 'recomp/patches-v999.txt' not in report['files']
@@ -648,6 +750,10 @@ def self_test():
         bad += code != 1
         code = exit_code(report, ['runtime/audio'])
         print(f'self-test: runtime/audio fails on the planted comment: {"ok" if code == 1 else "WRONG"}')
+        bad += code != 1
+        code = exit_code(report, ['tools/xlate'])
+        print(f'self-test: tools/xlate fails on its planted comments (a source, a project and a patch): '
+              f'{"ok" if code == 1 else "WRONG"}')
         bad += code != 1
         code = exit_code(report, ['tools/whole.py'])
         print(f'self-test: tools/whole.py fails on the docstring it prints: {"ok" if code == 1 else "WRONG"}')

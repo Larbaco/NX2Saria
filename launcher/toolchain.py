@@ -165,6 +165,17 @@ def is_current(layout, lock):
     return bool(inst) and inst.get('digest') == lock_digest(lock) and not missing_files(layout.msys)
 
 
+def download_due(layout, version='dev'):
+    if os.name != 'nt':
+        return False
+    if not layout.lock_file.is_file():
+        return True
+    try:
+        return not is_current(layout, load_lock(layout, version))
+    except (OSError, ValueError, KeyError, TypeError, ToolchainError):
+        return True
+
+
 def _wanted(name, env):
     if env == 'clang64':
         return (name == 'clang64/bin/clang.exe' or (name.startswith('clang64/bin/') and name.endswith('.dll'))

@@ -303,6 +303,15 @@ def unpacked(game_dir):
                (('exefs', 'main'), ('romfs', 'romfs.bin'), ('romfs', 'index.json')))
 
 
+REBUILD_EXEFS = ('main', 'main.npdm', 'sdk', 'subsdk0', 'rtld')
+
+
+def builds_on(game_dir):
+    if not game_dir or not can_rebuild(game_dir) or not unpacked(game_dir) or not build_state(game_dir).get('input'):
+        return False
+    return all(os.path.isfile(os.path.join(str(game_dir), 'exefs', n)) for n in REBUILD_EXEFS)
+
+
 def installed(game_dir):
     if not game_dir:
         return False

@@ -6,6 +6,7 @@
 
 #include "cfg.h"
 #include "host.h"
+#include "mods.h"
 #include "input.h"
 #include "lib_origin.h"
 #include "log_line.h"
@@ -16,6 +17,8 @@
 #include "session_summary.h"
 #include "platform/platform.h"
 #include "sha256.h"
+#include "stderr_log.h"
+#include "vk_layers.h"
 
 #define MAX_MODULES 16
 #define CRASH_LINE_MAX 1024
@@ -104,6 +107,13 @@ static void log_sync_ending(void) {
     if (log_privacy_on())
         rt_log("log: %llu lines and values had a personal folder written short this run", log_privacy_count());
     rt_log_sync();
+}
+
+static int exit_sync;
+
+static void exit_hook(void) {
+    stderr_log_end();
+    if (exit_sync) log_sync_ending();
 }
 
 static void console_closed(const char *what) {
@@ -205,8 +215,10 @@ static void log_open(int game) {
     char zone[16];
     log_stamp(zone, sizeof zone, 0);
     const char *e = cfg_get("NX2SARIA_LOG_ASYNC");
-    if (!game || (e && !strcmp(e, "0"))) return;
-    plat_exit_hook = log_sync_ending;
+    if (!game) return;
+    plat_exit_hook = exit_hook;
+    if (e && !strcmp(e, "0")) return;
+    exit_sync = 1;
     if (logq_async()) rt_log("log: lines are written by a thread of their own (NX2SARIA_LOG_ASYNC)");
     else rt_log("log: no log thread; every line is written by the thread that logs it");
 }
@@ -253,6 +265,11 @@ void rt_udf(Cpu *c, uint64_t pc) {
         if (next <= fp || next - fp > (64u << 20)) break;
         fp = next;
     }
+    const char *mod = mods_cave_dispatch_fail(pc);
+    if (mod)
+        rt_fatal("undefined instruction at %s (lr %s): the mod %s: the mod's plugin jumped into its own cave at a place "
+                 "the build did not lift; the mod stays off at the next start", ldr_describe(pc, at, sizeof at),
+                 ldr_describe(c->x[30], lr, sizeof lr), mod);
     rt_fatal("undefined instruction at %s (lr %s)", ldr_describe(pc, at, sizeof at),
              ldr_describe(c->x[30], lr, sizeof lr));
 }
@@ -304,7 +321,8 @@ static int foreign_hook(const char *module) {
     low[n] = 0;
     if (strstr(low, "vklayer_khronos")) return 0;
     return strstr(low, "vk_layer") || strstr(low, "vklayer") || strstr(low, "hook") || strstr(low, "overlay") ||
-           strstr(low, "reshade") || strstr(low, "obs-vulkan") || strstr(low, "nvspcap");
+           strstr(low, "reshade") || strstr(low, "obs-vulkan") || strstr(low, "nvspcap") ||
+           vk_recording_program(low, NULL);
 }
 
 enum { CRASH_NOTE_NONE, CRASH_NOTE_FOREIGN, CRASH_NOTE_RTSS };
@@ -334,14 +352,21 @@ static void crash_handler(const PlatCrash *x) {
     log_line_add(&line, "FATAL: %s (%#x) at host %p (", x->what, x->code, (void *)rip);
     if (x->module && !*x->module) log_line_add(&line, "outside every module)");
     else log_line_add(&line, "%s+%#llx)", x->module ? x->module : "nx2saria", (unsigned long long)x->offset);
-    if (x->access >= 0)
+    if (x->sent)
+        log_line_add(&line, ", sent by %s %d: not a fault, no address",
+                     x->sent == 2 ? "the game's own process" : "another process, pid", x->sender);
+    else if (x->access >= 0)
         log_line_add(&line, ", %s address %#llx",
                      x->access == 1 ? "writing" : x->access == 8 ? "executing" : "reading", (unsigned long long)x->addr);
     rt_log_raw(line_buf, log_line_end(&line));
     const char *thread = plat_thread_name();
     int on_rtss = thread && !strcmp(thread, "rtss");
     int module_note = crash_module_note(x->module, on_rtss);
-    if (module_note == CRASH_NOTE_FOREIGN)
+    if (module_note == CRASH_NOTE_FOREIGN && vk_recording_program(x->module, NULL))
+        rt_logf("  %s is the Vulkan layer of %s, a recording program: it is not part of the game. Close that program "
+                "or turn off its Vulkan capture, or set vk_layers_off = recording in nx2saria.ini, then start the "
+                "game again\n", x->module, vk_recording_program(x->module, NULL));
+    else if (module_note == CRASH_NOTE_FOREIGN)
         rt_logf("  %s is not part of the game: a recording, overlay or capture program put it into the game. Close that "
                 "program or turn off its Vulkan capture, then start the game again\n", x->module);
     else if (module_note == CRASH_NOTE_RTSS)
@@ -630,6 +655,14 @@ static int probe_crash_stuck(void) {
     return 1;
 }
 
+static int probe_crash_wait(void) {
+    printf("probe-crash-wait: waiting for a signal\n");
+    fflush(stdout);
+    for (int i = 0; i < 600; i++) plat_sleep_ms(100);
+    printf("probe-crash-wait: no signal came within 60 s\n");
+    return 1;
+}
+
 #define PROBE_EXIT_CODE 3
 static void probe_exit_fault(void) { printf("%zu\n", probe_strlen((const char *)(uintptr_t)8)); }
 
@@ -643,7 +676,7 @@ static int usage(const char *argv0) {
     fprintf(stderr, "usage: %s [--exefs DIR] [--romfs DIR] [--profile DIR] [--audio-device VALUE] [--monitor VALUE] [--list-audio-devices | --list-monitors | --selftest | --probe-loader | "
                     "--probe-cfg | --probe-dpi | --probe-mods | --probe-kernel | --probe-ipc | --probe-services | --probe-fs | --probe-gfx-abi | "
                     "--probe-nvn | --probe-nvn-tex | --probe-window | --probe-shader | --probe-vkmem | "
-                    "--probe-vkexec | --probe-meshfb | --probe-astc | --probe-fsr3 | --probe-fsr3fg | --probe-zstd | --probe-input | --probe-movie | --probe-crash-call | --probe-crash-null | --probe-crash-exit | --probe-crash-busy | --probe-fatal-busy | --probe-crash-stuck | --probe-discord | "
+                    "--probe-vkexec | --probe-meshfb | --probe-astc | --probe-fsr3 | --probe-fsr3fg | --probe-zstd | --probe-input | --probe-movie | --probe-crash-call | --probe-crash-null | --probe-crash-exit | --probe-crash-busy | --probe-fatal-busy | --probe-crash-stuck | --probe-crash-wait | --probe-discord | "
                     "--prepare-shaders | --warm-shaders | --prepare-pipelines | --probe-prewarm | --probe-buildgate | --probe-ffx-cache | --probe-memneed | --probe-devlost | --boot |--seconds S [--shot PNG]]\n", argv0);
     return 2;
 }
@@ -805,6 +838,7 @@ static int main_run(int argc, char **argv) {
         if (plat_console_setup(console_closed))
             rt_log("console: QuickEdit off; closing the console ends the game as its window does");
         mem_start_note(0);
+        stderr_log_start();
         session_summary_start();
         hang_watch_start();
         cfg.boot = cfg.seconds > 0;
@@ -824,6 +858,7 @@ static int main_run(int argc, char **argv) {
     if (!strcmp(mode, "--probe-crash-busy")) return probe_busy(0);
     if (!strcmp(mode, "--probe-fatal-busy")) return probe_busy(1);
     if (!strcmp(mode, "--probe-crash-stuck")) return probe_crash_stuck();
+    if (!strcmp(mode, "--probe-crash-wait")) return probe_crash_wait();
     if (!strcmp(mode, "--probe-cfg")) return probe_cfg();
 #ifdef _WIN32
     if (!strcmp(mode, "--probe-dpi")) return probe_dpi();

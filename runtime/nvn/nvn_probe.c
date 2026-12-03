@@ -74,7 +74,8 @@ static void probe_device_and_pools(void) {
     int abi[2] = {0, 0};
     CALL(nvnDeviceGetInteger, U(&dev), 0, U(&abi[0]));
     CALL(nvnDeviceGetInteger, U(&dev), 1, U(&abi[1]));
-    CHECK(abi[0] == 55 && abi[1] >= 15, "device ABI %d.%d", abi[0], abi[1]);
+    CHECK(abi[0] == rt_nvn_api_version[0] && abi[1] == rt_nvn_api_version[1], "device ABI %d.%d, the title's %d.%d", abi[0], abi[1],
+          rt_nvn_api_version[0], rt_nvn_api_version[1]);
 
     pmem = mem_kernel_alloc(PROBE_POOL_SIZE, 0x1000);
     gmem = mem_kernel_alloc(PROBE_GPOOL_SIZE, 0x1000);
@@ -349,6 +350,7 @@ OBJ(NVNcommandBuffer, cmd2);
 OBJ(NVNprogram, prog);
 static uint8_t *ctlmem1, *ctlmem2, *ctlmem3;
 
+static const uint8_t cc_data[12] = {0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xcb};
 static uint32_t expect[128];
 static int nexpect;
 #define REC(op, call) do { call; expect[nexpect++] = (op); } while (0)
@@ -437,6 +439,9 @@ static uint64_t record_all(void) {
     REC(OP_DISPATCH_IND, CALL(nvnCommandBufferDispatchComputeIndirect, U(c), 0xc100));
     REC(OP_CLEAR_BUF, CALL(nvnCommandBufferClearBuffer, U(c), 0xc200, 0x40, 0xdeadbeef));
     REC(OP_CLEAR_BUF, CALL(nvnCommandBufferReportValue, U(c), 0x1234, 0xc300));
+    REC(OP_PUSH_CC, CALL(nvnCommandBufferPushComputeConstants, U(c), 0x20, 0, sizeof cc_data, U(cc_data)));
+    REC(OP_DRAW_MESH, CALL(nvnCommandBufferDrawMeshTasks, U(c), 3, 7));
+    REC(OP_DRAW_MESH_IND, CALL(nvnCommandBufferDrawMeshTasksIndirect, U(c), 0xc400, 2, 0xc500, 16));
     static const int thresholds[4] = {1, 2, 3, 4};
     CALL(nvnCommandBufferSetColorReductionEnable, U(c), 1);
     CALL(nvnCommandBufferSetColorReductionThresholds, U(c), 0, U(thresholds));
@@ -666,6 +671,21 @@ static void parse_all(uint64_t h) {
                       (p->addr == 0xc300 && p->size == 4 && p->value == 0x1234), "CLEAR_BUF payload (ClearBuffer, ReportValue)");
             break;
         }
+        case OP_PUSH_CC: {
+            const p_push_cc *p = a;
+            CHECK(p->offset == 0x20 && p->size == sizeof cc_data && !memcmp(p->data, cc_data, sizeof cc_data), "PUSH_CC payload");
+            break;
+        }
+        case OP_DRAW_MESH: {
+            const p_draw_mesh *p = a;
+            CHECK(p->first == 3 && p->count == 7 && p->caller == 0x7000001234ull, "DRAW_MESH payload");
+            break;
+        }
+        case OP_DRAW_MESH_IND: {
+            const p_draw_mesh_ind *p = a;
+            CHECK(p->ind == 0xc400 && p->a2 == 2 && p->a3 == 0xc500 && p->a4 == 16 && p->caller == 0x7000001234ull, "DRAW_MESH_IND payload");
+            break;
+        }
         default: CHECK(0, "unexpected op %s", nvn_op_name(o->op)); break;
         }
     }
@@ -849,10 +869,16 @@ static void probe_proc_table(void) {
         for (int k = i + 1; k < NPROCS; k++) dup += addr[i] && addr[i] == addr[k];
     CHECK(dup == 0, "%d procs share a synthetic address", dup);
     CHECK(NPROCS >= 534, "the proc list has %d names, the loader asks for 534", NPROCS);
-    CHECK(nvn_proc_address("nvnNoSuchProc") == 0 && nvn_proc_address("") == 0 && nvn_proc_address(NULL) == 0,
-          "an unknown name returns NULL");
+    uint64_t trap = nvn_proc_address("nvnNoSuchProc"), trap2 = nvn_proc_address("nvnNoSuchProcEither");
+    const char *trap_reg = trap ? hostfn_name(trap) : NULL;
+    CHECK(trap && trap_reg && !strncmp(trap_reg, "nvn:unknown proc ", 17) && trap2 && trap2 != trap &&
+              nvn_proc_address("nvnNoSuchProc") == trap && nvn_proc_address(NULL) == 0,
+          "an unknown name gets a trap of its own (%s), NULL gets NULL", trap_reg ? trap_reg : "nothing");
+    int shared = 0;
+    for (int i = 0; i < NPROCS; i++) shared += trap && addr[i] == trap;
+    CHECK(shared == 0, "a trap shares its address with a proc");
     CHECK(CALL(nvnDeviceGetProcAddress, U(&dev), U("nvnBufferGetSize")) == nvn_proc_address("nvnBufferGetSize") &&
-              CALL(nvnDeviceGetProcAddress, U(&dev), U("nvnNoSuchProc")) == 0, "nvnDeviceGetProcAddress");
+              CALL(nvnDeviceGetProcAddress, U(&dev), U("nvnNoSuchProc")) == trap, "nvnDeviceGetProcAddress");
 }
 
 static uint32_t run_child(const char *mode, char *out, size_t cap) {

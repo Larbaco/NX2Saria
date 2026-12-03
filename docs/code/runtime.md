@@ -102,9 +102,17 @@ out. `tests/log_cap_check.py` (`stuck`) and `--probe-crash-stuck` (`tests/fatal_
 
 ### `log_sync_ending()`
 
-`plat_exit()`'s first step in a game run (`plat_exit_hook()`): the process ends here, so its last lines reach the file.
+Called by `exit_hook()` when the log has its thread: the process ends here, so its last lines reach the file.
 With the log privacy on it writes how often `runtime/log_privacy.c` acted (the start's "log: personal folders" line said
 it is on).
+
+### `exit_hook()`
+
+`plat_exit()`'s first step in a game run (`plat_exit_hook`): the error output read into the log ends first
+(`runtime/diag/stderr_log.c` `stderr_log_end()`), so its last lines and its count come before the log's own end; then
+`log_sync_ending()`, only with the log thread on (`exit_sync`), as before. `NX2SARIA_LOG_ASYNC=0` used to leave the hook
+unset, and its end line would have been missing. `main()` starts that reading right after `mem_start_note()`, before
+the driver is loaded for the game.
 
 ### `console_closed()`
 
@@ -148,6 +156,13 @@ the main thread before the boot starts other threads.
 One of the runtime services the generated code calls (`runtime/cpu.h`). `g_fnprof` is switched on by
 `runtime/gfx/resolution.c` until the game sets its render size (`res_fn_hit()`).
 
+### `rt_udf()`
+
+The undefined-instruction trap of the lifted code: the guest registers and frame chain go to the log, then the fatal.
+When `pc` lies in a mod's code cave (`runtime/patches/mods.c` `mods_cave_dispatch_fail()`), the fatal names the mod as
+`runtime/dispatch.c` `rt_dispatch()` does, and the mod is off at the next start: a cave function the build did not
+take as code is lifted from zeros, which are such traps.
+
 ### `rt_ticks()`
 
 CNTPCT_EL0: the Switch counter runs at 19.2 MHz. The scale (`tick_scale`) is set before `main()`, so no thread reads it
@@ -168,6 +183,10 @@ again, another an injector's layer reading a null pointer at the end of every sh
 mostly named `VkLayer_<name>.dll`, and a recorder's Vulkan hook and a driver's capture tool carry names of their own
 (the words in the function). The validation layer is left out: the game loads it itself when `NX2SARIA_VK_VALIDATION`
 asks.
+
+The recording programs of `runtime/vk/vk_layers.h` count as such modules by their word (`MirillisLayer.dll` has none of
+the others), and a crash inside one gets its own line in `crash_handler()`: `<module> is the Vulkan layer of <program>,
+a recording program: it is not part of the game. ... or set vk_layers_off = recording in nx2saria.ini ...`.
 
 ### `crash_module_note()`
 
@@ -206,6 +225,9 @@ The steps, in order:
   32 KiB `PLAT_STACK_GUARANTEE` keeps, and only the thread `rt_ending_enter()` let through gets here. `rt_log_raw()`
   writes a line with a personal folder from a 2560-byte copy: one write unless the short forms make the line more than
   2.5 times longer (a form such as `%COMPUTERNAME%` stands for a name of 3 bytes or more), which a crash line does not.
+- A signal another process sent (`PlatCrash` `sent`, Linux) ends the FATAL line with `, sent by another process, pid
+  <pid>: not a fault, no address` (or `sent by the game's own process <pid>`) in place of the access and its address: before,
+  the line said `reading address 0x3e8...`, the sender's uid and pid.
 - What the thread was doing (a pipeline build names its shaders, `plat_crash_context_get()`): the stderr note the
   platform's exception handler writes misses the log.
 - For abort and invalid parameter: where the host code called it; for a fault in another module: the host calls that led
@@ -258,6 +280,9 @@ another without a pause, and once each has logged `PROBE_BUSY_LINES` (200) the m
 that failed inside its write would, and the main thread faults; the report must still come out (`err_lock_final()`).
 A probe opens no log file and arms no session summary (`main()`: only a game run does), so they write nothing into the
 folder they run in. `tests/fatal_line_check.py` runs them.
+
+`--probe-crash-wait` (`probe_crash_wait()`): prints `probe-crash-wait: waiting for a signal` and sleeps for up to 60 s,
+for a signal sent from outside; `tests/fatal_line_check.py` sends it SIGSEGV with `kill` on Linux.
 
 `--probe-crash-exit` is the fault of `--probe-crash-call`, made by an atexit handler after the mode has returned, the
 way a library another program put into the process faults in its detach. The process must end with the mode's own code
@@ -336,7 +361,8 @@ parse refuses counts as a tool mode.
 ## `runtime/boot.c`
 
 The boot driver: the guest main thread runs the game's own `nn::init::Start` with three host callbacks, the second of
-which runs DT_INIT of main, subsdk0 and sdk; Start then calls nnMain. The file's first two lines are a licence notice
+which runs DT_INIT of main, subsdk0 and sdk, then those of the mods' plugins (`plugin_inits()`); Start then calls
+nnMain. The file's first two lines are a licence notice
 and stay in the code.
 
 `--boot` checks two checkpoints on the way and ends at the first nvnBootstrapLoader call, at the return address of each
@@ -354,6 +380,22 @@ passed S.
 - `CTOR_DONE`, 2: a module's constructor flag after its DT_INIT ran the init_array.
 - `InitCount` and the `inits_*` tables: the init_array sizes (1.1.0 and 1.2.1: counted in the modules; 1.1.1 and 1.4.3:
   DT_INIT_ARRAYSZ). The four tables carry the same rows, so `cb_module_inits()` walks them by the size of one.
+
+### `plugin_inits()`, `plugin_watch()`, `plugin_fatal_note()`
+
+The `DT_INIT` of every plugin `runtime/loader.c` loaded, after the game's, on the guest main thread, as the console's
+loader runs a module's. A plugin finds main and stores its hooks there; nothing of it runs before.
+
+- A line before (where) and one after: the time it took and how many 8-byte words of main's data and `.bss` changed,
+  compared with a copy taken before: the slots it filled, which its caves then call. Without memory for the copy the
+  line says so instead of a count.
+- `runtime/patches/mods.c` `mods_plugin_init_mark()` leaves a mark in `build-cache` while it runs: a plugin that ends
+  the process there (a fault, a fatal) or that hangs it leaves the mark, and the next start keeps its mod off with the
+  reason, then removes the mark, so the start after tries it again.
+- The process cannot go on safely after a fault in a plugin's `DT_INIT`: the plugin may hold a lock or have half
+  written the game's memory. So there is no recovery in the session; `plugin_fatal_note()` (`rt_fatal_note_add()`)
+  names the plugin in the fatal's log lines, and the next start does the rest.
+- `plugin_watch()`, a thread of its own: a line when the `DT_INIT` still runs after 10 s. It cannot stop it.
 
 ### `ctor_state()`
 
@@ -474,6 +516,15 @@ module must sit at its layout base and relocations may only write the data segme
   (`ldr_describe()`); `plt_slot`, `plt_stub` and `nplt` are the PLT stubs sorted by GOT slot (`ldr_plt_stub()`), built
   on first use; `kinds[]`, `sym_import` and `sym_own` are statistics.
 - `ovr_used` and `obs_used` are per linked table entry, with probe overrides counted separately.
+
+### `ldr_load()`
+
+The modules of the layout in order. Those after the sdk are the mods' plugins (`recomp/layout.py`): one is loaded
+only when `runtime/patches/mods.c` `mods_plugin()` names its mod (on, usable, its files the build's), from that mod's
+`exefs` folder, by the file's own name there (`plugin_files`: its case may differ from the module's); else a line
+says it is left out and its range stays empty. `RtLoaded.plugin_of` is a copy of the mod's name (`Mod.plugin_of`), and
+a plugin has no constructor flag (`ctor_flag` 0): its `DT_INIT` is no SDK's. The loader probe's segment check
+(`check_segments()`) reads the game's modules only.
 
 ### `find_symbol()`
 
@@ -779,6 +830,17 @@ Defined in `runtime/memory.c`.
 - `mem_init()`: reserves every region; on a collision it re-runs the process (up to 20 times, `NX2SARIA_REEXEC`), then
   is fatal. It reads the settings (`game`: `runtime/cfg.h` `cfg_start()`).
 - `mem_commit_checked()`: commits, or logs the native error, the range and the commit.
+  `commit_failed()` puts the system's commit (in use and limit) and this process's own right after the byte count, before
+  the native error's advice: the telemetry keeps 300 characters of a fatal line, and with the numbers last all 29
+  commit-limit fatals of Windows 0.27.0 and 0.28.0-rc.1 in its 30 days up to 2026-12-02 arrived without them. The
+  launcher's `launcher/commit.py` `fatal_summary()` finds the error by its `Win32 1455 (ERROR_COMMITMENT_LIMIT)` part,
+  which stays. After this process's commit come the seconds since `mem_init()` and the three largest parts of it at the
+  last memory sample, every 600 frames (`runtime/vk/vk_memory.c` `vk_mem_commit_parts()`, `runtime/commit_parts.h`),
+  with when it was taken: `, 828 s in: GPU 6918, heap 6910, other 4126 MB at 820 s`. Before the first report the seconds alone. The
+  physical-map fatals of 0.27.0 came from 54 sessions of 19 machines, nearly all of 16 GB, with a request of about
+  1 MB each: the commit was full of something else, and only one line of them carried the process's number. Without
+  `runtime/vk/vk_memory.c` (tests that link this file alone), `vk_mem_commit_parts()` is a weak stand-in that gives
+  none.
 - `mem_start_note()`: a game's start: a warning line when the free commit is below the game's need
   (`runtime/mem_need.h`); 1 when it is.
 - `mem_guest_census()`: the committed bytes per guest region (`NX2SARIA_MEM_CENSUS`).
@@ -1073,6 +1135,10 @@ start, as a 32-bit offset from an anchor address. Lookup is one range check and 
   once, before any guest thread starts: thread creation publishes the table to the threads. Fatal on a malformed table:
   unsorted or duplicate starts, a start outside its module, overlapping modules, host code spread over 4 GiB.
 - `rt_dispatch_lookup()`: the host function for a guest address, or NULL when nothing is there. Does not run guest code.
+- `rt_dispatch()` with no function at `pc`: when `pc` lies in a mod's code cave (`mods_cave_dispatch_fail()`, a weak
+  stand-in that returns NULL for the tests that link this file without the mods), the fatal names the mod, says its
+  plugin jumped into its own cave at a place the build did not lift, and the mod is off at the next start (the mark of
+  `runtime/patches/mods.c` `mods_cave_dispatch_fail()`). Otherwise the fatal of before.
 - `rt_guest_name()`: "0x7000001234 (main+0x1234)" for a guest address inside a module, else the bare address. Returns
   `buf`.
 - `RtDispatchStats`: `lo` and `hi` are the guest range the table covers; `slots` is (hi - lo) / 4; `table_bytes` is what
@@ -2001,7 +2067,9 @@ there, so a scan steps over the run; reading it would commit every page of the h
 ### `mem_host_readable()`
 
 `plat_mem_readable()` for a pointer the host is about to read: untouched heap pages of a lazy heap count as readable
-(they are committed here, and read zero as they would have).
+(they are committed here, and read zero as they would have). On Windows that is a VirtualQuery per call, which takes
+the process's address-space lock: code that checks many pointers every frame asks `mem_table_readable()` first
+(`runtime/ui/menu_mouse.c` `ok_at()`).
 
 ### `heap_lazy_fault()`
 
@@ -2181,6 +2249,29 @@ Whether every byte of [a, a + n) can be read: no free, inaccessible or no-access
 host reads of guest memory the guest itself may never make, such as a texture upload of a pool slot no shader samples
 (`runtime/vk/vk_exec_draw.c`, texture pools: stale slots point at unmapped memory).
 
+A gap between the known regions is Code RX to `mem_query()` (`taken_gap()`), which is right for the SDK but not for a
+host read: most of a gap is mapped by nobody, and a stale pointer of the game's that fell into one made the host read
+fault there (a probe without the main module did, through `runtime/input/motion_owner.c` `read_at()`). For a gap
+`readable_locked()` asks the host instead (`gap_readable()`, `plat_mem_readable()`): what the host has mapped there
+(the patch page after the main module, `runtime/patches/patches.c`) stays readable, the rest is not. The callers (the
+patch sets' readers, `motion_owner.c`, `camera_speed.c`, `frame_rate.c`, the texture checks, the tracker API, the
+kernel's events and frame walks) read the game's objects in the heap, the alias region and the modules; none of them
+reads a gap on purpose, and `gap_readable()` logs its first answers and every tenfold count after them, so a session
+that does shows it.
+
+### `gap_readable()`, `gap_due()`
+
+The host's answer for a gap, counted as mapped or not; a line at the 1st, 10th, 100th... check of each kind
+(`gap_due()`), with the address and both counts.
+
+### `mem_table_readable()`
+
+1 when `readable_fast()` alone says every byte of [a, a + n) can be read: a range inside the heap and clear of the moved
+stacks, or inside the alias region, from the page table, with no system call. 0 for anything else, including what `readable_locked()` would take
+for readable from `query_locked()` (a gap of the address space, the kernel region past its committed end), so a caller
+then asks `mem_host_readable()`. For pointers the host checks many times a frame (`runtime/ui/menu_mouse.c`
+`ok_at()`). With `NX2SARIA_READABLE_FAST=0` it always gives 0.
+
 ### `mem_read_hold()`
 
 `mem_readable()` for a read that takes a while on another thread than the guest's: with 1 the range stays mapped until
@@ -2188,6 +2279,13 @@ host reads of guest memory the guest itself may never make, such as a texture up
 slot's storage the game has just released could otherwise be decommitted halfway through the copy (a texture upload
 faulted that way in `runtime/gfx/tex_deswizzle.c` `tex_bl_copy()`). In between, the caller takes no lock of this file
 (`mem_query()`, `mem_readable()` and the mapping calls would wait for themselves). 0: not readable, and nothing held.
+
+### `mem_read_hold_map()`, `mem_readable_held()`
+
+`mem_read_hold_map()`: the shared lock of `mem_read_hold()`, without a range: everything mapped stays mapped until
+`mem_read_release()`. `mem_readable_held()`: `readable_locked()` for a caller holding it, which checks many ranges under
+one hold (`runtime/input/motion_owner.c` `read_at()`). The rule of `mem_read_hold()` holds in between: no other lock of
+this file.
 
 ### `query_locked()`
 
@@ -3145,6 +3243,26 @@ when the last area load began (0: none).
 
 Whether a pass may run at `now` (the backoff, then the load).
 
+## `runtime/fatal_text.h`
+
+The formats of the fatal lines whose numbers the telemetry must keep: `MEM_COMMIT_FATAL` (`runtime/memory.c`
+`commit_failed()`), `VK_OOM_NOTE` (`runtime/vk/vk_memory.c` `vk_mem_oom_note()`) and the upload submit, replay submit
+and transient buffer lines that end with it (`VK_UPLOAD_FATAL`, `VK_HELD_FATAL`, `VK_TRANSIENT_FATAL`), and the lost
+device's line (`VK_LOST_FATAL`, `runtime/vk/vk_device.c` `vk_device_lost_check()`), which cuts where the loss was seen to
+100 characters and the area to 40.
+`FATAL_KEPT_CHARS`, 300, is what the telemetry server keeps of a fatal line (`telemetry/src/validate.ts`). A header of
+its own so that `tests/fatal_numbers_check.py` makes each line with its widest numbers and checks that they end within
+those characters; a number placed after a long text is lost to every session the telemetry receives.
+
+## `runtime/commit_parts.h`
+
+The note `runtime/memory.c` `commit_failed()` puts after the process's commit, alone so that
+`tests/fatal_numbers_check.py` builds the line. `commit_parts_text()`: the seconds first, then the largest
+`COMMIT_PARTS_SHOWN` (3) parts over half a MB by size, then when they were measured; a buffer too short keeps what came
+first, so the time survives any cut. The part names are short (`maps`, `pipe cache`) because with 7-digit seconds and
+6-digit parts the Win32 name of the commit line has to end within 300 characters: 291 with the longest one and the
+three longest part names.
+
 ## `runtime/mem_need.h`
 
 Whether the machine has the memory the game needs, asked once at the start (`runtime/memory.c` `mem_start_note()`). It
@@ -3551,6 +3669,29 @@ its end.
 
 The notices shown this session, for `runtime/vram_fit.h`.
 
+## `runtime/ram_warn.h`, `runtime/ram_warn.c`
+
+The notice of almost full system memory, the system side of `runtime/vram_warn.c`: the same state (`VramWarn`, the steps
+of `runtime/vram_warn.h`), so the same hold (20 of the last 60 s critical), the same three notices a session ten minutes
+apart and the same waits, fed by `runtime/mem_budget.c` `budget_main()` with a level of the commit's own
+(`commit_level`, the same `mem_level_next()` steps) and the commit's figures `sample_ram()` read. Not the system side's
+level, which is the lower of the commit's room and the physical memory's: on Windows a PC of 8 to 16 GB with a browser
+open often has less than 8% of its physical memory available while the commit has room, and Windows only pages then; the
+notice speaks of an out-of-memory error, which is the commit running out. Windows counts what every program commits
+against RAM plus page file, and a commit it cannot promise ends the game (`runtime/memory.c` `commit_failed()`: 29
+Windows sessions of 0.27.0 and 0.28.0-rc.1 in the telemetry of 30 days up to 2026-12-02); the notice says it may happen
+and what makes room. `RAM_WARN_SCREEN`: the notice goes on screen on Windows only; elsewhere the moment a notice would
+be due writes its line and counts as given, and nothing waits for the screen (Linux has no commit limit in that sense;
+`plat_commit_info()` reads its tightest limits). The setting is `NX2SARIA_RAM_WARNING` (default 1), read once at
+`budget_start()`.
+
+The lines, all `ram_warn:`, with the figures of the last critical sample (`commit U of L MiB, physical memory ... in
+use`, or this process's commit with `MEM_BUDGET_TEST_RAM_MB`): on or off at start (with `log only on this system` off
+Windows); `notice N of 3 shown: system memory critical for S of the last 60 s (...)`; `notice N of 3 due (...), waits:
+...`; off Windows `system memory critical for S of the last 60 s (...): the game may stop with an out-of-memory error;
+no notice on this system`; the end of a stretch; and `critical ... again: no notice, the session's 3 were given`. At
+most `RAM_WARN_LINES` (24) a session.
+
 ## `runtime/mem_budget.c`
 
 The room the card and the system have, as a level per side (`runtime/mem_budget.h`): sampled every
@@ -3578,11 +3719,13 @@ while the device is not up or the driver gives no figure.
 ### `sample_ram()`
 
 The system's room: the lower of the commit's headroom and the physical memory free; with `MEM_BUDGET_TEST_RAM_MB` that
-many MiB less this process's commit.
+many MiB less this process's commit. It also gives the commit's room, use and limit (0 when no commit figure comes;
+this process's commit and the test's limit with `MEM_BUDGET_TEST_RAM_MB`) for `runtime/ram_warn.c`.
 
 ### `budget_main()`
 
-After each video memory sample the level goes to `vram_warn_sample()`: critical or not, with the sample's figures.
+After each video memory sample the level goes to `vram_warn_sample()`: critical or not, with the sample's figures. After
+each system memory sample `commit_level` steps on the commit's room alone and goes to `ram_warn_sample()`.
 
 The first sample of a side gives its level as it is, without the hysteresis: `mem_level_next()` starts from `MEM_ROOMY`.
 

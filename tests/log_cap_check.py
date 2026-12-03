@@ -159,8 +159,9 @@ def static_checks():
         print(f'static: {file} {sig.split("(")[0].split()[-1].lstrip("*")} calls rt_log_ending before rt_log_sync: '
               f'{"ok" if ok else "FAIL"}', flush=True)
         bad += not ok
-    ok = 'plat_exit_hook = log_sync_ending;' in source
-    print(f'static: main.c plat_exit_hook is log_sync_ending: {"ok" if ok else "FAIL"}', flush=True)
+    hook = re.search(r'static void exit_hook\(void\) \{(.*?)\n\}', source, re.S)
+    ok = 'plat_exit_hook = exit_hook;' in source and bool(hook) and 'log_sync_ending()' in hook.group(1)
+    print(f'static: main.c plat_exit_hook is exit_hook, which calls log_sync_ending: {"ok" if ok else "FAIL"}', flush=True)
     return bad + (not ok)
 
 

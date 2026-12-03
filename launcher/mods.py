@@ -90,6 +90,8 @@ class Mod:
         self.other_version = 0
         self.cheat_file = None
         self.code_module = False
+        self.plugins = 0
+        self.plugin_refused = ''
         self.other_game = ''
         self.several = []
         self.unsupported = ''
@@ -104,12 +106,15 @@ class Mod:
         if '|' in self.name:
             return 'Its folder name holds "|", which the load order list uses: rename the folder.'
         if self.code_module:
-            return ('It holds a code module (subsdk or main in its exefs folder), which NX2Saria cannot run: the game '
-                    'leaves the whole mod off.')
+            return ('It holds exefs/main, which would replace the game\'s own code: NX2Saria cannot run it, and the '
+                    'game leaves the whole mod off.')
+        if self.plugin_refused:
+            return (f'Its code module cannot run with NX2Saria ({self.plugin_refused}): the game leaves the whole mod '
+                    'off.')
         if self.unsupported:
             return (f'An ExeFS patch file of it cannot be applied ({self.unsupported}): the game leaves the whole mod '
                     'off.')
-        if not (self.files or self.romfs or self.patches or self.cheat_file):
+        if not (self.files or self.romfs or self.patches or self.cheat_file or self.plugins):
             if self.other_game:
                 return f'It is made for another game (title {self.other_game}), not Ocarina of Time.'
             if self.several:
@@ -172,7 +177,7 @@ def _status(game_dir, name):
     return out
 
 
-def _details(m, main_id, exefs_status):
+def _details(m, main_id, exefs_status, plugins_status=None):
     if m.romfs:
         top = len(m.romfs.parts)
         m.files = sorted('/'.join(Path(root, f).parts[top:]).lower()
@@ -182,8 +187,13 @@ def _details(m, main_id, exefs_status):
             n = f.name.lower()
             if not f.is_file():
                 continue
-            if n.startswith('subsdk') or n == 'main':
+            if n == 'main':
                 m.code_module = True
+            elif mod_files.PLUGIN.fullmatch(f.name):
+                m.plugins += 1
+                kind, note = (plugins_status or {}).get(_fnv(f'{m.name}/{f.relative_to(m.path).as_posix()}'), ('', ''))
+                if kind and kind != 'lifted' and not m.plugin_refused:
+                    m.plugin_refused = f'{f.name}: {note}' if note else f.name
     for mod, rel, f in mod_files.patch_files(m.path.parent):
         if mod != m.name:
             continue
@@ -239,11 +249,12 @@ def scan(game_dir, details=True):
     mods.sort(key=lambda m: ranked.index(m.name))
     main_id = _main_id(game_dir) if details else ''
     exefs_status = _status(game_dir, 'exefs.status') if details else {}
+    plugins_status = _status(game_dir, 'plugins.status') if details else {}
     waiting = set(code_waiting(game_dir)) if details else set()
     for m in mods:
         m.enabled = m.name not in off
         if details:
-            _details(m, main_id, exefs_status)
+            _details(m, main_id, exefs_status, plugins_status)
             m.cheat_file = next((f for mod, f in mod_files.cheat_files(folder, main_id[:16].upper()) if mod == m.name),
                                 None) if main_id else None
             m.waiting = m.name in waiting

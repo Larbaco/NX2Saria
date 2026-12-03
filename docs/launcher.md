@@ -14,7 +14,9 @@ it. The code is `launcher/`, the release is made by `tools/make_launcher.py`, an
    drive, and proposes `<launcher>\game` as the install folder (or `X:\Games\NX2Saria` on the drive with the most
    free space when that drive has less than 40 GB). Both rows can be changed.
 3. Selects **Begin Installation**. The launcher downloads the build tools (about 170 MB, once), checks the dump,
-   unpacks it, translates and compiles the game: 20 to 45 minutes. It keeps the PC awake meanwhile.
+   unpacks it, translates and compiles the game: 20 to 45 minutes. It keeps the PC awake meanwhile. When the install
+   folder already holds the game files of an earlier build, the dump is not needed: the game is built again from them,
+   in a few minutes to half an hour.
 4. Selects **Play**. The launcher hides while the game runs and comes back when it exits.
 
 From then on the launcher looks for a new version when it opens and every hour while it runs, also while it is
@@ -142,8 +144,8 @@ last lines and Cancel, and after a failure Try Again and Copy Report; home (Play
 Mods, Rebuild the Game, Customize Launcher, Settings); mods (Open Mods Folder, Add a Mod, Add a Mod Folder, one On/Off
 row for each mod, More Mods when they fill more than a page, Load Order, Back); load order (each mod with its place,
 left and right to move it); customize (Color Scheme, with Custom Background Color, Panel Color and
-Button Color, Background, with a picture set Background Dimming and Remove Background, Animations, Sounds, Add to Steam on
-Windows, Back); the colour picker (Hue, Saturation, Brightness, Hex Code, Reset, Done); saves (Export Save, Add Log and Settings, Export To, Import a Save, Import a Save Folder,
+Button Color, Background, with a picture set Background Dimming and Remove Background, Animations, Sounds, Add to Steam
+(Windows; on Linux with the AppImage's install and native Steam), Back); the colour picker (Hue, Saturation, Brightness, Hex Code, Reset, Done); saves (Export Save, Add Log and Settings, Export To, Import a Save, Import a Save Folder,
 Open Saves Folder, Back); settings (update check, Install Updates Automatically, Hide Launcher While Playing, Keep
 Build Cache, Update Channel, Session Reports, the folders, Open Logs Folder, Uninstall, Back); session reports
 (Session Reports: Not Asked Yet, On or Off; See What Is Sent; Send a Comment; Ask After a Crash;
@@ -478,7 +480,7 @@ The stub swaps `python.next` in while no Python runs, then starts the new versio
    (`prepare_shaders.py --no-run`, seconds) and compares (`make_game.py` `seed_changed`); a list from before it
    recorded its seed is prepared again once. Another translator alone does not prepare again. The step then asks
    the graphics driver's cache whether it still has the prepared shaders (`make_game.py` `warm_driver_cache`,
-   `nx2saria.exe --warm-shaders`: a sample of twelve, as the game checks at every start) and builds them all into it
+   `ocarina.exe --warm-shaders`: a sample of twelve, as the game checks at every start) and builds them all into it
    again only when it does not: nothing more while the driver has them, 6 to 20 minutes on a player's PC after a
    driver update or an update that changed what they are built with. Its bar
    follows that count from 0 to 100 %, and the Updates row says an update takes from a few minutes to half an hour
@@ -496,7 +498,8 @@ The stub swaps `python.next` in while no Python runs, then starts the new versio
 8. **Draw the Button Prompts**, with button art in the new version: only when the art, the prompt tools or the key
    bindings changed, or a prompt folder is missing (a first version with art draws them all).
 9. Every version but the current and the previous one is deleted, except a staged release newer than the current
-   one.
+   one. The Python an update replaced is deleted when the new version's window opens: updates in a row leave no old
+   Pythons behind.
 
 When the new version fails to start (exit code 86 from `start.pyw`, or any error within six seconds), the stub sets
 `current.txt` back to `previous.txt`'s version and starts it with `--rolled-back`. `start.pyw` writes the failure to
@@ -586,7 +589,14 @@ ExeFS patches cannot be applied while it runs: the build turns them into patch s
 (`tools/cheats.py`, `tools/exefs_patches.py`) that the game switches on with their mod, and the Cheats tab of the
 game's menu switches each cheat. The lift step's key names those files, so a build lifts and compiles again when they
 change (only the changed parts compile, and the shaders stay prepared), and `build-cache/mod-code.json` records the
-files it took up. When an enabled mod brings code no build has seen, Play builds the game again first (a few minutes;
+files it took up. An ExeFS patch that adds its own functions in the empty space after the game's code (a code cave
+that cannot be copied into the patched place) has them translated with the game, and works like the rest of its mod.
+Two mods that put different functions at the same place cannot both work, even while one of them is switched off:
+the second in name order stays off and says why. A mod with a code module of its own (`exefs/subsdk4`, as some mods made for
+emulators bring) has it translated with the game too and started when the game starts, while the mod is on; a module
+that does something the translated game cannot follow (it needs other modules, or changes code memory) leaves its mod
+off, and the Mods row says why. Unpacked as an emulator wants it (`mods/0400486024DEC000/<mod>/`), such a ZIP works
+as it is: each folder in the title id's folder is a mod. When an enabled mod brings code no build has seen, Play builds the game again first (a few minutes;
 the home's Mods row says "Build Waiting") and starts it after. A Play from Steam then opens the window for that build.
 Code mods are built from the game folder's own `mods` folder only.
 
@@ -780,28 +790,31 @@ job with a fake
 holds it, the lock gone when its holder is killed, a job and the command line refused while another process holds
 it, two jobs on one folder), and the window's selftest when a display is there.
 
-What goes wrong around a build is tested the same way, on made-up folders and stand-in processes: an update that
-stops in its compile (the game stays installed, home says how to finish, the install goes on from the unpacked
-files), `start.pyw` on a version that cannot be imported (exit code 86 at once, no message box, with a version to go
-back to), a cut RomFS image and the free space, the object cache written while the compile runs and kept when it is
-cut, a RomFS step that does not repeat the lift, the update's duration text and the warm-up's bar, a damaged dump
-named by its file and an unexpected error by its message, the file check's result in its row and on home, the
-game's FATAL line after exit codes 70, 71 and 72, the copy the game's own Restart starts followed for its exit code
-and its FATAL line, Play on Linux with a stand-in game (its own session, a `play: not started` line for each Play that
-does not start, a compiled stand-in whose Restart's copy is adopted and read for its code, and the whole window under
-`xvfb-run` hiding while it runs), an end with code 0 noted in the game's log when it has no line of the
-game's own end, the job count by free memory and the build's priority class, a line
-handler that raises and a log that cannot be written, one forced update check a minute and GitHub's reset time, a
-game folder with characters outside the Basic Multilingual Plane (its `modules.c` compiled when a C compiler is
-there), the file check at both piece sizes against the check as it was, the disk space of every step and the build
-tools' test compile, and the prompt tool's unpacking. Two tests record the logic of `tools/romfs_check.py` and of
-the three prompt scripts (their code without comments and docstrings) beside `SCAN_TOOL` and `PROMPT_TOOLS`: they
-fail when that logic changes, to ask whether the step must run again on every install.
+What goes wrong around a build is tested the same way, on made-up folders and stand-in processes: an update that stops
+in its compile (the game stays installed, home says how to finish, the install goes on from the unpacked files),
+`start.pyw` on a version that cannot be imported (exit code 86 at once, no message box, with a version to go back to), a
+cut RomFS image and the free space, the object cache written while the compile runs and kept when it is cut, a RomFS
+step that does not repeat the lift, the update's duration text and the warm-up's bar, a damaged dump named by its file
+and an unexpected error by its message, the file check's result in its row and on home, the game's FATAL line after exit
+codes 70, 71 and 72, the copy the game's own Restart starts followed for its exit code and its FATAL line, Play on Linux
+with a stand-in game (its own session, a `play: not started` line for each Play that does not start, a compiled stand-in
+whose Restart's copy is adopted and read for its code, and the whole window under `xvfb-run` hiding while it runs), an
+end with code 0 noted in the game's log when it has no line of the game's own end, the job count by free memory and the
+build's priority class, a line handler that raises and a log that cannot be written, one forced update check a minute
+and GitHub's reset time, a game folder with characters outside the Basic Multilingual Plane (its `modules.c` compiled
+when a C compiler is there), the file check at both piece sizes against the check as it was, the disk space of every
+step and the build tools' test compile, and the prompt tool's unpacking. Two tests record the logic of
+`tools/romfs_check.py` and of the three prompt scripts (their code without docstrings, comment lines and blank lines; a
+comment at the end of a line of code counts) beside `SCAN_TOOL` and `PROMPT_TOOLS`: they fail when that logic changes,
+to ask whether the step must run again on every install.
 
 ## Requirements and limits
 
-- Windows 10 or 11, x86-64; the build's own requirements (README-BuildKit.md): 16 GB of RAM, about 34 GB free for
-  the game and 1.5 GB for the launcher and its tools, a Vulkan 1.3 GPU.
-- The programs are not signed: SmartScreen warns on the first start of the setup.
+- Windows 10 or 11, or Linux with kernel 6.7 or later installed from the AppImage, x86-64; the build's own
+  requirements (README-BuildKit.md): 16 GB of RAM, about 34 GB free for the game and, on Windows, 1.5 GB for the
+  launcher and its tools, a Vulkan 1.3 GPU.
+- The programs are not signed: on Windows, SmartScreen warns on the first start of the setup.
 - English only for now.
-- The launcher builds the Windows game only; Linux builds use `docs/building.md`.
+- The launcher builds the game on Windows, with the build tools it downloads, and on Linux, with the compiler and
+  libraries of the distribution (`launcher/platform/linux.py` `toolchain_missing()` names the missing ones);
+  `docs/building.md` builds from a checkout.

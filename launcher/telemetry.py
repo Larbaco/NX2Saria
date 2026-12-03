@@ -7,7 +7,7 @@ import unicodedata
 import urllib.error
 from pathlib import Path
 
-from . import net, versions
+from . import fatal_symbols, net, versions
 from .build import game_log_path, last_fatal
 from .context import short_paths_on, shorten_always
 
@@ -226,6 +226,11 @@ def synthesize_crash(game_dir, log=None):
         _take_header(s, header)
     s['os']['family'] = s['os']['family'] or os_family()
     s['session']['end'] = 'crash'
+    try:
+        fatal = fatal_symbols.name_fatal(fatal, game_dir, log)
+    except Exception as e:
+        if log:
+            log(f'telemetry: the crash address was not named: {e!r}')
     s['fatal'] = printable(shorten_always(fatal)).strip()[:FATAL_LIMIT]
     path = _logs(game_dir) / SUMMARY
     tmp = path.with_name(path.name + '.tmp')

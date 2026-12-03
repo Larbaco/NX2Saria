@@ -421,9 +421,15 @@ mappings of one memfd, `/dev/udmabuf` makes dma-bufs of page ranges of it, and t
 (`VK_KHR_external_memory_fd`, `VK_EXT_external_memory_dma_buf`). A dma-buf pins its pages once and is not tied to the
 process's page tables, so the write watch and the freezes leave the GPU's mapping alone, and nothing is copied. RADV
 puts every imported memory object into every submission (about 0.6 us each), and the game keeps over 4,000 pools, so
-pools share their imports: guest addresses are cut into spans of 64 MiB (`NX2SARIA_DMABUF_MB`), and a pool is a buffer
-bound into its span's memory at its offset. A new span is cut back at the spans already there, so spans overlap only
+pools share their imports: guest addresses are cut into spans of 64 MiB, 16 under 12 GiB of GTT
+(`NX2SARIA_DMABUF_MB`), and a pool is a buffer bound into its span's memory at its offset. A new span is cut back at the spans already there, so spans overlap only
 where a pool itself lies across an older span's edge: amdgpu counts every span's pages in its GTT use, an overlap twice.
+No span is larger than 1 GiB, whatever udmabuf's limit: the GTT is half the RAM, and one pool of 2.4 GiB with a span of
+its own filled it on a 16 GB machine.
+New spans also stay under the driver's GTT budget less a margin (512 MiB or 1/16 of the heap): a span that does not
+fit is cut to its pool's pages, and one whose pages do not fit either is made anyway, over the budget, since a pool
+without a GPU buffer loses its draws (`mem: GTT budget` lines).
+`NX2SARIA_GTT_LIMIT_MB`, from the environment only, makes the budget at most that many MiB, for tests.
 A span pins all of its pages, those the game never touched included, until some frames after its last pool is gone. The
 log reports the spans at frames 600 and 1800 and at the end of the run (`mem: dma-buf spans at exit (frame N): ...`): how
 many are live, their size and the pools in them, and since the line before how many were made, in what time (the longest
@@ -857,6 +863,8 @@ A change to the launcher's pre-play commit warning (`launcher/commit.py`) passes
 (the page-file mode, threshold, message, logged figures, warning setting and default Yes choice) and
 `python tests\mem_commit_message_check.py` (the Windows allocation errors that include page-file advice). Both run
 without game files or Windows.
+A change to a fatal line of `runtime/fatal_text.h` (the memory failures whose numbers the telemetry keeps) passes
+`python tests\fatal_numbers_check.py`, which needs only a C compiler.
 A change to when a start does the whole warm on the boot screen (`runtime/vk/boot_warm.h`, `runtime/vk/vk_pipeline.c`
 `bf_decide`) passes `python tests\boot_warm_check.py`, which builds the header alone: the warm after a driver change,
 its continuation by a later start, the end of the tries, no second warm once one is done, and what a marker left by
@@ -874,11 +882,12 @@ about 2 GB of memory for a few seconds.
 A change to the translator stamp of the pipeline cache files (`runtime/vk/vk_cache_stamp.h`, `runtime/vk/vk_pipeline.c`
 `cache_stamp_check`) passes `python tests\cache_stamp_check.py`, which builds the header alone: how
 `pipeline-cache.id` is written and read back (cut, empty or foreign text is no stamp), and what a start does with the
-files for a stamp that matches, one of another translator that the carry still serves, one that it does not serve,
-and none, through the starts of a translator update, and which saves write `pipeline-cache.bin` (in play, the exit of
-a run that started without it, again after a run that ended before that save). What a start did shows in the log's
-`vk: pipeline cache stamp <id> matches|differs|none: <action>, <MB>` line, which the check finds in the source; no
-game files, no GPU.
+files for a stamp that matches, one of another translator that the carry still serves, one that it does not serve
+(carried to the new stamp), and none, through the starts of a translator update; the carry's note
+(`pipeline-cache-carry.txt`), its 1.25x cap and the prune past it, also over several updates; and which saves write
+`pipeline-cache.bin` (in play, the exit of a run that started without it, again after a run that ended before that
+save). What a start did shows in the log's `vk: pipeline cache stamp <id> matches|differs|none: <action>, <MB>` and
+`pcache:` lines, which the check finds in the source; no game files, no GPU.
 
 A change to how `pipeline-binaries.bin` is indexed or cut back (`runtime/vk/vk_pipeline.c` `pb_index`, `pb_keep`,
 `pb_init`) passes `python tests\pb_torn_check.py`, which cuts the record layout, the index walk and `pb_keep` out of
@@ -1006,19 +1015,21 @@ A change to which entry of the upscaler stand-in's scratch images serves a new s
 and checks that a match is a hit, a ninth size takes a free entry or the one used longest ago instead of being
 refused, and two images of one frame never evict each other. No GPU, no game files.
 
-A change to dynamic resolution (`runtime/pacing/dynres.c`) passes `python tests\dynres_check.py`, which builds that file with
-stand-ins for the settings, the GPU's busy time, the clock, the game's rate under the limit and the scene share
-`runtime/patches/widescreen.c` `wide_dynres_base` gives it: the default target is the frame time of 60, 144 and 240 fps and
-16.7 ms for an unknown or unlimited rate, a target that is set wins, a limit or target changed while it runs (in the
+A change to dynamic resolution (`runtime/pacing/dynres.c`) passes `python tests\dynres_check.py`, which builds that file
+with stand-ins for the settings, the GPU's busy time, the clock, the game's rate under the limit and the scene share
+`runtime/patches/widescreen.c` `wide_dynres_base` gives it: the default target is the frame time of 60, 144 and 240 fps
+and 16.7 ms for an unknown or unlimited rate, a target that is set wins, a limit or target changed while it runs (in the
 menu too) moves the target with one log line, a refresh rate wandering under 1 % after the start line logs none, and
 each step is held for `dyn_res_step` 60ths of a second at 60, 144 and 240 fps but never less than 1 s, down while the
-GPU is over the target and back up once it is under three quarters of it, no sooner than 3 s after a step down.
-Without an upscaler it steps the scene share from the share in effect down to the lower of that share and
-`dyn_res_min` and back, never past either end, not at all for a share of 0.4 against a `dyn_res_min` of 0.5 (one log
-line), and from the new share again when `scene_share` or `dyn_res_min` changes. GPU times at the edge of the target
-(alternating just over and under 108 %, or landing at the target after a step down) move it once at most in ten
-simulated minutes, and a GPU whose time swings past both thresholds at each step (a step costing more than the gap
-between them) takes at most 40 steps there, on the share and on the DLSS mode alike. No GPU, no game files.
+GPU is over the target and back up once it is under three quarters of it, no sooner than 3 s after a step down. Without
+an upscaler it steps the scene share from the share in effect down to the lower of that share and `dyn_res_min` and
+back, never past either end, not at all for a share of 0.4 against a `dyn_res_min` of 0.5 (one log line), and from the
+new share again when `scene_share` or `dyn_res_min` changes. With an upscaler it steps its mode, and the lines name the
+one that runs, DLSS, FSR 3.1 or FSR 4 (`runtime/vk/vk_dlaa.c` `vk_dlaa_fsr3`, `runtime/vk/vk_ffx.cpp` `vk_ffx_fsr4`),
+with its modes, also after FSR 4 fell back to FSR 3.1. GPU times at the edge of the target (alternating just over and
+under 108 %, or landing at the target after a step down) move it once at most in ten simulated minutes, and a GPU whose
+time swings past both thresholds at each step (a step costing more than the gap between them) takes at most 40 steps
+there, on the share and on the DLSS mode alike. No GPU, no game files.
 
 A change to the ASTC decoder's scratch trim (`runtime/vk/vk_astc.c` `vk_astc_scratch_trim`, with the upload lock it only
 tries, `runtime/vk/vk_memory.c` `vk_defer_buffer_try`) passes `python tests\astc_trim_check.py`, which builds `vk_astc.c`
@@ -1104,9 +1115,10 @@ on screen once and to the pacer the second time. No GPU, no game files.
 
 A change to the driver's low latency (`runtime/pacing/vk_lowlat.c`) passes `python tests\lowlat_revision_check.py`,
 which builds that file over a made-up driver of revision 1, 2 and 3 of `VK_NV_low_latency2` and checks that
-`vkGetLatencyTimingsNV` is called only where the driver's revision takes the three-argument form, that the sleep and
-the markers run the same on all three, and what the `lowlat:` lines say for each. It needs the Vulkan headers and
-`vk_mem_alloc.h`; no GPU, no game files.
+`vkGetLatencyTimingsNV` is called only where the driver's revision takes the three-argument form, that the sleep and the
+markers run the same on all three, that the submissions carry the frame's number on all three, and what the `lowlat:`
+lines say for each, also whether the revision follows that number. It needs the Vulkan headers and `vk_mem_alloc.h`; no
+GPU, no game files.
 
 A change to `runtime/dlssg/nx2_sl.h` or to the export check in `tools/build_dlssg.py` (`declared_exports`,
 `pe_exports`) passes `python tests\dlssg_exports_check.py`, which builds a small DLL with MSYS2's clang and checks that

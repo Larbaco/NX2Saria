@@ -21,6 +21,7 @@
 #include "ov.h"
 #include "platform/platform.h"
 #include "ui/menu.h"
+#include "ui/pause_tab.h"
 #include "vk.h"
 #include "vk_mesh_fb.h"
 #include "vk_fg.h"
@@ -84,6 +85,7 @@ void gfx_window_mark_dirty(void) { plat_xchg32(&g_dirty, 1); }
 
 void gfx_window_focus_changed(int in) {
     plat_xchg32(&g_focused, in);
+    audio_window_focus(in);
     oe_set_focus(in);
     oe_push_message(OE_MSG_FOCUS_STATE_CHANGED);
     plat_inc32(&g_focus_msgs);
@@ -96,6 +98,10 @@ void gfx_window_focus_changed(int in) {
         rt_log_focus_lost();
     }
 }
+
+static volatile int32_t g_surface_hdr10;
+
+int gfx_surface_hdr10(void) { return __atomic_load_n(&g_surface_hdr10, __ATOMIC_RELAXED); }
 
 static volatile uint32_t exit_tid;
 
@@ -124,6 +130,7 @@ void rt_exit_steps(unsigned what) {
     changebank_hold_exit_log();
     camera_clearance_exit_log();
     cheats_exit_log();
+    pause_tab_exit_log();
     vk_exec_mfb_batch_exit_log();
     logq_flush();
     vk_pipeline_save_exit();
@@ -484,6 +491,9 @@ static int create_swapchain(void) {
         rt_log("gfx: the surface offers %u format and colour space pairs, all considered%s", nf,
                nf > 64 ? " (more than the 64 read before 0.21.1)" : "");
     }
+    int hdr10 = 0;
+    for (uint32_t i = 0; i < nf; i++) hdr10 |= fmts[i].colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT;
+    plat_xchg32(&g_surface_hdr10, hdr10);
     VkSurfaceFormatKHR sf = fmts[0];
     g_sc_hdr_wanted = vk_hdr_wanted();
     int hdr = g_sc_hdr_wanted && vk_hdr_surface_format(fmts, nf, &sf), found = hdr;
@@ -1088,12 +1098,12 @@ static uint32_t g_hl_w, g_hl_h;
 static VkFormat g_hl_fmt;
 
 static VkImage hudless_record(VkCommandBuffer cb, unsigned slot, int w, int h, const int rect[4], const int to[4], int general) {
-    VkImage pic;
-    VkImageView pv;
-    uint32_t pw, ph;
-    VkFormat pf;
-    if (!(vk_fg_active() || ng_running()) || !vk_dlaa_fg_hudless(&pic, &pv, &pw, &ph, &pf) || !pw || !ph || w <= 0 || h <= 0)
+    VkDlaaFgHudless hl;
+    if (!(vk_fg_active() || ng_running()) || !vk_dlaa_fg_hudless(&hl) || !hl.w || !hl.h || w <= 0 || h <= 0)
         return VK_NULL_HANDLE;
+    const VkImage pic = hl.img;
+    const uint32_t pw = hl.w, ph = hl.h;
+    const VkFormat pf = hl.fmt;
     int prect[4] = {rect[0], rect[1], rect[2], rect[3]};
     if ((int)pw != w || (int)ph != h) {
         prect[0] = (int)((int64_t)rect[0] * pw / w), prect[1] = (int)((int64_t)rect[1] * ph / h);

@@ -13,6 +13,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "ui/amiibo_page.h"
+#include "ui/menu.h"
 #include "ui/menu_skin.h"
 #include "ui/option_rows.h"
 
@@ -68,6 +69,7 @@ static void scan_dumps(void) {
     std::error_code ec;
     const fs::path root(g_root);
     g_root_missing = !fs::is_directory(root, ec);
+    menu_glyphs_want(g_root.c_str());
     if (g_root_missing) return;
     try {
         fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
@@ -78,6 +80,7 @@ static void scan_dumps(void) {
             rel.replace_extension();
             Dump d{it->path().string(), rel.generic_string(), {}};
             d.key = lower(d.label);
+            menu_glyphs_want(d.label.c_str());
             g_dumps.push_back(std::move(d));
         }
     } catch (...) {
@@ -210,9 +213,11 @@ static void draw_figure(void) {
     }
     const AmiiboInfo *info = amiibo_get_current_info();
     const bool on_reader = amiibo_has_tag();
+    fd.nickname[sizeof fd.nickname - 1] = 0;
+    menu_glyphs_want(info->filename);
+    menu_glyphs_want(fd.nickname);
     ImGui::TextColored(on_reader ? kCyan : kGold, "%s", figure_name(info).c_str());
     if (!on_reader) text_disabled_wrapped(menu_text(UI_MENU_AMIIBO_NO_TAG));
-    fd.nickname[sizeof fd.nickname - 1] = 0;
     if (fd.registered) text_wrapped_fmt(menu_text(UI_MENU_AMIIBO_NICKNAME), fd.nickname);
     else ImGui::TextWrapped("%s", menu_text(UI_MENU_AMIIBO_NOT_REGISTERED));
     ImGui::TextWrapped("%s", menu_text(fd.has_app_area ? UI_MENU_AMIIBO_HAS_GAME_DATA : UI_MENU_AMIIBO_NO_GAME_DATA));
@@ -395,6 +400,7 @@ void tab_amiibo(float scale) {
     ImGui::BeginChild("##amiibo_dumps_pane", ImVec2(left_w, content_h), ImGuiChildFlags_Borders);
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputTextWithHint("##amiibo_filter", menu_text(UI_MENU_AMIIBO_FILTER), g_filter, sizeof g_filter);
+    menu_glyphs_want(g_filter);
     const char *hint = menu_text(UI_MENU_AMIIBO_LIST_HINT);
     const float hint_h = ImGui::CalcTextSize(hint, nullptr, false, ImGui::GetContentRegionAvail().x).y + st.ItemSpacing.y;
     ImGui::BeginChild("##amiibo_dumps", ImVec2(0, -hint_h), ImGuiChildFlags_Borders);
@@ -464,6 +470,7 @@ void amiibo_note_draw(uint32_t w, float scale) {
     if (!amiibo_note_shows()) return;
     char line[256];
     snprintf(line, sizeof line, menu_text(UI_MENU_AMIIBO_TAPPED), g_note_label.c_str());
+    menu_glyphs_want(line);
     ImDrawList *dl = ImGui::GetForegroundDrawList();
     const ImVec2 s = ImGui::CalcTextSize(line);
     const float padx = 16 * scale, pady = 10 * scale;

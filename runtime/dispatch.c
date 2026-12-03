@@ -53,6 +53,8 @@ __attribute__((weak)) void session_summary_fatal(int code, const char *line) { (
 
 __attribute__((weak)) void input_rumble_hd_stop(void) {}
 
+__attribute__((weak)) const char *mods_cave_dispatch_fail(uint64_t pc) { (void)pc; return NULL; }
+
 static volatile int32_t rumble_stopped;
 static void rumble_stop_main(void *arg) {
     (void)arg;
@@ -249,6 +251,11 @@ __attribute__((noinline, noreturn, cold)) static void dispatch_fail(Cpu *c) {
     const char *why = (pc & 3) ? "misaligned address"
                     : module_at(pc) ? "not a function start"
                     : "outside every module, no host function registered";
+    const char *mod = (pc & 3) ? NULL : mods_cave_dispatch_fail(pc);
+    if (mod)
+        rt_fatal("rt_dispatch: no function at guest pc %s (lr %s): the mod %s: the mod's plugin jumped into its own cave "
+                 "at a place the build did not lift; the mod stays off at the next start", rt_guest_name(pc, at, sizeof at),
+                 rt_guest_name(c->x[30], lr, sizeof lr), mod);
     rt_fatal("rt_dispatch: no function at guest pc %s: %s (lr %s)", rt_guest_name(pc, at, sizeof at), why,
              rt_guest_name(c->x[30], lr, sizeof lr));
 }

@@ -1274,6 +1274,14 @@ static void ww_open(void) {
     ww_result = WW_ON;
 }
 
+int plat_write_watch_state(char *release, size_t cap) {
+    plat_mutex_lock(&vm_lock);
+    int r = ww_result;
+    if (cap) snprintf(release, cap, "%s", ww_release[0] ? ww_release : "(version unknown)");
+    plat_mutex_unlock(&vm_lock);
+    return r;
+}
+
 int plat_write_watch_note(char *out, size_t cap) {
     plat_mutex_lock(&vm_lock);
     int r = ww_result;
@@ -1425,24 +1433,29 @@ static void (*crash_fn)(const PlatCrash *c);
 static void fault_handler(int sig, siginfo_t *si, void *uc) {
     ucontext_t *u = uc;
     long err = u->uc_mcontext.gregs[REG_ERR];
-    if (sig == SIGSEGV && access_hook && !(err & 16) &&
+    int sent = si->si_code <= 0;
+    if (!sent && sig == SIGSEGV && access_hook && !(err & 16) &&
         access_hook((uint64_t)(uintptr_t)si->si_addr, (err & 2) != 0, (uint64_t)u->uc_mcontext.gregs[REG_RIP]))
         return;
-    if (sig == SIGSEGV && fault_hook && (err & 2) && fault_hook((uint64_t)(uintptr_t)si->si_addr)) return;
+    if (!sent && sig == SIGSEGV && fault_hook && (err & 2) && fault_hook((uint64_t)(uintptr_t)si->si_addr)) return;
     uintptr_t rip = (uintptr_t)u->uc_mcontext.gregs[REG_RIP];
     Dl_info at, self;
     if (crash_fn) {
         int found = dladdr((void *)rip, &at) && at.dli_fname;
-        PlatCrash c = {sig == SIGSEGV ? "access violation" : sig == SIGBUS ? "bus error"
-                       : sig == SIGILL ? "illegal instruction" : "arithmetic exception",
-                       (uint32_t)sig, rip, found ? rip - (uintptr_t)at.dli_fbase : rip, -1, 0};
+        const char *what = sent ? (sig == SIGSEGV ? "signal SIGSEGV" : sig == SIGBUS ? "signal SIGBUS"
+                                   : sig == SIGILL ? "signal SIGILL" : "signal SIGFPE")
+                           : sig == SIGSEGV ? "access violation" : sig == SIGBUS ? "bus error"
+                           : sig == SIGILL ? "illegal instruction" : "arithmetic exception";
+        PlatCrash c = {what, (uint32_t)sig, rip, found ? rip - (uintptr_t)at.dli_fbase : rip, -1, 0};
         if (!found) {
             c.module = "";
         } else if (!dladdr((void *)plat_crash_hook, &self) || at.dli_fbase != self.dli_fbase) {
             const char *n = strrchr(at.dli_fname, '/');
             c.module = n ? n + 1 : at.dli_fname;
         }
-        if (sig == SIGSEGV || sig == SIGBUS)
+        if (sent)
+            c.sent = si->si_pid == getpid() ? 2 : 1, c.sender = (int)si->si_pid;
+        else if (sig == SIGSEGV || sig == SIGBUS)
             c.access = (err & 16) ? 8 : (err & 2) ? 1 : 0, c.addr = (uint64_t)(uintptr_t)si->si_addr;
         crash_fn(&c);
     }
@@ -1864,9 +1877,13 @@ int plat_stderr_path(char *out, size_t cap) {
     return 1;
 }
 
+static int err_out = 2;
+
+void plat_stderr_keep(int fd) { __atomic_store_n(&err_out, fd, __ATOMIC_RELEASE); }
+
 int plat_stderr_write(const void *p, size_t n) {
     for (const char *c = p; n;) {
-        ssize_t k = write(2, c, n);
+        ssize_t k = write(__atomic_load_n(&err_out, __ATOMIC_ACQUIRE), c, n);
         if (k < 0 && errno == EINTR) continue;
         if (k <= 0) return 0;
         c += k, n -= (size_t)k;
@@ -2051,9 +2068,14 @@ int plat_open_folder(const char *path) {
     posix_spawnattr_t a;
     posix_spawnattr_init(&a);
     posix_spawnattr_setflags(&a, POSIX_SPAWN_SETSID);
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    int err = __atomic_load_n(&err_out, __ATOMIC_ACQUIRE);
+    if (err != 2) posix_spawn_file_actions_adddup2(&fa, err, 2);
     char *argv[] = {"xdg-open", (char *)path, NULL};
     pid_t pid;
-    int e = posix_spawnp(&pid, "xdg-open", NULL, &a, argv, environ);
+    int e = posix_spawnp(&pid, "xdg-open", &fa, &a, argv, environ);
+    posix_spawn_file_actions_destroy(&fa);
     posix_spawnattr_destroy(&a);
     if (e) return 0;
     plat_thread_spawn(reap_main, (void *)(intptr_t)pid, "reap", 64 << 10);
@@ -2887,6 +2909,8 @@ int plat_restart(void) {
     snprintf(wait, sizeof wait, "%d.%llu", (int)getpid(), process_start((int)getpid()));
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
+    int err = __atomic_load_n(&err_out, __ATOMIC_ACQUIRE);
+    if (err != 2) posix_spawn_file_actions_adddup2(&fa, err, 2);
     spawn_close_from(&fa, 3);
     posix_spawnattr_t at;
     posix_spawnattr_init(&at);

@@ -1,4 +1,4 @@
-<!-- translation: lang=pt-BR source=docs/known-issues.md source-hash=063e9e94e9b5fbe2e4b3651731bde58519ee3bb2 reviewed=no -->
+<!-- translation: lang=pt-BR source=docs/known-issues.md source-hash=b6f05c554b4430e1105a886fcadb41ce4b2b707a reviewed=no -->
 <!-- languages -->
 [English](../known-issues.md) · **Português (Brasil)** · [Русский](../ru/known-issues.md) · [简体中文](../zh-Hans/known-issues.md)
 
@@ -8,7 +8,7 @@
 <!-- /languages -->
 # Problemas conhecidos
 
-Problemas que conhecemos na versão atual e o que os evita. Quando um deles é corrigido, ele sai desta lista e as notas de versão dizem isso. O [README](../../README.pt-BR.md#status-e-problemas-conhecidos) traz o estado geral do projeto.
+Problemas que conhecemos na versão atual e o que os evita. Quando um deles é corrigido, ele sai desta lista e as notas de versão dizem isso. O [README](../../README.pt-BR.md#status-e-problemas-conhecidos) traz o estado geral do projeto, e [Solução de problemas](troubleshooting.md) parte do que você vê quando outra coisa dá errado.
 
 ## Kernel do Linux
 
@@ -17,15 +17,15 @@ Problemas que conhecemos na versão atual e o que os evita. Quando um deles é c
   1 fps onde copia a sua memória para a GPU; onde compartilha essa memória pelo udmabuf ([guia do
   launcher](../launcher.md#linux-guest-memory), em inglês) ele ainda roda, mas mais lento e com travadas longas. Um
   kernel mais novo compilado sem userfaultfd, ou um sandbox que o bloqueia, dá no mesmo. O
-  launcher avisa na tela inicial (*Linux Kernel*), e o log do jogo nomeia o kernel numa linha
-  `mem: write watch off: ...` (`mem: write watch on` quando funciona). Atualize o sistema para o Linux 6.7 ou posterior;
+  launcher avisa na tela inicial (*Linux Kernel*), o jogo mostra um aviso por alguns segundos ao começar, e o log do
+  jogo nomeia o kernel numa linha `mem: write watch off: ...` (`mem: write watch on` quando funciona). Atualize o sistema para o Linux 6.7 ou posterior;
   o SteamOS 3.8 já tem.
 
 ## Gráficos
 
 - **O AMD FSR 3.1 e o FSR 4 podem mostrar falhas visuais no Windows**: manchas pretas ou escuras e cintilação enquanto a câmera ou o Link se movem, quando a cena é renderizada menor que a imagem, e rastros atrás de personagens em movimento. O upscaling bilinear, ou a cena no tamanho da janela sem upscaler, evita as manchas. Relatado ao projeto original como tangerineturtle1/NX2navi#794, tangerineturtle1/NX2navi#475 e tangerineturtle1/NX2navi#736.
 - **FSR 4 em Radeon RX 6000 (RDNA 2)**: o driver da AMD oferece o FSR 4 nessas placas e ele funciona, mas custa muito mais tempo de GPU do que nas placas mais novas (cerca de 12 ms por quadro em 1440p em uma RX 6750 XT). O FSR 3.1 é a opção mais leve nelas.
-- **No Linux com Mesa 26.2 ou 26.3, as placas Radeon com mesh shaders (RX 6000 e mais novas) desenham parte da cena pelo mesh fallback.** Os task shaders dessas versões do Mesa têm uma falha que terminava o jogo com "the GPU device was lost" segundos depois do início da sessão (visto numa RX 6800S). O jogo passa a usar o mesh fallback ali sozinho: a grama e outros objetos desse tipo custam um pouco de taxa de quadros e aparecem um instante depois na primeira vez em que são vistos numa partida. A linha `vk: mesh path:` do log diz quando isso acontece. Nenhuma versão do Mesa tem a correção ainda; quando uma tiver, uma versão posterior do jogo volta a desenhar nativamente nela. `mesh_fallback = 0` no `nx2saria.ini` desenha nativamente em qualquer Mesa.
+- **No Linux com Mesa 26.2.0 a 26.2.7 ou com Mesa 26.3, as placas Radeon com mesh shaders (RX 6000 e mais novas) desenham parte da cena pelo mesh fallback.** Os task shaders dessas versões do Mesa têm uma falha que terminava o jogo com "the GPU device was lost" segundos depois do início da sessão (visto numa RX 6800S). O jogo passa a usar o mesh fallback ali sozinho: a grama e outros objetos desse tipo custam um pouco de taxa de quadros e aparecem um instante depois na primeira vez em que são vistos numa partida. A linha `vk: mesh path:` do log diz quando isso acontece. O Mesa 26.2.8 tem a correção, e o jogo volta a desenhar nativamente nele; nenhuma versão 26.3 a tem ainda. `mesh_fallback = 0` no `nx2saria.ini` desenha nativamente em qualquer Mesa.
 - **No Linux, o jogo pode terminar com "the GPU device was lost" nas placas Radeon RX 400 e RX 500.** Os relatórios de sessão mostram isso em RX 480 e RX 580 com Mesa 26.2 e 26.3, segundos ou minutos depois do início da sessão, e com muito mais frequência a 45 quadros por segundo ou mais do que a 30. A causa ainda não é conhecida. *Limite de quadros* em 30 torna a queda mais rara. Se acontecer com você, abra uma issue com o `logs/nx2saria.log` e as linhas do kernel depois da queda (`journalctl -k -b`).
 
 ## Geração de quadros
@@ -45,4 +45,4 @@ Problemas que conhecemos na versão atual e o que os evita. Quando um deles é c
 
 ## Relatar um problema
 
-Abra uma issue em https://github.com/Larbaco/NX2Saria/issues e anexe `logs\nx2saria.log` (`logs/nx2saria.log` no Linux) da pasta do jogo.
+Abra uma issue em https://github.com/Larbaco/NX2Saria/issues e anexe `logs\nx2saria.log` (`logs/nx2saria.log` no Linux) da pasta do jogo. [Solução de problemas](troubleshooting.md#abrir-uma-issue) diz o que mais ajuda.

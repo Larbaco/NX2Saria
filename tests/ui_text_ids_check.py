@@ -5,7 +5,8 @@ import sys
 from pathlib import Path
 
 DESCRIPTION = ('Check that every text id of runtime/ui/ui_text.h is used, that id arithmetic is declared here, and '
-               'that the language tables of runtime/ui/ui_text.c hold a string for each id and for no other')
+               'that each language table of the menu in runtime/ui/ui_text.c (English, Russian, Brazilian Portuguese, '
+               'Simplified Chinese) holds a string for each id and for no other')
 ROOT = Path(__file__).resolve().parents[1]
 HEADER = 'runtime/ui/ui_text.h'
 SOURCE = 'runtime/ui/ui_text.c'
@@ -195,6 +196,8 @@ def check(header, source, others):
                 problems.append(f'{SOURCE}: {name} has no English string, so it shows as nothing in every language')
             else:
                 falls[table] = falls.get(table, 0) + 1
+                problems.append(f'{SOURCE}: {name} has no {MENU_TABLES[table]} string in {table}, so the menu shows '
+                                f'it in English there')
     return problems, {'ids': len(ids), 'named': sum(1 for n in ids if n in named),
                       'reached': sum(1 for n in ids if n not in named and n in reached),
                       'strings': {MENU_TABLES[t]: len(tabs[t]) + len(shared) for t in MENU_TABLES if t in tabs},
@@ -240,6 +243,14 @@ def self_test(root):
          'text_ru holds a string for UI_MENU_GONE, which'),
         ('an id without its English string', header, drop_string(source, 'text_en', 'UI_MENU_QUIT'), others,
          'UI_MENU_QUIT has no English string'),
+        ('a menu id without its Brazilian Portuguese string', header, drop_string(source, 'text_pt_br', 'UI_MENU_QUIT'),
+         others, 'UI_MENU_QUIT has no pt-BR string in text_pt_br'),
+        ('an id after the menu range without its Simplified Chinese string', header,
+         drop_string(source, 'text_zh_hans', 'UI_MENU_UPSCALING'), others,
+         'UI_MENU_UPSCALING has no zh-Hans string in text_zh_hans'),
+        ('a new id with its English string alone', add_id(header, 'UI_MENU_PLANTED'),
+         add_string(source, 'text_en', 'UI_MENU_PLANTED'), {**others, 'runtime/ui/planted.c': 'UI_MENU_PLANTED'},
+         'UI_MENU_PLANTED has no ru string in text_ru'),
         ('two strings for one id in one table', header, add_string(source, 'text_zh_hans', 'UI_MENU_QUIT'), others,
          'text_zh_hans holds two strings for UI_MENU_QUIT'),
         ('id arithmetic the list does not declare', header, source,
@@ -254,9 +265,7 @@ def self_test(root):
     )
     rc = 0
     _, fewer = check(header, drop_string(source, 'text_pt_br', 'UI_MENU_QUIT'), others)
-    if fewer['falls']['pt-BR'] == counts['falls']['pt-BR'] + 1:
-        print('ui_text_ids_check: self-test: an id without its Brazilian Portuguese string passes and is counted')
-    else:
+    if fewer['falls']['pt-BR'] != counts['falls']['pt-BR'] + 1:
         print(f'ui_text_ids_check: FAIL: self-test: a dropped translation was not counted: {fewer["falls"]}')
         rc = 1
     for what, h, s, o, want in cases:

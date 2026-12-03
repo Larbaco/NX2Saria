@@ -5,13 +5,11 @@
  using System.Collections.Generic;
  
  namespace Ryujinx.Graphics.Shader.StructuredIr
-@@ -70,7 +71,13 @@
+@@ -70,7 +71,11 @@
              // specify a format, we can just declare it without a format and the GPU will handle it.
              if (gpuAccessor.QueryHostSupportsImageLoadFormatted())
              {
 -                return TextureFormat.Unknown;
-+                // NX2NAVI: an integer image still needs its format: without one it is declared float, and a store of raw
-+                // words (Ocarina packs R11G11B10 itself and stores it through an R32UI view) converts them.
 +                TextureFormat integer = gpuAccessor.QueryTextureFormat(handle, cbufSlot);
 +
 +                AggregateType component = integer.GetComponentType();

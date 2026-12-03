@@ -1769,6 +1769,17 @@ def _nest(flat):
     return tree
 
 
+def keeps_name(folder, name):
+    probe = Path(tempfile.mkdtemp(dir=folder)) / name
+    try:
+        probe.write_bytes(b'')
+    except OSError:
+        return False
+    finally:
+        shutil.rmtree(probe.parent, True)
+    return True
+
+
 def made_up_game(out, steps=('exefs', 'romfs', 'lift', 'compile', 'shaders'), exe=True, kit='0.6.1'):
     import make_game
     out = Path(out)
@@ -1924,15 +1935,16 @@ class MakeGameTest(Tmp):
         (kits[1] / 'runtime' / 'h.h').write_text('#define V 2\n')
         self.assertEqual(go(kits[1])[:2], (1, 0))
 
-    def main_with(self, romfs, lift, compile_, rebuild=False):
+    def main_with(self, romfs, lift, compile_, rebuild=False, extra=()):
         sys.path.insert(0, str(self.layout.pydeps))
         saved = (self.mg.step_romfs, self.mg.step_lift, self.mg.step_compile, sys.argv)
         self.mg.step_romfs, self.mg.step_lift, self.mg.step_compile = romfs, lift, compile_
         source = ['--rebuild'] if rebuild else ['--nup', str(self.nup)]
-        sys.argv = ['make_game.py', *source, '--out', str(self.out), '--msys', str(self.msys),
+        sys.argv = ['make_game.py', *source, *extra, '--out', str(self.out), '--msys', str(self.msys),
                     '--until', 'compile']
+        self.mg_output = io.StringIO()
         try:
-            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            with contextlib.redirect_stdout(self.mg_output), contextlib.redirect_stderr(io.StringIO()):
                 self.mg.main()
             return 0
         except SystemExit as e:
@@ -1953,6 +1965,7 @@ class MakeGameTest(Tmp):
         def compile_(out, cache, msys, jobs, romfs_job, update):
             ran.append('compile')
             self.assertTrue(layout.is_file())
+            (out / self.mg.EXE_NAME).write_bytes(b'MZ')
 
         def interrupted(out, cache):
             lift(out, cache)
@@ -1971,6 +1984,56 @@ class MakeGameTest(Tmp):
                 self.assertEqual(self.main_with(self.mg.step_romfs, lift, compile_, rebuild=True), 0)
                 self.assertEqual(self.main_with(self.mg.step_romfs, lift, compile_, rebuild=True), 0)
             self.assertEqual(ran, ['lift', 'lift', 'compile'])
+
+    def test_a_rebuild_compiles_again_when_the_executable_is_gone(self):
+        quiet = mock.patch.object(self.mg, 'preflight', lambda *a, **k: None)
+        quiet.start()
+        self.addCleanup(quiet.stop)
+        calls = []
+
+        def lift(out, cache):
+            calls.append('lift')
+            (cache / 'lift').mkdir(exist_ok=True)
+            (cache / 'lift' / 'layout.json').write_text('[]')
+
+        def compile_(out, cache, msys, jobs, romfs_job=None, update=False):
+            calls.append('compile')
+            if romfs_job:
+                romfs_job.join()
+            (out / self.mg.EXE_NAME).write_bytes(b'MZ')
+        self.assertEqual(self.main_with(self.mg.step_romfs, lift, compile_), 0)
+        self.assertEqual(calls, ['lift', 'compile'])
+        self.nup.unlink()
+        (self.out / self.mg.EXE_NAME).unlink()
+        self.assertEqual(self.main_with(self.mg.step_romfs, lift, compile_, rebuild=True), 0)
+        self.assertEqual(calls, ['lift', 'compile', 'compile'])
+        self.assertTrue((self.out / self.mg.EXE_NAME).is_file())
+        self.assertIn(f"compile: the game's executable is missing ({self.mg.EXE_NAME}), so it is compiled again",
+                      self.mg_output.getvalue())
+        self.assertEqual(self.main_with(self.mg.step_romfs, lift, compile_, rebuild=True), 0)
+        self.assertEqual(calls, ['lift', 'compile', 'compile'])
+        self.assertNotIn('executable is missing', self.mg_output.getvalue())
+        shutil.rmtree(self.out / 'build-cache' / 'lift')
+        (self.out / self.mg.EXE_NAME).unlink()
+        self.assertEqual(self.main_with(self.mg.step_romfs, lift, compile_, rebuild=True), 0)
+        self.assertEqual(calls, ['lift', 'compile', 'compile', 'lift', 'compile'])
+        self.assertTrue((self.out / self.mg.EXE_NAME).is_file())
+        self.assertIn("the game's executable is missing", self.mg_output.getvalue())
+        (self.out / self.mg.EXE_NAME).unlink()
+        with mock.patch.object(self.mg, 'retune_due', return_value=True):
+            self.assertEqual(self.main_with(self.mg.step_romfs, lift, compile_, rebuild=True, extra=['--retune']), 0)
+        self.assertEqual(calls[-1], 'compile')
+        self.assertTrue((self.out / self.mg.EXE_NAME).is_file())
+        self.assertIn("the game's executable is missing", self.mg_output.getvalue())
+        for exe in ('ocarina.exe', 'ocarina'):
+            folder = self.tmp / 'products' / exe
+            folder.mkdir(parents=True)
+            (folder / exe).write_bytes(b'MZ')
+            with mock.patch.object(self.mg, 'EXE_NAME', exe):
+                self.assertFalse(self.mg.product_missing('compile', folder))
+                (folder / exe).unlink()
+                self.assertTrue(self.mg.product_missing('compile', folder))
+                self.assertFalse(self.mg.product_missing('lift', folder))
 
     def test_romfs_beside_lift_and_compile(self):
         real_romfs, seen = self.mg.step_romfs, {}
@@ -2486,6 +2549,8 @@ class MakeGameTest(Tmp):
         def fake(name):
             def step(*args, **kw):
                 ran.append(name)
+                if name == 'compile':
+                    (self.out / self.mg.EXE_NAME).write_bytes(b'MZ')
             return step
 
         def build():
@@ -2528,25 +2593,36 @@ class MakeGameTest(Tmp):
             (self.out / 'nx2navi.ini').write_text('vsync = on\nbind_a = key:f   # jump\n')
             others, ev, runs = build()
             self.assertEqual((others, states(ev), runs), ([], ['start', 'done'], 2))
-            shutil.rmtree(self.out / 'romfs-patches-pc')
+            followed = 'drawn from Test pack 2 (CC0 1.0); the keyboard prompts follow 1 remapped button (A: f)\n'
+            self.assertEqual(record.read_text(), followed)
+            record.unlink()
+            self.assertEqual(build()[2], 2)
+            self.assertEqual(record.read_text(), followed)
+            (self.out / 'nx2navi.ini').write_text('vsync = on\nbind_a = key:f   # jump\nbind_B = pad:north\n')
             self.assertEqual(build()[2], 3)
-            (art / 'T_X_B_White.png').write_bytes(b'picture two')
+            self.assertEqual(record.read_text(), 'drawn from Test pack 2 (CC0 1.0); the gamepad prompts follow 1 '
+                                                 'remapped button (B: north), the keyboard prompts 1 (A: f)\n')
+            (self.out / 'nx2navi.ini').write_text('vsync = on\nbind_a = key:f   # jump\n')
             self.assertEqual(build()[2], 4)
+            shutil.rmtree(self.out / 'romfs-patches-pc')
+            self.assertEqual(build()[2], 5)
+            (art / 'T_X_B_White.png').write_bytes(b'picture two')
+            self.assertEqual(build()[2], 6)
             st = json.loads((self.out / 'build-cache' / 'state.json').read_text())
             del st['steps']['lift']
             (self.out / 'build-cache' / 'state.json').write_text(json.dumps(st))
             others, ev, runs = build()
-            self.assertEqual((others, states(ev), runs), (['compile', 'lift'], ['skip'], 4))
+            self.assertEqual((others, states(ev), runs), (['compile', 'lift'], ['skip'], 6))
             (kit / 'prompt-art' / 'fail').write_bytes(b'')
             (art / 'T_X_Y_White.png').write_bytes(b'picture three')
             with self.assertRaises(SystemExit):
                 build()
             self.assertEqual(record.read_text(), 'not drawn: drawing them failed (the build log says why)\n')
             (kit / 'prompt-art' / 'fail').unlink()
-            self.assertEqual(build()[2], 5)
-            self.assertEqual(record.read_text(), 'drawn from Test pack 2 (CC0 1.0)\n')
+            self.assertEqual(build()[2], 7)
+            self.assertEqual(record.read_text(), followed)
             shutil.rmtree(kit / 'prompt-art')
-            self.assertEqual(build(), ([], [{'ev': 'step', 'step': 'prompts', 'state': 'skip'}], 5))
+            self.assertEqual(build(), ([], [{'ev': 'step', 'step': 'prompts', 'state': 'skip'}], 7))
             self.assertTrue((self.out / 'romfs-patches-xbox' / 'manifest.tsv').is_file())
             self.assertTrue(record.read_text().startswith('not drawn: this version carries no button art ('))
 
@@ -2571,6 +2647,8 @@ class MakeGameTest(Tmp):
         def fake(name):
             def step(*args, **kw):
                 ran.append(name)
+                if name == 'compile':
+                    (self.out / self.mg.EXE_NAME).write_bytes(b'MZ')
             return step
 
         def build(*source):
@@ -3793,9 +3871,9 @@ class FileCheckTest(Tmp):
         self.assertNotEqual(logic_digest(a), logic_digest(c))
 
 
-PROMPT_LOGIC = ('ad59f2c4533f6ea2630b916ef5f3695f72daffe9b2b7663eea4168a4f08e4249',
-                {'pad_prompts.py': '9bea69a5e0b9d7ec6250fe332176a9b485ecb11bcd718401e16b9045f8b5d3d5',
-                 'prompt_art.py': '043ecee5411d3b060b6f1b1c9d12708559df3ab5b618743cda929c4af867ca96',
+PROMPT_LOGIC = ('d65e5ed91e94f72b4623eb41b6dbdbaf42ae0dde20ab73254c0387f5f0e8fe7e',
+                {'pad_prompts.py': '3fd123d30ffbe28b9b4e7af2e67747ede543875a3f422e1658017c923d5b2a40',
+                 'prompt_art.py': 'e011c567d29790d0786ef7c2c5f7cdedcd7bb9c31c899204cbcfd557d8940a2a',
                  'button_icons.py': '79a5b9d99c36d227838777e1338f0ffc7b2231fb5350a059a996b61b724319b9'})
 
 
@@ -3868,6 +3946,66 @@ class PromptToolsTest(Tmp):
         content, used = romfs.load('UI/dict.bntx.zs')
         self.assertEqual((content, used.dict_id()), (b''.join(samples[:50]), dic.dict_id()))
 
+    def test_pad_prompts_follow_the_pad_binds(self):
+        import prompt_art
+        pp = self.pp
+        ini = ('[input]\n# bind_X = pad:south\nbind_A = pad:south, key:E\nbind_B = pad:east, key:lctrl  ; swapped\n'
+               'bind_Y = key:q\nbind_L = pad:default, pad:r\nbind_ZR = pad:lpaddle1, pad:zl\nbind_PLUS = pad:back\n'
+               'bind_MINUS = none\nbind_UP = pad:north\nbind_LCLICK = pad:rstick\nbind_R = pad:lpaddle2\n')
+        self.assertEqual(prompt_art.pad_binds(ini), {'A': 'south', 'B': 'east', 'ZR': 'zl', 'PLUS': 'back',
+                                                     'UP': 'north', 'LCLICK': 'rstick'})
+        self.assertEqual(prompt_art.pad_binds(None), {})
+        self.assertEqual(prompt_art.key_binds(ini), {'A': 'e', 'B': 'lctrl', 'Y': 'q'})
+        for style, s in prompt_art.STYLES.items():
+            for layout, face in pp.FACE.items():
+                with self.subTest(style=style, layout=layout):
+                    before = ({b: s['glyph'][face.get(b, b)] for b in set(pp.GLYPHS.values())},
+                              {b: s['note'][face.get(b, b)] for b in pp.NOTES.values()})
+                    self.assertEqual(pp.pad_pictures(style, layout), before)
+                    self.assertEqual(pp.pad_pictures(style, layout, {}), before)
+                    glyph, note = pp.pad_pictures(style, layout, {'A': face['B'], 'B': face['A']})
+                    swapped = ({**before[0], 'A': before[0]['B'], 'B': before[0]['A']},
+                               {**before[1], 'A': before[1]['B'], 'B': before[1]['A']})
+                    self.assertEqual((glyph, note), swapped)
+                    glyph, note = pp.pad_pictures(style, layout, prompt_art.pad_binds(ini))
+                    self.assertEqual(glyph, {**before[0], 'A': s['glyph']['south'], 'B': s['glyph']['east'],
+                                             'ZR': s['glyph']['ZL'], 'PLUS': s['glyph']['MINUS'],
+                                             'DPAD_UP': s['glyph']['north'], 'LSTICK_PRESS': s['glyph']['RSTICK_PRESS']})
+                    self.assertEqual(note, {**before[1], 'A': s['note']['south'], 'B': s['note']['east']})
+        glyph, note = pp.pad_pictures('xbox', 'position', {'L': 'dpad_left', 'X': 'l'})
+        self.assertEqual((glyph['L'], note['L'], note['X']), (prompt_art.STYLES['xbox']['glyph']['DPAD_LEFT'],
+                                                              prompt_art.STYLES['xbox']['note']['L'],
+                                                              prompt_art.STYLES['xbox']['note']['L']))
+        xbox = prompt_art.STYLES['xbox']['glyph']
+        glyph, note, lit, reference = pp.pictures(None, 'xbox', 'position', {}, {'A': 'l', 'UP': 'north', 'X': 'dpad_up'})
+        self.assertEqual((glyph['A'], glyph['DPAD_UP'], glyph['X'], reference), (xbox['L'], xbox['north'],
+                                                                                   xbox['DPAD_UP'], xbox['east']))
+        self.assertEqual(lit, {xbox[b] for b in ('DPAD_UP', 'DPAD_DOWN', 'DPAD_LEFT', 'DPAD_RIGHT', 'DPAD_UPDOWN',
+                                                 'DPAD_LEFTRIGHT')})
+        self.assertEqual({b for b, rel in glyph.items() if rel in lit},
+                         {'DPAD_DOWN', 'DPAD_LEFT', 'DPAD_RIGHT', 'DPAD_UPDOWN', 'DPAD_LEFTRIGHT', 'X'})
+        self.assertEqual(prompt_art.binds_followed(None), '')
+        self.assertEqual(prompt_art.binds_followed('bind_A = key:default, pad:default\n'), '')
+        self.assertEqual(prompt_art.binds_followed('bind_A = pad:south\nbind_B = pad:east\n'),
+                         'the gamepad prompts follow 2 remapped buttons (A: south, B: east)')
+        self.assertEqual(prompt_art.binds_followed(ini),
+                         'the gamepad prompts follow 6 remapped buttons (A: south, B: east, ZR: zl, PLUS: back, '
+                         'UP: north, LCLICK: rstick), the keyboard prompts 1 (Y: q)')
+        self.assertEqual(prompt_art.binds_followed('bind_A = pad:south, key:E, key:lshift\nbind_B = pad:east, key:lctrl\n'),
+                         'the gamepad prompts follow 2 remapped buttons (A: south, B: east)')
+        self.assertEqual(prompt_art.binds_followed('bind_A = key:f\n'), 'the keyboard prompts follow 1 remapped button '
+                                                                       '(A: f)')
+        self.assertEqual(pp.pc_keys(ini), {**pp.PC_KEYS, 'A': 'e', 'B': 'lctrl', 'Y': 'q'})
+        every = ''.join(f'bind_{b} = pad:south, key:x\n' for b in prompt_art.PAD_BUTTONS)
+        every += ''.join(f'bind_{b} = key:x\n' for b in prompt_art.PC_KEYS if b not in prompt_art.PAD_BUTTONS)
+        long_line = prompt_art.binds_followed(every)
+        self.assertEqual(long_line, 'the gamepad prompts follow 16 remapped buttons (A: south, B: east, X: west, Y: north, '
+                                    'L: l, R: r, ZL: zl, ZR: zr and 8 more), the keyboard prompts 20 (A: x, B: x, X: x, '
+                                    'Y: x, L: x, R: x, ZL: x, ZR: x and 12 more)'.replace('B: east', 'B: south')
+                         .replace('X: west', 'X: south').replace('Y: north', 'Y: south').replace('L: l', 'L: south')
+                         .replace('R: r,', 'R: south,').replace('ZL: zl', 'ZL: south').replace('ZR: zr', 'ZR: south'))
+        self.assertLess(len('drawn from JulioCacko, FREE Input Prompts Pack 1.4 (CC0 1.0); ' + long_line), 400)
+
     def test_the_prompts_key_is_the_one_installs_have(self):
         import make_game
         kit = self.tmp / 'kit'
@@ -3877,7 +4015,7 @@ class PromptToolsTest(Tmp):
         out = self.tmp / 'game'
         out.mkdir()
         ident = 'nup C:\\dumps\\game.nup 28000000000 1760000000'
-        released = 'ad59f2c4533f6ea2630b916ef5f3695f72daffe9b2b7663eea4168a4f08e4249'
+        released = 'd65e5ed91e94f72b4623eb41b6dbdbaf42ae0dde20ab73254c0387f5f0e8fe7e'
         with mock.patch.object(make_game, 'KIT', kit):
             pictures = make_game.tree_digest(kit / 'prompt-art', ('**/*.png',))
             binds = make_game.sha256_bytes(b'[]')
@@ -6222,6 +6360,74 @@ class BeginInstallTest(Tmp):
         self.assertIn('31 GB free', rows['Install Folder'].desc[0])
         self.assertIn('(31 GB free)', rows['Begin Installation'].desc[0])
 
+    def built_folder(self, name='game'):
+        game = self.tmp / name
+        files = [('exefs', n) for n in ('main', 'main.npdm', 'sdk', 'subsdk0', 'rtld')]
+        for parts in (*files, ('romfs', 'romfs.bin'), ('romfs', 'index.json')):
+            (game.joinpath(*parts)).parent.mkdir(parents=True, exist_ok=True)
+            game.joinpath(*parts).write_bytes(b'x')
+        (game / 'build-cache').mkdir()
+        (game / 'build-cache' / 'state.json').write_text(
+            json.dumps({'version': 2, 'input': {'nup': 'x'}, 'steps': {'exefs': {}, 'romfs': {}}}), encoding='utf-8')
+        return game
+
+    def test_a_folder_with_an_earlier_build_needs_no_dump(self):
+        from launcher import build
+        from launcher.ui import app
+        game = self.built_folder()
+        self.assertTrue(build.builds_on(game))
+        (game / 'romfs' / 'index.json').unlink()
+        self.assertFalse(build.builds_on(game))
+        game = self.built_folder('no-npdm')
+        (game / 'exefs' / 'main.npdm').unlink()
+        self.assertFalse(build.builds_on(game))
+        game = self.built_folder('no-input')
+        (game / 'build-cache' / 'state.json').write_text(
+            json.dumps({'version': 2, 'steps': {'exefs': {}, 'romfs': {}}}), encoding='utf-8')
+        self.assertFalse(build.builds_on(game))
+        self.assertFalse(build.builds_on(''))
+        game = self.built_folder('game2')
+        App, a = mock_app(self, game)
+        a.dumps = []
+        a.settings['desktop_shortcut'] = False
+        a.game_dir.return_value = str(game)
+        with mock.patch.object(app.toolchain, 'download_due', lambda layout, version: False):
+            rows = {r.label: r for r in App.rows_first_run(a) if r.label}
+        self.assertEqual(rows['Game Dump'].value, 'Not needed')
+        begin = rows['Begin Installation'].desc[0]
+        self.assertIn('the dump is not read', begin)
+        self.assertIn(app.UPDATE_TAKES, begin)
+        self.assertNotIn('20 to 45', begin)
+        self.assertNotIn('170 MB', begin)
+        with mock.patch.object(app.toolchain, 'download_due', lambda layout, version: True):
+            rows = {r.label: r for r in App.rows_first_run(a) if r.label}
+        self.assertIn('170 MB of build tools first', rows['Begin Installation'].desc[0])
+        App.begin_install(a)
+        a.choose_dump.assert_not_called()
+        job = a.run_job.call_args[0][0]
+        self.assertIsInstance(job, jobs.InstallJob)
+        self.assertEqual(job.dump, '')
+        self.assertIn('--rebuild', [str(x) for x in job.args()])
+        self.assertIn(f'install: {game} holds the game files of an earlier build: the game is built again from '
+                      'them, with no dump chosen', ''.join(a.ctx.log_tail(200)))
+
+    def test_a_new_folder_still_asks_for_the_dump(self):
+        from launcher.ui import app
+        game = self.tmp / 'empty'
+        App, a = mock_app(self, game)
+        a.dumps = []
+        a.game_dir.return_value = str(game)
+        rows = {r.label: r for r in App.rows_first_run(a) if r.label}
+        self.assertEqual(rows['Game Dump'].value, 'Choose your .nup file')
+        self.assertEqual(rows['Begin Installation'].desc[0], 'Choose your dump first: select Game Dump above.')
+        a.settings['dump'] = str(self.tmp / 'game.nup')
+        rows = {r.label: r for r in App.rows_first_run(a) if r.label}
+        self.assertIn('20 to 45 minutes', rows['Begin Installation'].desc[0])
+        del a.settings['dump']
+        App.begin_install(a)
+        a.choose_dump.assert_called_once()
+        a.run_job.assert_not_called()
+
     def test_a_game_folder_whose_path_is_too_long_is_refused_first(self):
         from launcher import paths
         most = paths.WINDOWS_PATH_MAX - 1 - paths.LONGEST_IN_GAME
@@ -6663,7 +6869,7 @@ class WindowTest(Tmp):
         r = subprocess.run([sys.executable, '-m', 'launcher', '--root', str(self.tmp / 'w'), '--selftest'],
                            cwd=ROOT, capture_output=True, text=True, timeout=180)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn('27 screens drawn', r.stdout)
+        self.assertIn('28 screens drawn', r.stdout)
 
 
 class TelemetryHiddenTest(Tmp):
@@ -6731,6 +6937,13 @@ class TelemetryHiddenTest(Tmp):
         a.question_end("don't send")
 
 
+def _fnv_hex(text):
+    h = 0x811C9DC5
+    for b in text.encode():
+        h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
+    return f'{h:08X}'
+
+
 class ModsTest(Tmp):
     def setUp(self):
         super().setUp()
@@ -6780,12 +6993,22 @@ class ModsTest(Tmp):
 
     def test_what_the_game_cannot_use_is_named(self):
         self.file('Plugin/exefs/subsdk9')
+        self.file('Refused/exefs/subsdk8')
+        self.file('Main/exefs/main')
+        self.file('0400486024DEC000/Lichii/romfs/x')
+        key = _fnv_hex('Refused/exefs/subsdk8')
+        (self.game / 'build-cache').mkdir(exist_ok=True)
+        (self.game / 'build-cache' / 'plugins.status').write_text(
+            f'{key}\t00000000\tunsupported\tsubsdk8\tit has no DT_INIT, so nothing would start it\n')
         self.file('Other/atmosphere/contents/01007EF00011E000/romfs/x')
         self.file('Readme only/readme.txt')
         self.file('Old patch/exefs/0123456789ABCDEF0123456789ABCDEF.ips', 'PATCHEOF')
         self.file('Patch/exefs/E0F3CCFAF50065AE4EA01EB5AEB13B1A.ips', 'PATCHEOF')
         found = {m.name: m for m in self.mods.scan(self.game)}
-        self.assertIn('code module', found['Plugin'].problem)
+        self.assertEqual((found['Plugin'].problem, found['Plugin'].plugins), ('', 1))
+        self.assertIn('no DT_INIT', found['Refused'].problem)
+        self.assertIn('exefs/main', found['Main'].problem)
+        self.assertEqual(found['Lichii'].problem, '')
         self.assertIn('01007EF00011E000', found['Other'].problem)
         self.assertIn('nothing the game reads', found['Readme only'].problem)
         self.assertIn('another version', found['Old patch'].problem)
@@ -6835,6 +7058,11 @@ class ModsTest(Tmp):
             self.assertEqual(self.tree(), ['Device.zip'])
             with self.assertRaises(self.mods.ModError):
                 self.mods.add(self.game, self.folder / 'Device.zip')
+            self.assertEqual(self.tree(), ['Device.zip'])
+        elif not keeps_name(self.tmp, 'CON.pchtxt'):
+            self.assertEqual(len(done), 1)
+            self.assertTrue(done[0].startswith('Device.zip was not unpacked: '), done[0])
+            self.assertIn('CON.pchtxt', done[0])
             self.assertEqual(self.tree(), ['Device.zip'])
         else:
             self.assertEqual(self.tree(), ['Device.zip', 'Device/exefs/CON.pchtxt', 'Device/romfs/a.txt'])

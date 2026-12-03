@@ -37,7 +37,7 @@ bottom row has *Continue* and *Quit game*.
 Test hooks (`runtime/ui/menu.cpp`): `NX2SARIA_MENU_TEST=<frame>[:<frames per page>]` opens the menu at that presented
 frame and saves one swapchain shot per tab into `NX2SARIA_MENU_TEST_DIR`;
 `NX2SARIA_MENU_TEST_SET=<frame>:<key>=<value>[,...][;...]` sets settings at given frames without input (`SAVE=1`
-writes the settings file, `FOCUS=<key>` puts the cursor on that setting's row).
+writes the settings file, `FOCUS=<key>` puts the cursor on that setting's row, `RESTART=1` presses Restart now).
 
 Threads: the event functions are called by the window thread, `menu_toggle()` by whichever thread polls the pad, the
 overlay functions by the present path under its lock. ImGui itself runs on the present path only.
@@ -241,8 +241,7 @@ The Triforce, its top at (x, y), `h` high, drawn with the title. It is equilater
 
 ### `make_context()`
 
-The window switcher on Ctrl+Tab is turned off: the menu is one window, and the switcher would list its inner windows
-by their ids.
+Dear ImGui's navigation is set up by `runtime/ui/imgui_nav.h` `imgui_nav_setup()`.
 
 ### `menu_vk_check()`
 
@@ -289,6 +288,12 @@ them for the glyphs they lack; without them the menu keeps Roboto alone.
 
 - Text the menu shows that no catalog row holds, a mod's cheat names and its folder name, both read from disk at
   runtime, is added to the builder too. Their glyphs would otherwise fall back to the missing-glyph box.
+- So are the characters asked for since by text read at run time (`menu_glyphs_want()`). Each goes to the first font
+  whose character map has it: Roboto, then the system font of the menu's language when that is a CJK one, then the
+  other CJK system fonts in `kCjk[]` order. Roboto gets its ranges (`kRanges[]`) plus those characters; the game's
+  ClarimoUDPE keeps `kRanges[]` alone. A character no font has stays out and is drawn as `?`. The log line of the
+  atlas counts the glyphs added and the characters in no font, with the atlas's size in pixels and MiB and the time
+  the atlas took to make, so the cost of the glyphs shows in a player's log.
 - The title font is added after the text font's merges, which go to the font added last.
 - What the title face shows in the CJK languages: the menu's title and tabs (Simplified Chinese menu text) and the
   boot screen's title (the game's language).
@@ -304,6 +309,28 @@ them for the glyphs they lack; without them the menu keeps Roboto alone.
 The atlas for a scale. While the scale keeps changing (the window being resized), the atlas is made again only once it
 has held for a quarter of a second, and the old one is drawn scaled meanwhile (`io.FontGlobalScale`): each atlas reads
 the system fonts from disk and waits for the queue to upload. 0 when no atlas could be made.
+
+At the same scale it is made again when `menu_glyphs_want()` asked for characters since the last one: before the
+frame starts, so a name drawn without its glyphs has them a frame later, and at most once per half second
+(`g_want_built_ns`), since each atlas reads the system fonts from disk again (characters typed one by one into the
+search field come in batches). If that atlas cannot be made (`menu_font_upload()` refused, the GPU short of memory for
+the larger texture), it is made again without the added glyphs and none are added for the rest of the session
+(`g_want_off`), so the menu stays usable instead of closing for the session as a failed atlas does. The log line of
+each atlas carries its number (`g_atlas_n`); the first 8 are logged, then the 16th, 32nd and so on.
+
+### `menu_glyphs_want()`
+
+Text the menu draws that it reads at run time, the files, folder, figure name and nickname of the Amiibo tab
+(`runtime/ui/amiibo_page.cpp`) and its filter field, asks here for its characters. Those the atlas's text font already
+has (`FindGlyphNoFallback`), and ASCII, are skipped; the others join `g_want`, kept sorted, and the next `fonts_for()`
+makes the atlas again with them (`fonts_up()`). Every character is asked for once: one the fonts lack stays in
+`g_want`, so it does not make the atlas again each frame. `g_want` holds at most `WANT_MAX` (4096) characters; past
+that they are counted (`g_want_over`) and drawn as `?`. Before there is an atlas every character past ASCII is kept,
+and `fonts_up()` leaves out those `kRanges[]` already holds.
+
+The other way, all of the common CJK ranges in the atlas, was measured against this: about 2,500 Simplified Chinese
+characters at 26 px per 1080 lines, more at higher resolutions, in an RGBA atlas that every scale change makes again
+from the system fonts. The glyphs of the names a player has are a few hundred at most.
 
 ### `test_parse()`
 
@@ -323,6 +350,12 @@ The test hooks:
   note). `FOCUS=<key>` (the `NX2SARIA_` prefix optional) puts the cursor on that setting's row and scrolls it into
   view when the row is next drawn (`opt_focus_key()`); for a bind cell, use `BIND_<action>#<cell>` with cell 0..2.
   `FOCUS` does not switch tabs.
+  `RESTART=1` does what the restart box's Restart now does (`gfx_window_request_restart()`): the game closes and
+  starts again with the same command line and environment (`runtime/platform/linux.c` `plat_restart()`). It first
+  takes `NX2SARIA_MENU_TEST_SET`, `NX2SARIA_MENU_TEST` and `NX2SARIA_MENU_TEST_CLICK` out of the environment, so the
+  new process does not repeat the test's changes and restart again; the rest (an input script, a boot map) it keeps.
+  A setting that needs a restart is proved by `<frame>:<KEY>=<value>,SAVE=1;<later frame>:RESTART=1`: the new
+  process reads it from the settings file. `tools/run_game.py` follows the new process (`follow_restarts()`).
 
 `g_test`: `at[]` holds the `NX2SARIA_MENU_TEST` frames, in order; `n_at` how many and `next_at` the next to open at;
 `opened` the frame the hook opened the menu (0 not yet); `page` the tab being shot (-1 none); `n_sets` and `next_set`
@@ -849,7 +882,8 @@ window thread follows `FULLSCREEN` / `WINDOW_SIZE`, and `VK_PRESENT` follows at 
 
 ### `pad_events()`
 
-In the tab mode the buttons of `NX2SARIA_INPUT_SCRIPT` are added (`runtime/input/input.c` `input_script_buttons()`), so a
+In the tab mode, and in the settings menu More settings opened from it (`g_more_open`), the buttons of
+`NX2SARIA_INPUT_SCRIPT` are added (`runtime/input/input.c` `input_script_buttons()`), so a
 test run reaches the tab's rows; Plus, which has no ImGui key, is kept as a press in `g_pad_plus`, only in the tab
 mode and dropped on a reset, so a Plus from another menu never closes the tab.
 
@@ -930,8 +964,28 @@ reason, so `runtime/ui/pause_tab.c` shows the System page again.
 
 ### `pause_tab_rows()`
 
-The tab's page: the Picture rows of `tab_screen()` that a player looks for in a pause menu, with the same row functions,
-so their notes ("after restart", the disabled sharpening) are the settings menu's.
+The tab's page: the Picture rows of `tab_screen()` a player looks for in a pause menu (the quality preset with its
+confirmation, the frame limit, VSync, the upscaler, anti-aliasing, frame generation, HDR where the window's surface
+offers HDR10 or it is on, sharpening, anisotropic filtering, and with the widescreen patches the picture's shape and
+the HUD's place, whose notes say "after restart"), then Sound (`rows_sound()`), Controls without the bindings
+(`rows_controls()`) and Game (`rows_game()`), each under its tab's name as a group, with the same row functions as the
+settings menu. Last, "More settings…" (`g_more_req`). Left out: the bindings (their cells wait for a press, and L, B
+and Plus close the tab), the saves (a file dialog), the testing rows, the debug menu, Cheats and Amiibo, the window
+and the GPU: all in the settings menu, which More settings opens.
+### `rows_sound()`
+
+The Sound tab's rows, for the tab and for `tab_sound()`.
+
+### `rows_controls()`
+
+The Controls tab's rows without the bindings page (`binds_rows()`), whose cells wait for a press: for the pause menu's
+settings tab and for `tab_controls()`, which adds the bindings after them.
+
+### `rows_game()`
+
+The Game tab's rows a player looks for in a pause menu: the game's language, the operation mode, playing in the
+background, the message speed, the amiibo daily limit and Discord. The frame limit is in Picture; the saves'
+export and import (a file dialog), the testing rows and the debug menu stay in `tab_game()` only.
 
 ### `pause_tab_label()`
 
@@ -942,14 +996,19 @@ The tab's name: "NX2Saria", or `UI_MENU_PAUSE_TAB` with `pause_settings_tab_name
 The tab's name in the pause menu's header, on the background list, at the box `runtime/ui/pause_tab.c` `header_tick()`
 works out, in picture fractions turned into the window's pixels with `gfx_picture_rect()`. The plate runs from the
 picture's top down to 0.545 of the box's height below its centre (y 878 in layout units, where the game's plate ends),
-as wide as the box. The text is in the menu's first font, the game's own text face with the system's CJK glyphs
-merged (the title face drew "设置" thin and small), at 0.28 of the box's height, the game's category text size, and
-shrinks to fit 0.92 of the box's width ("Configurações").
+as wide as the text and a margin of half the box's height, at most the box. The text's centre is 0.06 of the box's
+height below the box's: on the bench the game's category names sit about 13 units lower than the box's centre. The text is in the menu's first font, the game's own text face with the system's CJK glyphs
+merged (the title face drew "设置" thin and small), at 0.28 of the box's height, the game's category text size (0.38 for a name with CJK characters, the UTF-8 lead
+bytes 0xe3 to 0xe9: on the bench the system's CJK face drew "设置" at two thirds of the game's "系统" at the same size), and
+shrinks to fit 0.94 of the box's width ("Configurações").
 
 ### `layout_pause_tab()`
 
 The open tab: one window over the page box of `runtime/ui/pause_tab.c` `plus_tick()`, with the rows, the box "Apply your
-changes?" and the boxes after an Apply. The first row takes the cursor on the first frame. `g_modal` is cleared at the
+changes?", the preset's confirmation and the boxes after an Apply. The first row takes the cursor on the first frame.
+More settings, with no box up, ends the tab mode without closing the menu: `g_pause_tab` cleared, the settings menu
+asked for its Controls tab, `runtime/ui/pause_tab.c` told (`pause_tab_set_open()`, `pause_tab_more()`), and
+`g_more_open` keeps the time, so the menu's close logs how long it was open. `g_modal` is cleared at the
 start of each frame, as `restart_confirm()` does for the settings menu: the boxes set it while they are up. L (or Q), B (or Esc) and
 Plus leave it as Continue leaves the settings menu (`leave_menu()`), unless a box is open. It closes by itself when the
 pause menu's page has not been seen for `SEEN_MS` (the pause menu closed under it), and with
@@ -1017,6 +1076,22 @@ The one-time notice of the quality preset (`cfg_preset_notice_due`): a player wh
 gets another tier than the game as shipped is told once, at the first frame the game runs with no other notice up,
 which preset is in use and where it is set. The state file keeps it shown (`cfg_preset_notice_done`). It stays 8
 seconds, longer than other notices: it says how to go back as well.
+
+### `write_watch_notice_tick()`
+
+Linux, once a session, after the preset's notice: when the write watch is off
+(`runtime/platform/platform.h` `plat_write_watch_state()`: a kernel older than 6.7, or one that refused asynchronous
+userfaultfd write protection), a notice of 12 seconds says the game runs very slowly and that Linux 6.7 or later fixes
+it, with the kernel's version (`UI_MENU_WW_OFF_NOTICE`). The launcher says the same on its home screen, but a player who
+starts the game another way (a Steam shortcut, a script) saw nothing but a frame rate of about 1. It waits while the
+menu or a capture is up or another notice shows; a line in the log says it was shown.
+
+### `memory_notice_wait()`, `ram_warn_tick()`
+
+`memory_notice_wait()`: the reason a memory notice waits, the same for both (below). `ram_warn_tick()`: the notice of
+almost full system memory (`runtime/ram_warn.c`), `UI_MENU_RAM_WARN` through `notice()` for `VRAM_WARN_SHOW_MS`, with
+the same waits; it comes after the video memory one in the frame, so when both are due the second waits for the first
+(another notice is up).
 
 ### `vram_warn_tick()`
 
@@ -1134,7 +1209,8 @@ in the menu's look. It shows once the capture is written, so the capture's own p
 - With `NX2SARIA_MENU_TEST_DEBUG` set the test shoots the debug menu's tabs instead.
 - The pause menu's settings tab: its request opens the menu in the tab mode (`g_pause_tab`); while the menu is closed
   the overlay is drawn as long as the tab's name shows in the pause menu's header (`pause_tab_view()`), and the name is
-  drawn on every frame the tab is on, selected while the tab is open.
+  drawn on every frame the tab is on, selected while the tab is open, and not while the settings menu itself is open
+over the pause menu (its dimmed backdrop would have the name over it).
 - When the game started waiting for an amiibo, its list opens over the game.
 - `g_open` is read again after taking the reset: the menu may have opened since the first read (F1 on the window
   thread while the overlay alone was drawn), and that frame's reset would be spent on an overlay frame, so the first
@@ -1170,6 +1246,30 @@ step with its count and a bar. The input queue is left alone: keys pressed now r
 - No `ImGui_ImplVulkan_NewFrame`, for the same reason as in `overlay_frame()`.
 - The box has a filled bar while there is a count, else a sweeping segment.
 - The title's size is scaled by `io.FontGlobalScale`, as `GetFontSize` scales the body's.
+
+## `runtime/ui/imgui_nav.h`
+
+### `imgui_nav_setup()`
+
+What the menu changes in a new Dear ImGui context's navigation, by its internal fields (`imgui_internal.h`):
+
+- The window switcher on Ctrl+Tab is turned off: the menu is one window, and the switcher would list its inner windows
+  by their ids.
+- The key whose release toggles the menu layer (`NavWindowingToggleKey`) starts as Left Alt, not `ImGuiKey_None`.
+  Dear ImGui 1.91.9 (`NavUpdateWindowing()`) sets that key only when Alt is pressed, but the pad's Menu button (the
+  menu's `B_Y`, `ImGuiKey_GamepadFaceLeft`) also starts the toggle. When a keyboard navigation key (Space, Enter,
+  Escape, an arrow) is down in the next frame, the input source turns to keyboard, and the keyboard branch then asks
+  `IsKeyReleased(ImGuiKey_None)`. `GetKeyData()` asserts on that key (`IsNamedKey(key)`, `imgui.cpp` line 8787), and
+  the player's game ends in `abort (0x16)`.
+- The telemetry had 14 `abort (0x16)` crashes on Windows in 30 days up to 2026-12-02, from 0.24.0 to 0.28.0; ten of
+  them at offsets close together that grow with each version, as the same function would. The first with a name, from
+  0.28.0, is `nx2saria+0x105a6b55 = ImGui::IsKeyReleased(ImGuiKey)+0x75`: in the release's prebuilt runtime
+  (`lib/libnx2navirt.a`) that is the return address of the `_assert` call for line 0x2253 (8787) inside
+  `IsKeyReleased()`.
+- With Left Alt there, the keyboard branch reads a real key: not down, so the toggle is dropped, as when Alt is let go.
+  The key is set by Dear ImGui only from Alt itself, so it never goes back to `ImGuiKey_None`.
+- `tests/imgui_nav_check.py` plays the pad's Menu button with Escape, then with an arrow, and Alt alone. Without the
+  setup it hits the same assertion; with it, none.
 
 ## `runtime/ui/option_rows.h`
 
@@ -1827,6 +1927,8 @@ label's font, NULL for the current one. True when selected: call `ImGui::EndTabI
 
 A tab's name in the game's pause menu header, drawn without a widget: the selected category's plate (`a` to `b`)
 behind it when `current`, the text centred on `text_at` with a soft shadow, in `font` at `font_px`, all at `alpha`.
+The text is drawn twice, the second a little to the right (`font_px / 36`, at least 0.6 px), for the weight of the
+game's category names.
 
 ## `runtime/ui/menu_skin.cpp`
 
@@ -2439,6 +2541,31 @@ State shared between the interface thread and the pad read:
 The log has one line per menu the mouse was used in, written when the focus leaves it (`Stats`, `stats_flush()`), at
 most `LOG_MENUS` (48) a session.
 
+### `ok_at()`
+
+A pointer of the game's is read only when every byte of it can be read. The runtime's page table answers first
+(`runtime/memory.c` `mem_table_readable()`: the heap and the alias region, no system call); anything it does not
+vouch for goes to `mem_host_readable()`, the system's answer. `g_checks` counts the checks and `g_os_checks` those that
+went to the system, for `cost_note()`. A read of an armed page of the lazy write-back fetches it first
+(`runtime/memory.c` `lazy_fault()`), as a read by the game itself would, and a reserved page of the lazy heap is
+committed by `heap_lazy_fault()`.
+
+The page table does not answer alone: `mem_readable()` takes a gap of the address space or the kernel region past its
+committed end for readable, and a stale pointer of the game's there would fault with nothing to catch it.
+
+Every check went to `mem_host_readable()` before, whose `plat_mem_readable()` is a VirtualQuery per call on Windows
+(`runtime/platform/win32.c`). The pause menu's update checks each entry of the focused screen, its button and the panes
+above it, at every screen update. VirtualQuery and the replay's write-watch queries (GetWriteWatch, under `vm_lock` in
+`runtime/memory.c`, whose notes show the process's page calls waiting behind those queries) both take the process's
+address-space lock. Issue #38, an RX 7800 XT on Windows 11 with 0.21.2: play at 60 fps, the pause menu at 20. In the
+menu the write-watch queries took 16 to 21 ms a frame against 0.5 ms in play, about 36 in every 60 frames took over 4 ms
+and the longest 46 to 51 ms, and one frame in three had a replay of about 45 ms, nearly all of it a single draw that
+waited in such a query with the texture lock held. The game's step followed the longer frames (2.3 to 3.0 frames an
+update, `runtime/pacing/frame_rate.c`), and the game's main thread ran about 14 ms a frame against 3 in play. The stalls
+started at the frame this module first found `PlusMenu_00`; with the settings overlay open, which makes this module
+return before its reads, the same menu ran at 60 fps and the queries took 0.16 ms a frame. Linux's `plat_mem_readable()`
+reads a byte a page and does not meet the write-watch queries, so the Linux bench never showed it.
+
 ### `game_object()`
 
 An object of the game: readable, aligned to 8, and its vtable in main's image.
@@ -2516,7 +2643,23 @@ position is the input script's.
 
 No menu takes the mouse now: wheel notches and button presses so far are taken as seen, not kept for the next menu.
 
+### `cost_note()`
+
+What `menu_mouse_screen_host()` cost: every `COST_UPDATES` (3600) screen updates one line with their time in all, each
+and the longest (the first update's start line and any log line written inside count too), and the pointer checks
+`ok_at()` made and how many of them went to the system, at most `COST_LINES` (24) a session
+(`runtime/ui/cost_note.h` `cost_note_add()`).
+
+Two threads can run the screens' site at once: in a round of 2026-12-01 the line came out twice for one count, since
+the counts were plain statics. An update that finds another thread counting is left out and counted, and the next line
+says how many ("N updates left out, another thread was counting one"); the line is written after the count is let go,
+from a buffer of the caller's.
+
 ### `menu_mouse_screen_host()`
+
+Times `screen_host()` for `cost_note()`.
+
+### `screen_host()`
 
 Runs at every interface screen's update, before the focus manager's controls take a reserved focus. `x19` (and `x0`)
 is the screen. It changes no register.
@@ -2569,6 +2712,21 @@ presses (`busy`), and the others add the one held, if any.
 
 When there has been no menu for the mouse for `IDLE_MS` (gameplay, a movie, the overlay), the pointer goes and the
 camera takes the mouse.
+
+
+### `tab_at()`
+
+The tab row under the pointer: the game's four places (`runtime/ui/menu_mouse_geom.h` `mm_tab_at()`), or the five of
+the pause menu's settings tab while it has moved the header (`runtime/ui/pause_tab.c` `pause_tab_five()`,
+`runtime/ui/pause_tab_core.h` `pt_five_tab_at()`). A click on the settings tab walks to the System tab and asks
+`pause_tab_click_wanted()`.
+## `runtime/ui/cost_note.h`
+
+### `cost_note_add()`
+
+The cost line's count, with a busy flag: the thread that takes it adds its update, and when `every` updates are in,
+writes the line into `out` (at most `max_lines` of them) and starts again; a thread that finds the flag taken only
+counts its update as left out. Returns 1 when `out` holds a line. `tests/menu_cost_check.py` checks it.
 
 ## `runtime/ui/menu_mouse_geom.h`
 
@@ -2667,8 +2825,9 @@ the log: [quit-menu.md](../quit-menu.md).
 
 The runtime calls no game code. The set `quit_menu` (`recomp/patches-v111.txt`) has seven sites; three call host
 functions, four make the game call its own text helper once more in each screen. The readers of the game's objects
-(`ok_at()`, `game_object()`, `pane_parent()`, the offsets) are the ones of `runtime/ui/menu_mouse.c`, whose notes
-name each field; they are repeated here so that neither file needs the other.
+(`ok_at()`, `game_object()`, `pane_parent()`, the offsets) are the ones of `runtime/ui/menu_mouse.c`, whose notes name
+each field; they are repeated here so that neither file needs the other. `ok_at()` asks the runtime's page table first,
+as `runtime/ui/menu_mouse.c` `ok_at()` does, and for the same reason.
 
 The title screen's own fields: +0x2c8 the number of its buttons, +0x2d0 their array, +0x2e8 its menu shown
 (`TITLE_COUNT`, `TITLE_BUTTONS`, `TITLE_MENU`). The entries of a screen are in the order its buttons were made, so the
@@ -2895,9 +3054,10 @@ taken and the log: [pause-settings-tab.md](../pause-settings-tab.md). The menu s
 
 The runtime calls no game code and changes no file. The readers of the game's objects (`ok_at()`, `game_object()`,
 `pane_parent()`, `pane_shown()`, the offsets) are those of `runtime/ui/menu_mouse.c` and `runtime/ui/quit_menu.c`, whose
-notes name each field; they are repeated here so that no file needs another. Its own: the header's +0x328, the number
-of categories, and +0x330, their objects (`HDR_COUNT`, `HDR_CATS`), each with its layout's holder at +0x20 (`CAT_LAYOUT`);
-a layout's name at +0xf8 (`LYT_NAME`).
+notes name each field; they are repeated here so that no file needs another. Its own: the header's +0x328, the number of
+categories, and +0x330, their objects (`HDR_COUNT`, `HDR_CATS`), each with its layout's holder at +0x20 (`CAT_LAYOUT`);
+a layout's name at +0xf8 (`LYT_NAME`). `ok_at()` asks the runtime's page table first, as `runtime/ui/menu_mouse.c`
+`ok_at()` does, and for the same reason.
 
 `PauseTabView`: the tab's box in the header and the page's box, as fractions of the picture (x0, y0, x1, y1, from the
 top left), the name's alpha, and whether each was seen lately (`header` within 100 ms, `page_ok` within `SEEN_MS`,
@@ -2928,6 +3088,14 @@ The name setting, and the start line, written at the first pad read.
 A screen's layout, a layout's name, a pane by its index (which must belong to that layout), and the shape check: the
 parents of the panes the tab uses, against `runtime/ui/pause_tab_core.h` `PT_SYSTEM_TREE` and `PT_CATEGORY_TREE`.
 
+### `pane_chain_alpha()`
+
+The opacity a pane is drawn at: its own alpha times that of each parent that passes its alpha on (flag 8), 0 when it
+or a parent is not shown (`runtime/ui/pause_tab_core.h` `pt_chain_alpha()`). The tab's name and plate take that of the fourth
+category's text, `N_Text_00` (its own `TextIn` fade, then the part's and the header's), so they fade in with the
+game's names; the part pane's alone left the text's fade out, and on the bench the name stood a tenth of a second
+ahead.
+
 ### `pane_box()`, `to_picture()`
 
 A pane's box in layout units (`runtime/ui/menu_mouse_geom.h` `mm_pane_box()`), and a box turned into fractions of the
@@ -2951,6 +3119,11 @@ The pause menu is open, shown, not blocked and its controller takes input; the f
 Lets go of the System page's layout. A page it hid gets its shown bit back first, if the pane still belongs to that
 layout and the layout is still `PaSystemMenu_00`.
 
+### `pause_tab_click_wanted()`
+
+A click on the tab's name from another page (`runtime/ui/menu_mouse.c` walks to the System tab): the next 4 s, the
+first time R would be taken the tab opens by itself.
+
 ### `plus_tick()`
 
 At the pause menu's update. Arms R when the focus is on a System page button and the page stands in the middle: its
@@ -2958,8 +3131,8 @@ part pane `Pa_System_00` (the host of the `PaSystemMenu_00` layout) at x within 
 update before (`pt_settled()`); at 21:9 with the wide menus the page that shows is also in the middle. While the tab is
 open it clears the shown bit of the page's `N_InOut_00`, if it was set, and sets it again once the tab closes; the
 layout found when arming is kept, checked against the pause menu's layout each update, so the bit is put back on the
-page it was taken from. The page box (`runtime/ui/pause_tab_core.h` `pt_page_box()`) goes to the picture with this
-screen's projection.
+page it was taken from. The page box (`runtime/ui/pause_tab_core.h` `pt_page_box()`, wider with the wide menus spread) goes to the
+picture with this screen's projection.
 
 ### `static_header()`
 
@@ -2971,10 +3144,29 @@ category's text is at y 1000, where `MenuOverlay_00` puts it.
 
 A category's layout: its +0x20 holds the layout's holder, whose +0x80 is the layout, as a screen's +0x28 does.
 
+### `pause_tab_five()`, `moved_panes()`, `place()`, `respace()`
+
+The header in five places, by moving the panes' own (local) position, which the game turns into the matrix at +0x28
+on its next update. Where that position lies in a pane is found, not assumed (`find_trans()`, `g_trans`): the one
+offset outside the matrix where all six panes hold the game's x and y (`runtime/ui/pause_tab_core.h`
+`pt_find_trans()`); none, or more than one, and the header is left alone. +0x60 holds 1.0 in all six on the bench (a
+scale), which the first guess took for the position: the check before writing refused it. While the fourth category is set shown (the Plus menu's header; the Minus
+menu clears that bit), the four categories go to x -840, -420, 0 and 420 and the L and R icons to -1100 and 1100
+(`runtime/ui/pause_tab_core.h` `PT_FIVE_X`), so the tab gets the fifth place at 840; with the bit clear they go back to
+the game's -690, -230, 230, 690 and -990, 990 (`PT_GAME_X`). The panes are the header layout's 8 to 11, 13 and 14,
+checked by shape (`PT_OVERLAY_TREE`) and against the categories' own part panes, and written only when all six are
+where the game or this tab puts them (and the fourth's y is 0, R's 2); with the bit clear, other places (the Minus
+menu's own, if it had them) are left alone and turn nothing off. 150 ms after a move the fourth category's box
+must be centred within 3 units of 420 (and `NX2SARIA_PAUSE_SETTINGS_TAB_TEST=nofive` must be off); otherwise
+everything goes back, the line says what the pane holds from +0x58,
+and the tab keeps the place after the R icon for the session (`g_five_failed`). `g_five` is read by
+`runtime/ui/menu_mouse.c` for its clicks on the tab row.
+
 ### `header_tick()`
 
-At the header's update (`MenuOverlay_00`). True when it could read the categories' boxes. A header with other than four categories gets no tab (one line). The tab's box follows the
-third and fourth categories' part panes (`pt_tab_box()`) and shows only while the fourth is shown with all its parents:
+At the header's update (`MenuOverlay_00`). True when it could read the categories' boxes. A header with other than four categories gets no tab (one line). The tab's box is the fifth place
+(`pt_five_box()`) once the header is in five places, else it follows the third and fourth categories' part panes
+(`pt_tab_box()`), and shows only while the fourth is shown with all its parents:
 the Plus menu's header, faded in. While the tab is open the fourth category's plate `N_Bg_00` loses its shown bit (the
 category is drawn as not selected), and gets it back when it closes.
 
@@ -2987,6 +3179,20 @@ Called by `runtime/patches/patches.c` `screens_host()` for every interface scree
 For `runtime/ui/menu.cpp`: the boxes, the request to open (taken once), the open state with the reason it closed and
 the time it was open, and the Apply line. A close drops a request still waiting, so the tab never opens again by
 itself.
+
+### `pause_tab_more()`
+
+"More settings…": the line when the tab gives way to the settings menu, and when that menu closes, whether the pause
+menu is still seen under it (`g_page_ms` within `SEEN_MS`). The settings menu blocks the game's input while it is open,
+so the game stays in its pause menu, and the buttons that close it are held from the game for a second after
+(`runtime/input/input.c` `blocked()`): closing it lands back in the pause menu.
+
+### `pause_tab_exit_log()`
+
+At the orderly end (`runtime/gfx/gfx_present.c` `rt_exit_steps()`), with the tab on: one line with the session's
+openings (by R, by a click), closings by reason (`CLOSE_WHY`, the reasons `runtime/ui/menu.cpp` passes; anything else
+is "other"), Applies and their changes, More settings, and the header's state (`g_five_state`: never shown, in five
+places, put back, or left alone and why).
 
 ### `pause_tab_poll()`
 
@@ -3009,13 +3215,21 @@ The parts of the tab that need neither the game's memory nor the runtime, so `te
 - `pt_settled()`: the page's x in the middle and still.
 - `PT_SYSTEM_TREE`, `PT_CATEGORY_TREE`, `pt_tree_ok()`: the parents of the panes the tab relies on, as the game's
   `PaSystemMenu_00` (1 `N_All_00`, 2 `N_InOut_00` under it, the controller picture, the ornament and the buttons
-  under that) and `PaMenuCategory_00` (3 `N_Bg_00` under `N_BgIn_00`, with the two plates under it) have them;
-  `PT_SYSTEM_INOUT` and `PT_CATEGORY_BG` are the panes written.
+  under that) and `PaMenuCategory_00` (3 `N_Bg_00` under `N_BgIn_00`, with the two plates under it; 7 `N_Text_00`
+  under `N_MenuChangeTextIn_00`) have them; `PT_SYSTEM_INOUT` and `PT_CATEGORY_BG` are the panes written,
+  `PT_CATEGORY_TEXT` the one whose opacity the name takes.
+- `pt_alpha_clamp()`, `pt_chain_alpha()`: a pane's opacity through its parents (see `pane_chain_alpha()`).
 - `pt_name_kind()`: `product` (and unset) or `settings`; anything else is the product's name, said in the start line.
 - `pt_header_boxes()`: the third and fourth categories of `MenuOverlay_00` in layout units (x 30..430 and 490..890,
   y 888..1112), for the tab's place when the header object is not found.
-- `pt_page_box()`: the page's box in layout units, under the header's plate and over the footer: x -1560..1560,
-  y -780..430 (the System page's buttons run from 428 down to -606).
+- `pt_page_box()`: the page's box in layout units, under the header's plate (its bottom at 382) and over the footer's
+  guides (their top at -939): x -1560..1560, y -880..410. With the wide menus spread (`wide_menus = full`, the default)
+  it grows by the picture's extra units `u` on each side, as the game's pages do (`runtime/patches/wide_hud.c`).
+- `PT_GAME_X`, `PT_FIVE_X`, `pt_spacing()`: the x of the four categories, L and R as the game has them and in five
+  places, and which of the two a reading is (within half a unit), or neither. `pt_five_box()`: the fifth place, x
+  670..1010, between the moved System category and R. `pt_five_tab_at()`: a click on the tab row in five places: the
+  four categories, L (x below -1040), R (above 1040) and the tab (`PT_TAB_SETTINGS`). `PT_OVERLAY_TREE`: the parents of
+  the header panes moved (the categories under `N_MenuChange_00`, the icons under `N_InOut_01`).
 
 ## `runtime/ui/binds_page.h`
 
@@ -3145,6 +3359,11 @@ and the search field. `kMaxDepth`, 3: the subfolders listed below the amiibo fol
 
 The last action is kept as a catalog id (`g_status_id`) and the figure or file it names (`g_status_arg`), and formatted
 when drawn, because the language can change.
+
+The names come from the player's disk and may hold characters no catalog string has (a folder named in Chinese on a
+Russian menu, a nickname). Each label is handed to `runtime/ui/menu.cpp` `menu_glyphs_want()` when the folder is read
+(`scan_dumps()`), and so are the folder, the figure's file name and nickname, the search field and the tap note when
+drawn, so the font atlas gets their glyphs.
 
 *Erase game data* asks twice: the first press arms the button, a second one within `kEraseConfirmS` (3.0) seconds
 erases. `g_erase_armed_at` is `ImGui::GetTime()` of the first press, negative while not armed.
@@ -3524,6 +3743,7 @@ For a translator, what a text is for and what its printf arguments take:
 | `UI_MENU_PROMPTS_MISSING`, `UI_MENU_PROMPTS_FAILED`, `UI_MENU_PROMPTS_RESTART`, `UI_MENU_PROMPTS_OFF_SHAPE`, `UI_MENU_PROMPTS_OFF_MODS`, `UI_MENU_PROMPTS_OFF_PATCHES` | the notes under the prompts: their files are missing or damaged, they change after restart, or why they are off |
 | `UI_MENU_RESTART_CONFIRM`, `UI_MENU_QUIT_CONFIRM`, `UI_MENU_RESTART_YES`, `UI_MENU_RESTART_SAVING` | the confirmation of the bar's Restart and Quit (its Cancel is `UI_MENU_RESET_NO`) |
 | `UI_MENU_RESTART_COUNT` | the bar's Restart with the count of settings waiting for it (printf: `%d`) |
+| `UI_MENU_MORE_SETTINGS`, `UI_MENU_MORE_SETTINGS_DESC` | the pause menu's settings tab's last row, which opens the settings menu in its place (`runtime/ui/menu.cpp` `pause_tab_rows()`); the Russian, Portuguese and Chinese texts are new and wait for a speaker's review |
 | `UI_MENU_PAUSE_TAB` | the pause menu's settings tab's name with `pause_settings_tab_name = settings` (`runtime/ui/menu.cpp` `pause_tab_label()`); also in the title face's glyphs |
 | `UI_MENU_DRAFT_TITLE`, `UI_MENU_DRAFT_APPLY`, `UI_MENU_DRAFT_DISCARD`, `UI_MENU_DRAFT_KEEP`, `UI_MENU_DRAFT_RESTART_NOTE`, `UI_MENU_DRAFT_QUIT_NOTE` | the box that asks about the changes made in the menu when it is left (`runtime/ui/menu.cpp` `apply_confirm()`), and the lines restarting and quitting add to their confirmation while there are such changes |
 | `UI_MENU_KEEP_TITLE`, `UI_MENU_KEEP_COUNTDOWN`, `UI_MENU_KEEP_YES`, `UI_MENU_KEEP_REVERT`, `UI_MENU_RESTART_NOW_TITLE`, `UI_MENU_RESTART_NOW`, `UI_MENU_RESTART_LATER` | after Apply: the "keep these display settings?" box with its countdown (`UI_MENU_KEEP_COUNTDOWN`, a printf format with one `%d`), and the "restart now / later" box for settings read at start |
@@ -3546,7 +3766,7 @@ For a translator, what a text is for and what its printf arguments take:
 | `UI_MENU_AMIIBO_KEYS` and the ids after it, `UI_MENU_AMIIBO_WRITEBACK` | the keys file (`runtime/hle/amiibo_crypto.h` `amiibo_keys_loaded()`, `runtime/hle/amiibo.h` `amiibo_reload_keys()`) and the write-back setting (`NX2SARIA_AMIIBO_WRITEBACK`); `UI_MENU_AMIIBO_KEYS_FILE`, `UI_MENU_AMIIBO_KEYS_RELOADED` and `UI_MENU_AMIIBO_KEYS_FAILED` take the file's path as `%s` |
 | `UI_MENU_AMIIBO_POPUP`, `UI_MENU_AMIIBO_POPUP_TITLE`, `UI_MENU_AMIIBO_POPUP_HINT` | the picker over the game (`NX2SARIA_AMIIBO_POPUP`): its setting, its title and its controls |
 | `UI_MENU_AMIIBO_DAILY_LIMIT`, `UI_MENU_AMIIBO_DAILY_LIMIT_DESC` | the Game tab's switch for the game's once-a-day amiibo limit (`NX2SARIA_AMIIBO_DAILY_LIMIT`) |
-| `UI_MENU_REPLAY_WORKERS` and the ids after it | the Game tab's Testing rows (`runtime/ui/menu.cpp` `tab_game()`), English only |
+| `UI_MENU_GROUP_TESTING`, `UI_MENU_REPLAY_WORKERS` and the ids after it | the Game tab's Testing group and its rows (`runtime/ui/menu.cpp` `tab_game()`); the labels stay as short as the English ones, since the value takes the rest of the row |
 | `UI_MENU_NEEDS_WORKERS`, `UI_MENU_NEEDS_PIPE` | why a row is greyed out |
 | `UI_MENU_LANGNAME_*` | language names, each in its own language and the same in every row (the game language list) |
 | `UI_MENU_OV_FPS_LABEL`, `UI_MENU_OV_FG_LABEL`, `UI_PERF_LINE_FPS_FG`, `UI_MENU_OV_FRAME_LABEL`, `UI_MENU_OV_FMT_FPS` | the overlay's frame rows: their labels, the rate |
@@ -3651,7 +3871,8 @@ Simplified Chinese.
   (`nvngx_dlss.dll` and `nx2saria.exe` on Windows, `libnvidia-ngx-dlss.so` and `nx2saria` elsewhere).
 - `text_zh_hans`: the Simplified Chinese row covers the software keyboard and the whole menu, so the menu and the
   overlay read Chinese when the menu language is `zh-Hans` (`menu_text()`). The rows are fixed width, so the strings
-  stay close to the English length; an id without a Chinese entry falls back to English.
+  stay close to the English length. Every id has a Chinese entry (`tests/ui_text_ids_check.py`); the fallback to
+  English is left for a string added without one.
 
 What each id's text is for is in the table under `runtime/ui/ui_text.h` above.
 
@@ -3673,6 +3894,11 @@ know in advance, the files of the amiibo folder among them (`runtime/ui/amiibo_p
 characters drew before those rows left and would show `?` without the list. With it, the set of glyphs is the one the
 catalog gave before. `tests/ui_text_ids_check.py` fails when a character leaves the list or the walk stops handing it
 over. A name with a Han character outside the catalog and the list shows `?`, as it always did.
+
+### `ui_text_menu_lang()`
+
+The menu language now, for code outside this file that picks by it: `runtime/ui/menu.cpp` `fonts_up()` tries the
+system font of that language first for a character read at run time.
 
 ### `resolve_menu_lang()`
 

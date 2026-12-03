@@ -22,7 +22,7 @@ import memgate  # noqa: E402
 import patches  # noqa: E402
 import regs  # noqa: E402
 from check_content import GENERATED_MARKER  # noqa: E402
-from layout import layout, write as write_layout  # noqa: E402
+from layout import layout, module_paths, write as write_layout  # noqa: E402
 from lifter import hx  # noqa: E402
 from module import Module  # noqa: E402
 
@@ -291,14 +291,25 @@ class Emitter:
                   if w.kind in ('op', 'bcond')]
             fx = [e for e in fx if e[0] or e[1]]
             if len(fx) > 1:
-                raise patches.PatchError(f'{a:#x}: several flag-using words in one alternative')
+                raise patches.FlagsDiffer(f'{a:#x}: several flag-using words in one alternative')
             alts.append(fx[0] if fx else (False, None))
         if any(e[1] != alts[0][1] for e in alts):
-            raise patches.PatchError(f'{a:#x}: the alternatives write different flags ({[e[1] for e in alts]})')
+            raise patches.FlagsDiffer(f'{a:#x}: the alternatives write different flags ({[e[1] for e in alts]})')
         reads = any(e[0] for e in alts)
         if (alts[0][1] or reads) and (ins.kind == 'bl' or any(w[-1].kind == 'bl' for w in self.replacements(a))):
-            raise patches.PatchError(f'{a:#x}: a patched call that uses flags')
+            raise patches.FlagsDiffer(f'{a:#x}: a patched call that uses flags')
         return reads, alts[0][1]
+
+    def in_cave(self, a):
+        return any(lo <= a < hi for lo, hi in getattr(self.mod, 'cave_spans', ()))
+
+    def enters_cave(self, entry, end):
+        if not getattr(self.mod, 'cave_spans', ()):
+            return False
+        if self.in_cave(entry):
+            return True
+        return any(w[-1].kind in ('b', 'bl', 'bcond') and self.in_cave(w[-1].target)
+                   for a in self.patched if entry <= a < end for w in self.replacements(a))
 
     def function(self, entry, end):
         mod, starts = self.mod, self.starts
@@ -311,7 +322,15 @@ class Emitter:
         local = not all_labels
         spill, reload, reload_call = (regs.SPILL, regs.RELOAD, regs.RELOAD_CALL) if local else ('', '', '')
         succ = self.flow(insns, entry, end, tables) if local else None
-        fp = self.flag_plan(insns, entry, end, tables, succ) if local else None
+        if local and self.enters_cave(entry, end):
+            fp = None
+            self.stats['flags_in_nzcv'] += 1
+        else:
+            try:
+                fp = self.flag_plan(insns, entry, end, tables, succ) if local else None
+            except patches.FlagsDiffer:
+                fp = None
+                self.stats['flags_in_nzcv'] += 1
         if fp and fp.used:
             self.stats['local_flag_functions'] += 1
             self.stats['flag_reads_direct'] += sum(1 for k in fp.reader if k and k != 'nz')
@@ -348,15 +367,16 @@ class Emitter:
         else:
             redispatch = f'{MUSTTAIL} rt_dispatch(c);'
             out = [f'void {fname(entry)}(Cpu *c) {{', f'    FN_ENTER({hx(entry)});']
-            if fp.used:
+            if fp and fp.used:
                 out.append('    ' + fp.decl())
 
         def call(t, a):
+            after = reload if self.in_cave(t) else reload_call
             if t in starts:
                 refs.add(t)
-                return f'c->x[30] = {hx(a + 4)}; {spill}{fname(t)}(c);{reload_call}'
+                return f'c->x[30] = {hx(a + 4)}; {spill}{fname(t)}(c);{after}'
             self.stats['external_calls'] += 1
-            return f'c->x[30] = {hx(a + 4)}; {spill}c->pc = {hx(t)}; rt_dispatch(c);{reload_call}'
+            return f'c->x[30] = {hx(a + 4)}; {spill}c->pc = {hx(t)}; rt_dispatch(c);{after}'
 
         def op(i, code):
             code = fx(i, code)
@@ -513,8 +533,9 @@ def _worker_init(mods, starts, table, opts, jobs):
 def _emitter(name):
     e = _W['emitters'].get(name)
     if e is None:
-        path, base = _W['mods'][name]
-        mod = Module(name, path, base, 'c')
+        path, base, plugin = _W['mods'][name]
+        mod = Module(name, path, base, 'c', plugin)
+        patches.add_caves(_W['patches'], mod, name)
         e = _W['emitters'][name] = Emitter(mod, set(_W['starts'][name].tolist()),
                                            _W['patches'].for_module(name, base),
                                            spins=_W['patches'].spins_for(name, base), **_W['opts'])
@@ -722,6 +743,7 @@ def main():
     ap.add_argument('--exefs', type=Path, required=True)
     ap.add_argument('--out', type=Path, required=True)
     ap.add_argument('--modules', default='main,subsdk0,sdk')
+    ap.add_argument('--plugins', type=Path, help='a folder of mods\' code modules, lifted after the sdk')
     ap.add_argument('--jobs', type=int, help='emit workers (default: by free memory and CPU count)')
     ap.add_argument('--limit', type=int, default=0, help='emit only the first N functions of each module')
     ap.add_argument('--chunk-fns', type=int, default=3000, help='functions per chunk at most')
@@ -739,11 +761,13 @@ def main():
     opts = {'reg_locals': args.reg_locals, 'callee_saved': not args.no_callee_saved_trust}
 
     t0 = time.perf_counter()
-    mods = layout(args.exefs)
+    mods = layout(args.exefs, args.plugins)
     write_layout(mods, args.out)
     table = patches.load(args.patches, mods) if args.patches else patches.Table()
-    write_if_changed(args.out / 'patches.h', patches.header_text(table, GENERATED_MARKER))
-    want = args.modules.split(',')
+    write_if_changed(args.out / 'patches.h', patches.header_text(table, GENERATED_MARKER,
+                                                                 bool(module_paths(args.plugins))))
+    plugins = {p.name: p for p in module_paths(args.plugins)}
+    want = args.modules.split(',') + sorted(plugins)
     unknown = set(want) - {n for n, _, _ in mods}
     if unknown:
         raise SystemExit(f'not in {args.exefs}: {", ".join(sorted(unknown))}')
@@ -753,9 +777,12 @@ def main():
         if name not in want:
             continue
         t = time.perf_counter()
-        path = args.exefs / name
-        mod = Module(name, path, base, 'c')
+        path = plugins.get(name, args.exefs / name)
+        mod = Module(name, path, base, 'c', name in plugins)
         patches.check(table, mod, name)
+        caves = patches.add_caves(table, mod, name)
+        if caves:
+            print(caves, file=sys.stderr, flush=True)
         starts, dstats = discover(mod)
         est, with_br = estimate_sizes(mod, starts)
         cost = estimate_costs(est, with_br)
@@ -768,7 +795,7 @@ def main():
         for number, (i0, i1) in enumerate(chunks):
             fns = list(zip(abs_starts[i0:i1].tolist(), ends[i0:i1].tolist()))
             tasks.append((int(cost[i0:i1].sum()), (name, number, str(moddir / f'{name}_{number:04d}.c'), fns)))
-        paths[name] = (str(path), base)
+        paths[name] = (str(path), base, name in plugins)
         starts_abs[name] = abs_starts
         info[name] = {'base': base, 'lo': mod.lo, 'hi': mod.hi, 'emitted': abs_starts[:n].tolist(),
                       'chunks': len(chunks), 'discover': dstats, 'discover_seconds': time.perf_counter() - t,
@@ -868,8 +895,9 @@ def main():
         s = manifest['stats']
         print(f'{name}: {s["emitted_functions"]} functions, {len(rs)} chunks, {s["c_bytes"] / 1e6:.0f} MB of C, '
               f'{s["jump_tables"]} jump tables, {s["all_label_fallbacks"]} all-label fallbacks, '
-              f'{s["br_dispatch"]} br via dispatch, {s["traps"]} traps ({s["unsupported"]} unsupported)',
-              file=sys.stderr)
+              f'{s["br_dispatch"]} br via dispatch, {s["traps"]} traps ({s["unsupported"]} unsupported)'
+              + (f', {stats["flags_in_nzcv"]} functions of code caves or patch sets keep their flags in c->nzcv'
+                 if stats['flags_in_nzcv'] else ''), file=sys.stderr)
     print(f'total {time.perf_counter() - t0:.0f}s', file=sys.stderr)
     if errors:
         print(f'{len(errors)} files could not be written or removed (held open by another process?):',

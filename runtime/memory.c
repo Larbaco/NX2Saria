@@ -10,6 +10,8 @@
 #include "log_stall.h"
 #include "mem_need.h"
 #include "platform/platform.h"
+#include "fatal_text.h"
+#include "commit_parts.h"
 
 #define PAGE 0x1000ull
 #define GiB (1ull << 30)
@@ -67,14 +69,26 @@ static int reserve_at(uint64_t at, uint64_t size, int watch) {
     return ok;
 }
 
+static uint64_t mem_start_ns;
+
+__attribute__((weak)) int vk_mem_commit_parts(CommitPart *parts, int max, uint64_t *at_ns) {
+    (void)parts, (void)max, (void)at_ns;
+    return 0;
+}
+
 static void commit_failed(uint64_t a, uint64_t n, const char *what, uint32_t error) __attribute__((noreturn));
 static void commit_failed(uint64_t a, uint64_t n, const char *what, uint32_t error) {
-    char reason[320];
+    char reason[320], note[200];
     double proc, used, limit;
     plat_mem_commit_error(error, reason, sizeof reason);
     plat_commit_info(&proc, &used, &limit);
-    rt_fatal("memory: commit %s %#llx+%#llx failed (%llu bytes, %s, commit %.0f of %.0f MB in use)", what,
-             (unsigned long long)a, (unsigned long long)n, (unsigned long long)n, reason, used, limit);
+    CommitPart parts[COMMIT_PARTS_MAX];
+    uint64_t at = 0, now = plat_now_ns();
+    int count = vk_mem_commit_parts(parts, COMMIT_PARTS_MAX, &at);
+    commit_parts_text(note, sizeof note, mem_start_ns ? (now - mem_start_ns) / 1e9 : 0, parts, count,
+                      at > mem_start_ns ? (at - mem_start_ns) / 1e9 : 0);
+    rt_fatal(MEM_COMMIT_FATAL, what, (unsigned long long)a, (unsigned long long)n, (unsigned long long)n, used, limit,
+             proc, note, reason);
 }
 
 void mem_commit_checked(uint64_t addr, size_t size, const char *what) {
@@ -1197,6 +1211,7 @@ static void reexec_or_fail(const char *what) {
 
 void mem_init(int game) {
     if (L.pool) return;
+    mem_start_ns = plat_now_ns();
     mods_lo = MOD_MAIN_BASE;
     mods_hi = align_up(rt_layout[rt_layout_count - 1].base + rt_layout[rt_layout_count - 1].size, 0x10000);
     if (mods_hi > RT_KERNEL_BASE) rt_fatal("memory: modules end at %#llx, inside the kernel region",
@@ -1572,6 +1587,27 @@ static int readable_fast(uint64_t a, uint64_t n) {
     return -1;
 }
 
+static volatile int64_t gap_unmapped, gap_mapped;
+
+static int gap_due(int64_t n) {
+    while (n >= 10 && n % 10 == 0) n /= 10;
+    return n == 1;
+}
+
+static int gap_readable(uint64_t a, uint64_t n) {
+    int ok = plat_mem_readable(a, n);
+    int64_t k = __atomic_add_fetch(ok ? &gap_mapped : &gap_unmapped, 1, __ATOMIC_RELAXED);
+    if (gap_due(k))
+        rt_log("mem: a readability check of %#llx+%#llx outside every known region found it %s (%lld such checks so "
+               "far; %lld of them mapped, %lld not)", (unsigned long long)a, (unsigned long long)n,
+               ok ? "mapped by the host: readable" : "unmapped: not readable, the read returns nothing",
+               (long long)(__atomic_load_n(&gap_mapped, __ATOMIC_RELAXED) +
+                           __atomic_load_n(&gap_unmapped, __ATOMIC_RELAXED)),
+               (long long)__atomic_load_n(&gap_mapped, __ATOMIC_RELAXED),
+               (long long)__atomic_load_n(&gap_unmapped, __ATOMIC_RELAXED));
+    return ok;
+}
+
 static int readable_locked(uint64_t a, uint64_t n) {
     int fast = readable_fast(a, n);
     if (fast >= 0) return fast;
@@ -1579,7 +1615,9 @@ static int readable_locked(uint64_t a, uint64_t n) {
         RtMemoryInfo r;
         query_locked(a, &r);
         if (r.state == ST_FREE || r.state == ST_INACCESSIBLE || !(r.perm & PERM_R) || r.base + r.size <= a) return 0;
-        a = r.base + r.size;
+        uint64_t next = r.base + r.size;
+        if (r.state == ST_CODE && module_index(a) < 0 && !gap_readable(a, (next < end ? next : end) - a)) return 0;
+        a = next;
     }
     return 1;
 }
@@ -1587,6 +1625,13 @@ static int readable_locked(uint64_t a, uint64_t n) {
 int mem_readable(uint64_t a, uint64_t n) {
     plat_mutex_lock_shared(&lock);
     int ok = readable_locked(a, n);
+    plat_mutex_unlock_shared(&lock);
+    return ok;
+}
+
+int mem_table_readable(uint64_t a, uint64_t n) {
+    plat_mutex_lock_shared(&lock);
+    int ok = readable_fast(a, n) == 1;
     plat_mutex_unlock_shared(&lock);
     return ok;
 }
@@ -1599,6 +1644,10 @@ int mem_read_hold(uint64_t a, uint64_t n) {
 }
 
 void mem_read_release(void) { plat_mutex_unlock_shared(&lock); }
+
+void mem_read_hold_map(void) { plat_mutex_lock_shared(&lock); }
+
+int mem_readable_held(uint64_t a, uint64_t n) { return readable_locked(a, n); }
 
 uint32_t mem_query(uint64_t a, RtMemoryInfo *out) {
     plat_mutex_lock_shared(&lock);

@@ -176,6 +176,7 @@ void *plat_mem_alloc(size_t n);
 int plat_mem_commit(uint64_t addr, size_t n, uint32_t *error);
 void plat_mem_commit_error(uint32_t error, char *out, size_t cap);
 int plat_write_watch_note(char *out, size_t cap);
+int plat_write_watch_state(char *release, size_t cap);
 int plat_mem_decommit(uint64_t addr, uint64_t n);
 int plat_mem_protect(uint64_t addr, uint64_t n, int prot);
 int plat_mem_state(uint64_t addr, uint64_t limit, uint64_t *end);
@@ -198,6 +199,7 @@ typedef struct {
     int nframes;
     uintptr_t frames[16];
     const char *module;
+    int sent, sender;
 } PlatCrash;
 void plat_crash_hook(void (*fn)(const PlatCrash *c));
 void plat_crash_context(const char *s);
@@ -314,6 +316,7 @@ int plat_os_version(char *out, size_t cap);
 int plat_is_wine(void);
 int plat_stderr_path(char *out, size_t cap);
 int plat_stderr_write(const void *p, size_t n);
+void plat_stderr_keep(int fd);
 int plat_console_setup(void (*on_close)(const char *what));
 
 int plat_clipboard_set(const char *utf8);

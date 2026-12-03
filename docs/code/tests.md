@@ -201,6 +201,8 @@ Builds and runs `tests/audio_mixer_check.c`: `runtime/audio/audio_mixer.c` with 
 game files and no audio device: the mixer runs as with `NX2SARIA_AUDIO=none`, the device's requests are made by hand,
 and SDL3 is only linked. It is compiled for the default build's target (x86-64-v3: AVX2 and FMA), so the mixing loops
 are compiled as they ship.
+`runtime/input/window_idle.c` is built in with it (`background_gain()` calls it); `background_mute` reads 0 there, as
+in `tests/audio_params_check.c`.
 
 The renderer of the test has the final mix (4 buffers, the mixer's buffers 0-3), one submix (2 buffers, 4-5) that goes
 nowhere, three voices and one splitter with one destination. Each voice plays a wave buffer of one constant sample
@@ -423,8 +425,17 @@ start would refuse while the file no longer counts as missing.
 - What the runtime writes is what it reads back: the identity's 64 lowercase hex digits and a line end, as
   `tools/build_xlate.py` writes `<translator>.id`. The same digits in upper case with a CRLF line end (a file edited
   on Windows) read the same. Text that names no identity is no stamp, and the start reads the files and stamps them.
-- Actions: the same translator reads; another one carried reads and keeps the stamp; another one not carried drops; no
-  stamp reads and stamps. Carry never changes what a matching or missing stamp does.
+- Actions: the same translator reads; another one whose shaders are carried reads and keeps the stamp; another one not
+  carried moves the files to the current stamp; no stamp reads and stamps. Carry never changes what a matching or
+  missing stamp does. Over an update the files are moved once and never dropped.
+- The carry's cap: 1.25x of the base, 750 MiB for 600 exactly (a byte more is over); no base never caps. A second
+  carry keeps the first's base, so dead entries cannot add up under a cap that grows with them. Only a start that
+  would read prunes: a carry of shaders, a move and a preparation do as before. The note
+  (`pipeline-cache-carry.txt`): 64 hex digits, a space, the base, a space, whether the play file holds only this
+  stamp's pipelines, and a line end, read back; a note of two fields reads as not; a note without its size, a stamp, a
+  size with a letter or of 20 digits, a flag of 2 are no note. A prune keeps the play file only when the note marks it
+  and there is one. Six updates of three starts each, every start adding
+  40 MiB: the files are pruned at least once and never pass twice a full cache.
 - A preparation translates everything under the current translator and carries nothing: another translator's files go
   even while the carry lists it, or the stamp would keep naming it and a later start would delete what the preparation
   built. A matching stamp or none is read in a preparation as anywhere.
@@ -573,6 +584,11 @@ exits 1 if any; `--self-test` puts each kind of fault into copies and checks tha
   functions whose `const char *` parameter reaches `cfg_get` or a `"NX2SARIA_%s"` of it, and the
   `set <name> NX2SARIA_<KEY>` lines of `recomp/patches-v111.txt`. Such a key set in the settings file logs "unknown
   key" and is listed as unknown in the menu.
+- a key `nx2saria.ini.example` lists (a `# key = value` or `key = value` line whose value holds no second ` = `, so
+  prose that names settings is not taken for one) without a `sections[]` entry in `cfg.c`, or in another section there
+  than in the example: the game writes such a key into a `[misc]` at the file's end, or under its own section away
+  from the example's line (`example_keys()`);
+- a key twice in `sections[]`: the first entry wins (`runtime/cfg/cfg.c` `section_of()`), the second is dead.
 
 Names read only with `getenv`, `plat_setenv` or `cfg_setenv` are environment-only and not checked.
 `runtime/cfg/cfg_probe.c` asks for an unknown key on purpose and is left out, as are `third_party/` and the generated
@@ -588,6 +604,8 @@ hidden behind a `//` put before it on its line (its readers are left without a r
 `cfg_bool` (or another typed read: they all take the row default of `cfg_value`) that is in `known[]` but has no
 `metas[]` row: the game ends at start with "FATAL: cfg: ... has no row in the settings table" whenever neither the
 environment nor the settings file sets the key.
+It also plants a key of the example without its `sections[]` entry, a key of the example moved to another section, a
+key twice in `sections[]`, and a line of prose with a second ` = `, which must not count as a key line.
 
 ## `tests/changebank_hold_check.py`
 
@@ -992,6 +1010,83 @@ game files.
   fail the store; the check holds the helpers to what they are.
 - Contention: N threads increment one counter with load/store-exclusive retry loops; the total must be exact.
 
+## `tests/exefs_caves_check.py`
+
+A mod's code caves from the patch file to the lifted C, on a synthetic main (no game files): five game functions, the
+padding after them and a `.rodata`, given to `tools/cheats.py` `Main` and `recomp/module.py` `Module` in place of an
+NSO. Four `.pchtxt` files are built (`tools/exefs_patches.py` `build()`):
+
+- `one` patches eight sites:
+  - a `b` into a cave that loops over a table it reads with `adr` and branches back into the middle of the game
+    function;
+  - a `bl` into a cave that reads one more byte of the table and returns;
+  - a `cbnz` into a cave that branches back;
+  - a block written as the mod this was made for writes one (`cmp; b.ne; cbz` as `cbz; cmp; b.ne`), whose sites
+    alone change the flags, in a function that enters no cave (the generator's `FlagsDiffer` path);
+  - in the fifth function, a `bl` over an `add` between a compare and its `b.ne` (flags live across the hook) into a
+    cave that calls another cave reached only through that `bl`, and a `bl` over `add x19, x0, #1` into a cave that
+    writes x19 (a register the ABI keeps) and sets the flags the next `b.eq` reads;
+  - a `bl` into a cave written into the two zero words between the first two game functions, inside `.text`.
+
+  The table's last word is data that reads as a branch into the middle of a game function. The file is `code`, with
+  `124 bytes of code caves lifted`.
+- `same` is the same file in another mod: its caves are the same words, so it is `code` too.
+- `two` writes other words over `one`'s cave: `unsupported`, its note naming `one`.
+- `fp16` calls a cave with an FP16 instruction: `unsupported`, as the lifter cannot take it.
+- `spill` writes one block from the zeros after a game function into the next function's first word: `unsupported`,
+  "runs on into the next one".
+- `hook` writes a cave into the second of two zero words before a function, entered by a `b`: `code`, and the first
+  zero word becomes a function of its own (the run's start is a seed).
+
+Three caves are checked on `convert_lifting_caves()` alone: a cave that fills the zeros before a function with a hook
+at that function's entry is taken; one whose block starts at the previous function's last word (a `b` there for the
+check, written over with an `add`) and one in zeros that end at no function start are refused. A cave in the
+padding that takes its own address with `adr x17`, adds 12 and branches to it gives that address as a computed entry
+(`recomp/patches.py` `cave_code()` with `computed`); the same cave adding a register instead is refused, "by an
+address it computes". A cave that hands a call the address of one of its functions and of a string gives the
+function as an entry and not the string.
+
+A cheat with the reordered block is still refused (`convert()`). The patch file loads (`recomp/patches.py` `load()`),
+the caves go into the module (`add_caves()`: 116 of the 128 bytes code, 7 entry points), and discovery finds the
+caves, the split game functions and the end of `.text`, and neither the loop's head nor the data's branch target.
+`patches.h` names the caves' bytes once. Three patch files are refused: one with other words over a cave, one with a
+cave over a game instruction, one with a cave in `.rodata`. A module and a `patches.h` without caves are checked to be as before.
+
+The C of every function is emitted by a worker's `Emitter` (`gen.py` `_worker_init()`, `_emitter()`); 13 functions
+keep their flags in `c->nzcv` (the 5 game functions that enter caves, one of them the reordered block's, and the 12
+that start in caves). It is compiled with
+`tests/diff/harness.c` and run from the five game functions with the first set off and on (`rt_patch_on`), from an
+image with the cave words written as the runtime writes them, against Unicorn running the image without the sites
+patched, and with them: registers, stack pointer, flags and the memory buffer must match in every case. The arguments
+make the compares take each of their ways. The sums of the first function say the mod's code ran: 15 more without the
+set, 19 with it.
+
+## `tests/exefs_plugins_check.py`
+
+A mod's code module (plugin) from the mods folder to the lifted C, on NSO files it writes itself (`nso()`): a main
+with two functions and a data slot, a small sdk, and plugins whose `DT_INIT` stores a hook's address. No game files.
+
+- `tools/mod_files.py` `plugin_files()` finds them, two inside the title id's folder of mods.
+- `tools/mod_plugins.py` `build()` takes the good one and one that only imports a weak symbol (its file named
+  `SubSdk1`), and refuses eight: one with `svc 0x74`, one with `svc 0x4B`, one with `DT_NEEDED`, one without
+  `DT_INIT`, one that imports a symbol, two whose hook starts with a word the lifter cannot take (its address taken
+  with `adr`, or with `adrp` and `add`), and a second `subsdk4`. A word the lifter cannot take that is only data (a
+  string the `DT_INIT` loads with `adr`) passes.
+- `tools/mod_files.py` `mod_folders()`: a mod in the title id's folder and one of the same name at the top give the
+  top one.
+- `recomp/layout.py`: the plugin comes after the sdk, and the game's modules keep their bases; no plugins folder gives
+  the layout of before.
+- The mod's pchtxt writes a `b` into a code cave shaped as the mods that hook this way write it: a stub takes its own
+  address with `adr x17`, jumps to common code that reads the slot with `adrp`/`ldar` and branches to it, or, when it
+  is 0, returns into the stub with `add x17, x17, #8; br x17`, where the stub calls the game's function and branches
+  back (`tools/exefs_patches.py`, `recomp/patches.py` `computed_targets()`). The stub's third word must be a function
+  start of main. Discovery finds the plugin's `DT_INIT` (a seed of `recomp/module.py` `Module` for plugins) and its
+  hook.
+- The C of both modules is compiled with a driver of its own (`DRIVER`), whose `rt_dispatch()` finds a lifted
+  function by address as the runtime's does, and run with the slot empty and set, and the mod's set off and on,
+  against Unicorn: x0, x30 and sp must match. The game adds 13; with the slot set and the set on, the plugin's hook
+  makes it 101.
+
 ## `tests/exit_order_check.py`
 
 The orderly end of the process (`runtime/gfx/gfx_present.c` `rt_exit_begin()` and `rt_exit_steps()`): the steps run in
@@ -1085,7 +1180,36 @@ temporary folder of its own. `RUNS` (20) times each, `--probe-crash-busy` and `-
 70 and exactly one FATAL line in the whole format the crash report (`CRASH_LINE`) or the probe's fatal error
 (`FATAL_LINE`) writes, with no other thread's text inside it; the check counts how many runs failed. Then
 `--probe-crash-stuck` must end with 71 within `TIMEOUT` (60 s), a whole FATAL line and one line that says stderr's lock
-was given up. Needs the executable (`--exe`); no game files, GPU or window.
+was given up. On Linux, `sent_signal()` starts `--probe-crash-wait` (`probe_crash_wait()`), sends it SIGSEGV with
+`os.kill` once it says it waits, and wants 71 and one FATAL line (`SENT_LINE`) that says another process sent the signal,
+names this script's pid and gives no address. Needs the executable (`--exe`); no game files, GPU or window.
+
+## `tests/fatal_numbers_check.py`
+
+Builds and runs `tests/fatal_numbers_check.c`: each fatal line of `runtime/fatal_text.h` made with its widest numbers
+(6-digit MB and MiB, 64-bit counts and addresses, the longest `what` of `runtime/memory.c` and the Win32 advice of
+`runtime/platform/commit_error.h`; for the video memory lines a note with both the fullest heap and the VRAM heap) has its
+numbers within `FATAL_KEPT_CHARS`, and the commit line its `Win32 1455
+(ERROR_COMMITMENT_LIMIT)` too, and with the longest name the launcher knows, `Win32 1450 (ERROR_NO_SYSTEM_RESOURCES)`.
+The Python side checks that number against `telemetry/src/validate.ts` and passes the commit line, cut where the
+telemetry cuts it, to `launcher/commit.py` `fatal_summary()`. With the numbers after the advice, as before, the commit
+line's last number ended at character 388. The widest video memory line, the replay's submit, ends at character 290.
+The commit line also carries the parts note (`runtime/commit_parts.h`) at its widest, 7-digit seconds and three 6-digit
+parts with the three longest names: the parts end at character 251 and `Win32 1450 (ERROR_NO_SYSTEM_RESOURCES)` at 291. A
+player's line, the rc.3 one with the parts of a 16 GB session, ends its parts at 182. Before the first memory report the
+note is the seconds alone, and a buffer too short for the parts keeps the seconds.
+The lost device's line, with a 150-character place and a 70-character area (cut to 100 and 40), has the area end at
+character 183 and the shaders at 235, the area before the shaders; a player's line, with the longest place the game
+writes and Zora's Fountain, ends its shaders at 170.
+
+## `tests/fatal_symbols_test.py`
+
+`launcher/fatal_symbols.py` on small COFF and ELF maps written into a temporary game folder: a runtime address gets its
+function and offset (a long name without its parameters, or cut at a scope), lifted code the function its log line named
+or else its object and never a static helper's name, a Linux map counts from its first section, and a map older than the
+executable, no map, a file that is no map or an address in no object leave the line as it was and say why; another
+module's address is left alone, and the crash summary `launcher/telemetry.py` `synthesize_crash()` makes carries the
+name within its 300 characters. No window.
 
 ## `tests/ffx_cache_check.py`
 
@@ -1120,6 +1244,38 @@ Two checks of the lock every NGX call goes through (`runtime/vk/ngx_lock.h`). No
   so a waiter can sit through two holds in a row, and on a loaded CI runner the present thread waited 65.6 ms behind a
   32.8 ms hold.
 
+## `tests/fg_inputs_check.py`
+
+Builds and runs `tests/fg_inputs_check.c` on `runtime/vk/vk_fg_inputs.h`: how frame generation's inputs go from the
+replay to the present thread. No GPU, no game files; needs the Vulkan headers for the types.
+
+- One thread: an empty box hands nothing out; a set made before this present is this frame's (age 0) and is handed out
+  once; its camera stays readable; one more than `FGI_MAX_AGE` presents old is not handed out and counts as taken; of
+  two sets put before a present the newest is handed out, whole; the age in presents; sets and HUD-less pictures are
+  withdrawn apart; a set put after a withdrawal is handed out.
+- Threads as in the game, 2000 frames, every field stamped with its frame. The present thread takes a job (`busy` while
+  it blits), waits up to 350 us, then takes the HUD-less picture and the set, as `runtime/vk/vk_backend.c`
+  `present_main()`. A game thread replays each frame after a drain (`vk_present_drain()` in `submit_sync()`): it
+  writes the frame's camera, 150 us later the frame's images and HUD-less picture.
+  - One game thread, which also makes the present call: over the fields as `runtime/vk/vk_dlaa.c` had them up to 0.28.0
+    nothing goes wrong and no write lands while the present reads (the drain); through the box every present takes its
+    own frame's set and picture.
+  - Two game threads, one replaying, the other making the present calls up to 200 us after the frame was replayed: the
+    replay passes its drain before the other hands over the present. Over the old fields the detector must see sets that
+    mix two frames (it works); through the box none does. It prints both counts, the sets of another frame than the one
+    presented (the box hands out the newest whole set, which can be the next frame's) and the writes made while the
+    present read.
+  - The overlap does not wait on timing. For every fourth frame m (`MEET_EVERY`, `meets()`):
+    1. The replay of m-1 publishes only once the present of m-2 is done, so the present of m-1 finds m-1's set fresh.
+    2. The present call of m-1 waits until the replay of m has passed its drain.
+    3. The present thread stops half through its read of m-1 (`meet()`: after the images, before the camera; before the
+       box's take), and the replay of m waits for that before it writes m's camera.
+    4. The present of m-1 goes on once the replay has published m.
+  - On those 500 frames the old fields always mix two frames, so the checks ask for 500 meetings, at least two writes
+    during a read each, and at least 500 mixed sets over the old fields. On a slow CI runner (pull request #161) the
+    race alone did not happen, and the check failed on "the detector must see the replay write while the present
+    reads".
+
 ## `tests/fg_reset_check.py`
 
 Builds and runs `tests/fg_reset_check.c` on `runtime/vk/vk_fg_reset.h`: which frames FSR 3.1 frame generation's
@@ -1145,6 +1301,9 @@ game's frames (gameplay, the menu, no scene) and when it writes one. No GPU, no 
 - A long session: every line up to `FGS_LINES`, then one period in `FGS_EVERY`, the counts carried in the totals.
 - A new swapchain counts its presents from 0: the period's presents and time start again there, not at 0.
 - GPU times out of range are not taken.
+- The inputs' age: only generated frames count, the presented frame's own set apart from an older one, with the
+  oldest; the counts start again each period, and the text the DLSS lines take (`fgs_age_text()`) starts again after
+  it is written.
 
 ## `tests/flags_check.py`
 
@@ -1573,6 +1732,14 @@ next, with it first.
   is kept.
 - A line longer than the buffer is cut, not overrun.
 
+## `tests/gtt_budget_check.py`
+
+Builds and runs `tests/gtt_budget_check.c` on `runtime/vk/vk_span_budget.h`: the margin on a 16 GB and a 32 GB machine,
+the test ceiling against the heap and the driver's budget, the span size by the size of the GTT, the last byte that
+fits under the budget less the margin, and the three plans for a new span, the one over the budget whatever the room
+(no pool is refused). Then pools under a ceiling of 7,000 MiB: every pool gets a span, nothing goes over while a whole
+or a cut span still fits, 300 pools never go over and 4,000 meet every plan. No GPU, no game files, any Python.
+
 ## `tests/handle_census_check.py`
 
 Builds and runs `tests/handle_census_check.c`: the census of the process's handles by kind (`plat_handle_census()` of
@@ -1686,6 +1853,15 @@ standard library only (the worker count test also needs numpy, as the lifter doe
   held afterwards and does not end by itself; a second call takes no second lock; and closing its stdin, which is what
   the end of this process does, releases it.
 
+## `tests/imgui_nav_check.py`
+
+Builds `tests/imgui_nav_check.cpp`, Dear ImGui's four sources in one unit with `IM_ASSERT` printing the expression and
+exiting with 70, and runs it twice. The context is set up as the menu's (`runtime/ui/imgui_nav.h`), or without
+`imgui_nav_setup()` (`--old`). Over 14 frames the pad's Menu button is held while Escape is pressed, then while an
+arrow is pressed, then Alt is pressed alone. Without the setup the run must end on `IsNamedKey(key)`, the abort
+players reported, so the case still reproduces it; with it the run must end normally. Needs clang++; no GPU, no game
+files.
+
 ## `tests/index_rewrite_check.py`
 
 Builds and runs `tests/index_rewrite_check.c` on `runtime/vk/vk_index_rewrite.h`: the index lists an indexed quad list
@@ -1710,7 +1886,7 @@ main thread's stack, which these tests never start.
 |---|---|
 | `session` | a request whose handler (a service whose command 7 blocks until released) is still running while another thread closes the session's only handle: the session's close callback, which frees the service's state, runs once, after the handler returned, never while it runs. A request on an open session leaves it open; the CloseHandle afterwards frees it |
 | `tmem` | `kern_handle_copy()` hands out the transfer memory's fields while the handle is open, and 0 after its close |
-| `domain` | appletOE as a domain: 100 rounds of a getter (the common state getter) and its CloseVirtualHandle reuse one id; a closed id is answered with a bad-handle result; the domain's own id (1) is never closed; an object with a handle of its own (CopyFromCurrentDomain) keeps the domain after the client closes it, and the last handle frees all; a domain whose client closes it with objects that have no handle of their own frees all of them at once |
+| `domain` | appletOE as a domain: 100 rounds of a getter (the common state getter) and its CloseVirtualHandle reuse one id; a closed id is answered with a bad-handle result; the domain's own id (1) is never closed; an object with a handle of its own (CopyFromCurrentDomain) keeps the domain after the client closes it, and the last handle frees all; a domain whose client closes it with objects that have no handle of their own frees all of them at once; the library applet creator's CreateLibraryApplet fails with am 2128-0701 and makes no object, so the SDK never sees success with a null accessor |
 
 `dom_call()` makes a CMIF domain request on a handle: domain command 1 (send) or 2 (close) to an object, with a
 command. The result and the id (the reply's first data word) are filled for a send; a close has no answer. The
@@ -1751,6 +1927,10 @@ hoisted base is not verified, or a PLT stub counts as computed.
   the constants a register holds at an address, following adrp/add/adr and register copies, or None if one is not
   constant (a definition already being evaluated, a cycle of copies, adds no value of its own).
 - `FunctionCheck` is the resolver's final tables and blocks for one function, with reaching definitions on demand.
+  `FunctionCheck.facts` runs the resolver's must-analysis (`_facts()`) over those blocks with a work cap of its own,
+  `MAX_STEPS` again: the resolver keeps one cap per function (`_function()`) and stops it with `_Exhausted`, so the
+  check started with what the resolution left over. On 1.1.1 the br at main+0x1d3fc74, in a function of 58,041
+  instructions, left 80,077 units, and the analysis takes 177,217.
   `table_load()` is the last register-offset load in [s, br): the table read of a dispatch block.
 - `hoisted_base()` returns the base register, its single constant at the dispatch block or None, and a verdict:
   `local` when the dispatch block writes the base; `verified` when every definition reaching the block (over the
@@ -2182,6 +2362,9 @@ The prompts step, the settings file and what goes beside the game:
   nor the prompts); a kit without art skips it, the folders an earlier build drew stay, and the record says there is
   no art. The game folder's record of where the prompts came from ("drawn from Test pack 2 (CC0 1.0)"), which the
   game's log repeats, is written again when the step is skipped. A setting that is no key binding changes nothing.
+  A `bind_` line adds the remapped buttons to the record ("; the keyboard prompts follow 1 remapped button (A: f)",
+  with a pad remap "the gamepad prompts follow 1 remapped button (B: north), the keyboard prompts 1 (A: f)"), also
+  when the step is skipped.
   When the tool fails the build fails and the record says why there are no new prompts.
 - The rebuild an update ends with (`make_game.py --rebuild` under a newer kit, with another lifter and another
   version: the lift, the compile, the shaders step and the button prompts all run again) leaves the game folder's
@@ -2246,15 +2429,24 @@ dictionary the game lacks is not judged.
   same effective bindings, and `step_key` already includes those bindings, so the rename recorded the digest without
   forcing all prompts to redraw; and `REPO_ART`, `release_art`, `source_of` and the `SOURCE.md` copy of
   `tools/prompt_art.py` (issue #15) choose and record the art, while the pictures it names, which the step's key
-  holds, are the same, so the prompts drawn from them are too.
+  holds, are the same, so the prompts drawn from them are too. The pad prompts that follow the `bind_` lines gave it a
+  new value: an install with a pad remap draws other pictures.
 - `load_pad_prompts()` loads `tools/pad_prompts.py` as a module. Where fontTools is not installed, the names the tool
   and `tools/button_icons.py` import from it get empty stand-ins for the import: the tests use the tool's reading of
   the game files only, which needs none of them. The module is not left in `sys.modules`.
 - `PromptToolsTest`: `tools/pad_prompts.py` reads the game's files in pieces: the same bytes as in one call (on 24 MiB
   that pack to several pieces), without the minutes one call took on the 244 MB texture archive; its reader of
   extracted game files takes plain files, packed ones, and one packed with a dictionary of the game's dictionary
-  archive. The prompts step's key no longer follows the scripts' bytes: it is the one installs have (the scripts of
-  0.7.1, `ad59f2c4533f6ea2630b916ef5f3695f72daffe9b2b7663eea4168a4f08e4249`).
+  archive. The prompts step's key no longer follows the scripts' bytes: it is the one installs have (`PROMPT_TOOLS`,
+  last changed when the pad prompts began to follow the `bind_` lines; the scripts of 0.7.1 had
+  `ad59f2c4533f6ea2630b916ef5f3695f72daffe9b2b7663eea4168a4f08e4249`).
+- `PromptToolsTest.test_pad_prompts_follow_the_pad_binds`: the `bind_` lines a settings file can hold (a comment, a
+  line after a `;`, `pad:default`, a back paddle before a button with a picture, `none`, keys only) give the pad
+  buttons and keys `tools/prompt_art.py` reads; for every pad style and layout, no remap draws the pictures of before
+  (the `FACE` formula), A and B swapped swap their glyphs and notes and nothing else, and the remaps of the file move
+  exactly their buttons. A d-pad picture on a face button is traced lit and a face picture on the d-pad is not, and the
+  font's scale stays the layout's A when A is remapped to a shoulder. The record's text and `pc_keys()` follow the
+  same lines.
 
 ### Jobs and locks
 
@@ -2505,6 +2697,9 @@ code in (`tools/make_game.py`, `tools/mod_files.py`).
   cannot be kept under its name on Windows: unpacked anyway it is lost, renamed or a hidden stream of another file,
   and the game misses it without a word. The archive is refused with the file's name, nothing of it unpacked, by Add a
   Mod too; on Linux, whose game reads such names, it passes. Leaving the folder is refused everywhere.
+  On Linux it passes only where the disk keeps the name (`keeps_name()`): an NTFS partition mounted with
+  `windows_names` refuses it (EINVAL), and the archive is then left whole, not unpacked, with the file's name in
+  the note.
 - A picked archive or folder is added; the player's download stays where it was and nothing stays beside the mods
   folder. A copy that stops halfway (a full disk, the launcher closed) or an archive that cannot be unpacked leaves no
   folder in the mods folder, which the game would load as a mod, and none beside it; the same mod goes in whole
@@ -2680,7 +2875,8 @@ call before `rt_log_sync()`) its lines are still written, after one line that sa
 their own, however much was dropped before. `rt_log_sync()` alone (a bug capture in play, `write_log_tail` of
 `runtime/diag/bugcap.c`) does not open the reserve. The test builds `log_sink()` with a small cap and reserve against
 stand-ins for the file and stderr, and `static_checks()` checks that every end that syncs the log marks the process as
-ending first, so its lines reach the file past the cap. `stuck`: without a log file, at the end, stderr's lock held
+ending first, so its lines reach the file past the cap, and that `plat_exit()`'s hook (`exit_hook()`) reaches
+`log_sync_ending()`. `stuck`: without a log file, at the end, stderr's lock held
 for good: every line still reaches stderr, after one line that says the lock was given up, and the lock is tried
 `ERR_LOCK_WAIT_MS` times in all (`err_lock_final()`). No game files; it takes the path to clang as an optional
 argument.
@@ -2809,12 +3005,15 @@ events give. No game files, no GPU (Vulkan headers only; the pinned ones of `too
 `toolchain/vulkan-headers/include` when they were fetched).
 
 - `runtime/vk/vk_pipeline.c` `cache_stamp_check()` over the starts of an update and a preparation under yet another
-  translator: "vk: pipeline cache stamp <id> none|matches|differs: <action>, <MB>", the files deleted or kept as the
-  line says. The starts: none; matches; differs, kept for the carry; differs, read while a file is held open; differs,
-  deleted (650 MB, both files); matches with the file still due (its run ended before its exit); matches once
-  written; a preparation's deletion (it writes the file itself); off. Only a start in play without
-  `pipeline-cache.bin` says that its exit writes it (which saves write it: `tests/cache_stamp_check.c`). The files
-  are kept while one is held open (start 4) and gone at start 5.
+  translator: "vk: pipeline cache stamp <id> none|matches|differs: <action>, <MB>" and the `pcache:` lines, the files
+  kept, carried or deleted as the lines say. The starts: none; matches; differs, kept for the shader carry; differs,
+  carried to the new stamp (650 MiB, both files, the note written, the cap 812.5 MiB); matches at 750 MiB, under the
+  cap; matches at 850 MiB, over it, while a file is held open (read, a prune left to a later start); the prune (both
+  files and the note gone, since the play file was not folded in after the carry); matches with the file still due
+  (its run ended before its exit); matches once written; a note that marks the play file as folded in, over its cap
+  (`pipeline-cache.bin` deleted, the play file kept); a preparation's deletion (it writes the file itself, and says it carried nothing); off. Only a start in play without
+  `pipeline-cache.bin` says that its exit writes it (which saves write it: `tests/cache_stamp_check.c`). The stand-in
+  `stamp_identity()` gives the harness's identity, as the runtime does without `NX2SARIA_TEST_PCACHE_STAMP`.
 - The play gate (the part of `vk_pipeline.c` from "the play gate" to `vk_pipeline_probe_buildgate`): the start's line,
   then frames shown while builders rest, and "vk: background builds paused in play: N frames, M builds deferred" with
   those counts; with the setting at 0 the start's "off" line and no other. In the test the gate is on at 600 and rests
@@ -2875,6 +3074,13 @@ log thread is still gathering them: `exit` as a run ends (`plat_exit`, whose hoo
 then the end). The exit code is the one the process ended with, and each file has to hold every line it logged, the
 fatal line last.
 
+## `tests/lost_mem_check.py`
+
+Builds and runs `tests/lost_mem_check.c` on `runtime/vk/vk_lost_mem.h`: the device lost report's line for the heaps
+without device-local memory (amdgpu's GTT on Linux) and the dma-buf spans, with the driver's figures and without them,
+with one heap, two and none, and cut to a short buffer. Its words stay apart from the video memory line's, which
+`tests/device_lost_check.py` counts once. No GPU, no game files, any Python.
+
 ## `tests/lowlat_revision_check.py`
 
 Builds `tests/lowlat_revision_check.c`, which includes `runtime/pacing/vk_lowlat.c` whole over stubs, and runs it once
@@ -2892,8 +3098,10 @@ info structure as revision 1 had it; the static assertions hold `pTimings` at 0x
 `main()` plays 4200 frames, so two statistics lines are due (frames 600 and 4200), and checks for every revision the
 revision in the first line, one sleep mode set, a sleep for every frame start but the first (no host present yet) and
 seven markers a frame: low latency itself runs the same on all three. Revision 1: no call of `vkGetLatencyTimingsNV`,
-the first line says the timings are left out, and one statistics line of the two says there is no report. Revision 2
-and 3: two calls and the report in both lines. `listed()` checks `vk_lowlat_revision()` on a made-up extension list.
+the first line says the timings are left out, and one statistics line of the two says there is no report. Revision 2 and
+3: two calls and the report in both lines. On all three a submission and the present's blit of the next frame carry its
+number, and with low latency turned off a submission carries none; the first line says that revisions 1 and 2 ignore it
+and that revision 3 follows it. `listed()` checks `vk_lowlat_revision()` on a made-up extension list.
 
 ## `tests/make_game_gate_test.py`
 
@@ -3186,8 +3394,11 @@ can be given back. No GPU, no game files, any Python.
 ## `tests/mem_commit_launcher_test.py`
 
 The launcher commit warning's pure threshold and message, with the system probe and the dialog stubbed. Yes is the
-default button: `MessageBoxW` returns 6 (IDYES) and the flags carry neither `MB_DEFBUTTON2` nor `MB_DEFBUTTON3`
-(`flags & 0x300` is 0).
+default button: `MessageBoxW` returns 6 (IDYES) and the flags carry neither `MB_DEFBUTTON2` nor `MB_DEFBUTTON3` (`flags
+& 0x300` is 0). The RAM part: under 10240 MiB it is asked with a system-managed page file too, without the page-file
+advice; at 10240 MiB or more nothing is asked; with too little commit as well both parts are in one question; the
+setting and `mem_need_mb = 0` hide it and the log says so; a request made the older way reads as a commit warning; Linux
+only logs it.
 
 ## `tests/mem_commit_message_check.py`
 
@@ -3296,6 +3507,13 @@ children allocate at most about 50 MB each (`ALLOC`: 50 MB, written, so resident
   and the rule for unknown free memory go by what the build may use; under 6 GiB the reserve is 1.5 GiB, since 10 % of
   6 GiB is less than the minimum.
 
+## `tests/menu_cost_check.py`
+
+Builds and runs `tests/menu_cost_check.c` on `runtime/ui/cost_note.h`: no line before the 3600th update, the line's
+figures, at most 24 lines, an update left out while another thread counts and the next line saying so. Then 4 threads
+add 400,000 updates each: every line counts exactly 3600 (none written twice or torn), and every update is in a line, in
+the count under way or among those left out. No GPU, no game files.
+
 ## `tests/menu_mouse_check.c`
 
 The arithmetic of the mouse in Ocarina of Time 1.1.1's menus (`runtime/ui/menu_mouse_geom.h`); `tests/menu_mouse_check.py`
@@ -3379,10 +3597,11 @@ all, for each device kind and setting. No GPU, no game files, any Python.
   choose it).
 - RADV inside the releases whose task shaders lose the device takes the fallback by default, and `mesh_fallback` = 0
   still draws natively there. The range is checked release by release: the last one before it, the first one in it,
-  each side of a series' fixed release (with a table of its own, since no series has one yet), a series with no fixed
-  release up to its last patch number, the snapshots a packager numbers 26.99.99 and the main branch's 27.0.0, and
-  another driver with the same number. A card without mesh shaders is drawn for as before, and its reason does not
-  name the regression.
+  each side of a series' fixed release (with a table of its own), a series with no fixed release up to its last patch
+  number, the snapshots a packager numbers 26.99.99 and the main branch's 27.0.0, and another driver with the same
+  number. In the game's own table 26.2.7 is inside and 26.2.8 and 26.2.9 are outside (26.2.8 holds the fix, mesa!46471),
+  26.3.0 and 26.3.1 inside. A version past its series' fix still gives the fixed patch (8 for 26.2.8), which the start
+  line names. A card without mesh shaders is drawn for as before, and its reason does not name the regression.
 
 ## `tests/mesh_pipeline_check.c`
 
@@ -3403,8 +3622,16 @@ without a pre-pass command buffer.
 `run()` reads the probe's output. The draws' checks: none failed, the last check of the draw part ran, and with
 batching on the batch line came. Validation errors while drawing count; those of the device's creation (extensions
 newer than the layer) and of its destruction (objects the probe's teardown leaves, such as the pre-pass command pool)
-are the probe's, not the batch's, and are only printed. So is how the process ended after the checks. The usage text
-the test prints is its `USAGE` string.
+are the probe's, not the batch's, and are only printed (the probe counts them apart too, `runtime/gfx/mesh_fb_probe.c`
+`probe_meshfb()`). The run must also end as a passing probe ends: the
+`probe-meshfb: passed` line printed and exit code 0, and no `vk: teardown:` line (memory still allocated when the
+allocator was destroyed, `runtime/vk/vk_device.c` `vma_destroy_logged()`). Before, the test only printed the exit code:
+the probe aborted in its teardown under the validation layer (VMA's leak assert in `vmaDestroyAllocator`), after its
+checks had printed and before its `passed` line, and the test still passed. Each abort also wrote a core of the
+guest's shared memory (about 20 GB), which ran the bench out of memory; `no_core()` runs the probe with no core file
+and a core filter of 0 on Linux (`/proc/self/coredump_filter`: a `core_pattern` that pipes to systemd-coredump passes
+a fixed limit, so the core limit of 0 alone does not stop the dump). The usage text the test prints is its `USAGE`
+string.
 
 ## `tests/mfb_batch_check.py`
 
@@ -3504,12 +3731,22 @@ little noise looks like a still controller with a bias; (e) samples with values 
 poison nothing; (f) a wrong bias (a smooth pan of 3.5 s learned as one) is learned again once the controller lies
 truly still (60 s, no bias).
 
+## `tests/motion_read_cache_check.py`
+
+Builds and runs `tests/motion_read_cache_check.c` on `runtime/input/motion_read_cache.h`, the pages a motion-owner capture
+has found readable under its one hold (`runtime/input/motion_owner.c` `read_at()`): a page is checked whole at its
+first read and not again; a read across two pages checks the span each time; an unreadable page is never kept, and a
+read running into one fails; address 0, an empty read and a wrapping one fail; a page that takes another's slot drops
+it; 600 reads spread over 40 pages make 40 checks. No game files, no GPU.
+
 ## `tests/mouse_direct_check.py`
 
 Checks the direct camera hook's register contract and raw-count routing without game data
 (`python tests/mouse_direct_check.py --cc <clang>`; the `--help` text is the string `DESCRIPTION`). One block of
 stand-ins for the rest of the runtime serves both harnesses. The sites are Ocarina 1.1.1's
-(`recomp/patches-v111.txt`, set `mouse_direct`): the two sites of `camera_input_oot` and `camera_activity_oot`.
+(`recomp/patches-v111.txt`, set `mouse_direct`): the two sites of `camera_input_oot` and `camera_activity_oot`. The
+stand-in of `input_mouse_turned()` applies `invert_x`, `invert_y` and `sens_y` as `input_mouse_turn()` does: both
+harnesses check that the counts reach the camera through it (inverted x, inverted y, half and double vertical).
 
 ## `tests/mouse_stick_check.c`
 
@@ -3525,6 +3762,9 @@ factor in it. `tests/mouse_stick_check.py` builds and runs it with `runtime/inpu
 - A fast flick reaches full tilt at every camera speed, in each direction. The case that was wrong: at camera speed 1.5
   a flick stopped at two thirds of full tilt, the top speed of camera speed 1.
 - Nothing to divide by: no deflection.
+- `input_mouse_turn()`: with the defaults the counts come out unchanged (up to `INT32_MIN` and `INT32_MAX`); each
+  inversion negates its axis alone; the vertical factor scales y alone, held to 0.1..10, and one that is not a number
+  is 1. The stick deflection of turned counts is that of the counts turned by hand.
 
 ## `tests/movie_timeline_check.py`
 
@@ -3893,6 +4133,14 @@ string literals read as one.
 - The line comes when the counts moved, and once for them. More ends than begins never leave a negative count of
   builders at rest, which would count no frame again.
 
+## `tests/pool_lazy_check.py`
+
+Builds and runs `tests/pool_lazy_check.c` on `runtime/vk/vk_pool_lazy.h`: the 2,432 MiB pool of 1.1.1 and a pool one
+page over 1024 MiB wait for their first GPU use, a pool of exactly 1024 MiB and a 64 MiB one are imported when made;
+`NX2SARIA_POOL_LAZY_MB` unset is 1024, 0 or a negative number turns the waiting off, 512 lowers the limit; dma-buf
+imports and shadow storage never wait; a resolve for the GPU imports a waiting pool, a lookup does not, and a pool given
+back as texture storage comes back on either. No GPU, no game files, any Python.
+
 ## `tests/present_held_check.py`
 
 Builds and runs `tests/present_held_check.c`, with `stand_ins()` of `tests/platform_stand_ins.py` for what the
@@ -4071,6 +4319,15 @@ the panes the tab writes and the parents it relies on are as `PT_SYSTEM_TREE` an
 - The page is settled only in the middle and still.
 - The panes' shapes, a changed shape refused, too few panes refused.
 - The name setting: unset and `product`, `settings`, an unknown value.
+- The five places: the game's and the tab's told apart and a pane elsewhere refused, the categories 420 apart, the
+  fifth place between System and R, a click on each of the five, on L and R and off the row; with `--romfs` the header
+  panes moved are `Pa_Category_00` to `_03`, `T_BtnL_00` and `T_BtnR_00` at the game's x and y, with the parents the
+  tab checks.
+- The page box at 16:9 and at 21:9, with the wide menus spread and in the middle.
+- The opacity through the parents: only those passing their alpha on multiply it, a parent not shown hides it, values
+  out of range are clamped.
+- The panes' own position: found where all six hold the game's x and y, the matrix's words skipped, a matrix x
+  without the local y not taken, nothing when one value is off, nothing when two offsets match.
 
 ## `tests/quit_menu_check.c`
 
@@ -4101,6 +4358,13 @@ replacement (plain words, then a call of the page's +0xee0, +0xe20 or +0xe10, or
 `main+0x3405bc0`); the words each pair of cuts puts back after its call; the one site it shares, with `menu_mouse`,
 making the same call; no other set calling its two slots; `runtime/ui/quit_menu.c` listing the same words for its
 check at start; and the three host functions registered at their slots (`runtime/patches/patches.c`).
+
+## `tests/ram_warn_check.py`
+
+Builds `tests/ram_warn_check.c` (`runtime/ram_warn.c` with a clock and a log of its own) twice, with `RAM_WARN_SCREEN` 1
+and 0: the start line of each, nothing due before ten critical samples, then on screen a due notice whose wait is logged
+once per reason and whose shown line has the figures, off Windows one line and nothing due, the end of the stretch, and
+no second notice inside the ten minutes.
 
 ## `tests/rebrand_compat_test.py`
 
@@ -4180,7 +4444,9 @@ writer:
   first word is the key XOR `MAGIC` (0x18029a7f).
 - `rect()`: a rectangle, counter-clockwise (filled, the CFF way) or clockwise (a counter). `cff_font()`: a CFF OpenType
   font with a 1000-unit em: code point -> (advance, draw(pen)). Every button glyph gets a distinct rectangle and
-  advance, so a glyph that moved is found by its outline. The other characters the PC prompts' keys show
+  advance, so a glyph that moved is found by its outline. Its `head` dates are set to 0: the builder stamps the time of the build, one
+  second at a time, and the two `External` fonts built a moment apart would differ there when a second turned between
+  them, which failed the comparison of two runs now and then. The other characters the PC prompts' keys show
   (`button_icons.PC_LABELS` of the defaults) are a block with a counter, each its own size. `PC_PANES` holds the
   diamond's letters with the default keys.
 - `Romfs`: a RomFS (`romfs.bin`, `index.json`) holding the files `make_romfs_patches.py` reads (RomFS path -> contents
@@ -4425,6 +4691,14 @@ Hz. `step_amp()` is the amplitude of step k, from the published table's rule: st
 and thirty-second octaves. `decode()` turns four report bytes into (amp_low step, freq_low Hz, amp_high step,
 freq_high Hz). In `check_sweep()` the tolerance is half a frequency step (2^(1/64)) and the rounding of a float
 (1.0005), and at a boundary between two steps either neighbour is the nearest.
+
+## `tests/run_game_restart_check.py`
+
+Linux. Runs `tools/run_game.py` on a stand-in game, a Python script named `ocarina`, that restarts itself as the game's
+Restart does: it starts a new process carrying `NX2SARIA_RESTART_WAIT=<its pid>.1` and exits. Checked: the runner waits
+for the new process and the run ends with its exit code (7); the log has the runner's restart line and the new
+process's lines; with `--wall 4` and a new process that runs a minute, the runner stops it (exit code 124) within the
+wall; no stand-in is left running. No game files, no GPU.
 
 ## `tests/runtime_dirs_check.py`
 
@@ -4696,6 +4970,12 @@ gives the actor the paired entry of last frame belongs to, -1 when the entry is 
 - The palette changes size. A key that was not drawn, and one in an empty list.
 - `skin_near`: every bone's translation within the limit; a turned bone at the same place.
 
+## `tests/span_cap_check.py`
+
+Builds and runs `tests/span_cap_check.c` on `runtime/vk/vk_span_cap.h`: the largest dma-buf span is the least of
+udmabuf's limit and 1 GiB, so the 2,432 MiB pool of 1.1.1 gets no span where udmabuf has no limit, as where it has
+1,024 MiB; the reason the log gives for a pool with no GPU buffer. No GPU, no game files, any Python.
+
 ## `tests/spin_waits_test.py`
 
 `tools/spin_waits.py` on hand-assembled AArch64 loops, without game files (`python tests/spin_waits_test.py`). The
@@ -4783,6 +5063,27 @@ while nobody reads it (`runtime/gfx/gfx_shader.c`, "SPIR-V at rest"). No GPU, no
   more random than the translator's modules (a frame keeps about 65% of them, against 26% of real SPIR-V), which only
   makes the encoder's work larger.
 
+## `tests/stderr_log_check.py`
+
+Linux. Builds `tests/stderr_log_check.c`, which compiles `runtime/diag/stderr_log.c` and `runtime/log_privacy.c`
+themselves over stand-ins for the log line, the lock and the thread, and runs it. The stand-in for `rt_log()` does what
+`runtime/main.c` `rt_log()` and `rt_log_raw()` do with a line, the personal folders written short; the Python side
+checks that the game's code takes that route (`sl_emit()` → `rt_log()` → `rt_log_raw()` → `log_privacy_rewrite()`).
+- The line rules of `runtime/diag/stderr_lines.h` alone.
+- An error output that is not /dev/null is left alone.
+- At /dev/null:
+  - descriptor 2 becomes a non-blocking pipe, not close-on-exec, with the old descriptor kept;
+  - a line written in two parts comes into the log;
+  - a line with a path under the home folder and the account name comes in with `~` and `$USER`, and without the
+    account's name;
+  - in a child process with the lock held, the end comes back within a second, with its line marked "not read to its
+    end";
+  - a driver's line written right before the fatal note is in the log before the end line, which counts it;
+  - with nobody reading, a full pipe answers EAGAIN instead of blocking the writer;
+  - nothing is logged after the end.
+
+No GPU, no game files.
+
 ## `tests/stutter_hitch_check.py`
 
 Builds and runs `tests/stutter_hitch_check.c`: `runtime/diag/stutter_map.c`'s hitch rule on made-up frame times, with
@@ -4841,6 +5142,14 @@ files, any Python.
   stops it; a corrupt record (a size not a multiple of 8) is reported where it is.
 - The argument `old` resolves in place without the guard (0.10.1) and only prints what it sees, to show that the
   harness catches the race.
+
+## `tests/submit_thread_check.py`
+
+Builds and runs `tests/submit_thread_check.c` on `runtime/vk/submit_thread.h`: what a start does with
+`MESA_VK_ENABLE_SUBMIT_THREAD`. A first start sets it, or leaves it with `NX2SARIA_SUBMIT_THREAD=0`. A start after the
+game's Restart finds the variable it set with its mark, takes both out and decides again: with the setting at 0 the
+variable is gone. A variable the player set, at any value, is left and logged with its value. No GPU, no game files,
+any Python.
 
 ## `tests/surface_formats_check.py`
 
@@ -5340,8 +5649,12 @@ no id without a use, no string without an id. It reads the sources as text; no c
 - The tables `text_en`, `text_ru`, `text_pt_br` and `text_zh_hans`: a string for an id the header does not declare
   fails, as do two strings for one id in one table (the compiler keeps the last without a word), a string in a
   language for an id English has none for, and an id without an English string (it would show as nothing in every
-  language). A missing Russian, Brazilian Portuguese or Chinese string is allowed, since `ui_text_in()` shows the
-  English one; the summary line counts them per language.
+  language). A missing Russian, Brazilian Portuguese or Chinese string fails too: `ui_text_in()` would show the
+  English one in the middle of that language's menu. In 2026-11 the menu showed 40 such strings in Russian, 28 in
+  Brazilian Portuguese and 46 in Chinese inside `UI_MENU_FIRST..UI_MENU_LAST_ID`, and 27 more after it (Upscaling,
+  Frame generation and their notes), so the check asks for every id, not only that range. The summary line still
+  counts them per language; the self-test drops one Brazilian Portuguese string inside the range and one Chinese one
+  after it, and adds an id with its English string alone.
 
 - `FILE_NAME_GLYPHS`: the characters `runtime/ui/ui_text.c` `file_name_glyphs_zh_hans` must hold, and
   `ui_text_visit()` must hand that list to the font builder (`glyph_problems()`), so the Simplified Chinese glyph set
@@ -5494,6 +5807,15 @@ its instructions are OpCapability Shader (17), OpMemoryModel Logical GLSL450 (14
 OpReturn (253), OpFunctionEnd (56). `cut_module()` is a module whose last instruction says three words and has one:
 what a write cut short leaves. The cut cases: not a whole number of words, and a last instruction that runs past the
 end.
+
+## `tests/vk_layers_check.py`
+
+Builds and runs `tests/vk_layers_check.c`: `runtime/vk/vk_layers.h`'s recording programs (by name, library and
+description), the words of `vk_layers_off` and their filters, and a filter the player set kept first. On Linux with a
+Vulkan loader the check also builds `runtime/vk/vk_layers.c` against it and writes an implicit test layer into a
+temporary `XDG_DATA_HOME` (a manifest whose library does not exist; the loader lists it all the same): with
+`vk_layers_off = 0` it is in the implicit layers line and named as Bandicam's, and with `recording` it is kept out and
+gone from the loader's list.
 
 ## `tests/vkmem_lifetime_check.c`
 
@@ -5667,11 +5989,11 @@ ors two compares on purpose, and clang 18 warns on it.
 
 ### `tests/wide_hud_check.c`
 
-The layout files are made by the test from the format as the notes of `runtime/patches/wide_hud.c` describe it, with
-the panes, values and animation curves the game's 1.1.1 `PlayerStatus_00`, `MapMenu_00`, `NumDisplay_00`,
-`LoadingFade_00`, `PlusMenu_00`, `MenuOverlay_00`, `PaShortCutSlideList_00` and `PaItemMenu_00` hold, so the reader is
-checked against a writer of its own; the archives and zstd dictionaries are made in the test too. It prints each
-failed check and exits 1 on any.
+The layout files are made by the test from the format as [patches.md](patches.md#the-layout-format-bffh) describes it
+for `runtime/patches/wide_hud.c`, with the panes, values and animation curves the game's 1.1.1 `PlayerStatus_00`,
+`MapMenu_00`, `NumDisplay_00`, `LoadingFade_00`, `PlusMenu_00`, `MenuOverlay_00`, `PaShortCutSlideList_00` and
+`PaItemMenu_00` hold, so the reader is checked against a writer of its own; the archives and zstd dictionaries are made
+in the test too. It prints each failed check and exits 1 on any.
 
 The writer:
 
@@ -5852,15 +6174,16 @@ offsets the index gives (`game_args()`), edits it for four shapes of picture (21
 the log lines of each. Nothing is written. The program is built with the same sanitizers as
 `tests/wide_hud_check.c`; `runtime/simd_fp.h` `FOK` ors two compares on purpose, and clang 18 warns on it.
 
-In the C file the layouts and archives are made from the format as the notes of `wide_hud.c` describe it, with the
-panes and widths the game's 1.1.1 `TitleMenuBG_00` holds, so the reader is checked against a writer of its own: a BFFH
-layout with panes in the order given (parents first) and an empty table of animations (`pane_at` is where each pane's
-record was put); the 1.1.1 layouts of the title archive as far as the edit reads them; a SARC of one other member,
-then the members in order; the title archive as the game's holds it: `PaCommonBtnTitle_00`, `TitleMenuBG_00` and
-`Title_00`, each a number of times (members 3 * c .. 3 * c + 2 for copy c), with `width_at` the three width fields
-within `TitleMenuBG_00` (`C_Capture_00`, `P_Capture_00`, `P_Noise_00`). A shift is the menus' alone (a layout's grid
-units wider on each side) or the HUD's alone. What `wide_hud.c` reaches in the runtime is stubbed and every log line
-kept. A zstd dictionary is made with a given id, its content and samples taken from a source buffer.
+In the C file the layouts and archives are made from the format as [patches.md](patches.md#the-layout-format-bffh)
+describes it for `wide_hud.c`, with the panes and widths the game's 1.1.1 `TitleMenuBG_00` holds, so the reader is
+checked against a writer of its own: a BFFH layout with panes in the order given (parents first) and an empty table of
+animations (`pane_at` is where each pane's record was put); the 1.1.1 layouts of the title archive as far as the edit
+reads them; a SARC of one other member, then the members in order; the title archive as the game's holds it:
+`PaCommonBtnTitle_00`, `TitleMenuBG_00` and `Title_00`, each a number of times (members 3 * c .. 3 * c + 2 for copy c),
+with `width_at` the three width fields within `TitleMenuBG_00` (`C_Capture_00`, `P_Capture_00`, `P_Noise_00`). A shift
+is the menus' alone (a layout's grid units wider on each side) or the HUD's alone. What `wide_hud.c` reaches in the
+runtime is stubbed and every log line kept. A zstd dictionary is made with a given id, its content and samples taken
+from a source buffer.
 
 - `check_synthetic()`, with the menus' shift 640 (21:9: 1080 * 2560 / 1080 - 1920): the Common archive's edit leaves
   the Title archive alone; the HUD's edges alone change nothing in the Title archive; the menus' shift changes three
@@ -5875,6 +6198,15 @@ kept. A zstd dictionary is made with a given id, its content and samples taken f
 ## `tests/widescreen_math_check.py`
 
 Compiles and runs the aspect, scene, heap and Vert+ formulas without game data.
+
+## `tests/window_idle_check.c`
+
+`runtime/input/window_idle.c` on made-up times, built and run by `tests/window_idle_check.py`. The cursor: shown at the
+first look, still shown at 2.999 s, hidden at 3 s and counted once however long it stays; a move shows it at once and
+the 3 s start from the move. Off the window it never hides, and coming back starts the 3 s again; captured or gone it
+shows; `cursor_hide = 0` never hides, and switching it off while hidden shows it at once. The sound: muted when the
+focus goes, once per loss, back with the focus; `background_mute = 0` never mutes, and switching it off while unfocused
+gives the sound back.
 
 ## `tests/worktree_test.py`
 

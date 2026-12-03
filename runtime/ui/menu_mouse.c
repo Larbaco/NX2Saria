@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "cost_note.h"
 #include "cpu.h"
 #include "gfx.h"
 #include "host.h"
@@ -12,6 +13,8 @@
 #include "input_wsys.h"
 #include "layout.h"
 #include "menu_mouse_geom.h"
+#include "pause_tab.h"
+#include "pause_tab_core.h"
 #include "platform/platform.h"
 
 #define UI_SYSTEM 0x4e982e0ull
@@ -32,9 +35,14 @@ enum { PANE_LAYOUT = 0x18, PANE_MTX = 0x28, PANE_SIZE = 0x58, PANE_ALPHA = 0x74,
 enum { LYT_PANES = 0x100, LYT_HOST = 0x108, LYT_TREE = 0x110 };
 
 static uint64_t main_lo, main_hi;
+static uint64_t g_checks, g_os_checks;
 
 static int ok_at(uint64_t p, uint64_t n) {
-    return p >= 0x10000 && p < (1ull << 47) && mem_host_readable(p, n);
+    g_checks++;
+    if (p < 0x10000 || p >= (1ull << 47)) return 0;
+    if (mem_table_readable(p, n)) return 1;
+    g_os_checks++;
+    return mem_host_readable(p, n);
 }
 static uint64_t rd64(uint64_t a) { uint64_t v; memcpy(&v, (const void *)(uintptr_t)a, 8); return v; }
 static uint32_t rd32(uint64_t a) { uint32_t v; memcpy(&v, (const void *)(uintptr_t)a, 4); return v; }
@@ -159,6 +167,8 @@ static int pause_page_of(uint64_t entry) {
     return -1;
 }
 
+static int tab_at(float x, float y) { return pause_tab_five() ? pt_five_tab_at(x, y) : mm_tab_at(x, y); }
+
 static int screen_units(uint64_t s, float *ux, float *uy) { return mm_units(rdf(s + SCR_PROJ), rdf(s + SCR_PROJ + 0x14), ux, uy); }
 
 #define MAX_ENTRIES 256
@@ -254,7 +264,15 @@ static void no_menu_input(MmClicks *c) {
     mm_clicks_sync(c, input_menu_mouse_presses(0), input_menu_mouse_presses(1));
 }
 
-void menu_mouse_screen_host(Cpu *c) {
+#define COST_UPDATES 3600
+#define COST_LINES 24
+static void cost_note(uint64_t ns) {
+    static CostNote cost;
+    char line[320];
+    if (cost_note_add(&cost, ns, COST_UPDATES, COST_LINES, g_checks, g_os_checks, line, sizeof line)) rt_log("%s", line);
+}
+
+static void screen_host(Cpu *c) {
     static int inited;
     static uint64_t last_screen;
     static char last_name[48];
@@ -384,7 +402,7 @@ void menu_mouse_screen_host(Cpu *c) {
         tab_log("left for the player's d-pad, stick, L or R at", tab_goal, page), tab_goal = -1;
     float tx = 0, ty = 0;
     if (pos) mm_to_layout(px, py, ux, uy, &tx, &ty);
-    int on_tabs = pause && pos && mm_tab_at(tx, ty) >= 0;
+    int on_tabs = pause && pos && tab_at(tx, ty) >= 0;
     if (pause) {
         int cur = pause_page_of(focused);
         if (cur != page) {
@@ -429,8 +447,12 @@ void menu_mouse_screen_host(Cpu *c) {
     int i = mm_pick(ent.box, ent.n, x, y);
     if (i < 0 && pause && !on_tabs) i = mm_pick_near(ent.box, ent.n, x, y, NEAR_UNITS);
     if (i < 0 && click_l && on_tabs) {
-        int tab = mm_tab_at(x, y);
+        int tab = tab_at(x, y);
         st.tabs++;
+        if (tab == PT_TAB_SETTINGS) {
+            pause_tab_click_wanted();
+            tab = 3;
+        }
         if (tab == MM_TAB_L || tab == MM_TAB_R) mm_queue(pending, tab == MM_TAB_L ? MM_L : MM_R, 1), tab_goal = -1;
         else if (page < 0) tab_log("clicked, the page now not known for", tab, page), tab_goal = -1;
         else if (tab != page) tab_goal = tab, tab_ms = now, step_ms = 0, tab_log("clicked", tab, page);
@@ -459,6 +481,12 @@ void menu_mouse_screen_host(Cpu *c) {
         if (e == focused) mm_queue(pending, MM_A, 1), st.click_a++;
         else pend_entry = e, pend_until = now + 300;
     }
+}
+
+void menu_mouse_screen_host(Cpu *c) {
+    uint64_t t0 = plat_now_ns();
+    screen_host(c);
+    cost_note(plat_now_ns() - t0);
 }
 
 void menu_mouse_poll(uint64_t *buttons) {

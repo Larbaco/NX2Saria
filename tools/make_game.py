@@ -42,7 +42,7 @@ PROMPT_PACKAGES = {'zstandard': 'zstandard', 'fonttools': 'fontTools', 'pillow':
 PROMPTS_WRITTEN = re.compile(r'^.+: \d+ files, the font grew by -?\d+ bytes$')
 SCAN_CHECKED = re.compile(r'^checked (\d+) of (\d+)$')
 SCAN_TOOL = '55ea0c150aaf9dac93a2e6fd3b4ca11e1c572b5eee8b6bd74960535964384634'
-PROMPT_TOOLS = 'ad59f2c4533f6ea2630b916ef5f3695f72daffe9b2b7663eea4168a4f08e4249'
+PROMPT_TOOLS = 'd65e5ed91e94f72b4623eb41b6dbdbaf42ae0dde20ab73254c0387f5f0e8fe7e'
 
 LIFT_FIXES = [
     ('sdk', 'void f_700579a430(Cpu *c) {\n    FN_ENTER(0x700579a430ull);\n',
@@ -404,6 +404,7 @@ def recomp_digest(kit=None):
 MOD_STAGES = (('cheats.py', 'patches-cheats.txt', 'cheats.status', 'code cheats'),
               ('exefs_patches.py', 'patches-exefs.txt', 'exefs.status', 'ExeFS patches'))
 MOD_RECORD = 'mod-code.json'
+PLUGINS, PLUGINS_STATUS = 'plugins', 'plugins.status'
 
 
 def mod_code(out):
@@ -415,7 +416,7 @@ def mod_digest(out):
     if not code:
         return ''
     h = hashlib.sha256(json.dumps(code, sort_keys=True).encode())
-    for tool in ('cheats.py', 'exefs_patches.py', 'mod_files.py'):
+    for tool in ('cheats.py', 'exefs_patches.py', 'mod_files.py', 'mod_plugins.py'):
         h.update(sha256_file(KIT / 'tools' / tool).encode() if (KIT / 'tools' / tool).is_file() else b'no tool')
     return h.hexdigest()
 
@@ -430,8 +431,9 @@ def lifter_env():
     return env
 
 
-def run_lifter(out, lift, patches):
-    cmd = py_cmd(KIT / 'recomp' / 'gen.py', '--exefs', out / 'exefs', '--out', lift, '--patches', patches)
+def run_lifter(out, lift, patches, plugins=None):
+    cmd = py_cmd(KIT / 'recomp' / 'gen.py', '--exefs', out / 'exefs', '--out', lift, '--patches', patches,
+                 *(['--plugins', plugins] if plugins else []))
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8',
                          errors='replace', bufsize=1, env=lifter_env())
     for line in p.stdout:
@@ -465,12 +467,58 @@ def mod_patches(out, cache, plain):
     return patches, done, code
 
 
+def mod_plugins(out, cache, code):
+    folder, status = cache / PLUGINS, cache / PLUGINS_STATUS
+    shutil.rmtree(folder, ignore_errors=True)
+    status.unlink(missing_ok=True)
+    if not any(mod_files.PLUGIN.fullmatch(Path(rel).name) for rel in code):
+        return None
+    cmd = py_cmd(KIT / 'tools' / 'mod_plugins.py', '--exefs', out / 'exefs', '--mods', out / 'mods', '--out', folder,
+                 '--status', status)
+    r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8',
+                       errors='replace')
+    for line in r.stdout.splitlines():
+        say(f'  {line}')
+    if r.returncode:
+        shutil.rmtree(folder, ignore_errors=True)
+        status.unlink(missing_ok=True)
+        say('  the mods\' code modules could not be checked (see above): the game is built without them')
+        return None
+    return folder if folder.is_dir() else None
+
+
+def lift_with_plugins(out, cache, lift, patches, plugins):
+    if not run_lifter(out, lift, patches, plugins):
+        return True
+    say('  the code generator refused the mods\' code modules: the game is lifted without them, with the rest of the '
+        'mods\' code')
+    status = cache / PLUGINS_STATUS
+    try:
+        lines = [line.split('\t') for line in status.read_text(encoding='utf-8').splitlines()]
+        status.write_text(''.join('\t'.join(f[:2] + (['unsupported', f[3], 'the code generator refused it with this game '
+                                                       '(the build log says why)'] if f[2] == 'lifted' else f[2:]))
+                                  + '\n' for f in lines if len(f) >= 5), encoding='utf-8')
+    except OSError:
+        status.unlink(missing_ok=True)
+    shutil.rmtree(cache / PLUGINS, ignore_errors=True)
+    return False
+
+
+def drop_old_plugins(lift):
+    kept = set(lift_modules(lift))
+    for d in lift.iterdir() if lift.is_dir() else ():
+        if d.is_dir() and mod_files.PLUGIN.fullmatch(d.name) and d.name not in kept:
+            shutil.rmtree(d, ignore_errors=True)
+            say(f'  the lifted code of {d.name}, a mod\'s code module this build no longer has, is removed')
+
+
 def step_lift(out, cache):
     lift = cache / 'lift'
     plain = KIT / 'recomp' / 'patches-v111.txt'
     (cache / MOD_RECORD).unlink(missing_ok=True)
     patches, done, code = mod_patches(out, cache, plain)
-    if run_lifter(out, lift, patches):
+    plugins = mod_plugins(out, cache, code)
+    if not (plugins and lift_with_plugins(out, cache, lift, patches, plugins)) and run_lifter(out, lift, patches):
         if patches == plain:
             fail('the code generator failed (see above)')
         say('  the code generator refused the mods\' code: the game is lifted without it')
@@ -480,6 +528,7 @@ def step_lift(out, cache):
             fail('the code generator failed (see above)')
     if code:
         (cache / MOD_RECORD).write_text(json.dumps(code, indent=1, sort_keys=True), encoding='utf-8')
+    drop_old_plugins(lift)
     for mod, old, new in LIFT_FIXES:
         hits = [p for p in sorted((lift / mod).glob('*.c')) if old in p.read_text(encoding='utf-8')]
         if len(hits) != 1 or hits[0].read_text(encoding='utf-8').count(old) != 1:
@@ -509,8 +558,10 @@ def modules_c(lift, out, gen):
         L.append(f'    if (n < max) out[n++] = (RtModule){{"{n}", MOD_{u}_BASE, MOD_{u}_SIZE, {n}_fn_addrs, {n}_fn_ptrs, '
                  f'{n}_fn_count}};')
     L += ['    return n;', '}', '', 'const RtFileHash rt_exefs_sha256[] = {']
+    plugins = [p for p in sorted((out / 'build-cache' / PLUGINS).glob('*')) if p.name in {m['name'] for m in layout}]
     L += [f'    {{"{name}", "{sha256_file(out / "exefs" / name)}"}},' for name in EXEFS_FILES]
-    L += ['};', f'const int rt_exefs_sha256_count = {len(EXEFS_FILES)};', '',
+    L += [f'    {{"{p.name}", "{sha256_file(p)}"}},' for p in plugins]
+    L += ['};', f'const int rt_exefs_sha256_count = {len(EXEFS_FILES) + len(plugins)};', '',
           f'const char rt_default_exefs[] = {c_string(str(out / "exefs"))};',
           f'const char rt_default_romfs[] = {c_string(str(out / "romfs"))};',
           f'const char rt_default_profile[] = {c_string(str(out / "profile"))};',
@@ -810,7 +861,7 @@ def object_key(cmd, src, dst, cache, salt, sysroot=False):
 def legacy_key(src, dst, cache, salt, clang, clangxx, kit, lift, gen, vma):
     rt = Path(kit) / 'runtime'
     cpp = src.suffix in ('.cpp', '.cxx')
-    guest = dst.name.startswith(('main_', 'sdk_', 'subsdk0_'))
+    guest = dst.name.startswith(LIFTED_OBJECTS)
     cmd = [str(clangxx if cpp else clang), '-c', '-std=gnu++17' if cpp else '-std=gnu11', '-O1' if guest else '-O2',
            '-fno-strict-aliasing', '-w', '-I', str(rt), '-I', str(lift), '-I', str(gen),
            '-I', str(rt / 'third_party' / 'imgui'), '-I', str(vma), '-o', str(dst), str(src)]
@@ -1115,11 +1166,15 @@ def preflight(msys, jobs, sources=None, work=None):
         (f', and SDL3 {loaded} loads' if sdl and loaded else '') + f', {time.time() - t0:.0f} s')
 
 
+def product_missing(step, out):
+    return step == 'compile' and not (out / EXE_NAME).is_file()
+
+
 def steps_to_run(state, identity, out, until=None):
     runs = []
     for name in STEPS[:STEPS.index('shaders') + 1]:
         if (any((earlier, name) not in UNAFFECTED for earlier in runs)
-                or state['steps'].get(name) != step_key(name, identity, out)):
+                or state['steps'].get(name) != step_key(name, identity, out) or product_missing(name, out)):
             runs.append(name)
         if name == until:
             break
@@ -1454,7 +1509,7 @@ def runtime_cmd(clang, clangxx, inc, level=0, fast=None, msys=None, first=(), pg
     guest_opt = '-O2' if pgo or setting_env('NX2SARIA_GUEST_OPT').strip() == '2' else '-O1'
     def cmd_for(src, dst):
         cpp = src.suffix in ('.cpp', '.cxx')
-        guest = dst.name.startswith(('main_', 'sdk_', 'subsdk0_'))
+        guest = dst.name.startswith(LIFTED_OBJECTS)
         march = [f'-march=x86-64-v{level}'] if guest and level else []
         cc = [str(fast), f'--sysroot={msys}'] if guest and fast else [str(clangxx if cpp else clang)]
         declspec = ['-fdeclspec'] if cpp and not WIN else []
@@ -1531,7 +1586,7 @@ def select_prebuilt_runtime(clang, env, gen_counts, tsan):
 
 
 def allow_legacy_object(tsan, dst):
-    return not tsan or dst.name.startswith(('main_', 'sdk_', 'subsdk0_'))
+    return not tsan or dst.name.startswith(LIFTED_OBJECTS)
 
 
 def romfs_index(out, gen):
@@ -1772,7 +1827,7 @@ def xlate_id():
 
 
 LIFTED_BUILD = 'lifted-build.json'
-LIFTED_OBJECTS = ('main_', 'sdk_', 'subsdk0_')
+LIFTED_OBJECTS = ('main_', 'sdk_') + tuple(f'subsdk{i}_' for i in range(10))
 
 
 def lifted_level(obj, now, update):
@@ -1815,9 +1870,18 @@ COMPILE_MEMORY = 'compile-memory.json'
 LARGEST_SHOWN = 5
 
 
+def lift_modules(lift):
+    try:
+        names = [m['name'] for m in json.loads((lift / 'layout.json').read_text(encoding='utf-8'))]
+    except (OSError, ValueError, KeyError, TypeError):
+        names = []
+    game = ['main', 'sdk', 'subsdk0']
+    return game + [n for n in names if n not in game and n != 'rtld']
+
+
 def chunk_costs(lift):
     costs = {}
-    for mod in ('main', 'sdk', 'subsdk0'):
+    for mod in lift_modules(lift):
         try:
             manifest = json.loads((lift / mod / 'manifest.json').read_text(encoding='utf-8'))
             entries = manifest.get('chunk_info') or []
@@ -1880,7 +1944,7 @@ def step_compile(out, cache_dir, msys, jobs, romfs_job=None, update=False):
     clang, clangxx, env, vma = toolchain(msys)
     if not romfs_job:
         romfs_index(out, gen)
-    srcs = [(p, obj / f'{mod}_{p.stem}.o') for mod in ('main', 'sdk', 'subsdk0') for p in sorted((lift / mod).glob('*.c'))]
+    srcs = [(p, obj / f'{mod}_{p.stem}.o') for mod in lift_modules(lift) for p in sorted((lift / mod).glob('*.c'))]
     gen_counts = pgo_mode() == 'gen'
     ld = ['-fuse-ld=lld'] if ((msys / 'bin' / 'ld.lld.exe').is_file() if WIN else shutil.which('ld.lld')) else []
     if gen_counts:
@@ -1940,7 +2004,7 @@ def step_compile(out, cache_dir, msys, jobs, romfs_job=None, update=False):
             return [], kits
         if pgo:
             return [], kits
-        if sdl and sdl.include and not dst.name.startswith(('main_', 'sdk_', 'subsdk0_')):
+        if sdl and sdl.include and not dst.name.startswith(LIFTED_OBJECTS):
             return [], kits
         keys = [object_key(plain(src, dst), src, dst, cache, cid_old, sysroot=True)]
         if vulkan:
@@ -2437,8 +2501,9 @@ def record_prompts(out, line):
         say(f'prompts: could not write {out / PROMPTS_RECORD} ({error_text(e)})')
 
 
-def prompts_drawn():
-    return f'drawn from {prompt_art.source_of(prompt_art_dir())}'
+def prompts_drawn(out):
+    followed = prompt_art.binds_followed('\n'.join(bind_lines(out)))
+    return f'drawn from {prompt_art.source_of(prompt_art_dir())}' + (f'; {followed}' if followed else '')
 
 
 def prompts_none():
@@ -2481,7 +2546,7 @@ def step_prompts(out):
         record_prompts(out, 'not drawn: drawing them failed (the build log says why)')
         fail('drawing the button prompts failed (the lines above say why); the game still runs. Run the build again '
              'to retry this step')
-    record_prompts(out, prompts_drawn())
+    record_prompts(out, prompts_drawn(out))
 
 
 AWAKE = None
@@ -2723,6 +2788,7 @@ def build_main():
     if reset:
         state = {'version': STATE_VERSION, 'input': src.identity, 'steps': {}}
     state['kit'] = kit_version()
+    exe_gone = product_missing('compile', out) and state['steps'].get('compile') == step_key('compile', src.identity, out)
     if a.rebuild and a.retune and retune_due(cache / 'obj', msys):
         state['steps'].pop('compile', None)
     keep_awake()
@@ -2731,9 +2797,12 @@ def build_main():
                                  a.rebuild and shader_carry(out)))
     if WIN and 'compile' in ahead:
         probe_toolchain(msys, cache / 'toolchain-check')
-    if not WIN and any(state['steps'].get(n) != step_key(n, src.identity, out) for n in STEPS[:STEPS.index('compile') + 1]):
+    if not WIN and (any(state['steps'].get(n) != step_key(n, src.identity, out) for n in STEPS[:STEPS.index('compile') + 1])
+                    or product_missing('compile', out)):
         preflight(msys, a.jobs, work=cache / 'toolchain-check')
     say(jobs_line(a.jobs, jobs_why))
+    if exe_gone and 'compile' in ahead:
+        say(f"compile: the game's executable is missing ({EXE_NAME}), so it is compiled again")
     t0 = time.time()
     romfs_job = None
     runs = {'exefs': lambda: step_exefs(src, out), 'romfs': lambda: step_romfs(src, out, min(a.jobs, 8)),
@@ -2763,7 +2832,8 @@ def build_main():
 
     def lift_gone(name):
         return (name == 'lift' and not (cache / 'lift' / 'layout.json').is_file()
-                and state['steps'].get('compile') != step_key('compile', src.identity, out))
+                and (state['steps'].get('compile') != step_key('compile', src.identity, out)
+                     or product_missing('compile', out)))
 
     try:
         for name in STEPS:
@@ -2771,10 +2841,11 @@ def build_main():
                 say('prompts: none to draw, the kit has no button art')
                 record_prompts(out, prompts_none())
                 emit('step', step=name, state='skip')
-            elif state['steps'].get(name) == step_key(name, src.identity, out) and not lift_gone(name):
+            elif (state['steps'].get(name) == step_key(name, src.identity, out) and not lift_gone(name)
+                  and not product_missing(name, out)):
                 say(f'{name}: done before')
                 if name == 'prompts':
-                    record_prompts(out, prompts_drawn())
+                    record_prompts(out, prompts_drawn(out))
                 emit('step', step=name, state='skip')
             else:
                 with state_lock:

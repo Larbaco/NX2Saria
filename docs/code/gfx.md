@@ -53,6 +53,9 @@ Implemented by `runtime/gfx/gfx_present.c`, the window back end (`runtime/gfx/gf
 - `vk_hdr_native()`: `NX2SARIA_HDR = native`, the game's own HDR picture (`runtime/vk/vk_hdr.c`).
 - `gfx_picture_rect()`: where the last present put the picture, as fractions of the swapchain (x, y, w, h); 0 before
   one.
+- `gfx_surface_hdr10()`: the window's surface offered an HDR10 colour space (`VK_COLOR_SPACE_HDR10_ST2084_EXT`) when
+  the swapchain was last made, whatever `NX2SARIA_HDR` is; the pause menu's settings tab shows its HDR row by it
+  (`runtime/ui/menu.cpp` `pause_tab_rows()`).
 
 ### The shader service client
 
@@ -459,10 +462,11 @@ the translator identity and the input id. A code hash without a known mask is tr
 ("TKSP", the full answers); its files are renamed to the cache key and the mask stored.
 
 **Translator identity.** `build/xlate/nx2navi_xlate.id` holds the sha256, in hex, that `tools/build_xlate.py` writes
-over the sources it builds from (`Program.cs`, the csproj, the patches, the vendor tree); without that file the
-identity is the sha256 of the exe. `NX2SARIA_XLATE_ID` (64 hex digits) overrides it. A translator change therefore
-changes every cache key without a hand-made `KEY_VERSION` bump; `KEY_VERSION` is for changes on this side (the key
-layout, how the output is used). Nothing in this file or its folder is part of that identity.
+over what it builds from (`identity()`: the vendor tree as the patches leave it, `tools/xlate`'s own sources and the
+publish settings, C# and MSBuild comments left out; without a patched tree, the patches and the vendor tree byte for
+byte); without that file the identity is the sha256 of the exe. `NX2SARIA_XLATE_ID` (64 hex digits) overrides it. A
+translator change therefore changes every cache key without a hand-made `KEY_VERSION` bump; `KEY_VERSION` is for changes
+on this side (the key layout, how the output is used). Nothing in this file or its folder is part of that identity.
 
 **Carry** (`NX2SARIA_SHADER_CARRY`, default 1). Since every cache key names the translator, a release with a new
 translator would otherwise translate every shader again, before play or while the game waits.
@@ -1315,7 +1319,8 @@ window starts the game again. `g_start_lock` guards `gfx_window_start()` and the
 
 ### `gfx_window_focus_changed()`
 
-The window gained or lost the focus: the game hears it as `nn::oe`'s focus state and a notification message
+The window gained or lost the focus: the mixer hears it (`runtime/audio/audio_mixer.c` `audio_window_focus()`, for
+`background_mute`), and the game hears it as `nn::oe`'s focus state and a notification message
 (`oe_set_focus` is pinned to 1 by `NX2SARIA_ASSUME_FOCUS` inside). The line carries the local wall time with its date,
 the first in the log: when a GPU hang takes the whole system down, the log ends without an error, and this time set
 against the driver's entry in the Windows event log (nvlddmkm 153, Display 4101) tells whether an alt-tab or an overlay
@@ -1368,10 +1373,11 @@ The steps:
 10. `changebank_hold_exit_log`: the neighbouring map preloads held.
 11. `camera_clearance_exit_log`: what the camera's clearance loaded.
 12. `cheats_exit_log`.
-13. `vk_exec_mfb_batch_exit_log`: the mesh fallback batch's totals (`runtime/vk/vk_exec_draw.c`), with it on.
-14. `logq_flush`: the lines so far on the disk before the slow part; the queue stays on.
-15. `vk_pipeline_save_exit`.
-16. `fs_save_flush`, last: a Commit started since `fs_save_wait` finishes, and one after this is refused.
+13. `pause_tab_exit_log`: the pause menu's settings tab's session (`runtime/ui/pause_tab.c`), with it on.
+14. `vk_exec_mfb_batch_exit_log`: the mesh fallback batch's totals (`runtime/vk/vk_exec_draw.c`), with it on.
+15. `logq_flush`: the lines so far on the disk before the slow part; the queue stays on.
+16. `vk_pipeline_save_exit`.
+17. `fs_save_flush`, last: a Commit started since `fs_save_wait` finishes, and one after this is refused.
 
 ### `gfx_window_closed()`
 
@@ -1500,7 +1506,8 @@ this releases. It returns 0, `create_swapchain()`'s failure. AMD's swapchain has
 
 ### `surface_formats()`
 
-Surface-format lists can exceed 64 entries when a compositor advertises several colour spaces. The query is made again
+Surface-format lists can exceed 64 entries when a compositor advertises several colour spaces. `create_swapchain()`
+notes whether any pair is HDR10 (`g_surface_hdr10`, read by `gfx_surface_hdr10()`). The query is made again
 on VK_INCOMPLETE: the available list may grow between the count and data calls.
 
 ### `create_swapchain()`
@@ -2749,6 +2756,13 @@ margin no cell covers. `differing()`: the texels of `a` and `b` that differ, and
 No game is loaded: Link's own motion vectors (`motion_owner.c`, selective_motion) would read the player's actor in
 guest memory at every submission (`vk_usnap_begin`) and fault. The probe draws no game, so
 `NX2SARIA_SELECTIVE_MOTION` is set to 0.
+
+The validation errors are counted in three parts, from `vk_validation_errors_total()` taken once the device exists
+(`draw_errors0`, in `draw_part`) and after `b->finish()`: at the device's creation (an older layer does not know the
+driver's newer structures), while drawing, and at the teardown. Only those while drawing fail the probe; the line
+`probe-meshfb: validation errors: ...` gives all three. Before, every error failed it, so under the validation layer
+it printed `FAILED (checks passed, ...)` on every run, for the creation's two and the objects the teardown left, and
+`tests/meshfb_batch_check.py` did not read the exit code.
 
 ## `runtime/gfx/spirv_water.h`
 

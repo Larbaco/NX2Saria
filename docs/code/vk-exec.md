@@ -208,6 +208,12 @@ NVIDIA checkpoints (the extension is enabled at device creation); 0, none.
   the probe checks it.
 - `vk_pass_marks_report()`: `runtime/vk/vk_device.c` `device_fault_report()`: the AMD words and the NVIDIA checkpoints,
   formatted.
+- `vk_pass_marks_hung()`: for the fatal line of a lost device (`runtime/vk/vk_device.c` `vk_device_lost_check()`), what
+  the GPU last started, in a few words: "in" a pass or dispatch when the last finished mark is an earlier one, "after"
+  it when the two are the same; for a pass the fragment and vertex shaders of its last draw (its first while it was still
+  recording), for a dispatch its compute shader, each as the FNV-1a of its SPIR-V (`gp_shader_hash()`, as the
+  `gpu passes:` lines and `NX2SARIA_SKIP_SHADERS` give them). "no pass marks" without `VK_AMD_buffer_marker`, "before
+  the first pass" when nothing started.
 - `vk_draw_marks_on`: Draw marks (`runtime/vk/vk_crumbs.c`, `NX2SARIA_DRAW_CRUMBS=1` with `VK_AMD_buffer_marker`; off by
   default): a mark where the shaders or the pipeline state change inside pass m, before the draw with index draw in that
   pass, so a lost device's report names the shaders of the draws the GPU had not finished. From any thread that records
@@ -425,7 +431,8 @@ Guest or host threads; every call needs `vk_init()`. The first nine have the `Gf
 - `vk_mem_class_of()`: `VK_MCLS_*` of the pool at addr (NONE when unbacked).
 - `vk_mem_census()`: at each present: pool census and traffic, logged at frame 1800 and, with `NX2SARIA_TRACE=perf`,
   every 1800 frames.
-- `vk_mem_lost_report()`: a line with the video memory in use and its budget (device lost).
+- `vk_mem_lost_report()`: lines with the video memory in use and its budget, the GTT's and the pools without a GPU
+  buffer (device lost).
 - `vk_mem_device_used_mb()`: device-local memory this process holds (the driver's budget figure), MB; -1 without
   `VK_EXT_memory_budget`. Any thread.
 - `vk_mem_stage_log()`: one line after a boot stage: device memory, process commit.
@@ -1050,7 +1057,8 @@ The present thread. For each job it takes:
    frame, before anything reads it. The thumbnails are taken with the flight recorder on or `NX2SARIA_DUMP_WHITE`,
    which reads them too.
 3. `vk_lowlat_present_frame()` gives the frame's number to the blit's submit and the present's markers.
-4. The blit, then a submission of its own (`vk_sync_submit(NULL, 0)`): a timeline value after the blit, so deferred
+4. The blit (marked with `runtime/vk/vk_dlaa.c` `vk_dlaa_present_reads()`: frame generation reads its inputs there),
+   then a submission of its own (`vk_sync_submit(NULL, 0)`): a timeline value after the blit, so deferred
    destruction waits for the blit too. A present queued by the asynchronous replay must signal the value it was
    queued as, else the run stops.
 5. The wait for the picture's time (`wait_until()`, `pace_smooth()`), the host present, and `perfmon_shown()` with the
@@ -1536,6 +1544,14 @@ in Kokiri Forest on an RX 6800 XT (Mesa 26.2) the replay took 13.9 ms a frame wi
 driver's own choice. Drivers that do not read the variable ignore it. `vk_driver_cache_env` calls this before any thread
 can load the driver. The choice (`submit_thread_why`) is logged by `create_device` on a Mesa driver.
 
+The game's Restart (`runtime/platform/linux.c` `plat_restart()`) starts the new process with this process's
+environment, so the variable the game set came back as one "set in the environment": the restarted process kept it
+whatever `NX2SARIA_SUBMIT_THREAD` now said, and its log blamed the system. The game therefore sets
+`__NX2SARIA_SUBMIT_THREAD_SET=1` beside it (the leading underscores keep it out of the `NX2SARIA_` names that
+`runtime/cfg/cfg.c` reads). A start that finds both, with the variable at 1, takes them out and decides again
+(`runtime/vk/submit_thread.h` `submit_thread_plan()`); one that finds the variable alone, or at another value, leaves it
+and logs its value.
+
 ### `vk_driver_cache_env()`
 
 A driver may read these variables when it loads, and a thread can load the Vulkan driver before `create_instance`:
@@ -1549,6 +1565,8 @@ starts, and `create_instance` calls it for the other modes. Every call happens b
 
 ### `create_instance()`
 
+- `vk_layers_env()` first (`runtime/vk/vk_layers.c`): the implicit layers line and `vk_layers_off`, before the instance,
+  if the preset's probe (`runtime/cfg/hw_detect.c` `probe_gpu()`) has not done it already.
 - `vk_dlssg_early()`: DLSS Frame Generation: Streamline before any Vulkan call of the process (its slInit asks so).
 - `VK_EXT_debug_utils` also when DLSS Frame Generation is wanted: Streamline's plugins call its naming functions even
   when they say it is off.
@@ -1736,6 +1754,27 @@ The DLSS features and NGX, FSR 3.1's own passes and contexts (where they were ma
 semaphore are released while the allocator and the device still live; then the fence of `vk_device_lost_poll()`.
 `g_errors_total` outlives the device, so the probe can print the validation errors after `vk_shutdown`.
 
+### `vma_destroy_logged()`
+
+The allocator is destroyed here, and memory still allocated then is logged instead of ending the process. Before the
+destruction, `vmaCalculateStatistics` gives the count and bytes of the allocations still in use, in one
+`vk: teardown:` line. During it VMA lists each one (offset, size, user data, name, buffer or image, usage flags) through
+`vk_vma_leak_line()`, at most `VMA_LEAK_LINES` (16) lines, and reports each memory block or dedicated list that is not
+empty through `vk_vma_leak_found()`, counted in a last line. `runtime/vk/vk_vma.cpp` routes VMA's
+`VMA_LEAK_LOG_FORMAT` and `VMA_ASSERT_LEAK` to these two; VMA's other asserts are unchanged. The runtime builds VMA
+without `NDEBUG`, so its leak assert used to call `abort()`. VMA frees the device memory of its blocks either way; a
+dedicated allocation still alive keeps its memory, which the layer then reports at `vkDestroyDevice`.
+
+`VMA_ASSERT_LEAK` also guards checks that run during play: an allocation freed while still mapped, a block freed with
+allocations in it. Outside the teardown `vk_vma_leak_found()` writes one line (`vk: VMA's leak check failed during the
+run ...`), syncs the log and calls `abort()`, as the assert did. The teardown is from `vk_vma_teardown_begin()`
+(`runtime/vk/vk_backend.c` `vk_backend_shutdown()`, or here for the probes that call `vk_shutdown` alone) to the end of
+this function; `vk_init` clears it for a device made again. The counts start with the teardown, so the lines of the
+staging pool's destruction (`runtime/vk/vk_memory.c` `vk_mem_shutdown()`) count too.
+
+Only the probes (`--probe-meshfb` and the others) and a device that failed to start reach the teardown: a game run
+ends without `vk_shutdown`.
+
 ### `device_fault_report()`
 
 The report of a lost device: the breadcrumbs, the pass marks, the video memory and the driver's fault information. Once
@@ -1765,6 +1804,13 @@ The watchdog's line reaches the log file past its cap (`rt_log_ending()`, `runti
 When another thread is already ending the run, this one stops here. The local time of the loss is taken before the
 report that follows takes its time.
 
+The fatal line (`runtime/fatal_text.h` `VK_LOST_FATAL`) names, after where the loss was seen, the last area the game
+loaded (`runtime/diag/perf.c` `perf_scene_now()`) and what the GPU last started (`runtime/vk/vk_crumbs.c`
+`vk_pass_marks_hung()`). The log's lines above say all of it already, but the telemetry receives the fatal line alone:
+RX 7600 cards on Windows lost the device in 16 of 25 sessions on six machines, and nothing told where (2026-12-03). The
+area and the shaders come before the line's last sentence, so the 300 characters the telemetry keeps hold them. The
+area is the last one loaded, which can be a neighbour the game loads ahead (Kakariko loads Hyrule Field).
+
 ### `vk_device_lost_poll()`
 
 `lost_fence` is the fence it asks about. Nothing submits with it, so its status is "not ready" for as long as the
@@ -1782,6 +1828,44 @@ the log, to read it without one.
 ### `vk_mesh_shader_native()`
 
 The GPU has mesh shaders (`runtime/vk/vk_exec.c` `vk_exec_tail_begin()`: the early tail runs only on such a card).
+
+## `runtime/vk/vk_layers.h`, `runtime/vk/vk_layers.c`
+
+Vulkan layers other programs install as implicit layers load into every Vulkan program without being asked. Those of two
+recording programs ended Windows sessions of 0.27.0 and 0.28.0-rc.1 in the telemetry of 30 days up to 2026-12-02:
+`MirillisLayer.dll` (Mirillis Action!) and `VK_LAYER_bandicam_helper.dll` (Bandicam), 10 sessions on 4 machines, among
+52 sessions of crashes in other programs' files.
+
+`vk_recording_layers[]`: the recording programs by a word of their layer's name, description or file
+(`vk_recording_program()`), the same list as `launcher/fatal_symbols.py` `RECORDING_LAYERS`
+(`tests/fatal_symbols_test.py` compares them). `vk_layers_off_mode()` and `vk_layers_off_filter()`: the setting
+`NX2SARIA_VK_LAYERS_OFF` (`0`, the default; `recording`, `VK_RECORDING_FILTER`; `implicit`, the loader's `~implicit~`).
+`vk_layers_join()`: a filter the player set in `VK_LOADER_LAYERS_DISABLE` is kept, ours added after it.
+
+### `vk_layers_env()`
+
+Once, before the first Vulkan instance of the process (the preset's probe, or `create_instance()` after
+`vk_dlssg_early()`, which must make the first Vulkan call). The implicit layers are the ones the loader lists less the
+ones it still lists with `~implicit~` added to `VK_LOADER_LAYERS_DISABLE` for a moment (the variable as the player had
+it is put back): the loader gives no other way to tell them, and its list holds explicit layers too (the validation
+layer of an SDK). The line `vk: implicit layers (vk_layers_off = <value>, loader <version>): <name> (Vulkan <spec>,
+version <impl>), ...`, `none`, or `not known` when the loader is older than 1.3.234 (it takes the variable from that
+version on, and ignores it before) or lists nothing; a line for each layer that belongs to a recording program, which
+says whether it is kept out: `recording` keeps out only a layer whose name has one of the words (the loader's filter
+matches names, without case), so a layer known by its description alone is pointed to `implicit`; and with `recording`
+or `implicit`, `vk: layers kept out (...)` with the variable it sets. The setting's value is cut to 40 characters in the
+lines. On a Linux loader (1.3.275) a test layer in `XDG_DATA_HOME` was listed, named, and gone from the list with
+`recording` (`tests/vk_layers_check.py`). Whether a listed implicit layer is active is not known here: a layer the
+loader lists may wait for its own enable variable (Steam's overlay does).
+
+## `runtime/vk/submit_thread.h`
+
+### `submit_thread_plan()`
+
+What `runtime/vk/vk_device.c` `mesa_submit_thread()` does with `MESA_VK_ENABLE_SUBMIT_THREAD`, given its value, the
+game's mark and `NX2SARIA_SUBMIT_THREAD`: `SUBMIT_THREAD_CLEAR` takes out a variable and mark left by the game before a
+restart (or a mark alone), `SUBMIT_THREAD_SET` sets both; `why` is the reason the log gives. `tests/submit_thread_check.py`
+checks it.
 
 ## `runtime/vk/vk_caps.c`
 
@@ -3312,9 +3396,19 @@ every other one falls back to (`tex_info_full()`, `pool_sync_entries()`): withou
 ### `vk_exec_draw_shutdown()`
 
 Releases the stand-ins and the depth twins. The device must be idle; the game path leaves them to process exit like the
-pipelines. The mesh ring and the pool marks go first, before the test for the stand-ins, because they are made without
-the stand-ins too. `dc_main`'s `rs_last` is cleared with `rs_lists`: it is the replay's context, and no other records
-now.
+pipelines. `vk_completion_flush_idle()` runs first, so what the queued completion callbacks give back (the uniform
+snapshot arenas, the descriptor pools, the retired pipelines) is back before it is released here. The mesh ring, the
+pool marks and the texture pool's set (`pool_set_release()`) go next, before the test for the stand-ins, because they
+are made without the stand-ins too. `dc_main`'s `rs_last` is cleared with `rs_lists`: it is the replay's context, and no
+other records now.
+
+### `pool_set_release()`
+
+`vk_exec_draw_shutdown` destroys the texture pool's set: its descriptor pool (with the `POOL_SETS` sets), its layout
+and the empty layout (`vk_empty_set_layout`), which lived past the device before; under the validation layer that
+was eleven "has not been destroyed" errors at each probe's `vkDestroyDevice`. The handles and `PL.ready` go back to
+zero. A device made again would make them again (`pool_layout_make`), and with them the set's host arrays (`PL.log`,
+`PL.last`, `PL.tok` and the others) without freeing the old ones; nothing makes a second device after this teardown.
 
 ### Resource types
 
@@ -4477,7 +4571,8 @@ A stream whose range is the one its bound buffer was resolved from, with no pool
 read before any resolve), resolves to that buffer again: most draws change one stream or none. Most draws change no
 stream at all: with every range as it was bound and no pool or mirror change, the loop would take each buffer from
 `DrawCtx.B` again and return at the compare after it, so that case returns first. An unbound stream, and the zero
-binding (`VK_PIPE_ZERO_BINDING`), read the zero buffer.
+binding (`VK_PIPE_ZERO_BINDING`), read the zero buffer. So does a stream in a pool with no GPU buffer, which
+`vk_mem_unbacked_vertex()` counts (`runtime/vk/vk_memory.c` `ub_note()`).
 
 ### `foliage_shadow_cull()`
 
@@ -6143,6 +6238,14 @@ scissored clears) through submit reads back exactly with `read_texels`. Draw par
 (`test_marks()`: the GPU's buffer marks and the ring records name the last pass of a submission, and the device-lost
 report text says so) and xfer part (`test_xfer()` and the tests after it) are described at their functions.
 
+### `probe_vkexec()`
+
+No game is loaded, as in `runtime/gfx/mesh_fb_probe.c` `probe_meshfb()`: with a temporal upscaler on (the settings
+file's `taa = fsr3` is enough), Link's own motion vectors (`runtime/input/motion_owner.c` `player_actor()`) read the
+player's actor through a global of main at every capture. Without main that address lies in no known region, which
+`runtime/memory.c` `query_locked()` reports as taken code, so `mem_read_hold()` lets the read through and it faults
+(an access violation, exit 71, before the sync part ends). The probe sets `NX2SARIA_SELECTIVE_MOTION` to 0.
+
 ### `test_sync()`
 
 1. `SUBMITS` submissions of an empty recording as the front end hands it over ({`OP_BEGIN`, `OP_END`}; every third with
@@ -7077,6 +7180,11 @@ For the perf lines: a wait that ended here counts among the game's waits for GPU
 the GPU wait is counted there), and `gw_skip_kind` counts what the submissions between `need` and value had that the
 mask leaves out.
 
+Each wait that waited for a submission names it to the pass timing's result points (`runtime/vk/vk_crumbs.c`
+`vk_gpu_passes_waited()`, `NX2SARIA_GPU_PASSES`): `need` on the replay's path, value itself on the GPU wait, which runs
+the whole submission. The GPU wait, the default, returned before it did, and the line `gpu passes:   result points`
+said that none of 0 waited-for submissions was timed.
+
 ### `fence_wait_impl()`
 
 A held submission the waiter needs goes to the queue first (`hold_release()`). A value never submitted nor queued is
@@ -7115,9 +7223,29 @@ The game's own wait for a fence (`runtime/nvn/nvn_api_core.c` `nvnSyncWait`): th
 the wait for the results of the submission the value's GPU work belongs to (`vk_sync_exec_wait`), when that one's tail
 is all the GPU still has of it: the tail reads nothing the game can change and hands it nothing.
 
+### `vk_completion_flush_idle()`
+
+The teardown's run of the completion callbacks that are still queued, on the calling thread, with the device idle
+(`vk_sync_finish()` first). The completion thread runs a queue in order and stops at the first entry whose value has not
+been reached, so an entry queued for a value ahead (`runtime/vk/vk_pipeline.c` `fast_retire()` destroys a retired
+pipeline at the value issued + 2; the pool, block and twin releases at issued + 1) holds every entry behind it until a
+later submission reaches that value. The last submission never comes in a teardown: in `--probe-meshfb` with the mesh
+fallback's batch off, the `arena_done` of the last submission sat behind such an entry, the 4 MiB uniform snapshot arena
+was still allocated when the allocator went, and VMA's leak assert ended the probe (`runtime/vk/vk_device.c`
+`vma_destroy_logged()`), every run under the validation layer on the bench; the retired pipelines were the "has not been
+destroyed" errors left at `vkDestroyDevice`.
+
+It takes the first and the ordinary queues whole, in their order (the first queue's entries before the others', as
+`completion_main()` runs them), and runs them whatever their value: nothing will be submitted again, and they only give
+back what the GPU no longer uses. The results queue is left as it is: its callbacks read results of GPU work, which a
+value never submitted has not got. One line gives how many it ran from each queue, how many were for values past the
+last submitted, and how many result callbacks it left (`vk: sync teardown:`). `vk_exec_draw_shutdown()` calls it
+before it releases anything, and `vk_sync_shutdown()` again; a game run never reaches either.
+
 ### `vk_sync_shutdown()`
 
-After the completion thread ended, what is left in the three queues is dropped: callbacks of values never submitted.
+`vk_completion_flush_idle()` runs after the finish. After the completion thread ended, what is left in the three queues
+is dropped (results of values never submitted), and one line says how many and for which values (`vk: sync shutdown:`).
 The pre-pass command buffers' pool (`vk_sync_pre`: the mesh emulation's and the mesh fallback's batches) is destroyed
 with the others; it stayed past the device's end, a leak each time the device was made again (the probes, a device made
 anew).
@@ -7546,7 +7674,9 @@ The host copy where there is one (DLSS), else the device copy.
 
 ### `vk_usnap_shutdown()`
 
-The arenas back on the free list (`vk_exec_draw_shutdown`: the device is idle, every completion ran).
+The arenas back on the free list are destroyed (`vk_exec_draw_shutdown`: the device is idle, and
+`vk_completion_flush_idle()` has run every `arena_done`). One line gives the arenas released, made and given back since
+the start (`vk_usnap: teardown:`): released below made is an arena that never came back. Only the probes reach it.
 
 ### `vk_usnap_sizes()`
 

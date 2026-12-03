@@ -1,11 +1,9 @@
 --- a/src/Ryujinx.Graphics.Shader/IGpuAccessor.cs
 +++ b/src/Ryujinx.Graphics.Shader/IGpuAccessor.cs
-@@ -184,6 +184,14 @@ namespace Ryujinx.Graphics.Shader
+@@ -184,6 +184,12 @@
              return false;
          }
  
-+        // NX2NAVI: true when a vertex shader should also write last frame's position (Transforms/MotionPrevious.cs),
-+        // the user output location it went to (-1: none) and the banks the position depends on (bit n: cn).
 +        bool QueryMotionPrevious() => false;
 +
 +        void ReportMotionPrevious(int location, int banks)
@@ -17,40 +15,30 @@
          /// </summary>
 --- a/src/Ryujinx.Graphics.Shader/Translation/ResourceManager.cs
 +++ b/src/Ryujinx.Graphics.Shader/Translation/ResourceManager.cs
-@@ -65,7 +65,7 @@ namespace Ryujinx.Graphics.Shader.Translation
+@@ -65,7 +65,7 @@
              _stage = stage;
              _stagePrefix = GetShaderStagePrefix(stage);
  
 -            _cbSlotToBindingMap = new SetBindingPair[18];
-+            _cbSlotToBindingMap = new SetBindingPair[32];   // NX2NAVI: slots 18-31 for Transforms/MotionPrevious.cs
++            _cbSlotToBindingMap = new SetBindingPair[32];
              _sbSlotToBindingMap = new SetBindingPair[16];
              _cbSlotToBindingMap.AsSpan().Fill(new(-1, -1));
              _sbSlotToBindingMap.AsSpan().Fill(new(-1, -1));
 --- /dev/null
 +++ b/src/Ryujinx.Graphics.Shader/Translation/Transforms/MotionPrevious.cs
-@@ -0,0 +1,330 @@
+@@ -0,0 +1,310 @@
 +using Ryujinx.Graphics.Shader.IntermediateRepresentation;
 +using System.Collections.Generic;
 +using static Ryujinx.Graphics.Shader.IntermediateRepresentation.OperandHelper;
 +
 +namespace Ryujinx.Graphics.Shader.Translation.Transforms
 +{
-+    // NX2NAVI: last frame's position for per-object motion vectors (runtime/vk_exec_draw.c, vk_mvprev.c). A vertex shader's
-+    // position depends on uniform banks of this frame: the camera (c4), the object's place (c7), its bones (c5), the
-+    // clock that moves wind and water (c14), and so on. Every operation the position depends on that reads one of the
-+    // user banks c3..c16, directly or through other values, is computed a second time beside the original, reading slot
-+    // bank + 15 (18..31) instead, where the runtime binds that bank's block of last frame; the position this gives is
-+    // written to a free user output. Control flow stays the original's. Operations that cannot be repeated (stores,
-+    // texture operations) keep their original result. The runtime gets the output location and the banks the position
-+    // depends on (ReportMotionPrevious): an object with none of them changed since last frame held still.
 +    static class MotionPrevious
 +    {
 +        public const int SlotOffset = 15;
 +
 +        private static int Remap(int slot) => slot >= 3 && slot <= 16 ? slot + SlotOffset : -1;
 +
-+        // The output location written (-1: none free, or no position store), and in banks the mask of the banks (bit
-+        // n: cn) the position depends on.
 +        public static int Run(BasicBlock[] blocks, ResourceManager resourceManager, AttributeUsage attributeUsage, out int banks)
 +        {
 +            banks = 0;
@@ -70,8 +58,6 @@
 +                return -1;
 +            }
 +
-+            // 1. What the position depends on: back from the values the position stores write, through every
-+            // operation and phi that defines them.
 +            HashSet<INode> slice = new();
 +            Stack<Operand> work = new();
 +            bool stores = false;
@@ -108,10 +94,6 @@
 +                }
 +            }
 +
-+            // 2. The banks the slice reads, and the bindings of those it loads with a computed offset to their
-+            // last-frame slot's (only these get one: a binding is declared in the SPIR-V whether used or not, and the
-+            // host's layout comes from the used ones). Direct operands (c[slot][offset]) get theirs when the
-+            // structured program is made.
 +            Dictionary<int, int> bindings = new();
 +
 +            foreach (INode n in slice)
@@ -142,7 +124,6 @@
 +                return -1;
 +            }
 +
-+            // 3. Which of the slice's values depend on those banks, to a fixed point (phis carry it around loops).
 +            HashSet<Operand> tainted = new();
 +            bool changed = true;
 +
@@ -174,7 +155,6 @@
 +                }
 +            }
 +
-+            // 4. A copy of each such operation beside it, with new destinations.
 +            Dictionary<Operand, Operand> prev = new();
 +            List<(INode Original, INode Copy)> copies = new();
 +
@@ -234,7 +214,6 @@
 +                }
 +            }
 +
-+            // 5. The copies' sources: last frame's values, the remapped banks.
 +            foreach ((INode original, INode copy) in copies)
 +            {
 +                if (copy is PhiNode phiCopy)
@@ -271,7 +250,6 @@
 +                }
 +            }
 +
-+            // 6. Each position store also writes last frame's position to the output.
 +            foreach (BasicBlock block in blocks)
 +            {
 +                for (LinkedListNode<INode> node = block.Operations.First; node != null; node = node.Next)
@@ -361,7 +339,7 @@
 +}
 --- a/src/Ryujinx.Graphics.Shader/Translation/TranslatorContext.cs
 +++ b/src/Ryujinx.Graphics.Shader/Translation/TranslatorContext.cs
-@@ -301,6 +301,12 @@ namespace Ryujinx.Graphics.Shader.Translation
+@@ -301,6 +301,12 @@
  
                      Optimizer.RunPass(context);
                      TransformPasses.RunPass(context);

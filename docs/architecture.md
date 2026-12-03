@@ -211,7 +211,7 @@ keeps per-core data without locks and relies on that, so the host models it (`ru
 - Mesh fallback (`mesh_fallback`: `auto` on a device without the extension, on AMD's Windows driver for RDNA 1 and
   2, where native mesh pipelines lost the device in play, and on Intel's cards with mesh shaders, where native mesh
   pipelines left holes in the fog on Arc (issue #13; every Intel driver, ANV as a precaution), and on RADV in the Mesa
-  26.2 and 26.3 releases whose task shaders lose the device, `1` on any device for testing, `0` never;
+  26.2.0 to 26.2.7 and 26.3 releases whose task shaders lose the device (26.2.8 has the fix), `1` on any device for testing, `0` never;
   `runtime/vk/vk_mesh_path.h`): the task and mesh stages run as compute dispatches and the result is drawn as ordinary
   triangles.
   - The modules come from the translations the shader cache already holds, not from the translator
@@ -276,18 +276,22 @@ keeps per-core data without locks and relies on that, so the host models it (`ru
   into the large one at a start once it reached `pipeline_cache_play_mb`, and by every preparation; the stage
   libraries the library warm builds in play go to the driver's own cache alone (`runtime/vk/vk_pipeline.c`, "the play
   cache", `cache_save`).
-  `pipeline-cache.id` names the translator whose pipelines both files hold. A start that finds another translator
-  there, one whose translations the shader carry no longer serves, deletes both files before reading them: a new
-  translator makes other SPIR-V, so nothing asks for those pipelines again, and without the stamp the files kept
-  them for good (650 MB, 15-18 % of it used). While the carry still serves the earlier translator's shaders the
-  files are read and the stamp is kept; what those runs compiled for the new translator goes with the files at the
-  deletion. The driver's own cache mostly still has it, and a pipeline taken from there stays out of both files until
-  the next fold, since in play `pipeline-cache.bin` is written only by a fold: so a run that started without
-  `pipeline-cache.bin` writes it once at its exit, and the start after reads those pipelines from the file (a run that
-  ends without that save leaves it to the next). A preparation carries nothing, so it deletes the files at once and
-  writes the file itself (`runtime/vk/vk_cache_stamp.h`, `runtime/vk/vk_pipeline.c` `cache_stamp_check`;
-  `pipeline_cache_stamp = 0` turns the stamp off). The write at exit does not depend on the stamp: any start in play
-  that finds no `pipeline-cache.bin` makes it (`cache_base_at_exit`, `cache_load`, `cache_save`).
+  `pipeline-cache.id` names the translator whose pipelines both files hold. While the shader carry still serves an
+  earlier translator's shaders the files are read and the stamp is kept. A start that finds another translator there,
+  one the shader carry no longer serves, carries the files to the current stamp: they are read, and
+  `pipeline-cache-carry.txt` records their size then. A translator change gives other SPIR-V only to the shaders it
+  touches, so the pipelines of the others are still found; each changed one adds an entry beside a dead one. A start
+  that finds the files over 1.25x of what was carried prunes them: it deletes `pipeline-cache.bin`, and keeps
+  `pipeline-cache-play.bin` when it holds only the new translator's pipelines (the carry folds the old play file in
+  at once, and the note says when that fold was written), so an update that changed nearly every shader does not send
+  its second session to the driver's cache for all of them. Since in play `pipeline-cache.bin` is otherwise written
+  only by a fold, the run writes it once at its exit with the pipelines it built and those the driver's own cache gave, and the start after reads them from the file (a run that ends without
+  that save leaves it to the next). Without the stamp the files kept dead pipelines for good (650 MB, 15-18 % of it
+  used); deleting them at every translator change made every player compile all of them again. A preparation builds
+  everything under the current translator, so it deletes the files at once and writes the file itself
+  (`runtime/vk/vk_cache_stamp.h`, `runtime/vk/vk_pipeline.c` `cache_stamp_check`; `pipeline_cache_stamp = 0` turns
+  the stamp off). The write at exit does not depend on the stamp: any start in play that finds no
+  `pipeline-cache.bin` makes it (`cache_base_at_exit`, `cache_load`, `cache_save`).
 - The game's tensor-core upscaler is replaced by a decode-and-scale pass (`vk_tonemap.c`), which enlarges the scene
   with FSR 1's edge-adaptive filter (`NX2SARIA_STANDIN_FILTER`, `bilinear` for the plain one) unless DLSS or FSR 3.1
   scales it; `NX2SARIA_NATIVE_TENSOR=1` runs the game's own network programs instead (`vk_exec_draw.c` `native_tensor`,
@@ -461,7 +465,8 @@ keeps per-core data without locks and relies on that, so the host models it (`ru
   heaps that hold what moved out are guarded too: the moves stop 1 GiB short of their budget, and a pool import that
   finds them full first frees textures there that nothing reaches. Pools that hold only the storage of CPU-provided
   textures and that no submission ever resolved give their import back (`NX2SARIA_POOL_TEX_RELEASE`, `vk_memory.c`
-  "texture storage pools") and are imported again when resolved.
+  "texture storage pools") and are imported again when resolved. A pool over 1 GiB (the game's 2,432 MiB one) is not
+  imported until its first GPU use (`NX2SARIA_POOL_LAZY_MB`, "pools imported at their first GPU use").
 - Memory report: beside each `mem: holes` line, `mem: by owner` splits the device-local memory the driver counts into
   VMA's allocations by the file that made them (`vk_vma_budget.c`, "owners"; the textures further by the texture
   cache's census), the free space inside VMA's blocks and what VMA never allocated (pipelines, descriptor memory, the

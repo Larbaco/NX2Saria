@@ -861,6 +861,21 @@ out the applet's state-changed event, and everything else reports success. On th
 On the graphics scale controller, command 10 is GetCurrentGraphicsScale: it answers {10, 0, 0}; see
 `runtime/hle/ov_system.c` `ov_oe_scaling_parameters()`.
 
+On the library applet creator, command 0 is CreateLibraryApplet (applet id, mode), which returns an
+`ILibraryAppletAccessor` object. Answered with success and no object, as before, the SDK's
+`nn::applet::CreateLibraryApplet()` (sdk+0x1e3630) went on with a null accessor. It registers the applet in its table
+(sdk+0x1e37f0, the lifted `f_70053e37f0`) and reads the accessor's vtable from address 0:
+- the telemetry had `access violation ... (nx2saria+0xea33ac3), reading address 0` in 11 Windows sessions on 9 PCs in
+  30 days up to 2026-12-02, from 0.26.0 to 0.28.0;
+- in 0.28.0 the launcher names it `in lifted function f_70053e37f0`.
+
+It now answers `AM_R_APPLET_NOT_CREATED`, am 2128-0701. That SDK function turns an am result with a description from
+701 to 749 into its own failure (0xe83) for the caller, the applet's own function (`nn::web::ShowWebPage()`,
+`nn::err::ShowError()` and the others the game has not been seen to call), instead of going on. The first 8 such
+requests are logged with the applet id and mode (`applet: the game asked for library applet ...`). The applets the
+game is known to start are emulated a step higher, by `runtime/hle/ov_system.c` overrides (the error viewer, the
+controller applet, the amiibo settings), and never get here.
+
 ### `ipc_domain_add()`
 
 `g_domains` guards the domain tables, their counts of their objects' references on them and their closed flags

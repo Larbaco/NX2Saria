@@ -39,13 +39,20 @@ Cfg_reload_file: the file's lines as a list of (key, value), a repeated key keep
 - `CAPTURE_AT`, `CAPTURE_DIR`, `CAPTURE_REPLAY`, `CAPTURE_REPLAY_CAMERA`: bug captures and their replays (`bugcap.c`)
 - `BOOT_MAP`, `BOOT_MAP_SLOT`, `BOOT_MAP_AGE`, `BOOT_MAP_TIME`: the game started in an area from a save (`boot_map.c`)
 - `MOTION_GUARD_DEGREES`, `MOTION_POLICY_TRACE`, `SELECTIVE_MOTION`, `SELECTIVE_MOTION_RAW`: `motion_owner.c`, `vk_fg_pose.inc`
+- `MOTION_OWNER_HOLD`: `motion_owner.c` owner_init: a capture holds guest memory once and checks each page once (1), or
+  holds per read (0)
 - `SKIN_MOTION`: `vk_skin_motion.inc`
+- `CURSOR_HIDE`: `input_sdl.c` `cursor_idle_apply()` and `input_win.c` `cursor_idle_check()`; `BACKGROUND_MUTE`:
+  `audio_mixer.c` `background_gain()`. Both in the ini only (no menu row), live; `input.c` `window_idle_log()` says them.
+- `MOUSE_INVERT_X`, `MOUSE_INVERT_Y`, `MOUSE_SENS_Y`: `input.c` `input_mouse_turned()` and `mouse_turn_log()`: the mouse
+  camera's inversions and vertical factor, in the ini only (no menu row).
 - `GYRO_CALIBRATION`, `GYRO_DEADZONE`, `GYRO_TURN_SENS`, `GYRO_TILT_SENS`, `GYRO_TURN_INVERT`, `GYRO_TILT_INVERT`, `TEST_PAD_GYRO`: `input.c` motion_options_refresh and test_pad_make (TEST_PAD_GYRO): the gyro
 - `TRACKER_API`, `TRACKER_API_PORT`: the read-only view of the game's memory for a map tracker (`tracker_api.c`)
 - `TEXUP_LOG_MS`, `DYN_RES`, `DYN_RES_TARGET`, `DYN_RES_STEP`, `DYN_RES_MIN`, `TEXTURE_DETAIL`, `VRAM_USE`: vram_use: the removed Video memory use row, read by nothing
 - `PRESET`: the quality preset (`cfg.c` "quality presets", `preset_pick.h`)
 - `PRESET_PROBE`: the quality preset's hardware probe at start (`hw_detect.c`); no menu row
 - `VRAM_WARNING`: the on-screen notice of full video memory (`vram_warn.c`); no menu row
+- `RAM_WARNING`: the notice of almost full system memory (`ram_warn.c`); no menu row
 - `NVIDIA_CACHE_DIR`: NVIDIA's shader disk cache in a folder beside the exe (`vk_device.c` nvidia_cache_beside_exe); no menu row
 - `TEX_COMPACT`, `TEX_COMPACT_MIN_MB`, `TEX_COMPACT_FRAME_MB`: texture compaction (`vk_texture.c`); no menu row
 - `STANDIN_FILTER`: the filter of the scene upscaler's stand-in (`vk_tonemap.c`); no menu row
@@ -64,6 +71,11 @@ Cfg_reload_file: the file's lines as a list of (key, value), a repeated key keep
 
 - The settings-file section a key cfg_set may write goes to when the file lacks it (the example file's sections).
 - `TEX_RELEASED_MAX`, `MIRROR_HOT`, `FREEZE_IDLE`, `SUBMIT_FINISH_KINDS`, `FOLIAGE`: the settings the low-end GPU mode had rows for up to 0.10.1 (lowend_set, below)
+- Every key `nx2saria.ini.example` lists has an entry here, in the section the example puts it, and none has two
+  (`tests/cfg_rows_check.py`). A key without one goes to a `[misc]` that `cfg_save_to` adds at the end of the file, away
+  from its comment; 33 keys of the example had none until 2026-12-02 (none of them has a `metas[]` row, so nothing wrote
+  them yet), and `AMIIBO_DIR` had a second, dead entry (`files`) after its `amiibo` one, which `section_of()` never
+  reached. The last lines of the table are those 33, grouped by section.
 
 ### The settings table `metas` (`LIVE`, `RESTART`)
 
@@ -188,7 +200,10 @@ The lazy write-back (`memory.c` "Lazy write-back") is on where it has run: its f
 - `PIPELINE_CACHE_MAX_MB`: `vk_pipeline.c` cache_cap: unset, from the RAM (1024 to 4096)
 - `FFX_PIPE_CACHE`: `vk_ffx.cpp` vk_ffx_proc_addr: FSR 3.1's pipelines through the pipeline caches
 - `PIPELINE_CACHE_PLAY`, `PIPELINE_CACHE_PLAY_MB`: `vk_pipeline.c` "the play cache": what a run compiles goes into a file of its own
-- `PIPELINE_CACHE_STAMP`: `vk_pipeline.c` cache_stamp_check: files of a translator nothing serves any more are deleted
+- `PIPELINE_CACHE_STAMP`: `vk_pipeline.c` cache_stamp_check: files of a translator nothing serves any more are carried
+  to the current stamp, and deleted at a start that finds them over 1.25x of what was carried
+- `TEST_PCACHE_STAMP`: `vk_pipeline.c` stamp_identity: from the environment only, a test: the stamp the pipeline cache
+  files are checked against, in place of the translator's identity
 - `NVIDIA_CACHE_DIR`: `vk_device.c` nvidia_cache_beside_exe: NVIDIA's shader disk cache in nvidia-cache beside the exe
 - `BUILD_FREE_MB`, `BUILD_RESERVE_MB`: `vk_pipeline.c` gate_enter
 - `BG_BUILD_PLAY_DRAWS`: `vk_pipeline.c` play_rest: background builds rest in heavy frames
@@ -235,12 +250,14 @@ The lazy write-back (`memory.c` "Lazy write-back") is on where it has run: its f
 - `VRAM_PAGEABLE`: `vk_device.c`: pageable video memory with priorities
 - `TEX_RESIDENCY`: `vk_texture.c` residency_step
 - `POOL_TEX_RELEASE`: `vk_memory.c` vk_mem_tex_pools
+- `POOL_LAZY_MB`: `vk_memory.c` pool_init: CPU-visible pools over this many MiB are imported at their first GPU use; 0 off
 - `PASS_CRUMBS`: `vk_crumbs.c` pass marks; unset: VK_AMD_buffer_marker only
 - `DRAW_CRUMBS`: `vk_crumbs.c` draw marks: a mark at each change of shaders inside a pass
 - `STAGING_FAIL_AT`: `vk_memory.c` staging_fail_now: a test of give_back
 - `VRAM_BALLAST_MB`: `vk_memory.c` vk_mem_ballast: a test of a smaller card
 - `GEN_SEED`: `vk_memory.c` gen_seed: a test that starts the page write generations at this value (at most 2^62)
 - `VRAM_WARNING`: `vram_warn.c` vram_warn_start: 0: no notice on screen when the video memory stays critical; the `vram_warn:` log lines of a notice then do not come either
+- `RAM_WARNING`: `ram_warn.c` ram_warn_start: 0: no notice (Windows) and no line when the system memory stays critical
 - `MEM_BUDGET_TEST_VRAM_MB`: `mem_budget.h`: a test that pretends the video memory or the system memory is that many MiB, for the levels the owners that give memory back go by; 0 as it is
 - `DEVICE_LOST_AT`: `vk_sync.c` lost_at_due: a test of the lost device's end
 - `COPY_RETIRE`: `nvn_api_cmd.c` retire_pass: counts the recording copies whose control memory the game reused; frees nothing
@@ -851,6 +868,8 @@ The device extensions `vk_device.c` pick_device requires (its k_required_ext): a
 
 ### `probe_gpu()`
 
+- `vk_layers_env()` before its instance (`runtime/vk/vk_layers.c`): the probe's instance is the process's first, and
+  implicit layers load into it too.
 - `const char *e = cfg_get("NX2SARIA_GPU_INDEX");`: as `vk_device.c` pick_device: the best device when unset
 
 A gpu_index that lists a card without gpu_name's name is dropped and the name decides, and a gpu_index alone that lists a card that is not a discrete one gives way to a discrete card the game can use, as in pick_device (`gpu_choice.h` gpuc_resolve): the preset has to be chosen for the card the game will use

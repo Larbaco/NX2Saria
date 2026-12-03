@@ -83,7 +83,9 @@ its size and SHA-256 match. Releases older than 0.19.0-rc.1 were uploaded by han
 
 ## Something wrong?
 
-[Known issues](known-issues.md) lists the problems we know of and what avoids them. For anything else, open an issue
+[Known issues](known-issues.md) lists the problems we know of and what avoids them, and
+[Troubleshooting](troubleshooting.md) goes by what you see, including an update that stopped and an antivirus that
+removed the game. On a Steam Deck, read the [Steam Deck guide](steam-deck.md). For anything else, open an issue
 at https://github.com/Larbaco/NX2Saria/issues and attach `logs\nx2saria.log` (`logs/nx2saria.log` on Linux) from the
 game folder.
 

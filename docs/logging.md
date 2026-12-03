@@ -97,12 +97,12 @@ listed as they are; search for all of a group when you look at one subsystem:
   `set-at:`, `SEQ`, `cs`, `evo:`, `mvbanks:`.
 - Upscaling and frame generation: `dlaa:`, `dlaa survey:`, `dlaa times:`, `dlssg:`, `ngxfg:`, `fsr3:`, `fsr3fg:`,
   `ffx:`, `ffx4:`, `fg:`, `fg4:`, `aa:`, `lowlat:`, `motion policy:`, `selective motion:`, `motion direct:`,
-  `motion ownership:`, `mv_check:`, `mv_check total:`, `mv_prev:`, `mv_survey:`.
+  `motion owner:`, `motion ownership:`, `mv_check:`, `mv_check total:`, `mv_prev:`, `mv_survey:`.
 - Errors: `FATAL:` is the line the launcher reads, `fatal:` the notes after it, `exit:` a fault at the end.
 - Frame rate and timing: `frame rate:`, `frame step:`, `frame` (per-frame GPU counts), `frametime:`, `fps:`,
   `present:`, `perf:`, `segment:`, `scene:`, `stutter:`, `stutter map:`, `stutter` (the map's lines), `time`.
 - Floors: `floor probe:`, `floor scan:`, `floor watch:`.
-- Memory: `mem:`, `mem_budget:`, `vram_warn:`, `MapPhysicalMemory`, `UnMapPhysicalMemory`, `heap retry:`, `platform:`.
+- Memory: `mem:`, `mem_budget:`, `vram_warn:`, `ram_warn:`, `MapPhysicalMemory`, `UnMapPhysicalMemory`, `heap retry:`, `platform:`.
 - RomFS and files: `RomFS:`, `RomFS` (the image and index checks), `RomFS overlay:`, `RomFS ready:`, `fs:`, `fs`
   (mounts and the RomFS trace), `fs commit save:`, `host save import:`, `host save recovery:`, `host save storage:`,
   `host save working copy:`, `save share:`, `mods:`.
@@ -142,7 +142,7 @@ Files are under `runtime/` unless stated otherwise; the first three by number of
 | `amiibo crypto selftest:` | amiibo key self-test | `amiibo_crypto.c` |
 | `amiibo crypto selftest failed:` | amiibo key self-test failure | `amiibo_crypto.c` |
 | `aoc:` | Add-on content service (none) | `ov_system.c` |
-| `applet:` | Applet message queue | `ipc.c` |
+| `applet:` | Applet message queue; a library applet the game asks for that is not emulated (its id, mode and the result it gets) | `ipc.c` |
 | `applet proxy:` | Applet proxy IPC commands (NX2SARIA_TRACE=ipc) | `ipc.c` |
 | `appletOE:` | appletOE IPC commands (NX2SARIA_TRACE=ipc) | `ipc.c` |
 | `aud:u:` | Audio output service IPC commands (NX2SARIA_TRACE=ipc) | `ipc.c` |
@@ -222,7 +222,7 @@ Files are under `runtime/` unless stated otherwise; the first three by number of
 | `kernel:` | Kernel emulation: handles, waits, threads | `kernel.c` |
 | `libs:` | Libraries loaded into the process | `main.c` |
 | `loaded` | Each module loaded (loader), no colon | `loader.c` |
-| `loader:` | Module loader: relocations, imports | `loader.c` |
+| `loader:` | Module loader: relocations, imports, a mod's plugin left out | `loader.c` |
 | `log:` | The log itself: path, log thread, slow writes, personal folders written short, a stderr lock given up at the end | `main.c`, `log_privacy.c`, `logq.c` |
 | `longjmp` | Guest longjmp debug lines, no colon | `guest_setjmp.c` |
 | `lowlat:` | Low latency mode (Reflex, anti-lag) | `vk_lowlat.c` |
@@ -234,9 +234,10 @@ Files are under `runtime/` unless stated otherwise; the first three by number of
 | `menu_mouse:` | Mouse in the menus (docs/menu-mouse.md) | `menu_mouse.c` |
 | `menu_sound:` | Menu sounds | `menu_sound.c` |
 | `mic:` | Microphone for the ocarina (docs/audio-input.md) | `ov_audio_input.c` |
-| `mods:` | Mods folder | `mods.c`, `romfs.c` |
+| `mods:` | Mods folder; per ExeFS patch file built in with code caves, their bytes; per plugin built in, its size and entry points, the words written into main for it, its `DT_INIT` (time, main's words it changed, or still running after 10 s); a mod whose code jumped into its own cave where the build lifted nothing, and its mod off at the next start | `mods.c`, `romfs.c`, `boot.c` |
 | `motion:` | Gyro motion settings and calibration (docs/gyro.md) | `input.c`, `motion_fusion.c` |
 | `motion direct:` | Motion vectors: direct shape bindings | `motion_owner.c` |
+| `motion owner:` | Motion vectors: how the player's models are read before each submission, and what it costs | `motion_owner.c` |
 | `motion ownership:` | Motion vectors: model ownership | `motion_owner.c` |
 | `motion policy:` | Frame generation motion guard | `vk_fg_pose.inc` |
 | `mouse:` | Direct mouse camera input | `mouse_direct.c` |
@@ -259,7 +260,8 @@ Files are under `runtime/` unless stated otherwise; the first three by number of
 | `oe:` | Operation mode and performance requests the game sees | `ov_system.c` |
 | `par_jobs:` | Parallel jobs for large texture copies | `par_jobs.c` |
 | `pause_tab:` | The settings tab in the game's pause menu (docs/pause-settings-tab.md) | `pause_tab.c` |
-| `patches:` | The patch sets and whether each is on, at start | `patches.c` |
+| `patches:` | The patch sets and whether each is on, at start; the mods' code caves written into main (bytes, runs, range, sets) | `patches.c` |
+| `pcache:` | The pipeline cache carried from one translator stamp to the next: the carry, its cap and its prune | `vk_pipeline.c` |
 | `pctl:` | Parental controls service (none) | `ov_system.c` |
 | `perf:` | Performance windows: waits, bound verdicts, counters | `vk_exec.c`, `vk_texture.c`, `vk_sync.c`, ... |
 | `perfmon:` | GPU monitoring through NVML | `perfmon.c` |
@@ -289,6 +291,7 @@ Files are under `runtime/` unless stated otherwise; the first three by number of
 | `set-at:` | Settings changed at a frame (vk_crumbs) | `vk_crumbs.c` |
 | `setjmp:` | Guest setjmp buffers | `guest_setjmp.c` |
 | `sprint:` | Sprint button | `sprint.c` |
+| `stderr:` | Lines other code wrote to the error output (the Vulkan driver's), read in where it was /dev/null; the start and end lines | `stderr_log.c` |
 | `stutter` | Stutter map report lines, no colon (the head is "stutter map (...)") | `stutter_map.c` |
 | `stutter:` | One stutter episode | `stutter_map.c` |
 | `stutter map:` | Stutter map report | `stutter_map.c`, `perf.c` |
@@ -316,6 +319,7 @@ Files are under `runtime/` unless stated otherwise; the first three by number of
 | `vk_rec:` | Vulkan recorder thread | `vk_rec.c` |
 | `vk_usnap:` | Uniform snapshots of a submission | `vk_usnap.c` |
 | `vram_warn:` | The on-screen notice of full video memory: on or off at start, each notice with its numbers | `vram_warn.c` |
+| `ram_warn:` | The notice of almost full system memory (on screen on Windows, the log only elsewhere): on or off at start, each notice with its numbers | `ram_warn.c` |
 | `voice language:` | Voice language option | `voice_language.c` |
 | `wide hud:` | Widescreen HUD layout (docs/wide-hud.md) | `wide_hud.c`, `romfs.c` |
 | `wide menus:` | Widescreen menus | `wide_hud.c`, `romfs.c` |

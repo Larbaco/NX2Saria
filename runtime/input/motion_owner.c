@@ -1,4 +1,6 @@
 #include "motion_owner.h"
+#include "motion_read_cache.h"
+#include "cfg.h"
 #include "host.h"
 #include "layout.h"
 #include "nvn_api.h"
@@ -28,16 +30,34 @@ static PlatMutex owner_lock = PLAT_MUTEX_INIT;
 static PlatOnce owner_once = PLAT_ONCE_INIT;
 static int owner_on;
 
+static int hold_on;
+static __thread MotionReadCache rc;
+static struct { uint64_t captures, ns, reads, checks, hits; } HS;
 static void owner_init(void *unused) {
     (void)unused;
     owner_on = RT_V111 && rt_knob("SELECTIVE_MOTION", "1");
+    if (!owner_on) return;
+    int lazy = cfg_bool("NX2SARIA_HEAP_LAZY"), knob = rt_knob("MOTION_OWNER_HOLD", "1");
+    hold_on = knob && !lazy;
+    rt_log("motion owner: %s (NX2SARIA_MOTION_OWNER_HOLD=%d%s)",
+           hold_on ? "each capture holds guest memory once and checks each page it reads once"
+                   : "each read of a capture holds guest memory and checks its range",
+           knob, lazy ? "; NX2SARIA_HEAP_LAZY commits heap pages at their first read, which the hold cannot do" : "");
 }
+static int held_check(uint64_t a, uint64_t n) { return mem_readable_held(a, n); }
 int motion_owner_enabled(void) {
     plat_once(&owner_once, owner_init, NULL);
     return owner_on;
 }
+static __thread int held, in_capture;
 static int read_at(uint64_t a, void *out, size_t n) {
+    if (in_capture) HS.reads++;
     if (!a || a > UINT64_MAX - n) return 0;
+    if (held) {
+        if (!mrc_readable(&rc, a, n, held_check)) return 0;
+        memcpy(out, (const void *)(uintptr_t)a, n);
+        return 1;
+    }
     mem_kernel_access(a, n);
     if (!mem_read_hold(a, n)) return 0;
     memcpy(out, (const void *)(uintptr_t)a, n);
@@ -237,9 +257,22 @@ void motion_owner_capture(MotionOwnerSnapshot *out) {
     memset(out, 0, sizeof *out);
     if (!motion_owner_enabled()) return;
     plat_mutex_lock(&owner_lock);
+    uint64_t t0 = plat_now_ns();
+    in_capture = 1;
+    if (hold_on) mrc_reset(&rc), mem_read_hold_map(), held = 1;
     refresh(O.producer_frame, 1);
     ++O.captures;
     capture_model_buffers(out);
+    if (held) held = 0, mem_read_release(), HS.checks += rc.checks, HS.hits += rc.hits;
+    in_capture = 0;
+    HS.ns += plat_now_ns() - t0;
+    if (++HS.captures == 43200) {
+        double k = (double)HS.captures;
+        rt_log("motion owner: %llu captures, %.3f ms each%s%.1f reads, %.1f page checks, %.1f reads on a page checked "
+               "before)", (unsigned long long)HS.captures, HS.ns / k / 1e6,
+               hold_on ? " (one hold each: " : " (a hold per read: ", HS.reads / k, HS.checks / k, HS.hits / k);
+        memset(&HS, 0, sizeof HS);
+    }
     O.nbindings=out->count;
     memcpy(O.bindings,out->bindings,out->count*sizeof *O.bindings);
     if(O.captures%43200==0) rt_log("motion direct: %u shape bindings from %u models",out->count,O.count);

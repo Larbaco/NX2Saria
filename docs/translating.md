@@ -12,8 +12,8 @@ shows the release notes as they are, in one language. `check` refuses a translat
 | `README.md` | `README.<lang>.md`, beside it |
 | `docs/<name>.md` | `docs/<lang>/<name>.md` |
 
-Translated now: `README.md`, `docs/install.md`, `docs/known-issues.md`, `docs/controls.md`, `docs/amiibo.md` and
-`docs/telemetry.md`. English paths never move for a translation: release notes, update manifests and code comments link
+Translated now: `README.md`, `docs/install.md`, `docs/known-issues.md`, `docs/troubleshooting.md`,
+`docs/steam-deck.md`, `docs/controls.md`, `docs/amiibo.md` and `docs/telemetry.md`. English paths never move for a translation: release notes, update manifests and code comments link
 to them.
 
 ## A translation's first lines
@@ -49,8 +49,8 @@ to them.
 Quote every label exactly as the player sees it in the translation's language:
 
 - **Settings menu and overlay:** `runtime/ui/ui_text.c`, the arrays `text_pt_br`, `text_ru` and `text_zh_hans`. Find the
-  English label in `text_en`, then the same `UI_...` id in the language's array. When the language has no entry for
-  that id, the menu shows the English text: quote it in English. What each id's text is for, and what its `%d` and
+  English label in `text_en`, then the same `UI_...` id in the language's array; every id has one in each language
+  (`tests/ui_text_ids_check.py` fails without it). What each id's text is for, and what its `%d` and
   `%s` take, is in the table of [code/ui.md](code/ui.md) under `runtime/ui/ui_text.h`.
 - **Launcher:** English only; quote its labels in English.
 

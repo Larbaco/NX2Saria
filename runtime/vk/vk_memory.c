@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "commit_parts.h"
 #include "flight.h"
 #include "freeze_hold.h"
 #include "gfx.h"
@@ -20,12 +21,17 @@
 #include "vk_exec.h"
 #include "vk_gpa.h"
 #include "vk_mem_heap.h"
+#include "vk_pool_lazy.h"
+#include "vk_lost_mem.h"
+#include "vk_span_budget.h"
+#include "vk_span_cap.h"
 #include "wb_lazy_choice.h"
 #include "wb_merge_spv.h"
 #include "wb_diffcopy_spv.h"
 #include "wb_listcopy_spv.h"
 #include "wb_mergelist_spv.h"
 #include "platform/platform.h"
+#include "fatal_text.h"
 
 static uint64_t qpc(void) { return plat_now_ns(); }
 
@@ -53,6 +59,7 @@ typedef struct PoolRec {
     uint64_t npages;
     volatile int32_t used;
     uint8_t tex_off;
+    uint8_t lazy;
     uint32_t bound_sub;
     uint64_t synced_gen;
     uint8_t bufbound;
@@ -130,6 +137,8 @@ static pidx pool_index;
 static PoolRec **phys_list;
 static int nphys, cap_phys;
 static int32_t n_imports, n_import_failures;
+static uint64_t ub_pool_bytes;
+static uint64_t lazy_mb, lz_n, lz_bytes, lz_in, lz_in_bytes, lz_fail;
 static PFN_vkGetMemoryHostPointerPropertiesEXT p_host_props;
 
 static VkBufferUsageFlags pool_usage(const VkCtx *c) {
@@ -157,7 +166,10 @@ typedef struct Span { uint64_t lo, hi; VkDeviceMemory mem; int32_t refs; uint64_
 #define SPAN_KEEP 600
 static int dmabuf_on;
 static int dmabuf_exts;
-static uint64_t dmabuf_limit;
+static uint64_t dmabuf_limit, udmabuf_limit;
+static int gtt_heap = -1;
+static uint64_t gtt_size, gtt_limit, gtt_margin_b;
+static uint64_t gtt_cut_n, gtt_cut_saved, gtt_over_n, gtt_over_bytes, gtt_peak, gtt_peak_budget;
 static uint64_t span_size = 64ull << 20;
 static PlatMutex span_lock = PLAT_MUTEX_INIT;
 static Span **spans;
@@ -307,6 +319,44 @@ static Span *span_create(VkCtx *c, uint64_t lo, uint64_t hi) {
     return s;
 }
 
+static int gtt_now(VkCtx *c, uint64_t *used, uint64_t *budget) {
+    if (gtt_heap < 0) return 0;
+    uint64_t u, b;
+    if (c->has_memory_budget) {
+        VkPhysicalDeviceMemoryBudgetPropertiesEXT bp = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+        VkPhysicalDeviceMemoryProperties2 p2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, .pNext = &bp};
+        vkGetPhysicalDeviceMemoryProperties2(c->phys, &p2);
+        u = bp.heapUsage[gtt_heap], b = bp.heapBudget[gtt_heap];
+    } else {
+        VmaBudget vb[VK_MAX_MEMORY_HEAPS];
+        vmaGetHeapBudgets(c->vma, vb);
+        u = vb[gtt_heap].statistics.blockBytes + (uint64_t)(sp_live_bytes > 0 ? sp_live_bytes : 0), b = gtt_size;
+    }
+    if (!b && !gtt_limit) return 0;
+    *used = u, *budget = gtt_budget(b, gtt_limit);
+    if (u > gtt_peak) gtt_peak = u, gtt_peak_budget = *budget;
+    return 1;
+}
+
+static void gtt_note_cut(uint64_t lo, uint64_t hi, uint64_t aligned, uint64_t used, uint64_t budget) {
+    gtt_cut_n++, gtt_cut_saved += aligned - (hi - lo);
+    if (gtt_cut_n == 1)
+        rt_log("mem: GTT budget: a new span cut to its pool's pages, %#llx+%.1f MiB instead of %.0f MiB: host heap %.0f MiB of "
+               "a budget of %.0f MiB, less %.0f (frame %llu; the session's count is in the line `mem: GTT budget` at the end)",
+               (unsigned long long)lo, (hi - lo) / 1048576.0, aligned / 1048576.0, used / 1048576.0, budget / 1048576.0,
+               gtt_margin_b / 1048576.0, (unsigned long long)__atomic_load_n(&span_frame, __ATOMIC_RELAXED));
+}
+
+static void gtt_note_over(uint64_t lo, uint64_t hi, uint64_t used, uint64_t budget) {
+    gtt_over_n++, gtt_over_bytes += hi - lo;
+    if (gtt_over_n == 1)
+        rt_log("mem: GTT budget: over the budget: made anyway, a span of its pool's pages %#llx+%.1f MiB: host heap %.0f MiB "
+               "of a budget of %.0f MiB, less %.0f; a pool without a GPU buffer would lose its draws (frame %llu; the "
+               "session's count is in the line `mem: GTT budget` at the end)", (unsigned long long)lo, (hi - lo) / 1048576.0,
+               used / 1048576.0, budget / 1048576.0, gtt_margin_b / 1048576.0,
+               (unsigned long long)__atomic_load_n(&span_frame, __ATOMIC_RELAXED));
+}
+
 static Span *span_get(VkCtx *c, uint64_t lo, uint64_t hi, uint64_t al) {
     Span *best = NULL;
     for (int i = 0; i < nspans; i++)
@@ -320,8 +370,19 @@ static Span *span_get(VkCtx *c, uint64_t lo, uint64_t hi, uint64_t al) {
             if (s->hi > hi && s->lo < b) b = s->lo > hi ? s->lo : hi;
         }
         if (al > 1) a = lo - (lo - a) / al * al;
-        if (b - a <= dmabuf_limit) best = span_create(c, a, b);
-        if (!best && (a != lo || b != hi) && hi - lo <= dmabuf_limit) best = span_create(c, lo, hi);
+        uint64_t used = 0, budget = 0;
+        int on = gtt_now(c, &used, &budget);
+        int plan = gtt_span_plan(on, used, budget, gtt_margin_b, b - a, hi - lo);
+        int whole = plan == GTT_SPAN_WHOLE || (plan == GTT_SPAN_OVER && a == lo && b == hi);
+        if (whole && b - a <= dmabuf_limit) {
+            best = span_create(c, a, b);
+            if (best && plan == GTT_SPAN_OVER) gtt_note_over(a, b, used, budget);
+        }
+        if (!best && (a != lo || b != hi) && hi - lo <= dmabuf_limit) {
+            best = span_create(c, lo, hi);
+            if (best && plan == GTT_SPAN_CUT) gtt_note_cut(lo, hi, b - a, used, budget);
+            if (best && plan == GTT_SPAN_OVER) gtt_note_over(lo, hi, used, budget);
+        }
     }
     if (best) best->refs++;
     return best;
@@ -594,16 +655,32 @@ static int pool_init(pool_t *p) {
         ok = alloc_physical(c, r);
     } else {
         r->kind = POOL_IMPORT;
-        mem_thaw((uintptr_t)p->mem, p->size);
-        ok = import_pool(c, r, (uintptr_t)p->mem, p->size);
-        if (!ok && vk_mem_tex_pools_now()) ok = import_pool(c, r, (uintptr_t)p->mem, p->size);
-        if (!ok && vk_texture_host_room(p->size)) ok = import_pool(c, r, (uintptr_t)p->mem, p->size);
-        if (!ok) {
-            long n = plat_inc32(&n_import_failures);
-            if (n <= 8) rt_log("vk: pool %p (flags %#x, %#llx bytes) has no GPU buffer (%ld so far)", (void *)p->mem,
-                               p->flags, (unsigned long long)p->size, n);
-            r->buf = VK_NULL_HANDLE;
+        if (pool_lazy(p->size, lazy_mb, dmabuf_on, shadow_on)) {
+            r->tex_off = 1, r->lazy = 1;
+            uint64_t n = __atomic_add_fetch(&lz_n, 1, __ATOMIC_RELAXED);
+            __atomic_add_fetch(&lz_bytes, p->size, __ATOMIC_RELAXED);
+            if (n <= 8)
+                rt_log("vk: pool %p (flags %#x, %llu MiB) is imported at its first GPU use, not now (%llu so far; "
+                       "NX2SARIA_POOL_LAZY_MB=%llu)", (void *)p->mem, p->flags, (unsigned long long)(p->size >> 20),
+                       (unsigned long long)n, (unsigned long long)lazy_mb);
             ok = 1;
+        } else {
+            mem_thaw((uintptr_t)p->mem, p->size);
+            ok = import_pool(c, r, (uintptr_t)p->mem, p->size);
+            if (!ok && vk_mem_tex_pools_now()) ok = import_pool(c, r, (uintptr_t)p->mem, p->size);
+            if (!ok && vk_texture_host_room(p->size)) ok = import_pool(c, r, (uintptr_t)p->mem, p->size);
+            if (!ok) {
+                long n = plat_inc32(&n_import_failures);
+                __atomic_add_fetch(&ub_pool_bytes, p->size, __ATOMIC_RELAXED);
+                if (n <= 8) {
+                    char why[200];
+                    vk_unbacked_why(why, sizeof why, dmabuf_on, p->size, dmabuf_limit, udmabuf_limit);
+                    rt_log("vk: pool %p (flags %#x, %#llx bytes) has no GPU buffer (%ld so far): %s", (void *)p->mem, p->flags,
+                           (unsigned long long)p->size, n, why);
+                }
+                r->buf = VK_NULL_HANDLE;
+                ok = 1;
+            }
         }
     }
     if (!ok) { free(r->pt); free(r); return 0; }
@@ -771,8 +848,24 @@ static int resolve_check_on(void) {
 
 static int resolve_locked(uint64_t addr, uint64_t size, VkMemSpan *out, int touch);
 
-static _Thread_local int resolve_off;
+static _Thread_local int resolve_off, resolve_lazy;
+static _Thread_local uint64_t ub_miss, ub_miss_size;
+static volatile int64_t ub_lookups, ub_vertex;
 static int tex_pool_back(uint64_t addr);
+
+static void ub_note(int vertex, uint64_t addr) {
+    int64_t n = __atomic_add_fetch(vertex ? &ub_vertex : &ub_lookups, 1, __ATOMIC_RELAXED);
+    if (n != 1) return;
+    rt_log("vk: %s %#llx lies in pool %#llx (%.0f MiB), which has no GPU buffer: %s (frame %llu; the session's count is in "
+           "the line `mem: pools without a GPU buffer` at the end)", vertex ? "a vertex binding at" : "a lookup of",
+           (unsigned long long)addr, (unsigned long long)ub_miss, ub_miss_size / 1048576.0,
+           vertex ? "the binding is left out" : "the binding, copy or argument that needed it is left out",
+           (unsigned long long)__atomic_load_n(&span_frame, __ATOMIC_RELAXED));
+}
+
+void vk_mem_unbacked_vertex(uint64_t addr) {
+    if (ub_miss) ub_note(1, addr);
+}
 
 static int mem_resolve(uint64_t addr, uint64_t size, VkMemSpan *out, int touch) {
     memset(out, 0, sizeof *out);
@@ -795,7 +888,9 @@ static int mem_resolve(uint64_t addr, uint64_t size, VkMemSpan *out, int touch) 
         return 1;
     }
     int ok = resolve_locked(addr, size, out, touch);
-    if (!ok && resolve_off && tex_pool_back(addr)) ok = resolve_locked(addr, size, out, touch);
+    if (!ok && resolve_off && pool_lazy_back(resolve_lazy, touch) && tex_pool_back(addr))
+        ok = resolve_locked(addr, size, out, touch);
+    if (!ok && ub_miss && touch) ub_note(0, addr);
     return ok;
 }
 
@@ -809,6 +904,9 @@ static int resolve_locked(uint64_t addr, uint64_t size, VkMemSpan *out, int touc
     PoolRec *r = e ? e->buf : NULL;
     int ok = 0;
     resolve_off = r && r->kind == POOL_IMPORT && r->tex_off;
+    resolve_lazy = resolve_off && r->lazy;
+    ub_miss = r && r->kind == POOL_IMPORT && !r->buf && !r->tex_off ? r->lo : 0;
+    ub_miss_size = ub_miss ? r->size : 0;
     if (r && (r->kind == POOL_IMPORT ? r->buf != VK_NULL_HANDLE : r->kind == POOL_PHYS)) {
         int i = (int)(e - pool_index.e);
         if ((i == 0 || pool_index.maxhi[i - 1] <= e->lo) && (i + 1 == pool_index.n || pool_index.e[i + 1].lo >= e->hi)) {
@@ -898,6 +996,7 @@ static void compact_look(void);
 static void outside_watch(uint64_t frame);
 static void up_ts_log(uint64_t frame);
 static void slow_mem_window(uint64_t frame);
+static void parts_sample(void);
 
 static volatile uint64_t mirror_frame;
 
@@ -912,6 +1011,7 @@ void vk_mem_census(uint64_t frame) {
     static uint64_t window_start;
     uint64_t r0 = qpc(), rv = 0;
     if ((rt_trace & RT_TRACE_PERF) && frame % 600 == 0) vram_log(frame), mirror_pool_log(frame), rv = qpc() - r0;
+    else if (frame % 600 == 0) parts_sample();
     if (frame && frame % ((rt_trace & RT_TRACE_PERF) ? 600 : HOLES_PERIOD) == 0) {
         uint64_t h0 = qpc();
         holes_log(frame);
@@ -2196,6 +2296,51 @@ static PlatMutex mirror_stat_lock = PLAT_MUTEX_INIT;
 static volatile int64_t m_live_n, m_live_bytes, m_refused_n[MR_N], m_refused_bytes[MR_N];
 static volatile int64_t m_flush_calls, m_flush_bytes, v_pages, v_skipped, v_mismatch;
 
+static int gtt_integrated;
+
+static void gtt_setup(const VkPhysicalDeviceMemoryProperties *m, int discrete) {
+    gtt_heap = -1, gtt_size = 0, gtt_integrated = !discrete;
+    for (uint32_t h = 0; h < m->memoryHeapCount && h < VK_MAX_MEMORY_HEAPS && discrete; h++)
+        if (!(m->memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && m->memoryHeaps[h].size > gtt_size)
+            gtt_heap = (int)h, gtt_size = m->memoryHeaps[h].size;
+    const char *e = cfg_env("NX2SARIA_GTT_LIMIT_MB");
+    gtt_limit = e && atoi(e) > 0 ? (uint64_t)atoi(e) << 20 : 0;
+    gtt_margin_b = gtt_margin(gtt_effective(gtt_size, gtt_limit));
+}
+
+static void gtt_start_log(int asked) {
+    const char *ini = cfg_get("NX2SARIA_GTT_LIMIT_MB");
+    if (gtt_heap < 0) {
+        rt_log("mem: GTT budget: off: %s; spans of %llu MiB",
+               gtt_integrated ? "not a discrete GPU (an integrated GPU's heaps are the driver's split of one memory, "
+                                "and its budgets are not the GTT's)"
+                              : "every heap is device-local",
+               (unsigned long long)(span_size >> 20));
+        return;
+    }
+    char test[160] = "";
+    if (gtt_limit)
+        snprintf(test, sizeof test, "; NX2SARIA_GTT_LIMIT_MB=%llu from the environment, a test ceiling: the budget is taken "
+                 "as at most that", (unsigned long long)(gtt_limit >> 20));
+    else if (ini && *ini)
+        snprintf(test, sizeof test, "; NX2SARIA_GTT_LIMIT_MB in nx2saria.ini is not used: a test ceiling counts only from "
+                 "the environment");
+    rt_log("mem: GTT budget: heap %d, %llu MiB (the largest heap without device-local memory)%s; a new span stays under "
+           "the driver's budget less %llu MiB (512 MiB or 1/16 of the heap); spans of %llu MiB (%s)", gtt_heap,
+           (unsigned long long)(gtt_size >> 20), test, (unsigned long long)(gtt_margin_b >> 20),
+           (unsigned long long)(span_size >> 20),
+           asked > 0 ? "NX2SARIA_DMABUF_MB"
+           : gtt_effective(gtt_size, gtt_limit) < GTT_SMALL ? "16 under 12 GiB of GTT" : "64 from 12 GiB of GTT");
+}
+
+void vk_mem_gtt_log(const char *when) {
+    if (!dmabuf_on || gtt_heap < 0) return;
+    rt_log("mem: GTT budget %s: %llu spans cut to their pools (%.0f MiB not pinned), %llu spans over the budget made "
+           "anyway (%.0f MiB), the host heap at most %.0f MiB of a budget of %.0f MiB, margin %.0f MiB", when,
+           (unsigned long long)gtt_cut_n, gtt_cut_saved / 1048576.0, (unsigned long long)gtt_over_n, gtt_over_bytes / 1048576.0,
+           gtt_peak / 1048576.0, gtt_peak_budget / 1048576.0, gtt_margin_b / 1048576.0);
+}
+
 static void mirror_mode(int discrete, int nvidia_own) {
     const char *e = cfg_value("NX2SARIA_MEMORY");
     int mode = discrete ? 1 : 0;
@@ -2235,17 +2380,22 @@ static void mirror_mode(int discrete, int nvidia_own) {
                      "(/sys/module/udmabuf/parameters/size_limit_mb)", (unsigned long long)(lim >> 20));
         dmabuf_on = dmabuf_exts && !forced && lim >= (1ull << 30);
         shadow_on = !dmabuf_on;
-        dmabuf_limit = lim;
+        udmabuf_limit = lim;
+        dmabuf_limit = vk_span_cap(lim);
         const char *mbs = cfg_get("NX2SARIA_DMABUF_MB");
-        int mb = mbs && *mbs ? atoi(mbs) : 64;
-        span_size = (uint64_t)(mb > 0 ? mb : 64) << 20;
+        int asked = mbs && *mbs ? atoi(mbs) : 0;
+        int mb = gtt_span_mb(gtt_effective(gtt_size, gtt_limit), asked);
+        span_size = (uint64_t)mb << 20;
         if (span_size > dmabuf_limit) span_size = dmabuf_limit & ~0xfffull;
         if (span_size < (2ull << 20)) span_size = 2ull << 20;
         if (dmabuf_on)
             rt_log("mem: guest memory is a memfd's: CPU-visible pools are imported as dma-bufs of it, in spans of %llu MiB "
-                   "(NX2SARIA_DMABUF_MB; udmabuf's limit %llu MiB)", (unsigned long long)(span_size >> 20),
-                   (unsigned long long)(dmabuf_limit >> 20));
-        else
+                   "(NX2SARIA_DMABUF_MB; udmabuf's limit %llu MiB); a pool over %llu MiB gets no GPU buffer (the least of "
+                   "udmabuf's limit and %llu MiB)", (unsigned long long)(span_size >> 20),
+                   (unsigned long long)(udmabuf_limit >> 20), (unsigned long long)(dmabuf_limit >> 20),
+                   (unsigned long long)(VK_SPAN_CAP >> 20));
+        if (dmabuf_on) gtt_start_log(asked);
+        if (!dmabuf_on)
             rt_log("mem: guest memory is a memfd's, but its pools get shadow copies: %s",
                    forced ? "NX2SARIA_SHADOW asks for them"
                    : !dmabuf_exts ? "the device cannot import dma-bufs (VK_KHR_external_memory_fd, VK_EXT_external_memory_dma_buf)"
@@ -2267,6 +2417,16 @@ static void mirror_mode(int discrete, int nvidia_own) {
                s_check ? "; NX2SARIA_SHADOW_CHECK counts the overwrites" : "");
     rt_log("mem: mode %s (%s): %s", mode == 2 ? "verify" : mode ? "mirror" : "import", why,
            mode ? "pools used as buffers get a device-local mirror" : "every CPU-visible pool is imported host memory");
+    lazy_mb = pool_lazy_mb(cfg_get("NX2SARIA_POOL_LAZY_MB"));
+    if (dmabuf_on || shadow_on)
+        rt_log("mem: every CPU-visible pool gets its %s as it is made (NX2SARIA_POOL_LAZY_MB is for host-pointer imports)",
+               dmabuf_on ? "dma-buf import" : "shadow copy");
+    else if (lazy_mb)
+        rt_log("mem: CPU-visible pools over %llu MiB are imported at their first GPU use, not as they are made "
+               "(NX2SARIA_POOL_LAZY_MB)", (unsigned long long)lazy_mb);
+    else
+        rt_log("mem: every CPU-visible pool is imported as it is made (NX2SARIA_POOL_LAZY_MB=0)");
+    if (dmabuf_on || shadow_on) lazy_mb = 0;
     if (!mode && discrete)
         rt_log("mem: warning: import on a discrete GPU: the GPU reads the game's pools over PCIe on every draw, far "
                "slower than mirror (the auto default on a discrete GPU); use memory = auto unless testing");
@@ -4659,13 +4819,38 @@ static void outside_watch(uint64_t frame) {
     last = out, seen = 1;
 }
 
+static void lost_host_report(void) {
+    VkCtx *c = vk_ctx();
+    if (!c) return;
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT bp = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+    VkPhysicalDeviceMemoryProperties2 p2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2,
+                                            .pNext = c->has_memory_budget ? &bp : NULL};
+    vkGetPhysicalDeviceMemoryProperties2(c->phys, &p2);
+    VmaBudget vb[VK_MAX_MEMORY_HEAPS];
+    vmaGetHeapBudgets(c->vma, vb);
+    VkLostHeap h[VK_MAX_MEMORY_HEAPS];
+    int nh = 0;
+    for (uint32_t i = 0; i < c->mem_props.memoryHeapCount && i < VK_MAX_MEMORY_HEAPS; i++)
+        if (!(c->mem_props.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT))
+            h[nh++] = (VkLostHeap){i, c->mem_props.memoryHeaps[i].size,
+                                   c->has_memory_budget ? bp.heapUsage[i] : vb[i].usage,
+                                   c->has_memory_budget ? bp.heapBudget[i] : vb[i].budget};
+    char line[700];
+    vk_lost_host_line(line, sizeof line, h, nh, c->has_memory_budget, dmabuf_on, __atomic_load_n(&nspans, __ATOMIC_RELAXED),
+                      __atomic_load_n(&sp_live_bytes, __ATOMIC_RELAXED));
+    rt_log("%s", line);
+}
+
 void vk_mem_lost_report(void) {
     uint64_t used, budget;
     int exact;
-    if (!vram_query(&used, &budget, &exact)) return;
-    rt_log("vk: video memory when the device was lost: %llu MiB in use of a budget of %llu MiB (%s)",
-           (unsigned long long)(used >> 20), (unsigned long long)(budget >> 20),
-           exact ? "the driver's figures, every program counted in the budget" : "this game's own allocations only");
+    if (vram_query(&used, &budget, &exact))
+        rt_log("vk: video memory when the device was lost: %llu MiB in use of a budget of %llu MiB (%s)",
+               (unsigned long long)(used >> 20), (unsigned long long)(budget >> 20),
+               exact ? "the driver's figures, every program counted in the budget" : "this game's own allocations only");
+    lost_host_report();
+    vk_mem_unbacked_log("when the device was lost");
+    vk_mem_gtt_log("when the device was lost");
 }
 
 void vk_mem_fatal_note(char *out, size_t n) {
@@ -4777,6 +4962,7 @@ void vk_mem_class_log(const VkPhysicalDeviceProperties *p, const VkPhysicalDevic
                               f & VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT ? " LAZY" : "");
     }
     rt_log("%s", line);
+    gtt_setup(m, discrete);
     mirror_mode(discrete, vk_caps.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY);
 }
 
@@ -5089,6 +5275,42 @@ void vk_upload_end(void) {
     plat_rmutex_unlock(&cmd_lock);
 }
 
+static char oom_note[256];
+
+const char *vk_mem_oom_note(void) {
+    VkCtx *c = vk_ctx();
+    oom_note[0] = 0;
+    if (!c) return oom_note;
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT b = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+    VkPhysicalDeviceMemoryProperties2 p2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2,
+                                            .pNext = c->has_memory_budget ? &b : NULL};
+    vkGetPhysicalDeviceMemoryProperties2(c->phys, &p2);
+    VmaBudget vb[VK_MAX_MEMORY_HEAPS];
+    vmaGetHeapBudgets(c->vma, vb);
+    const double M = 1048576.0;
+    const VkMemoryHeap *heaps = c->mem_props.memoryHeaps;
+    double use[VK_MAX_MEMORY_HEAPS], cap[VK_MAX_MEMORY_HEAPS];
+    int full = -1, vram = -1;
+    double ratio = -1;
+    for (uint32_t h = 0; h < c->mem_props.memoryHeapCount && h < VK_MAX_MEMORY_HEAPS; h++) {
+        use[h] = c->has_memory_budget ? (double)b.heapUsage[h] : (double)vb[h].usage;
+        cap[h] = c->has_memory_budget ? (double)b.heapBudget[h] : (double)vb[h].budget;
+        double q = cap[h] > 0 ? use[h] / cap[h] : 0;
+        if (q > ratio) ratio = q, full = (int)h;
+        if (heaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT && (vram < 0 || heaps[h].size > heaps[vram].size))
+            vram = (int)h;
+    }
+    if (full < 0) return oom_note;
+    size_t n = (size_t)snprintf(oom_note, sizeof oom_note, VK_OOM_NOTE, full,
+                                heaps[full].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT ? "device-local" : "host",
+                                heaps[full].size / M, use[full] / M, cap[full] / M, vb[full].statistics.blockBytes / M);
+    if (vram >= 0 && vram != full && n < sizeof oom_note)
+        n += (size_t)snprintf(oom_note + n, sizeof oom_note - n, VK_OOM_VRAM, vram, heaps[vram].size / M, use[vram] / M,
+                              cap[vram] / M, vb[vram].statistics.blockBytes / M);
+    if (n < sizeof oom_note) snprintf(oom_note + n, sizeof oom_note - n, VK_OOM_MIRRORS, m_live_bytes / M);
+    return oom_note;
+}
+
 void vk_mem_oom_report(const char *what, VkResult r) {
     if (r != VK_ERROR_OUT_OF_DEVICE_MEMORY && r != VK_ERROR_OUT_OF_HOST_MEMORY) return;
     VkCtx *c = vk_ctx();
@@ -5270,6 +5492,38 @@ static void outside_log(VkCtx *c, uint64_t frame, const VkPhysicalDeviceMemoryBu
 }
 
 typedef struct { uint64_t commit, crt, shaders, pipes, texhost, pcache, other; } SysFig;
+static PlatMutex parts_lock = PLAT_MUTEX_INIT;
+static struct { double mb[7]; uint64_t at; } last_parts;
+static const char *const part_names[7] = {"GPU", "heap", "maps", "host VMA", "C heap", "pipe cache", "other"};
+
+int vk_mem_commit_parts(CommitPart *parts, int max, uint64_t *at_ns) {
+    plat_mutex_lock(&parts_lock);
+    int n = last_parts.at ? (max < 7 ? max : 7) : 0;
+    for (int i = 0; i < n; i++) parts[i] = (CommitPart){part_names[i], last_parts.mb[i]};
+    *at_ns = last_parts.at;
+    plat_mutex_unlock(&parts_lock);
+    return n;
+}
+
+static void parts_sample(void) {
+    VkCtx *c = vk_ctx();
+    if (!c) return;
+    VmaBudget vb[VK_MAX_MEMORY_HEAPS];
+    vmaGetHeapBudgets(c->vma, vb);
+    uint64_t hblocks = 0, res, priv, heap, heap_c, maps;
+    for (uint32_t h = 0; h < c->mem_props.memoryHeapCount && h < VK_MAX_MEMORY_HEAPS; h++)
+        if (!(c->mem_props.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)) hblocks += vb[h].statistics.blockBytes;
+    float used = vk_mem_device_used_mb();
+    double dev = plat_commit_counts_vram() && used > 0 ? used : 0;
+    plat_process_memory(&res, &priv);
+    mem_guest_usage(&heap, &heap_c, &maps);
+    const double M = 1048576.0;
+    double other = priv / M - (heap_c / M + maps / M + dev + hblocks / M);
+    plat_mutex_lock(&parts_lock);
+    last_parts.mb[0] = dev, last_parts.mb[1] = heap_c / M, last_parts.mb[2] = maps / M, last_parts.mb[3] = hblocks / M;
+    last_parts.mb[4] = 0, last_parts.mb[5] = 0, last_parts.mb[6] = other > 0 ? other : 0, last_parts.at = plat_now_ns();
+    plat_mutex_unlock(&parts_lock);
+}
 
 static void system_log(uint64_t frame, const ReportFig *f, const VkPipeMem *pm, SysFig *out) {
     const double M = 1048576.0;
@@ -5349,6 +5603,11 @@ static void system_log(uint64_t frame, const ReportFig *f, const VkPipeMem *pm, 
     if (handles) mg_put(line, sizeof line, &k, "; handles %u", handles);
     rt_log("%s", line);
     *out = (SysFig){priv, crt, shaders, pipes, texhost, pcache, other > 0 ? (uint64_t)other : 0};
+    plat_mutex_lock(&parts_lock);
+    last_parts.mb[0] = (dev + wc_gap) / M, last_parts.mb[1] = f->heap_c / M, last_parts.mb[2] = f->maps / M;
+    last_parts.mb[3] = f->hblocks / M, last_parts.mb[4] = crt / M, last_parts.mb[5] = pcache / M;
+    last_parts.mb[6] = other > 0 ? other / M : 0, last_parts.at = plat_now_ns();
+    plat_mutex_unlock(&parts_lock);
 }
 
 enum { G_DEV, G_TEX, G_POOLS, G_VMA_OTHER, G_VMA_FREE, G_OUTSIDE, G_COMMIT, G_HEAP, G_MAPS, G_HOSTVMA, G_CRT, G_SHADERS,
@@ -5394,6 +5653,22 @@ void vk_mem_exit_log(void) {
     char when[48];
     snprintf(when, sizeof when, "at exit (frame %llu)", (unsigned long long)__atomic_load_n(&span_frame, __ATOMIC_RELAXED));
     span_report(when, 200);
+    vk_mem_unbacked_log("at exit");
+    if (lazy_mb)
+        rt_log("mem: pools imported at their first GPU use at exit: %llu waited (%llu MiB), %llu imported at a use (%llu "
+               "MiB), %llu whose import then failed (NX2SARIA_POOL_LAZY_MB=%llu)", (unsigned long long)lz_n,
+               (unsigned long long)(lz_bytes >> 20), (unsigned long long)lz_in, (unsigned long long)(lz_in_bytes >> 20),
+               (unsigned long long)lz_fail, (unsigned long long)lazy_mb);
+    vk_mem_gtt_log("at exit");
+}
+
+void vk_mem_unbacked_log(const char *when) {
+    rt_log("mem: pools without a GPU buffer %s: %d made (%.0f MiB); lookups that met one %lld, of them vertex bindings "
+           "%lld; reads through the device address table are the GPU's and not counted", when,
+           (int)__atomic_load_n(&n_import_failures, __ATOMIC_RELAXED),
+           __atomic_load_n(&ub_pool_bytes, __ATOMIC_RELAXED) / 1048576.0,
+           (long long)__atomic_load_n(&ub_lookups, __ATOMIC_RELAXED),
+           (long long)__atomic_load_n(&ub_vertex, __ATOMIC_RELAXED));
 }
 
 void vk_mem_rank_log(const char *when) {
@@ -5650,7 +5925,7 @@ uint64_t vk_upload_flush(int wait) {
         if (r != VK_SUCCESS) {
             vk_mem_oom_report("upload submit", r);
             vk_device_lost_check(r, "the submit of an upload batch");
-            rt_fatal("vk: upload submit failed (%d)", (int)r);
+            rt_fatal(VK_UPLOAD_FATAL, (int)r, vk_mem_oom_note());
         }
         if (ninflight == cap_inflight) grow((void **)&inflight, &cap_inflight, sizeof *inflight);
         inflight[ninflight++] = open_b;
@@ -5881,6 +6156,7 @@ void vk_mem_sizes(PerfSizes *s) {
 #define TEX_POOL_MIN ((uint64_t)16 << 20)
 typedef struct { VkBuffer buf; VkDeviceMemory mem; } TexPoolGone;
 static uint64_t tp_n, tp_bytes, tp_back, tp_back_bytes;
+typedef struct { int lazy, imported, failed; uint64_t lo, size, n; uint32_t flags; } PoolBack;
 
 static void tex_pool_free(void *arg) {
     TexPoolGone *g = arg;
@@ -5889,25 +6165,54 @@ static void tex_pool_free(void *arg) {
     free(g);
 }
 
-static int tex_pool_back(uint64_t addr) {
-    VkCtx *c = vk_ctx();
-    int ok = 0;
-    plat_mutex_lock(&pool_lock);
+static int pool_back_locked(VkCtx *c, uint64_t addr, int give_up, PoolBack *out) {
     const pidx_ent *e = pidx_find(&pool_index, (uintptr_t)addr, 1);
     PoolRec *r = e ? e->buf : NULL;
-    if (c && r && r->kind == POOL_IMPORT && r->tex_off) {
-        mem_thaw(r->lo, r->size);
-        if (import_pool(c, r, r->lo, r->size)) {
-            r->tex_off = 0, ok = 1;
-            r->gpa_rec = vk_gpa_map(r->import_lo, r->import_hi, r->buf, r->import_lo);
-            __atomic_add_fetch(&pool_gen, 1, __ATOMIC_RELEASE);
-            tp_back++, tp_back_bytes += r->import_hi - r->import_lo;
-        }
+    if (!c || !r || r->kind != POOL_IMPORT) return 0;
+    if (!r->tex_off) return r->buf != VK_NULL_HANDLE;
+    out->lazy = r->lazy, out->lo = r->lo, out->size = r->size, out->flags = r->flags;
+    mem_thaw(r->lo, r->size);
+    if (import_pool(c, r, r->lo, r->size)) {
+        r->tex_off = 0, r->lazy = 0, out->imported = 1;
+        r->gpa_rec = vk_gpa_map(r->import_lo, r->import_hi, r->buf, r->import_lo);
+        __atomic_add_fetch(&pool_gen, 1, __ATOMIC_RELEASE);
+        if (out->lazy) out->n = ++lz_in, lz_in_bytes += r->import_hi - r->import_lo;
+        else out->n = ++tp_back, tp_back_bytes += r->import_hi - r->import_lo;
+        return 1;
     }
+    if (out->lazy && give_up) {
+        r->tex_off = 0, r->lazy = 0, out->failed = 1;
+        __atomic_add_fetch(&pool_gen, 1, __ATOMIC_RELEASE);
+        out->n = ++lz_fail;
+        plat_inc32(&n_import_failures);
+        __atomic_add_fetch(&ub_pool_bytes, out->size, __ATOMIC_RELAXED);
+    }
+    return 0;
+}
+
+static int tex_pool_back(uint64_t addr) {
+    VkCtx *c = vk_ctx();
+    PoolBack pb = {0};
+    plat_mutex_lock(&pool_lock);
+    int ok = pool_back_locked(c, addr, 0, &pb);
     plat_mutex_unlock(&pool_lock);
-    if (ok && tp_back <= 8)
+    if (!ok && pb.lazy) {
+        (void)vk_mem_tex_pools_now();
+        (void)vk_texture_host_room(pb.size);
+        plat_mutex_lock(&pool_lock);
+        ok = pool_back_locked(c, addr, 1, &pb);
+        plat_mutex_unlock(&pool_lock);
+    }
+    if (pb.imported && pb.n <= 8 && pb.lazy)
+        rt_log("mem: pool %#llx (%llu MiB) met its first GPU use and is imported now (%llu so far)",
+               (unsigned long long)pb.lo, (unsigned long long)(pb.size >> 20), (unsigned long long)pb.n);
+    else if (pb.imported && pb.n <= 8)
         rt_log("mem: a pool given back as texture storage was resolved and is imported again (%#llx; %llu so far)",
-               (unsigned long long)addr, (unsigned long long)tp_back);
+               (unsigned long long)addr, (unsigned long long)pb.n);
+    if (pb.failed && pb.n <= 8)
+        rt_log("vk: pool %#llx (flags %#x, %llu MiB) met its first GPU use and its import failed, also after making room "
+               "(%llu so far): it has no GPU buffer from now on, as when an import fails as the pool is made",
+               (unsigned long long)pb.lo, pb.flags, (unsigned long long)(pb.size >> 20), (unsigned long long)pb.n);
     return ok;
 }
 

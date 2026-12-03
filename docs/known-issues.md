@@ -5,7 +5,8 @@
 # Known issues
 
 Problems we know of in the current release, and what avoids them. When one is fixed, it leaves this list and the
-release notes say so. The [README](../README.md#status-and-known-issues) has the general state of the project.
+release notes say so. The [README](../README.md#status-and-known-issues) has the general state of the project, and
+[Troubleshooting](troubleshooting.md) goes by what you see when something else goes wrong.
 
 ## Linux kernel
 
@@ -14,9 +15,9 @@ release notes say so. The [README](../README.md#status-and-known-issues) has the
   where it copies its memory to the GPU; where it shares that memory through udmabuf ([launcher
   guide](launcher.md#linux-guest-memory)) it still runs, but slower and with long stalls. A newer kernel built without
   userfaultfd, or a sandbox that blocks it, does the same. The
-  launcher says so on its home screen (*Linux Kernel*), and the game's log names the kernel in a
-  `mem: write watch off: ...` line (`mem: write watch on` when it works). Update the system to Linux 6.7 or later;
-  SteamOS 3.8 has it.
+  launcher says so on its home screen (*Linux Kernel*), the game shows a notice for a few seconds at start, and the
+  game's log names the kernel in a `mem: write watch off: ...` line (`mem: write watch on` when it works). Update the
+  system to Linux 6.7 or later; SteamOS 3.8 has it.
 
 ## Graphics
 
@@ -26,12 +27,12 @@ release notes say so. The [README](../README.md#status-and-known-issues) has the
   as tangerineturtle1/NX2navi#794, tangerineturtle1/NX2navi#475 and tangerineturtle1/NX2navi#736.
 - **FSR 4 on Radeon RX 6000 (RDNA 2)**: AMD's driver offers FSR 4 on these cards and it runs, but it costs far more GPU
   time than on newer cards (about 12 ms a frame at 1440p on an RX 6750 XT). FSR 3.1 is the lighter choice there.
-- **On Linux with Mesa 26.2 or 26.3, Radeon cards with mesh shaders (RX 6000 and newer) draw part of the scene through
-  the mesh fallback.** The task shaders of those Mesa releases have a fault that ended the game with "the GPU device
+- **On Linux with Mesa 26.2.0 to 26.2.7 or with Mesa 26.3, Radeon cards with mesh shaders (RX 6000 and newer) draw part
+  of the scene through the mesh fallback.** The task shaders of those Mesa releases have a fault that ended the game with "the GPU device
   was lost" seconds into a session (seen on an RX 6800S). The game takes the mesh fallback there by itself: grass and
   other such objects cost some frame rate, and appear a moment late the first time they are seen in a run. The log's
-  `vk: mesh path:` line says when it does. No Mesa release has the fix yet; when one does, a later version of the game
-  draws natively on it again. `mesh_fallback = 0` in `nx2saria.ini` draws natively on any Mesa.
+  `vk: mesh path:` line says when it does. Mesa 26.2.8 has the fix, and the game draws natively there again; no 26.3
+  release has it yet. `mesh_fallback = 0` in `nx2saria.ini` draws natively on any Mesa.
 - **On Linux, the game can end with "the GPU device was lost" on Radeon RX 400 and RX 500 cards.** Session reports
   show it on RX 480 and RX 580 with Mesa 26.2 and 26.3, seconds or minutes into a session, and far more often at 45
   frames per second and above than at 30. The cause is not known yet. *Frame rate limit* at 30 makes it rarer. If it
@@ -63,4 +64,4 @@ release notes say so. The [README](../README.md#status-and-known-issues) has the
 ## Reporting a problem
 
 Open an issue at https://github.com/Larbaco/NX2Saria/issues and attach `logs\nx2saria.log` (`logs/nx2saria.log` on
-Linux) from the game folder.
+Linux) from the game folder. [Troubleshooting](troubleshooting.md#opening-an-issue) says what else helps.

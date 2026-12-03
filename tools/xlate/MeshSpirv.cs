@@ -1,25 +1,9 @@
-// Turns the compute SPIR-V the translator made from a lowered NVN2 task or mesh program (AmpereLowering.MeshInfo) into a
-// TaskEXT or MeshEXT module (SPV_EXT_mesh_shader, VK_EXT_mesh_shader).
-//
-// The translator's main function is kept as it is and called from a new entry function:
-//   mesh: [after a task stage: the task payload copied into the shared memory payload area, barrier] main; barrier;
-//         SetMeshOutputsEXT(vertex limit, primitive count from shared memory); every thread copies vertices
-//         i, i + threads, ... and primitives likewise from the shared memory stage buffer into the outputs: position
-//         and point size built-ins, generic vector g at location g, the primitive's vertex indices.
-//   task: main; barrier; the payload area copied out to the TaskPayloadWorkgroupEXT variable; EmitMeshTasksEXT with
-//         the mesh workgroup count the program wrote.
-// An EXIT in main returns to the entry function, so threads that leave early still reach the barrier. SPV_EXT_mesh_shader
-// needs SPIR-V 1.4, where BufferBlock is gone: the translator's storage buffers (Uniform + BufferBlock, SPIR-V 1.3) move
-// to the StorageBuffer storage class with Block, and the entry point lists every global variable.
-//
-// Opcode and enum numbers are the SPIR-V 1.6 specification's and SPV_EXT_mesh_shader's.
 using System;
 using System.Collections.Generic;
 using System.Linq;
 
 static class MeshSpirv
 {
-    // Generic vectors the mesh program writes (output locations).
     public static IEnumerable<int> GenericLocations(AmpereLowering.MeshInfo m)
     {
         var seen = new SortedSet<int>();
@@ -48,7 +32,7 @@ static class MeshSpirv
     sealed class Insn
     {
         public int Op;
-        public List<uint> W;   // operands, without the opcode word
+        public List<uint> W;
         public Insn(int op, IEnumerable<uint> w) { Op = op; W = w.ToList(); }
     }
 
@@ -65,8 +49,6 @@ static class MeshSpirv
         return w;
     }
 
-    // The first function that reaches itself through OpFunctionCall, or -1. Vulkan SPIR-V forbids recursion
-    // (VUID-StandaloneSpirv-None-04634); NVIDIA's compiler inlines such a cycle until its thread's stack overflows.
     public static long CallCycle(byte[] spirv)
     {
         var w = new uint[spirv.Length / 4];
@@ -81,7 +63,7 @@ static class MeshSpirv
             else if (op == OpFunctionCall) { if (!calls.TryGetValue(fn, out var l)) calls[fn] = l = new(); l.Add(w[p + 3]); }
             p += n;
         }
-        var state = new Dictionary<uint, int>();   // 1 on the path, 2 done
+        var state = new Dictionary<uint, int>();
         long found = -1;
         bool Visit(uint f)
         {
@@ -114,11 +96,10 @@ static class MeshSpirv
         }
         uint Id() => bound++;
 
-        // ---- storage buffers: Uniform + BufferBlock -> StorageBuffer + Block
         var bufferBlocks = new HashSet<uint>();
         foreach (var i in ins)
             if (i.Op == OpDecorate && i.W[1] == DecBufferBlock) { bufferBlocks.Add(i.W[0]); i.W[1] = DecBlock; }
-        var pointee = new Dictionary<uint, (uint sc, uint type)>();   // pointer type -> storage class, pointee
+        var pointee = new Dictionary<uint, (uint sc, uint type)>();
         var ssboPointerTypes = new HashSet<uint>();
         foreach (var i in ins)
             if (i.Op == OpTypePointer)
@@ -127,8 +108,8 @@ static class MeshSpirv
                 pointee[i.W[0]] = (i.W[1], i.W[2]);
             }
         var ssboPointers = new HashSet<uint>();
-        var newTypes = new List<Insn>();   // inserted before the first function
-        var sbPointerOf = new Dictionary<uint, uint>();   // pointee -> StorageBuffer pointer type
+        var newTypes = new List<Insn>();
+        var sbPointerOf = new Dictionary<uint, uint>();
         uint StoragePointer(uint type)
         {
             if (sbPointerOf.TryGetValue(type, out uint t)) return t;
@@ -150,10 +131,9 @@ static class MeshSpirv
             }
         }
 
-        // ---- existing types and ids
         uint Find(Func<Insn, bool> f) { var i = ins.FirstOrDefault(f); return i == null ? 0 : i.W[0]; }
         int firstFunction = ins.FindIndex(i => i.Op == OpFunction);
-        var globals = new List<Insn>();   // new types, constants, variables, inserted before the first function
+        var globals = new List<Insn>();
         uint Ty(int op, params uint[] operands)
         {
             uint t = Find(i => i.Op == op && i.W.Skip(1).SequenceEqual(operands));
@@ -195,7 +175,7 @@ static class MeshSpirv
         if (entry.W[0] != ModelGLCompute) throw new Exception("mesh: the translator's entry point is not a compute one");
         uint mainFn = entry.W[1];
         uint glsl = Find(i => i.Op == OpExtInstImport && Str("GLSL.std.450").SequenceEqual(i.W.Skip(1)));
-        var preamble = new List<Insn>();   // capability, extension, import: inserted after the last capability
+        var preamble = new List<Insn>();
         if (glsl == 0) { glsl = Id(); preamble.Add(new Insn(OpExtInstImport, new[] { glsl }.Concat(Str("GLSL.std.450")))); }
 
         uint pInputUint = Ptr(ScInput, tUint);
@@ -209,16 +189,14 @@ static class MeshSpirv
             pPayloadUint = Ptr(ScTaskPayload, tUint);
         }
 
-        // ---- the entry function body
         var body = new List<Insn>();
         uint Emit(int op, uint type, params uint[] operands) { uint r = Id(); body.Add(new Insn(op, new[] { type, r }.Concat(operands))); return r; }
         void Do(int op, params uint[] operands) => body.Add(new Insn(op, operands));
         uint Label() { uint l = Id(); Do(OpLabel, l); return l; }
         uint Add(uint a, uint b) => Emit(OpIAdd, tUint, a, b);
         uint SharedWord(uint index) => Emit(OpLoad, tUint, Emit(OpAccessChain, pSharedUint, sharedVar, index));
-        void Barrier() => Do(OpControlBarrier, C(2), C(2), C(0x108));   // Workgroup, Workgroup, AcquireRelease | WorkgroupMemory
+        void Barrier() => Do(OpControlBarrier, C(2), C(2), C(0x108));
         uint UMin(uint a, uint b) => Emit(OpExtInst, tUint, glsl, GlslUMin, a, b);
-        // if (a < b) { then() }
         void If(uint a, uint b, Action then)
         {
             uint c = Emit(OpULessThan, tBool, a, b), t = Id(), merge = Id();
@@ -229,7 +207,6 @@ static class MeshSpirv
             Do(OpBranch, merge);
             Do(OpLabel, merge);
         }
-        // Words i, i + threads, ... below words of shared memory from word sharedAt <-> the payload variable.
         void CopyPayload(uint tid, bool toShared)
         {
             int threads = Math.Max(1, m.Threads);
@@ -248,8 +225,6 @@ static class MeshSpirv
             }
         }
 
-        // Shared memory words [0, n) set to 0, word i by thread i mod threads: a loop, as a large stage buffer would
-        // otherwise unroll into hundreds of stores. `from` is the label of the block the loop is entered from.
         void ZeroShared(uint from, uint tid, uint n)
         {
             uint header = Id(), loopBody = Id(), cont = Id(), merge = Id(), i = Id(), next = Id();
@@ -257,7 +232,7 @@ static class MeshSpirv
             Do(OpLabel, header);
             body.Add(new Insn(OpPhi, new[] { tUint, i, tid, from, next, cont }));
             uint more = Emit(OpULessThan, tBool, i, C(n));
-            Do(OpLoopMerge, merge, cont, 0);   // the merge instruction comes right before the block's branch
+            Do(OpLoopMerge, merge, cont, 0);
             Do(OpBranchConditional, more, loopBody, merge);
             Do(OpLabel, loopBody);
             Do(OpStore, Emit(OpAccessChain, pSharedUint, sharedVar, i), C(0));
@@ -274,17 +249,10 @@ static class MeshSpirv
         uint tid = Emit(OpLoad, tUint, lii);
         if (m.Stage == 6)
         {
-            // The mesh count starts at 0: a task that culls everything never writes it, and the word then held what the
-            // workgroup's shared memory last had, up to tens of thousands of mesh groups and a lost device.
             If(tid, C(1), () => Do(OpStore, Emit(OpAccessChain, pSharedUint, sharedVar, C((uint)(m.Pay + 4) / 4)), C(0)));
         }
         else
         {
-            // The whole stage buffer below the payload starts at 0: the vertex lines, the primitive count and the vertex
-            // indices. Vulkan leaves workgroup memory undefined, and a mesh program need not write every vertex it has
-            // room for, nor every index byte, nor its count when it emits nothing; the copy below reads all of them, so
-            // whatever an earlier workgroup left there became vertices and primitives (on AMD, long thin triangles
-            // across the foliage's shadow map). Now an unwritten vertex reads as zeros and an unwritten index as vertex 0.
             ZeroShared(entryLabel, tid, (uint)m.Pay / 4);
             if (m.HasTask) CopyPayload(tid, true);
         }
@@ -294,7 +262,6 @@ static class MeshSpirv
         var modes = new List<Insn>();
         if (m.Stage == 6)
         {
-            // one mesh group per task thread at most: a garbage count cannot launch more than the task could fill
             uint count = UMin(SharedWord(C((uint)(m.Pay + 4) / 4)), C((uint)Math.Max(1, m.Threads)));
             CopyPayload(tid, false);
             Do(OpEmitMeshTasksEXT, count, C(1), C(1), payloadVar);
@@ -303,7 +270,6 @@ static class MeshSpirv
         {
             int maxV = m.MaxVertices, maxP = m.MaxPrimitives, ipp = m.IndicesPerPrimitive, threads = Math.Max(1, m.Threads);
             if (maxV <= 0 || maxP <= 0) throw new Exception("mesh: no vertex or primitive limit");
-            // outputs
             uint tV4 = Ty(OpTypeVector, tFloat, 4);
             uint pOutFloat = Ptr(ScOutput, tFloat);
             uint fZero = Id(), fOne = Id();
@@ -331,7 +297,6 @@ static class MeshSpirv
                 uint v = k == 0 ? tid : Add(tid, C((uint)(k * threads)));
                 If(v, C((uint)maxV), () =>
                 {
-                    // word ((v >> 5) * lines + line) * 32 + (v & 31) of the vertex area
                     uint group = Emit(OpShiftRightLogical, tUint, v, C(5)), lane = Emit(OpBitwiseAnd, tUint, v, C(31));
                     uint at = Add(Add(Emit(OpIMul, tUint, group, C((uint)(lines * 32))), lane), C((uint)m.Attr / 4));
                     for (int l = 0; l < lines; l++)
@@ -341,13 +306,11 @@ static class MeshSpirv
                         if (a >= 0x70 && a < 0x80) (var, comp) = (posVar, (uint)(a - 0x70) / 4);
                         else if (a == 0x6c) var = sizeVar;
                         else if (a >= 0x80) (var, comp) = (generic[(a - 0x80) / 16], (uint)((a - 0x80) % 16) / 4);
-                        if (var == 0) continue;   // layer, viewport index: per primitive in Vulkan, not written
+                        if (var == 0) continue;
                         uint value = Emit(OpBitcast, tFloat, SharedWord(Add(at, C((uint)(l * 32)))));
                         uint ptr = comp == uint.MaxValue ? Emit(OpAccessChain, pOutFloat, var, v) : Emit(OpAccessChain, pOutFloat, var, v, C(comp));
                         Do(OpStore, ptr, value);
                     }
-                    // A component of an output vector that the program's output map leaves out reads as Maxwell gives an
-                    // unwritten one, (0, 0, 0, 1), instead of whatever the output held.
                     void Defaults(uint var, int first)
                     {
                         for (int k = 0; k < 4; k++)
@@ -363,7 +326,6 @@ static class MeshSpirv
                 uint p = k == 0 ? tid : Add(tid, C((uint)(k * threads)));
                 If(p, count, () =>
                 {
-                    // byte 4 + ipp * p + j of the primitive area
                     uint first = Add(Emit(OpIMul, tUint, p, C((uint)ipp)), C((uint)m.Map + 4));
                     var idx = new uint[ipp];
                     for (int j = 0; j < ipp; j++)
@@ -385,12 +347,10 @@ static class MeshSpirv
         }
         body.Add(new Insn(OpFunctionEnd, Array.Empty<uint>()));
 
-        // ---- reassemble
         foreach (var i in ins.Where(i => i.Op == OpExecutionMode && i.W[0] == mainFn)) i.W[0] = entryFn;
         preamble.Insert(0, new Insn(OpExtension, Str("SPV_EXT_mesh_shader")));
         preamble.Insert(0, new Insn(OpCapability, new[] { (uint)CapMeshShading }));
         int lastCap = ins.FindLastIndex(i => i.Op == OpCapability);
-        // the entry point: the new model and function, every global variable as its interface (SPIR-V 1.4)
         var name = Str("main");
         var globalVars = ins.Take(firstFunction).Where(i => i.Op == OpVariable && i.W[2] != ScFunction).Select(i => i.W[1])
                             .Concat(globals.Where(i => i.Op == OpVariable).Select(i => i.W[1])).ToList();

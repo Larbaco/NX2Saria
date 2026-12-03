@@ -22,6 +22,7 @@ enum { T_CLOSE = 2, T_REQUEST = 4, T_CONTROL = 5, T_REQUEST_CTX = 6, T_CONTROL_C
 enum { AM_MSG_FOCUS_STATE_CHANGED = 15, AM_MSG_OPERATION_MODE_CHANGED = 30, AM_MSG_PERFORMANCE_MODE_CHANGED = 31 };
 enum { AM_FOCUS_IN = 1, AM_FOCUS_NOT_IN = 2, AM_FOCUS_BACKGROUND = 3 };
 #define AM_R_NO_MESSAGES 0x680u
+#define AM_R_APPLET_NOT_CREATED ((701u << 9) | 128u)
 static uint32_t g_applet_event, g_applet_event_w;
 static PlatMutex g_applet_lock = PLAT_MUTEX_INIT;
 static uint32_t g_applet_msgs[32];
@@ -119,6 +120,17 @@ static void applet_stub_handler(IpcSession *s, const IpcRequest *rq, IpcResponse
         uint8_t focus = g_applet_focus;
         IPC_OUT(rs, focus);
         rs->result = 0;
+        return;
+    }
+    if (!strcmp(s->name, "library applet creator") && rq->cmd == 0) {
+        uint32_t id[2] = {0, 0};
+        if (rq->data_size >= sizeof id) memcpy(id, rq->data, sizeof id);
+        static volatile int32_t told;
+        int32_t n = plat_inc32(&told);
+        if (n <= 8)
+            rt_log("applet: the game asked for library applet %#x (mode %u), which is not emulated: answered %#x, so its "
+                   "call fails instead of the game ending (%d so far)", id[0], id[1], AM_R_APPLET_NOT_CREATED, n);
+        rs->result = AM_R_APPLET_NOT_CREATED;
         return;
     }
     if (!strcmp(s->name, "graphics scale controller") && rq->cmd == 10) {

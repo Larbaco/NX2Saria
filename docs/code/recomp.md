@@ -124,14 +124,36 @@ The `recomp/flags.py` plan for the function: each instruction's flag use over th
 ### `Emitter.patched_effect()`
 
 Flag effect of a patched site: every alternative (the original and each replacement) must write the same flags, in at
-most one word each; the site reads flags when any alternative does (a b.cond reads them).
+most one word each; the site reads flags when any alternative does (a b.cond reads them). A site that breaks that
+rule, or a patched call where flags are used, raises `recomp/patches.py` `FlagsDiffer`.
+
+### `Emitter.in_cave()`, `Emitter.enters_cave()`
+
+`in_cave()`: the address is in the module's code caves (`recomp/module.py` `Module.cave_spans`, empty without caves).
+`enters_cave()`: the function [entry, end) is in the caves, or one of its patched sites' replacements ends in a
+branch into them.
 
 ### `Emitter.function()`
 
 (Lines of C, referenced function starts) for the guest function [entry, end).
 
+- A call into the caves reloads every register kept in a local afterwards, not only the caller-saved ones: a hook
+  writes registers the ABI would keep (it may replace a `mov w19, w0`).
+
 - An unresolved computed br re-enters the function through `fb_<entry>`, a C function of its own, which local flags
-  would not survive; such functions keep NZCV in `c->nzcv`. The same holds for registers in locals (`recomp/regs.py`):
+  would not survive; such functions keep NZCV in `c->nzcv`.
+- Some functions keep NZCV in `c->nzcv` too, with no flag plan: every instruction then writes and reads the flags
+  itself, as the console does, so each alternative is right however the sets are switched.
+  - A function with a patched site whose alternatives differ in flags (`Emitter.patched_effect()` raises
+    `FlagsDiffer`). A mod's ExeFS patch that moves a compare across its branch (`cmp; b.ne; cbz` written as
+    `cbz; cmp; b.ne`) is the case: no site alone keeps the flags, the block does.
+  - A function of a module's code caves, and a function with a patched site that branches into one
+    (`Emitter.enters_cave()`). A hook is no function of the ABI: a cave called with `bl` may set the flags its caller
+    reads after it (it replaces a compare), and a site that becomes a `bl` sits where the flags may be live, which
+    the flag plan would take as killed by a call.
+
+  Without such a site or caves no function changes. The count is `flags_in_nzcv`, printed after a module's line when it
+  is not 0. The same holds for registers in locals (`recomp/regs.py`):
   `fb_<entry>` keeps them in the Cpu too.
 - `fb_<entry>` switches on `c->pc` to any instruction. A goto to a shared dispatch block inside the body instead turns
   every instruction into a loop header, and clang's loop passes then take tens of seconds on one function.
@@ -229,7 +251,11 @@ Reads the new environment spelling first, then its legacy alias; a set empty val
 
 ### `main()`
 
-The costliest chunks are emitted first, so the pool does not end on a long tail.
+The costliest chunks are emitted first, so the pool does not end on a long tail. `--plugins` adds the mods' plugins
+to the layout and to the modules lifted, each read from that folder and marked as a plugin (`recomp/module.py`
+`Module`), in the workers too (`_W['mods']` holds (path, base, plugin)). A module with code caves gets them
+after `patches.check()` and before discovery (`recomp/patches.py` `add_caves()`), and each worker's copy of it the same
+way (`_emitter()`).
 
 ## `recomp/lifter.py`
 
@@ -841,11 +867,12 @@ straight-line code before the br alone, so it does not depend on the function bo
 The code patch table for the generator: guest instructions replaced in the lifted C, switchable at run time.
 
 Lifted code cannot be byte-patched when the game runs, so a patch is applied when the C is generated. A patch file
-(`gen.py --patches`) has three kinds of lines; `#` starts a comment, fields are separated by whitespace:
+(`gen.py --patches`) has four kinds of lines; `#` starts a comment, fields are separated by whitespace:
 
 ```
 set  <name> <env> <default>               a patch set: a run-time switch <env>=0/1, <default> when it is unset
 site <set> <module> <address> <original> <replacement> [<replacement> ...]
+cave <set> <module> <address> <word> [<word> ...]
 spin <module> <head> <back-edge> [<back-edge> ...]
 ```
 
@@ -872,8 +899,33 @@ The replacement words are lifted at the site's address in place of the original 
 may patch one address (cheats that write different values there): `if (a) {..} else if (b) {..} else {..}`, the first
 set in file order wins. The original may be any instruction but br, blr and ret; a replacement's last word may be a bl
 (lifted with the site's return address), a b or b.cond / cbz / tbz (its target joins the function's labels when inside
-it) or a ret; earlier words must not branch. Every alternative of a site writes the same flags. The generator writes
+it) or a ret; earlier words must not branch. Every alternative of a site writes the same flags, or its function keeps
+the flags in `c->nzcv` (`Emitter.function()`). The generator writes
 `patches.h` (set names, switches, the page address) next to `layout.h` for the runtime.
+
+A `cave` line is code a mod's ExeFS patch puts into the zero padding between the module's `.text` and `.rodata`, or
+into the zeros between two of its functions inside `.text` (`tools/exefs_patches.py`): the words from `<address>` on
+(module offset, word aligned). A module with caves is lifted
+with its code range running to `.rodata` (`add_caves()`, `recomp/module.py` `Module.add_caves()`), so the caves become
+functions like the game's, found by discovery: from the sites that branch into them, from the branches in them, and
+from the game's functions their branches back split (a target inside a function becomes a function start, as for the
+game's own code; with the set off the two halves run one after the other, through a tail call). Only the cave words
+reached from the sites' branches are code to the generator (`cave_code()`); the rest is the caves' data (name
+tables, flags), which a cave reads with `adr`: decoded as instructions, a string can look like a branch back into the
+game and split a function the mod never touches. The runtime writes every word into main's memory, data included
+(`runtime/patches/patches.c` `caves_write()`). A word that the caves of two sets write differently stops the generator;
+the same word from two sets (one file in two places) is one cave. Without `cave` lines nothing of this happens: the
+module, the C and `patches.h` are what they were.
+
+Limits: a cave function reached only through a pointer (`adr` then `blr`) is not found, and is lifted as zeros, which
+end the game at its first call with the address. A `br` in a cave is not followed either, and a jump table there does
+not resolve (`recomp/jumptables.py` reads tables in `.text` and `.rodata` only): its cases are zeros too. The rules
+for hooks (flags in `c->nzcv`, every register reloaded) hold at the call into a cave: a game function that calls
+another game function whose site branches into a cave trusts the ABI across that call, so a cave that returns from
+there with x19-x28 changed is not followed by its caller. A branch back that lands between a `br` and the cases of its jump
+table splits the switch: the table no longer resolves (`recomp/jumptables.py` `resolve()` takes targets inside the
+function only), and the case is reached through `rt_dispatch`, which ends the game on an address that is no function
+start. The manifest's `jump_tables` and `br_dispatch` of a lift with and without the mod show it.
 
 A `spin` line names a spin wait found by `tools/spin_waits.py`: a loop with head `<head>` that only another thread can
 end, and the direct branches back to it (module offsets). Each back-edge (checked: a b, b.cond, cbz / cbnz or tbz / tbnz
@@ -883,7 +935,8 @@ to `<head>`) is lifted as `rt_spin_gate(c, <head>); goto <head>`, which keeps ev
 ### `Table`
 
 `sets`: [(name, env, default)]; `sites`: {module: {offset: [(set index, [word | ('page', reg)], original)]}} (the
-alternatives of a site in file order); `page`. `spins`: {module: {back-edge offset: head offset}}.
+alternatives of a site in file order); `page`. `spins`: {module: {back-edge offset: head offset}}. `caves`: {module:
+[(set index, offset, [words])]} in file order; `bases`: {module: base}, for the caves' addresses in `patches.h`.
 
 ### `Table.spins_for()`
 
@@ -901,6 +954,87 @@ A `Table` from a patch file; `mods` is `layout()` output [(name, base, size)].
 
 Stops on a site whose original word differs from the module's.
 
+### `add_caves()`
+
+Puts the module's `cave` lines into `mod` (`Module.add_caves()`) with the cave addresses the sites' last words branch
+to (`b`, `bl`, `b.cond`, `cbz`, `tbz`) as function starts: a site's replacement is not in the module's words, so
+discovery alone would not see that branch. Returns the line `gen.py` prints (sets, bytes, runs, the range, the bytes
+of code and the entry points, and how many of those the caves branch to by an address they build when there are any),
+or `None` without caves. Called after `check()`, which sees the module without them.
+
+### `cave_code()`
+
+The cave offsets reached from `entries` (offsets): straight on until a `b`, `br`, `ret` or trap, and into every cave
+word a `b`, `b.cond`, `cbz`, `tbz` or `bl` of them branches to. `adr` targets are not followed: they are the caves'
+data. `lift(word, offset)` gives the instruction (`base` turns its target into an offset). A word the lifter cannot take
+ends its run, or with `strict` (the module's name, from `tools/cheats.py` `convert_lifting_caves()`) is a `ValueError`:
+the generator would lift it as a trap, and the game would end when the cave runs.
+
+A cave may also branch to an address it builds itself: a stub takes its own address with `adr xN, stub`, and the common
+code it jumps to returns into it with `add xN, xN, #k; br xN`. Or it hands the address of one of its functions to a
+call (`adrp x1, cb; add x1, x1, #lo; bl ...`), and the game calls it back later. With `computed` (a list; `recomp/module.py`
+`Module.add_caves()` and `tools/cheats.py` `convert_lifting_caves()` pass one, `tools/mod_plugins.py` does not, since a
+plugin's own indirect branches are the generator's jump tables), `computed_targets()` gives those addresses, they are
+followed as entries until nothing new is reached, and they are appended to the list, which `Module.add_caves()` seeds
+as function starts: without that seed the branch reaches an address that is no function start and `rt_dispatch()`
+stops the game, and a function in zeros that the build did not take as code runs as `rt_udf` traps. With
+`strict`, a branch the walk cannot follow is a `ValueError` (the mod is refused at the build,
+"jumps into its own code caves by an address it computes"). A target built another way that the walk does not see (a
+pointer stored and loaded again, an address from the plugin) is the runtime's case: it ends the game with the mod's
+name (`runtime/dispatch.c` `rt_dispatch()`, `runtime/main.c` `rt_udf()`, `runtime/patches/mods.c`
+`mods_cave_dispatch_fail()`).
+
+### `address_of()`
+
+The register and the address an `adr` at `off` gives, or an `adrp` with the `add` right after it that takes its
+register (into the same or another one), and the offset after them; `None` for another word.
+
+### `step_of()`
+
+What word `w` does to a register `r` holding an address: an `add` or `sub` of an immediate (shifted by 12 or not)
+gives the change, a `mov` from `r` gives 0, both into the word's destination; `None` for anything else.
+
+### `memory_access()`
+
+What a load or store does to `r`: `stores` it as a value (a pointer kept), `keeps` it (only an address, or not there),
+`loses` it (a value loaded into it) or `moves` it (a write-back of its address by the access).
+
+### `runs_as_code()`
+
+Whether the cave words from `at` run straight to a `b`, `br` or `ret` within 64 words, each one a word the lifter takes
+and none a trap or a zero.
+
+### `computed_targets()`
+
+Follows each address of the cave words (`address_of()`) forward through the code reached: through `b`, both ways of a
+conditional branch, `step_of()`, and loads and stores (`memory_access()`; what a load brings is a new value, not one
+made from the address). A `br` or `blr` of the register gives the address plus the immediates added. The address is also
+handed out, and taken as an entry when it is code already reached or when the words there run as code
+(`runs_as_code()`), when it is stored (a pointer kept for later), when it is in x0 to x7 at a `bl`, a `blr`, a `br` of
+another register or a `b` to a word that is not cave code (an argument, a callback the game calls later), or in x0 at a
+`ret`. In x19 to x28, which a call keeps, the walk goes on past a `bl` or `blr`. A string or table handed to a call does
+not run as code and is not taken. Not followed: a value kept on the stack and loaded again, a callback whose words hold
+a trap before their first `b` or `ret`; those reach the runtime's fatal with the mod's name. Any other instruction that
+writes a register from it (an `add` of a register, a shift) makes that register's value unknown, as does a write-back of
+the access, and a `br` or `blr` of an unknown value is in `blind`. A value loaded into the register, a call (for x0 to
+x18), another write of it or a word the lifter cannot take ends the walk. Returns (targets, blind), offsets.
+
+### `FlagsDiffer`
+
+The `PatchError` of a site whose alternatives differ in flags (`gen.py` `Emitter.patched_effect()`): the function
+keeps its flags in `c->nzcv` instead of stopping the generator.
+
+### `header_text()`
+
+`patches.h`. With plugins (`plugins`: `gen.py --plugins` brought some) and the sets of the mods' ExeFS patches
+(`mod_*`), it adds `RT_PATCH_MOD_SITES(X)`, one `X(set index, address, word)` per site with one replacement word (what
+the file wrote there; a site whose cave was inlined has no such word and is left out): `runtime/patches/patches.c`
+`rt_patch_write_sites()` writes those into main for a mod with a plugin. Without plugins nothing is added, so a game
+with ExeFS patches but no plugin keeps its `patches.h`. With caves it adds `RT_PATCH_CAVE_BYTES` (the
+bytes the caves cover, each once),
+`RT_PATCH_CAVE_WORDS` (every cave word, in file order) and `RT_PATCH_CAVES(X)`, one `X(set index, address, first word,
+words)` per line; without caves the text is as before.
+
 ### `branch_target()`
 
 The target of the direct branch w at a (b, b.cond, cbz / cbnz, tbz / tbnz), or None.
@@ -917,9 +1051,20 @@ read.
 Modules are placed in Horizon's load order (rtld is dropped; the host links the modules): main, subsdk0..9, sdk. Each
 base is aligned to 2 MiB. Everything must stay below 2^39, the limit of the addresses IPC buffers can encode.
 
+The mods' plugins (`tools/mod_plugins.py`) come after the sdk, by name, not between subsdk0 and the sdk where the
+console loads them: the game's modules keep their bases, so a mod with a plugin lifts and compiles none of the sdk
+again, and without a plugin the layout is what it was. A plugin that finds main by its size and its MOD0 offset while
+walking the memory map (`svc 0x6`) finds it above or below; one that took the module just below it for main would find
+the sdk. `runtime/loader.c` `ldr_load()` takes every module after the sdk for a plugin.
+
 ### `layout()`
 
-[(name, base, size)] for the modules present in the ExeFS directory, in load order.
+[(name, base, size)] for the modules present in the ExeFS directory, in load order, then the plugins of `plugins` (a
+folder).
+
+### `module_paths()`
+
+The plugins' files in `plugins`, by name; none when it is `None` or no folder.
 
 ### `write()`
 
@@ -932,7 +1077,10 @@ base is aligned to 2 MiB. Everything must stay below 2^39, the limit of the addr
 ## `recomp/module.py`
 
 One loaded NSO module as the generator and its analyses see it: the image at a guest base, `.text` as words, function
-seeds, and bounded-cache instruction lifting. The function seeds and the `.eh_frame_hdr` reader carry a licence notice
+seeds, and bounded-cache instruction lifting. A module whose `.eh_frame_hdr` is empty (its MOD0 gives the same start
+and end, as the mods' plugins do) is read as one without: `eh_start` 0, which `eh_frame_functions()` and
+`recomp/jumptables.py` `landing_pads()` skip. `plugin`: a mod's plugin, whose `DT_INIT` is a seed: nothing in it may
+branch to it, while the console's loader calls it. The function seeds and the `.eh_frame_hdr` reader carry a licence notice
 (kept as a comment in the file).
 
 `LIFT_CACHE` (2^16) is the number of lifted instructions kept per module; the analyses revisit nearby addresses only.
@@ -954,9 +1102,35 @@ The lifted instruction at a; `Unsupported` becomes an `rt_udf` trap with the rea
 
 Function starts from `.eh_frame_hdr`'s binary search table (absolute addresses).
 
+### `Module.add_caves()`
+
+Writes the code caves (`{offset: word}`) into the image and runs the code range (`hi`, `words`) to the start of
+`.rodata`. `words` holds only the cave words that are code (`recomp/patches.py` `cave_code()`), the image all of
+them. A cave word may lie in the padding or in a run of zeros inside `.text` (`zero_run()`) that ends at a function
+start (`function_starts()`) or at the end of `.text`; `ValueError` for one outside `.text` and the padding, over a word
+that is not zero, or in zeros inside a function. `tools/cheats.py` refuses those first; this is the generator's own
+check, for a patch file written by hand. `cave_spans`: the padding and each run of zeros
+inside `.text` that holds a cave, (start, end) absolute. `cave_seeds`: the end of `.text` and the start of each such run,
+so the zeros before a cave are a function of their own and the game function before them ends where its zeros start
+(it loses the trailing zeros it used to end with, which it never ran), and the
+`entries` (absolute addresses) the patch sites branch to, with the addresses the caves build for an indirect branch
+(`recomp/patches.py` `computed_targets()`). Without a cave inside `.text`, both are what they were.
+Returns the number of code words; `cave_computed` is how many entries the caves' own branches gave.
+
+### `eh_frame_starts()`, `function_starts()`
+
+`eh_frame_starts()`: the function starts of `.eh_frame_hdr`'s table, as offsets (`Module.eh_frame_functions()` adds the
+base). `function_starts()`: those and the defined FUNC symbols' values, the starts a tool can know without discovery
+(`tools/cheats.py` `Main`); an empty `.eh_frame_hdr` counts as none.
+
+### `Module.zero_run()`
+
+The run of zero words of the unpatched image around `off` inside `.text`, up to `end`: (first, end).
+
 ### `Module.seeds()`
 
-Known function starts: `.eh_frame_hdr`, exported FUNC symbols, `R_AARCH64_RELATIVE` targets in `.text`.
+Known function starts: `.eh_frame_hdr`, exported FUNC symbols, `R_AARCH64_RELATIVE` targets in `.text`,
+`cave_seeds`, and a plugin's `DT_INIT`.
 
 ## `recomp/nso.py`
 

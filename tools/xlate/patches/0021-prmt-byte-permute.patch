@@ -1,8 +1,6 @@
-diff --git a/src/Ryujinx.Graphics.Shader/Instructions/InstEmit.cs b/src/Ryujinx.Graphics.Shader/Instructions/InstEmit.cs
-index d77621d..462c0ca 100644
 --- a/src/Ryujinx.Graphics.Shader/Instructions/InstEmit.cs
 +++ b/src/Ryujinx.Graphics.Shader/Instructions/InstEmit.cs
-@@ -215,34 +215,6 @@ namespace Ryujinx.Graphics.Shader.Instructions
+@@ -215,34 +215,6 @@
              context.TranslatorContext.GpuAccessor.Log("Shader instruction Pret is not implemented.");
          }
  
@@ -37,12 +35,9 @@ index d77621d..462c0ca 100644
          public static void R2b(EmitterContext context)
          {
              context.GetOp<InstR2b>();
-diff --git a/src/Ryujinx.Graphics.Shader/Instructions/InstEmitPermute.cs b/src/Ryujinx.Graphics.Shader/Instructions/InstEmitPermute.cs
-new file mode 100644
-index 0000000..b79ad3e
 --- /dev/null
 +++ b/src/Ryujinx.Graphics.Shader/Instructions/InstEmitPermute.cs
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,110 @@
 +using Ryujinx.Graphics.Shader.Decoders;
 +using Ryujinx.Graphics.Shader.IntermediateRepresentation;
 +using Ryujinx.Graphics.Shader.Translation;
@@ -52,12 +47,6 @@ index 0000000..b79ad3e
 +
 +namespace Ryujinx.Graphics.Shader.Instructions
 +{
-+    // NX2NAVI: PRMT (byte permute). Upstream Ryujinx only logged it as not implemented, so the destination kept its old
-+    // value; the SM86 lowering (tools/xlate/AmpereLowering.cs Prmt, the HFMA2.RELU sign mask in Half) emits it for every
-+    // byte permute of the Switch 2 shaders (82 pixel, 303 vertex and 277 compute programs of Ocarina), which lost them.
-+    // Rd byte i is byte k of the 8 bytes {C, A} (A bytes 0-3, C bytes 4-7). In the default mode k is nibble i of B and
-+    // its bit 3 replaces the byte with its sign (0x00 or 0xff); the other modes take k from B bits 0-1 alone, as the PTX
-+    // prmt modes f4e, b4e, rc8, ecl, ecr and rc16 define.
 +    static partial class InstEmit
 +    {
 +        public static void PrmtR(EmitterContext context)
@@ -107,12 +96,12 @@ index 0000000..b79ad3e
 +        private static Operand EmitPrmt(EmitterContext context, Operand srcA, Operand srcB, Operand srcC, PMode mode)
 +        {
 +            Operand result = Const(0);
-+            Operand low = context.BitwiseAnd(srcB, Const(3));   // the start byte of the special modes
++            Operand low = context.BitwiseAnd(srcB, Const(3));
 +
 +            for (int i = 0; i < 4; i++)
 +            {
-+                Operand index;        // 0-7: the source byte of result byte i
-+                Operand sign = null;  // non-zero: replicate that byte's sign bit (default mode only)
++                Operand index;
++                Operand sign = null;
 +
 +                switch (mode)
 +                {
