@@ -71,11 +71,18 @@ static void radv_versions(void) {
     CHECK(mesh_radv_task_in(open, 2, RADV, V(26, 3, 1), &fixed) && fixed == 2, "26.3 fixed in 26.3.2: the patch said is %u", fixed);
     fixed = 7;
     CHECK(!mesh_radv_task_in(open, 2, RADV, V(25, 2, 8), &fixed) && fixed == 7, "outside every series: the patch was written (%u)", fixed);
+    fixed = 7;
+    CHECK(!mesh_radv_task_in(open, 2, RADV, V(26, 3, 5), &fixed) && fixed == 2,
+          "past the fix of its series: the fixed patch said is %u, not 2", fixed);
 
     CHECK(!mesh_radv_task_regression(RADV, V(25, 2, 8), NULL), "25.2.8 is inside the range the game uses");
     CHECK(!mesh_radv_task_regression(RADV, V(26, 1, 8), NULL), "26.1.8 is inside the range the game uses");
     CHECK(mesh_radv_task_regression(RADV, V(26, 2, 0), NULL), "26.2.0 is outside the range the game uses");
     CHECK(mesh_radv_task_regression(RADV, V(26, 2, 7), NULL), "26.2.7 is outside the range the game uses");
+    CHECK(!mesh_radv_task_regression(RADV, V(26, 2, 8), NULL), "26.2.8, which has the fix (mesa!46471), is inside the range");
+    CHECK(!mesh_radv_task_regression(RADV, V(26, 2, 9), NULL), "26.2.9 is inside the range the game uses");
+    fixed = 7;
+    CHECK(!mesh_radv_task_regression(RADV, V(26, 2, 8), &fixed) && fixed == 8, "26.2.8: the fixed patch said is %u", fixed);
     CHECK(mesh_radv_task_regression(RADV, V(26, 3, 0), NULL), "26.3.0 is outside the range the game uses");
     CHECK(mesh_radv_task_regression(RADV, V(26, 3, 1), NULL), "26.3.1 is outside the range the game uses");
     CHECK(!mesh_radv_task_regression(RADV, V(26, 99, 99), NULL), "26.99.99 is inside the range the game uses");
