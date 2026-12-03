@@ -6,6 +6,7 @@
 
 #include "cfg.h"
 #include "host.h"
+#include "mods.h"
 #include "input.h"
 #include "lib_origin.h"
 #include "log_line.h"
@@ -264,6 +265,11 @@ void rt_udf(Cpu *c, uint64_t pc) {
         if (next <= fp || next - fp > (64u << 20)) break;
         fp = next;
     }
+    const char *mod = mods_cave_dispatch_fail(pc);
+    if (mod)
+        rt_fatal("undefined instruction at %s (lr %s): the mod %s: the mod's plugin jumped into its own cave at a place "
+                 "the build did not lift; the mod stays off at the next start", ldr_describe(pc, at, sizeof at),
+                 ldr_describe(c->x[30], lr, sizeof lr), mod);
     rt_fatal("undefined instruction at %s (lr %s)", ldr_describe(pc, at, sizeof at),
              ldr_describe(c->x[30], lr, sizeof lr));
 }

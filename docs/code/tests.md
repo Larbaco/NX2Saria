@@ -1043,7 +1043,8 @@ at that function's entry is taken; one whose block starts at the previous functi
 check, written over with an `add`) and one in zeros that end at no function start are refused. A cave in the
 padding that takes its own address with `adr x17`, adds 12 and branches to it gives that address as a computed entry
 (`recomp/patches.py` `cave_code()` with `computed`); the same cave adding a register instead is refused, "by an
-address it computes".
+address it computes". A cave that hands a call the address of one of its functions and of a string gives the
+function as an entry and not the string.
 
 A cheat with the reordered block is still refused (`convert()`). The patch file loads (`recomp/patches.py` `load()`),
 the caves go into the module (`add_caves()`: 116 of the 128 bytes code, 7 entry points), and discovery finds the

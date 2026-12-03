@@ -971,15 +971,18 @@ ends its run, or with `strict` (the module's name, from `tools/cheats.py` `conve
 the generator would lift it as a trap, and the game would end when the cave runs.
 
 A cave may also branch to an address it builds itself: a stub takes its own address with `adr xN, stub`, and the common
-code it jumps to returns into it with `add xN, xN, #k; br xN`. With `computed` (a list; `recomp/module.py`
+code it jumps to returns into it with `add xN, xN, #k; br xN`. Or it hands the address of one of its functions to a
+call (`adrp x1, cb; add x1, x1, #lo; bl ...`), and the game calls it back later. With `computed` (a list; `recomp/module.py`
 `Module.add_caves()` and `tools/cheats.py` `convert_lifting_caves()` pass one, `tools/mod_plugins.py` does not, since a
 plugin's own indirect branches are the generator's jump tables), `computed_targets()` gives those addresses, they are
 followed as entries until nothing new is reached, and they are appended to the list, which `Module.add_caves()` seeds
 as function starts: without that seed the branch reaches an address that is no function start and `rt_dispatch()`
-stops the game. With `strict`, a branch the walk cannot follow is a `ValueError` (the mod is refused at the build,
+stops the game, and a function in zeros that the build did not take as code runs as `rt_udf` traps. With
+`strict`, a branch the walk cannot follow is a `ValueError` (the mod is refused at the build,
 "jumps into its own code caves by an address it computes"). A target built another way that the walk does not see (a
 pointer stored and loaded again, an address from the plugin) is the runtime's case: it ends the game with the mod's
-name (`runtime/dispatch.c` `rt_dispatch()`, `runtime/patches/mods.c` `mods_cave_dispatch_fail()`).
+name (`runtime/dispatch.c` `rt_dispatch()`, `runtime/main.c` `rt_udf()`, `runtime/patches/mods.c`
+`mods_cave_dispatch_fail()`).
 
 ### `address_of()`
 
@@ -996,15 +999,25 @@ gives the change, a `mov` from `r` gives 0, both into the word's destination; `N
 What a load or store does to `r`: `stores` it as a value (a pointer kept), `keeps` it (only an address, or not there),
 `loses` it (a value loaded into it) or `moves` it (a write-back of its address by the access).
 
+### `runs_as_code()`
+
+Whether the cave words from `at` run straight to a `b`, `br` or `ret` within 64 words, each one a word the lifter takes
+and none a trap or a zero.
+
 ### `computed_targets()`
 
-Follows each address of the cave words (`address_of()`) forward through the code reached: through `b`, both ways of
-a conditional branch, `step_of()`, and loads and stores (`memory_access()`; what a load brings is a new value, not one
-made from the address). A `br` or `blr` of the register gives the address plus the immediates added. A store of it
-gives it too when the address was of code (a pointer kept for later). Any other instruction that writes a register
-from it (an `add` of a register, a shift) makes that register's value unknown, as does a write-back of the access, and
-a `br` or `blr` of an unknown value is in `blind`. A value loaded into the register, a call, another write of it or a
-word the lifter cannot take ends the walk. Returns (targets, blind), offsets.
+Follows each address of the cave words (`address_of()`) forward through the code reached: through `b`, both ways of a
+conditional branch, `step_of()`, and loads and stores (`memory_access()`; what a load brings is a new value, not one
+made from the address). A `br` or `blr` of the register gives the address plus the immediates added. The address is also
+handed out, and taken as an entry when it is code already reached or when the words there run as code
+(`runs_as_code()`), when it is stored (a pointer kept for later), when it is in x0 to x7 at a `bl`, a `blr`, a `br` of
+another register or a `b` to a word that is not cave code (an argument, a callback the game calls later), or in x0 at a
+`ret`. In x19 to x28, which a call keeps, the walk goes on past a `bl` or `blr`. A string or table handed to a call does
+not run as code and is not taken. Not followed: a value kept on the stack and loaded again, a callback whose words hold
+a trap before their first `b` or `ret`; those reach the runtime's fatal with the mod's name. Any other instruction that
+writes a register from it (an `add` of a register, a shift) makes that register's value unknown, as does a write-back of
+the access, and a `br` or `blr` of an unknown value is in `blind`. A value loaded into the register, a call (for x0 to
+x18), another write of it or a word the lifter cannot take ends the walk. Returns (targets, blind), offsets.
 
 ### `FlagsDiffer`
 

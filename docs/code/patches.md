@@ -363,7 +363,8 @@ its ExeFS patch files; `overrides` the port's own patch sets its patches replace
 - `mods_plugin_init_mark()`: the mark `build-cache/plugin-init-<name>` made while the plugin's `DT_INIT` runs
   (`runtime/boot.c` `plugin_inits()`) and removed after; a line when it cannot be written, since a stop there would then
   not keep the mod off.
-- `mods_cave_dispatch_fail()`: `runtime/dispatch.c` `rt_dispatch()` found no function at `pc`. When `pc` is in a code
+- `mods_cave_dispatch_fail()`: `runtime/dispatch.c` `rt_dispatch()` found no function at `pc`, or `runtime/main.c`
+  `rt_udf()` trapped there. When `pc` is in a code
   cave of a mod's set (`runtime/patches/patches.c` `rt_patch_cave_set()`), it writes the mark
   `build-cache/mod-stopped-<FNV-1a of the mod's name>` (`mod_mark_path()`), logs a line and returns the mod's name for
   the fatal; NULL otherwise. `scan_cb()` at the next start finds the mark: the mod is `MOD_PLUGIN_FAILED` for that

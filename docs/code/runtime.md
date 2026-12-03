@@ -156,6 +156,13 @@ the main thread before the boot starts other threads.
 One of the runtime services the generated code calls (`runtime/cpu.h`). `g_fnprof` is switched on by
 `runtime/gfx/resolution.c` until the game sets its render size (`res_fn_hit()`).
 
+### `rt_udf()`
+
+The undefined-instruction trap of the lifted code: the guest registers and frame chain go to the log, then the fatal.
+When `pc` lies in a mod's code cave (`runtime/patches/mods.c` `mods_cave_dispatch_fail()`), the fatal names the mod as
+`runtime/dispatch.c` `rt_dispatch()` does, and the mod is off at the next start: a cave function the build did not
+take as code is lifted from zeros, which are such traps.
+
 ### `rt_ticks()`
 
 CNTPCT_EL0: the Switch counter runs at 19.2 MHz. The scale (`tick_scale`) is set before `main()`, so no thread reads it

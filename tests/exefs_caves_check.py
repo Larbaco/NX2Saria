@@ -263,6 +263,14 @@ def main():
         computed = []
         patches.cave_code(lifted, [JUMPS], m.lift, cheats.BASE, computed=computed)
         expect(computed == [JUMPS + 12], f'the cave\'s jump to its own address plus 12 gave {computed}')
+        hands = {F_E + 20: b(F_E + 20, JUMPS, True), JUMPS: adr(1, JUMPS, JUMPS + 16),
+                 JUMPS + 4: adr(2, JUMPS + 4, JUMPS + 24), JUMPS + 8: b(JUMPS + 8, F_A, True), JUMPS + 12: RET, JUMPS + 16: STP, JUMPS + 20: RET,
+                 JUMPS + 24: 0x6C6C6548, JUMPS + 28: 0x6F}
+        lifted = cheats.convert_lifting_caves(m, hands)[1]
+        computed = []
+        patches.cave_code(lifted, [JUMPS], m.lift, cheats.BASE, computed=computed)
+        expect(computed == [JUMPS + 16], f'the cave that hands its function and a string to a call gave {computed}, not '
+                                         f'its function alone')
         try:
             cheats.convert_lifting_caves(m, {**stub, JUMPS + 4: add_reg(17, 17, 1)})
         except ValueError as e:

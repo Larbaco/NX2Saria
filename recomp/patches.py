@@ -214,8 +214,29 @@ def memory_access(w, r, text, reg):
     return 'loses' if r in loads else 'moves'
 
 
+def runs_as_code(words, at, lift):
+    for _ in range(64):
+        if not words.get(at):
+            return False
+        try:
+            kind = lift(words[at], at).kind
+        except Unsupported:
+            return False
+        if kind in ('b', 'br', 'ret'):
+            return True
+        if kind == 'trap':
+            return False
+        at += 4
+    return False
+
+
 def computed_targets(words, code, lift, base):
     targets, blind = set(), set()
+
+    def handed_out(t):
+        if t in code or t in words and runs_as_code(words, t, lift):
+            targets.add(t)
+
     for off in sorted(code):
         made = address_of(words, code, off)
         if not made or made[1] not in words:
@@ -243,18 +264,22 @@ def computed_targets(words, code, lift, base):
                 ins = lift(w, at)
             except Unsupported:
                 continue
-            if ins.kind == 'b':
+            if ins.kind == 'b' and ins.target - base in code:
                 todo.append((ins.target - base, r, k))
                 continue
             if ins.kind == 'bcond':
                 todo += [(ins.target - base, r, k), (at + 4, r, k)]
                 continue
             if ins.kind != 'op':
+                if k is not None and (r < 8 and ins.kind in ('b', 'bl', 'blr', 'br') or r == 0 and ins.kind == 'ret'):
+                    handed_out(made[1] + k)
+                if 19 <= r <= 28 and ins.kind in ('bl', 'blr'):
+                    todo.append((at + 4, r, k))
                 continue
             if (w >> 25) & 5 == 4:
                 how = memory_access(w, r, ins.code, reg)
-                if how == 'stores' and k is not None and made[1] in code:
-                    targets.add(made[1] + k)
+                if how == 'stores' and k is not None:
+                    handed_out(made[1] + k)
                 if how != 'loses':
                     todo.append((at + 4, r, None if how == 'moves' else k))
                 continue
