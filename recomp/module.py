@@ -6,6 +6,7 @@ import numpy as np
 
 from lifter import Insn, Lifter, Unsupported, hx
 from nso import Nso, R_AARCH64_RELATIVE
+from patches import cave_code
 
 LIFT_CACHE = 1 << 16
 
@@ -39,7 +40,34 @@ class Module:
         self.words = np.frombuffer(self.image, dtype='<u4', count=n.text[1] // 4, offset=n.text[0])
         self.lifter = Lifter(base, simd)
         self._cache = OrderedDict()
+        self.cave_seeds = ()
+        self.cave_range = None
 
+
+    def add_caves(self, words, entries):
+        n = self.nso
+        start, end = n.text[0] + n.text[1], n.rodata[0]
+        img = bytearray(self.image)
+        for off, w in sorted(words.items()):
+            if off % 4 or not start <= off < end:
+                raise ValueError(f'{self.name}+{off:#x}: a code cave outside the padding between .text and .rodata '
+                                 f'({self.name}+{start:#x}..{self.name}+{end:#x})')
+            if int.from_bytes(img[off:off + 4], 'little'):
+                raise ValueError(f'{self.name}+{off:#x}: a code cave over a word that is not zero')
+        code = bytearray(img)
+        reached = cave_code(words, [e - self.base for e in entries],
+                            lambda w, off: self.lifter.lift(w, self.base + off), self.base)
+        for off, w in words.items():
+            img[off:off + 4] = w.to_bytes(4, 'little')
+            if off in reached:
+                code[off:off + 4] = w.to_bytes(4, 'little')
+        self.image = bytes(img)
+        self.hi = self.base + end
+        self.words = np.frombuffer(bytes(code), dtype='<u4', count=(end - n.text[0]) // 4, offset=n.text[0])
+        self.cave_seeds = (self.base + start, *entries)
+        self.cave_range = (self.base + start, self.base + end)
+        self._cache.clear()
+        return len(reached)
 
     def in_text(self, a):
         return self.lo <= a < self.hi and a % 4 == 0
@@ -97,4 +125,5 @@ class Module:
         for _, typ, _, add in self.nso.relocs:
             if typ == R_AARCH64_RELATIVE:
                 starts.add(self.base + add)
+        starts.update(self.cave_seeds)
         return sorted(a for a in starts if self.in_text(a))

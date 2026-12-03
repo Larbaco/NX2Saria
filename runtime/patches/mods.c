@@ -258,6 +258,7 @@ static int exefs_file_cb(const char *leaf, int kind, uint64_t size, void *ctx) {
         w->unsupported = 1;
     } else if (!strcmp(kind_s, "code") && m->nsets < (int)(sizeof m->sets / sizeof *m->sets)) {
         m->sets[m->nsets++] = (uint32_t)strtoul(key, NULL, 16);
+        if (*note) rt_log("mods: %s: ExeFS %s/%s: built in (%s)", m->name, w->rel, leaf, note);
         size_t k = strlen(m->overrides);
         if (*over) snprintf(m->overrides + k, sizeof m->overrides - k, "%s%s", k ? "," : "", over);
     } else if (!strcmp(kind_s, "other")) {

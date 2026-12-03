@@ -589,7 +589,10 @@ ExeFS patches cannot be applied while it runs: the build turns them into patch s
 (`tools/cheats.py`, `tools/exefs_patches.py`) that the game switches on with their mod, and the Cheats tab of the
 game's menu switches each cheat. The lift step's key names those files, so a build lifts and compiles again when they
 change (only the changed parts compile, and the shaders stay prepared), and `build-cache/mod-code.json` records the
-files it took up. When an enabled mod brings code no build has seen, Play builds the game again first (a few minutes;
+files it took up. An ExeFS patch that adds its own functions in the empty space after the game's code (a code cave
+that cannot be copied into the patched place) has them translated with the game, and works like the rest of its mod.
+Two mods that put different functions at the same place cannot both work, even while one of them is switched off:
+the second in name order stays off and says why. When an enabled mod brings code no build has seen, Play builds the game again first (a few minutes;
 the home's Mods row says "Build Waiting") and starts it after. A Play from Steam then opens the window for that build.
 Code mods are built from the game folder's own `mods` folder only.
 

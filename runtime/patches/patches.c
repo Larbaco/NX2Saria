@@ -66,6 +66,36 @@ static const struct { const char *name, *env; int on; } sets[] = {
 static void *page;
 #endif
 
+#ifdef RT_PATCH_CAVES
+static const uint32_t cave_words[] = {RT_PATCH_CAVE_WORDS};
+static const struct { int set; uint64_t at; uint32_t first, count; } caves[] = {
+#define X(s, a, f, n) {s, a, f, n},
+    RT_PATCH_CAVES(X)
+#undef X
+};
+
+static void caves_write(void) {
+    int n = (int)(sizeof caves / sizeof *caves);
+    uint64_t lo = UINT64_MAX, hi = 0;
+    char list[512];
+    size_t used = 0;
+    list[0] = 0;
+    for (int i = 0; i < n; i++) {
+        uint64_t at = caves[i].at, end = at + 4ull * caves[i].count;
+        uint64_t first = at & ~0xFFFull, last = (end + 0xFFF) & ~0xFFFull;
+        if (!plat_mem_protect(first, last - first, PLAT_PROT_RW)) rt_fatal("patches: cannot open %#llx..%#llx for a code cave", (unsigned long long)at, (unsigned long long)end);
+        memcpy((void *)(uintptr_t)at, cave_words + caves[i].first, 4u * caves[i].count);
+        if (!plat_mem_protect(first, last - first, PLAT_PROT_READ)) rt_fatal("patches: cannot seal %#llx..%#llx after a code cave", (unsigned long long)at, (unsigned long long)end);
+        if (at < lo) lo = at;
+        if (end > hi) hi = end;
+        if (i && caves[i].set == caves[i - 1].set) continue;
+        used += (size_t)snprintf(list + used, sizeof list - used, "%s%s", used ? ", " : "", sets[caves[i].set].name);
+        if (used >= sizeof list) used = sizeof list - 1;
+    }
+    rt_log("patches: code caves: %d bytes in %d runs written at %#llx..%#llx, of %s", RT_PATCH_CAVE_BYTES, n, (unsigned long long)lo, (unsigned long long)hi, list);
+}
+#endif
+
 void rt_patches_init(void) {
 #if RT_PATCH_COUNT
     mem_commit_checked(RT_PATCH_PAGE, 0x1000, "patch page");
@@ -81,6 +111,9 @@ void rt_patches_init(void) {
         if (n >= sizeof list) n = sizeof list - 1;
     }
     rt_log("patches: %s (page %#llx)", list, RT_PATCH_PAGE);
+#ifdef RT_PATCH_CAVES
+    caves_write();
+#endif
 #endif
 }
 

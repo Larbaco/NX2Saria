@@ -1010,6 +1010,44 @@ game files.
   fail the store; the check holds the helpers to what they are.
 - Contention: N threads increment one counter with load/store-exclusive retry loops; the total must be exact.
 
+## `tests/exefs_caves_check.py`
+
+A mod's code caves from the patch file to the lifted C, on a synthetic main (no game files): five game functions, the
+padding after them and a `.rodata`, given to `tools/cheats.py` `Main` and `recomp/module.py` `Module` in place of an
+NSO. Four `.pchtxt` files are built (`tools/exefs_patches.py` `build()`):
+
+- `one` patches eight sites:
+  - a `b` into a cave that loops over a table it reads with `adr` and branches back into the middle of the game
+    function;
+  - a `bl` into a cave that reads one more byte of the table and returns;
+  - a `cbnz` into a cave that branches back;
+  - a block written as the mod this was made for writes one (`cmp; b.ne; cbz` as `cbz; cmp; b.ne`), whose sites
+    alone change the flags, in a function that enters no cave (the generator's `FlagsDiffer` path);
+  - in the fifth function, a `bl` over an `add` between a compare and its `b.ne` (flags live across the hook) into a
+    cave that calls another cave reached only through that `bl`, and a `bl` over `add x19, x0, #1` into a cave that
+    writes x19 (a register the ABI keeps) and sets the flags the next `b.eq` reads.
+
+  The table's last word is data that reads as a branch into the middle of a game function. The file is `code`, with
+  `116 bytes of code caves lifted`.
+- `same` is the same file in another mod: its caves are the same words, so it is `code` too.
+- `two` writes other words over `one`'s cave: `unsupported`, its note naming `one`.
+- `fp16` calls a cave with an FP16 instruction: `unsupported`, as the lifter cannot take it.
+
+A cheat with the reordered block is still refused (`convert()`). The patch file loads (`recomp/patches.py` `load()`),
+the caves go into the module (`add_caves()`: 104 of the 116 bytes code, 5 entry points), and discovery finds the
+caves, the split game functions and the end of `.text`, and neither the loop's head nor the data's branch target.
+`patches.h` names the caves' bytes once. Two patch files are refused: one with other words over a cave, one with a
+cave inside `.text`. A module and a `patches.h` without caves are checked to be as before.
+
+The C of every function is emitted by a worker's `Emitter` (`gen.py` `_worker_init()`, `_emitter()`); 13 functions
+keep their flags in `c->nzcv` (the one with the reordered block, the 3 that enter caves and the 9 that start in the
+padding). It is compiled with
+`tests/diff/harness.c` and run from the five game functions with the first set off and on (`rt_patch_on`), from an
+image with the cave words written as the runtime writes them, against Unicorn running the image without the sites
+patched, and with them: registers, stack pointer, flags and the memory buffer must match in every case. The arguments
+make the compares take each of their ways. The sums of the first function say the mod's code ran: 15 more without the
+set, 19 with it.
+
 ## `tests/exit_order_check.py`
 
 The orderly end of the process (`runtime/gfx/gfx_present.c` `rt_exit_begin()` and `rt_exit_steps()`): the steps run in

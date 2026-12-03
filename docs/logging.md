@@ -232,7 +232,7 @@ Files are under `runtime/`; the first three by number of lines, `...` when there
 | `menu_mouse:` | Mouse in the menus (docs/menu-mouse.md) | `menu_mouse.c` |
 | `menu_sound:` | Menu sounds | `menu_sound.c` |
 | `mic:` | Microphone for the ocarina (docs/audio-input.md) | `ov_audio_input.c` |
-| `mods:` | Mods folder | `mods.c`, `romfs.c` |
+| `mods:` | Mods folder; per ExeFS patch file built in with code caves, their bytes | `mods.c`, `romfs.c` |
 | `motion:` | Gyro motion settings and calibration (docs/gyro.md) | `input.c`, `motion_fusion.c` |
 | `motion direct:` | Motion vectors: direct shape bindings | `motion_owner.c` |
 | `motion ownership:` | Motion vectors: model ownership | `motion_owner.c` |
@@ -257,7 +257,7 @@ Files are under `runtime/`; the first three by number of lines, `...` when there
 | `oe:` | Operation mode and performance requests the game sees | `ov_system.c` |
 | `par_jobs:` | Parallel jobs for large texture copies | `par_jobs.c` |
 | `pause_tab:` | The settings tab in the game's pause menu (docs/pause-settings-tab.md) | `pause_tab.c` |
-| `patches:` | The patch sets and whether each is on, at start | `patches.c` |
+| `patches:` | The patch sets and whether each is on, at start; the mods' code caves written into main (bytes, runs, range, sets) | `patches.c` |
 | `pcache:` | The pipeline cache carried from one translator stamp to the next: the carry, its cap and its prune | `vk_pipeline.c` |
 | `pctl:` | Parental controls service (none) | `ov_system.c` |
 | `perf:` | Performance windows: waits, bound verdicts, counters | `vk_exec.c`, `vk_texture.c`, `vk_sync.c`, ... |
