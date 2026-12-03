@@ -1631,6 +1631,10 @@ int mem_read_hold(uint64_t a, uint64_t n) {
 
 void mem_read_release(void) { plat_mutex_unlock_shared(&lock); }
 
+void mem_read_hold_map(void) { plat_mutex_lock_shared(&lock); }
+
+int mem_readable_held(uint64_t a, uint64_t n) { return readable_locked(a, n); }
+
 uint32_t mem_query(uint64_t a, RtMemoryInfo *out) {
     plat_mutex_lock_shared(&lock);
     query_locked(a, out);

@@ -175,6 +175,8 @@ int mem_table_readable(uint64_t a, uint64_t n);
 uint32_t mem_map_gen(void);
 int mem_read_hold(uint64_t a, uint64_t n);
 void mem_read_release(void);
+void mem_read_hold_map(void);
+int mem_readable_held(uint64_t a, uint64_t n);
 uint32_t mem_map_physical(uint64_t a, uint64_t n);
 uint32_t mem_unmap_physical(uint64_t a, uint64_t n);
 int mem_info(uint32_t id, uint64_t *out);

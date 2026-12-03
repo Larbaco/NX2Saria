@@ -2263,6 +2263,13 @@ slot's storage the game has just released could otherwise be decommitted halfway
 faulted that way in `runtime/gfx/tex_deswizzle.c` `tex_bl_copy()`). In between, the caller takes no lock of this file
 (`mem_query()`, `mem_readable()` and the mapping calls would wait for themselves). 0: not readable, and nothing held.
 
+### `mem_read_hold_map()`, `mem_readable_held()`
+
+`mem_read_hold_map()`: the shared lock of `mem_read_hold()`, without a range: everything mapped stays mapped until
+`mem_read_release()`. `mem_readable_held()`: `readable_locked()` for a caller holding it, which checks many ranges under
+one hold (`runtime/input/motion_owner.c` `read_at()`). The rule of `mem_read_hold()` holds in between: no other lock of
+this file.
+
 ### `query_locked()`
 
 Moved stacks: the destination is Stack, the source Normal without access; free and normal regions around them are
