@@ -23,6 +23,8 @@ static inline int heap_lazy_setting(const char *v) {
     return -1;
 }
 
+static inline int motion_hold_on(int knob, int heap_lazy) { return knob && !heap_lazy; }
+
 static inline int heap_lazy_choice(int setting, double used_mb, double limit_mb, double need_mb) {
     if (setting > 0) return HL_LAZY_SETTING;
     if (setting == 0) return HL_EAGER_SETTING;

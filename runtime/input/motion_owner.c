@@ -1,4 +1,5 @@
 #include "motion_owner.h"
+#include "heap_lazy_auto.h"
 #include "motion_read_cache.h"
 #include "cfg.h"
 #include "host.h"
@@ -30,19 +31,22 @@ static PlatMutex owner_lock = PLAT_MUTEX_INIT;
 static PlatOnce owner_once = PLAT_ONCE_INIT;
 static int owner_on;
 
-static int hold_on;
+static int hold_knob, hold_on = -1;
 static __thread MotionReadCache rc;
 static struct { uint64_t captures, ns, reads, checks, hits; } HS;
 static void owner_init(void *unused) {
     (void)unused;
     owner_on = RT_V111 && rt_knob("SELECTIVE_MOTION", "1");
-    if (!owner_on) return;
-    int lazy = cfg_bool("NX2SARIA_HEAP_LAZY"), knob = rt_knob("MOTION_OWNER_HOLD", "1");
-    hold_on = knob && !lazy;
-    rt_log("motion owner: %s (NX2SARIA_MOTION_OWNER_HOLD=%d%s)",
-           hold_on ? "each capture holds guest memory once and checks each page it reads once"
-                   : "each read of a capture holds guest memory and checks its range",
-           knob, lazy ? "; NX2SARIA_HEAP_LAZY commits heap pages at their first read, which the hold cannot do" : "");
+    if (owner_on) hold_knob = rt_knob("MOTION_OWNER_HOLD", "1");
+}
+static void hold_decide(void) {
+    int lazy = mem_heap_lazy(), on = motion_hold_on(hold_knob, lazy);
+    if (on == hold_on) return;
+    rt_log("motion owner: %s (NX2SARIA_MOTION_OWNER_HOLD=%d, the heap %s)",
+           on ? "each capture holds guest memory once and checks each page it reads once"
+              : "each read of a capture holds guest memory and checks its range",
+           hold_knob, lazy ? "is committed on first use, at a first read the hold cannot make" : "is committed whole so far");
+    hold_on = on;
 }
 static int held_check(uint64_t a, uint64_t n) { return mem_readable_held(a, n); }
 int motion_owner_enabled(void) {
@@ -259,6 +263,7 @@ void motion_owner_capture(MotionOwnerSnapshot *out) {
     plat_mutex_lock(&owner_lock);
     uint64_t t0 = plat_now_ns();
     in_capture = 1;
+    hold_decide();
     if (hold_on) mrc_reset(&rc), mem_read_hold_map(), held = 1;
     refresh(O.producer_frame, 1);
     ++O.captures;

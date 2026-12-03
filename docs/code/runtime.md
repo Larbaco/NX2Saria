@@ -2312,6 +2312,12 @@ slot's storage the game has just released could otherwise be decommitted halfway
 faulted that way in `runtime/gfx/tex_deswizzle.c` `tex_bl_copy()`). In between, the caller takes no lock of this file
 (`mem_query()`, `mem_readable()` and the mapping calls would wait for themselves). 0: not readable, and nothing held.
 
+### `mem_heap_lazy()`
+
+Whether the heap is committed on first use now: `heap_lazy`, which `mem_init()` sets for `heap_lazy = 1` and
+`heap_lazy_decide()` for `auto` on a machine short of commit, at the game's first SetHeapSize. 0 on Linux.
+`runtime/input/motion_owner.c` `hold_decide()` reads it.
+
 ### `mem_read_hold_map()`, `mem_readable_held()`
 
 `mem_read_hold_map()`: the shared lock of `mem_read_hold()`, without a range: everything mapped stays mapped until
@@ -3304,7 +3310,8 @@ The rule of `NX2SARIA_HEAP_LAZY = auto` (`runtime/memory.c` `mem_set_heap_size()
 `tests/heap_lazy_auto_check.py` checks it. `heap_lazy_setting()`: the setting's word, 1 for on, 0 for off, -1 for
 `auto`, unset or anything else. `heap_lazy_choice()`: `HL_LAZY_SETTING` and `HL_EAGER_SETTING` for a setting of 1 or 0,
 `HL_EAGER_UNKNOWN` when the system's commit or the heap is not a positive number, else `HL_LAZY_AUTO` when the commit
-left is less than the heap and `HEAP_LAZY_MARGIN_MB`, `HL_EAGER` when it is not.
+left is less than the heap and `HEAP_LAZY_MARGIN_MB`, `HL_EAGER` when it is not. `motion_hold_on()`: whether a capture of `runtime/input/motion_owner.c` holds guest memory once,
+which it cannot with the lazy heap (`hold_decide()`); `tests/motion_hold_check.py` checks it with `heap_lazy_choice()`.
 
 ## `runtime/mem_need.h`
 
