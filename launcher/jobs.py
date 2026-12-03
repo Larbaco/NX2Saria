@@ -431,7 +431,7 @@ class InstallJob(Job):
         self.dump, self.game_dir = str(dump), str(game_dir)
 
     def args(self):
-        if build.can_rebuild(self.game_dir) and build.unpacked(self.game_dir):
+        if build.builds_on(self.game_dir):
             return build.rebuild_args(self.ctx.layout, self.game_dir, retune=True)
         return build.install_args(self.ctx.layout, self.dump, self.game_dir)
 

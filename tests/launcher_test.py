@@ -6360,6 +6360,74 @@ class BeginInstallTest(Tmp):
         self.assertIn('31 GB free', rows['Install Folder'].desc[0])
         self.assertIn('(31 GB free)', rows['Begin Installation'].desc[0])
 
+    def built_folder(self, name='game'):
+        game = self.tmp / name
+        files = [('exefs', n) for n in ('main', 'main.npdm', 'sdk', 'subsdk0', 'rtld')]
+        for parts in (*files, ('romfs', 'romfs.bin'), ('romfs', 'index.json')):
+            (game.joinpath(*parts)).parent.mkdir(parents=True, exist_ok=True)
+            game.joinpath(*parts).write_bytes(b'x')
+        (game / 'build-cache').mkdir()
+        (game / 'build-cache' / 'state.json').write_text(
+            json.dumps({'version': 2, 'input': {'nup': 'x'}, 'steps': {'exefs': {}, 'romfs': {}}}), encoding='utf-8')
+        return game
+
+    def test_a_folder_with_an_earlier_build_needs_no_dump(self):
+        from launcher import build
+        from launcher.ui import app
+        game = self.built_folder()
+        self.assertTrue(build.builds_on(game))
+        (game / 'romfs' / 'index.json').unlink()
+        self.assertFalse(build.builds_on(game))
+        game = self.built_folder('no-npdm')
+        (game / 'exefs' / 'main.npdm').unlink()
+        self.assertFalse(build.builds_on(game))
+        game = self.built_folder('no-input')
+        (game / 'build-cache' / 'state.json').write_text(
+            json.dumps({'version': 2, 'steps': {'exefs': {}, 'romfs': {}}}), encoding='utf-8')
+        self.assertFalse(build.builds_on(game))
+        self.assertFalse(build.builds_on(''))
+        game = self.built_folder('game2')
+        App, a = mock_app(self, game)
+        a.dumps = []
+        a.settings['desktop_shortcut'] = False
+        a.game_dir.return_value = str(game)
+        with mock.patch.object(app.toolchain, 'download_due', lambda layout, version: False):
+            rows = {r.label: r for r in App.rows_first_run(a) if r.label}
+        self.assertEqual(rows['Game Dump'].value, 'Not needed')
+        begin = rows['Begin Installation'].desc[0]
+        self.assertIn('the dump is not read', begin)
+        self.assertIn(app.UPDATE_TAKES, begin)
+        self.assertNotIn('20 to 45', begin)
+        self.assertNotIn('170 MB', begin)
+        with mock.patch.object(app.toolchain, 'download_due', lambda layout, version: True):
+            rows = {r.label: r for r in App.rows_first_run(a) if r.label}
+        self.assertIn('170 MB of build tools first', rows['Begin Installation'].desc[0])
+        App.begin_install(a)
+        a.choose_dump.assert_not_called()
+        job = a.run_job.call_args[0][0]
+        self.assertIsInstance(job, jobs.InstallJob)
+        self.assertEqual(job.dump, '')
+        self.assertIn('--rebuild', [str(x) for x in job.args()])
+        self.assertIn(f'install: {game} holds the game files of an earlier build: the game is built again from '
+                      'them, with no dump chosen', ''.join(a.ctx.log_tail(200)))
+
+    def test_a_new_folder_still_asks_for_the_dump(self):
+        from launcher.ui import app
+        game = self.tmp / 'empty'
+        App, a = mock_app(self, game)
+        a.dumps = []
+        a.game_dir.return_value = str(game)
+        rows = {r.label: r for r in App.rows_first_run(a) if r.label}
+        self.assertEqual(rows['Game Dump'].value, 'Choose your .nup file')
+        self.assertEqual(rows['Begin Installation'].desc[0], 'Choose your dump first: select Game Dump above.')
+        a.settings['dump'] = str(self.tmp / 'game.nup')
+        rows = {r.label: r for r in App.rows_first_run(a) if r.label}
+        self.assertIn('20 to 45 minutes', rows['Begin Installation'].desc[0])
+        del a.settings['dump']
+        App.begin_install(a)
+        a.choose_dump.assert_called_once()
+        a.run_job.assert_not_called()
+
     def test_a_game_folder_whose_path_is_too_long_is_refused_first(self):
         from launcher import paths
         most = paths.WINDOWS_PATH_MAX - 1 - paths.LONGEST_IN_GAME

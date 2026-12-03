@@ -84,10 +84,16 @@ version that last built the game folder ('' when none finished). `scan_report()`
 found (`tools/romfs_check.py` writes `<game>/romfs-check.json`): the paths of the damaged files and how many of them
 got a stand-in, or None when the folder has no readable report.
 
-### `unpacked()`, `installed()`
+### `unpacked()`, `builds_on()`, `installed()`
 
 `unpacked()`: true when the game files a rebuild reads are in the game folder (`tools/make_game.py` `BuiltSource`
 names the same ones): the unpacked ExeFS, the RomFS image and its index.
+
+`builds_on()`: the folder has a build on record that unpacked the game (`can_rebuild()`) with the identity of its
+input, and the files `tools/make_game.py` `BuiltSource` reads are there (the five ExeFS files of `REBUILD_EXEFS`, the
+RomFS image and its index), so an install there rebuilds from them and reads no dump (`launcher/jobs.py`
+`InstallJob.args()`, `launcher/ui/app.py` `App.begin_install()`). A folder that passes here and failed in
+`BuiltSource` would tell the player "Not needed" for the dump and then ask for the game files.
 
 `installed()`: true when the game folder holds a game the player can start: a finished build, or the exe of the last
 finished build beside a build that stopped later. `make_game.py` drops a step's record when a step before it runs
@@ -2419,6 +2425,13 @@ The lock a release ships: the resolved package files of the repository's current
 
 The release's `toolchain.lock.json`, or a lock resolved from the live database in a checkout.
 
+### `download_due()`
+
+Whether a build would download the build tools first (Windows: the installed packages are not this release's lock's);
+an unreadable lock counts as yes, and so does no lock file: a checkout's `load_lock()` would resolve one from the
+network, and the first-run screen asks this as it draws. Elsewhere the system's tools are used and nothing is
+downloaded.
+
 ### `_wanted()`
 
 Whether a package member is unpacked: UCRT64's files without the documentation; of CLANG64's, `clang.exe`, the DLLs
@@ -2757,6 +2770,14 @@ window was up and what it offered.
 ### `App.rows_first_run()` and `App.begin_install()`
 
 - The free space shown counts the partial image (`partial_image_gb()`), because Begin Installation removes it.
+- An install folder that holds the game files of an earlier build (`launcher/build.py` `builds_on()`: a launcher
+  installed again over a kept game folder, an install that stopped after unpacking) is built again from them, as
+  `jobs.InstallJob.args()` already did. There Begin Installation needs no dump: the Game Dump row reads "Not needed",
+  and Begin's text is a rebuild's, `UPDATE_TAKES` (a few minutes to half an hour or more), with the 170 MB of build
+  tools only when they are to be downloaded (`launcher/toolchain.py` `download_due()`). Before, it asked for a dump the
+  rebuild never read and promised 20 to 45 minutes and 170 MB in any case. `App.begin_install()` logs `install: <folder>
+  holds the game files of an earlier build: the game is built again from them` (`, with no dump chosen` when there is
+  none).
 - `App.begin_install()` tells a path too long for Windows there (`launcher/paths.py` `long_path_problem()`), not as a
   missing file halfway through the build, and removes the partial image before the free space is measured.
 
