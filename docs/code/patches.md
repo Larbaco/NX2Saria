@@ -58,6 +58,12 @@ owns them. A slot registered twice ends the start (`runtime/dispatch.c` `rt_regi
 The slots from +0xf50 to +0xff0 not named here belong to other sets (`runtime/input/mouse_direct.c`,
 `runtime/hle/ov_zstd.c`).
 
+### `rt_patch_write_sites()`
+
+The words of patch set `set` at its sites (`RT_PATCH_MOD_SITES` of the generated `patches.h`) written into main, the
+page opened and sealed again around each; the count. Only the sets of a mod with a plugin, which reads them
+(`runtime/patches/mods.c` `mods_exefs_switch()`).
+
 ### `rt_patches_init()`
 
 A set with a row in the settings table takes its default from there (`cfg_meta()`, `cfg_bool()`); the generated default
@@ -338,10 +344,17 @@ its ExeFS patch files; `overrides` the port's own patch sets its patches replace
 ### `mods_exefs_switch()`, `mods_exefs_pending()`, `mods_main_build_id()`
 
 - `mods_exefs_switch()`, after `rt_patches_init()`: the patch sets of the enabled mods' ExeFS patches go on, the
-  port's own sets they replace off.
+  port's own sets they replace off. For a mod with a plugin, the words its ExeFS patch wrote at its sites go into main
+  too (`runtime/patches/patches.c` `rt_patch_write_sites()`): its plugin checks them before it hooks in, and the lifted
+  code never reads them.
 - `mods_exefs_pending()`: the ExeFS patch files of the enabled mods that the build lacks, their FNV-1a mixed into
   `*key`. `runtime/patches/cheats.c` `report_unbuilt()` counts them; the key is no longer read.
 - `mods_main_build_id()`: the hex of the game main's build id (64 digits), "" when `exefs/main` cannot be read.
+- `mods_plugin()`: the mod that brings the plugin `name`, when it is on at the start and usable; NULL otherwise.
+  `runtime/loader.c` `ldr_load()` loads the plugin from its `exefs` folder.
+- `mods_plugin_init_mark()`: the mark `build-cache/plugin-init-<name>` made while the plugin's `DT_INIT` runs
+  (`runtime/boot.c` `plugin_inits()`) and removed after; a line when it cannot be written, since a stop there would then
+  not keep the mod off.
 
 ## `runtime/patches/mods.c`
 
@@ -361,6 +374,17 @@ menu changes the list in place and writes both keys; the scan's state is kept to
 (`start_order`: the names in the scan's order, for `mods_changed()`). `scanned` says the scan ended: `mods_in_use()` may
 then read the list from any thread. At most `MAX_MODS` (512).
 
+A top folder named after the title id that holds no part itself (`holds_parts()`) is a folder of mods, as
+emulators lay them out (`<title>/<mod>/{exefs,romfs}`): each of its folders is scanned as a mod, by its own name, after
+the mods folder's own (`lichii`), so a folder of the same name at the top wins, as `tools/mod_files.py` `mod_folders()`
+has it. A second folder of a name already listed is left out with a line.
+
+Code modules (plugins): an `exefs/subsdk0` to `subsdk9` file is lifted with the game when the build took it
+(`tools/mod_plugins.py`, `build-cache/plugins.status`, the format of `exefs.status`); a mod whose module the build
+refused, or whose `exefs/main` would replace the game's, is unusable with the reason; one the build has not seen waits
+for the next build (`MOD_PLUGIN_LATER`); one whose `DT_INIT` did not finish last time is off for this start
+(`MOD_PLUGIN_FAILED`).
+
 ExeFS patch files: an `.ips` or `.pchtxt` file in the exefs folder or in `atmosphere/exefs_patches/<name>/` is for the
 game when its build id is main's (an IPS file's name, a pchtxt file's `@nsobid` line); others are another version's and
 counted. The build turns every mod's files into patch sets and writes `build-cache/exefs.status` next to the game's
@@ -374,7 +398,8 @@ the next build (the launcher's Play), and its mod stays off until then.
 - `find_root()`: the first of the emulator and Atmosphere places of `<mod>/<part>` that is a folder, into `out` ("" for
   none).
 - `exefs_cb()`: what the ExeFS folder holds: `MOD_EXEFS` for patches (`.ips`, `.pchtxt`), `MOD_SUBSDK` for code modules
-  (`subsdk*` plugins, a replaced `main`). `main.npdm` alone is the process's metadata, not code: it counts as neither.
+  (`subsdk0` to `subsdk9`, the names the console loads; a replaced `main`, which also sets `MOD_MAIN`). Another file
+  (`subsdk1.bak`) is no module. `main.npdm` alone is the process's metadata, not code: it counts as neither.
 - `cheats_cb()`: `MOD_CHEATS` when the cheats folder holds an Atmosphere cheat file (`<build id>.txt`).
 - `listed()`: 1 when `name` is one of the '|'-separated names of `list`. `list_pos()`: its position in the list, or -1.
   `order_list` is `NX2SARIA_MODS_ORDER` while sorting.
@@ -386,9 +411,11 @@ the next build (the launcher's Play), and its mod stays off until then.
 - `pchtxt_build()`: the build id of a pchtxt file as `tools/exefs_patches.py` `parse_pchtxt()` reads it: the last
   `@nsobid-<hex>` line before an `@stop` line, a UTF-8 BOM, blanks around it and a `//` comment after it left out. 1
   when the file names one; `*len` is 0 when that line holds anything but hex digits (no build id, so for no main).
-- `exefs_status()`: `build-cache/exefs.status` next to the executable, read once; "" when there is none.
-- `status_line()`: the status line of `key`: its kind, built-in sets and note, NUL-terminated copies; 0 when none. The
-  copy is of the line after the 18 bytes compared, not into the next line.
+- `build_cache_path()`: a file of `build-cache` next to the executable. `status_text()`: such a file read once; ""
+  when there is none. `exefs_status()` and `plugins_status()` are `exefs.status` and `plugins.status`.
+- `status_line_in()`: the status line of `key` in a status text: its kind, its fourth field (built-in sets, or the
+  plugin's module name) and note, NUL-terminated copies; 0 when none. The copy is of the line after the 18 bytes
+  compared, not into the next line. `status_line()` reads `exefs.status`.
 
 ### `exefs_file_cb()`, `exefs_patches_cb()`, `exefs_check()`, `scan_cb()`
 
@@ -396,8 +423,13 @@ the next build (the launcher's Play), and its mod stays off until then.
   and its path in the mod. A file built in with a note (the bytes of code caves it lifted) gets a line with it.
 - `exefs_patches_cb()`: `atmosphere/exefs_patches/<name>/` of a mod: each `<name>` folder's files.
 - `exefs_check()`: the ExeFS patch files of mod `m` (folder `path`): 1 when one cannot be applied.
-- `scan_cb()`: one mod folder of the scan. A symbolic link or junction to a folder is a mod, as the build's tools see
-  it (`tools/mod_files.py` `cheat_files()`). A mod whose code part the port cannot use is off as a whole: its RomFS files
+- `is_plugin_name()`, `plugin_file_cb()`: one code module of a mod's exefs folder and its line in `plugins.status`:
+  refused (the note says why), waiting, or built in, with a line; a built-in one with a mark from the last start
+  (`plugin_mark_path()`) makes its mod `MOD_PLUGIN_FAILED` this time and the mark goes (a line when it cannot). A mod
+  whose code is only a plugin is usable (`nplugins`).
+- `scan_cb()`: one mod folder of the scan (`ScanCtx`: the switched-off list and the folder listed, the mods folder or
+  the title id's folder of mods). A symbolic link or junction to a folder is a mod, as the build's tools see it
+  (`tools/mod_files.py` `cheat_files()`). A mod whose code part the port cannot use is off as a whole: its RomFS files
   may expect that code.
 
 ### `mods_scan()`, `write_keys()`
@@ -427,7 +459,9 @@ executable, scans it and removes it. It needs no game files.
 - An IPS file for this game's main (any file counts as one when main cannot be read), in Atmosphere's layout.
 - pchtxt files for main as `tools/exefs_patches.py` reads them: a BOM and an indented build id line (N); a build id line
   with more than hex on it (O) and one after `@stop` (P) name no build, so another version's.
-- A link to a folder outside the mods folder is a mod (Q); left out when the system cannot make one. Without the link Q
+- A link to a folder outside the mods folder is a mod (Q); left out when the system cannot make one.
+- A `subsdk9` no build has seen makes its mod wait for the next build (E, H); an `exefs/main` makes it unusable (I).
+- A mod inside the title id's folder (`0400486024DEC000/R`) is a mod of its own (R). Without the link Q
   is missing: the names after it move up one.
 - `NX2SARIA_MODS_DIR` is set to `mods-probe`, relative: under the folder of the executable.
 - The ExeFS patch files waiting for a build follow the mods' start state, wherever the menu moved them: M and N wait

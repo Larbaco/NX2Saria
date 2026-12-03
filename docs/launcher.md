@@ -592,7 +592,11 @@ change (only the changed parts compile, and the shaders stay prepared), and `bui
 files it took up. An ExeFS patch that adds its own functions in the empty space after the game's code (a code cave
 that cannot be copied into the patched place) has them translated with the game, and works like the rest of its mod.
 Two mods that put different functions at the same place cannot both work, even while one of them is switched off:
-the second in name order stays off and says why. When an enabled mod brings code no build has seen, Play builds the game again first (a few minutes;
+the second in name order stays off and says why. A mod with a code module of its own (`exefs/subsdk4`, as some mods made for
+emulators bring) has it translated with the game too and started when the game starts, while the mod is on; a module
+that does something the translated game cannot follow (it needs other modules, or changes code memory) leaves its mod
+off, and the Mods row says why. Unpacked as an emulator wants it (`mods/0400486024DEC000/<mod>/`), such a ZIP works
+as it is: each folder in the title id's folder is a mod. When an enabled mod brings code no build has seen, Play builds the game again first (a few minutes;
 the home's Mods row says "Build Waiting") and starts it after. A Play from Steam then opens the window for that build.
 Code mods are built from the game folder's own `mods` folder only.
 

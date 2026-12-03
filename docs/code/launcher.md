@@ -1156,7 +1156,9 @@ one.
 | `patches` | ExeFS patch files for this game's `main` |
 | `other_version` | ExeFS patch files for another version |
 | `cheat_file` | its cheat file for this game's `main` |
-| `code_module` | `subsdk*` or `main` in its `exefs`: code the port cannot run |
+| `code_module` | `main` in its `exefs`: it would replace the game's code |
+| `plugins` | code modules (`subsdk*`) in its `exefs`: code the game is translated with |
+| `plugin_refused` | why the last build could not take a code module (`subsdk*`) of it (`build-cache/plugins.status`) |
 | `other_game` | the title id of another game its Atmosphere folders name |
 | `several` | folders that each hold a mod (a download with options) |
 | `unsupported` | why the last build could not take an ExeFS patch file of it |

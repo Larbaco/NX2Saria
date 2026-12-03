@@ -84,6 +84,7 @@ int probe_mods(void) {
         "G/romfs/z.bin", "G/exefs/1234.ips", "Ultra \xD0\x96/romfs/u.bin",
         "H/romfs/h.bin", "H/exefs/subsdk9", "I/romfs/i.bin", "I/exefs/main", "J/cheats/0123456789ABCDEF.txt",
         "K/romfslite/k.bin", "L/romfs/l.bin", "L/cheats/0123456789ABCDEF.txt", "L/exefs/main.npdm",
+        "0400486024DEC000/R/romfs/r.bin",
     };
     for (size_t i = 0; i < sizeof files / sizeof *files; i++) put(root, files[i]);
     char ips[160];
@@ -112,10 +113,10 @@ int probe_mods(void) {
 
     CHECK(ends_with(mods_dir(), "/mods-probe"), "a relative mods_dir is under the folder of nx2saria.exe");
     static const char *const order[] = {"B", "A", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P",
-                                        "Q", "Ultra \xD0\x96"};
+                                        "Q", "R", "Ultra \xD0\x96"};
     enum { N = sizeof order / sizeof *order };
     int n_want = linked ? N : N - 1, in_order = mods_count() == n_want;
-    CHECK(in_order, linked ? "eighteen mod folders" : "seventeen mod folders");
+    CHECK(in_order, linked ? "nineteen mod folders" : "eighteen mod folders");
     for (int i = 0, k = 0; in_order && i < N; i++) {
         if (!linked && EQ(order[i], "Q")) continue;
         in_order = EQ(mods_at(k)->name, order[i]);
@@ -127,15 +128,20 @@ int probe_mods(void) {
                 *g = mods_at(6), *hm = mods_at(7), *im = mods_at(8), *jm = mods_at(9), *km = mods_at(10),
                 *lm = mods_at(11), *mm = mods_at(12), *nm = mods_at(13), *om = mods_at(14), *pm = mods_at(15),
                 *u = mods_at(n_want - 1);
-        CHECK(hm->kind == (MOD_ROMFS | MOD_SUBSDK) && hm->problem == MOD_PLUGIN, "RomFS + subsdk plugin: unusable");
-        CHECK(im->kind == (MOD_ROMFS | MOD_SUBSDK) && im->problem == MOD_PLUGIN, "RomFS + replaced exefs/main");
+        CHECK(hm->kind == (MOD_ROMFS | MOD_SUBSDK) && hm->problem == MOD_PLUGIN_LATER && hm->pending == 1,
+              "RomFS + a subsdk plugin no build has seen: waits for the rebuild");
+        CHECK(im->kind == (MOD_ROMFS | MOD_SUBSDK | MOD_MAIN) && im->problem == MOD_PLUGIN,
+              "RomFS + replaced exefs/main: unusable");
         CHECK(ends_with(b->romfs, "B/atmosphere/contents/0400486024DEC000/romfs"), "Atmosphere RomFS root");
         CHECK(ends_with(c->romfs, "C/contents/0400486024DEC000/romfs"), "contents RomFS root");
         CHECK(ends_with(a->romfs, "A/romfs") && a->kind == MOD_ROMFS && a->problem == MOD_OK, "plain RomFS mod");
         CHECK(!c->enabled && a->enabled && b->enabled && g->enabled && u->enabled, "mods_disabled switches C off");
         CHECK(d->kind == MOD_EXEFS && d->problem == MOD_EXEFS_OTHER && d->other_version == 1,
               "ExeFS patch mod without a build id: another version's");
-        CHECK(e->problem == MOD_PLUGIN, "subsdk-only mod is a plugin mod");
+        CHECK(e->problem == MOD_PLUGIN_LATER, "a subsdk-only mod waits for the rebuild that lifts its plugin");
+        const ModInfo *rm = mods_at(linked ? 17 : 16);
+        CHECK(!strcmp(rm->name, "R") && rm->kind == MOD_ROMFS && ends_with(rm->romfs, "0400486024DEC000/R/romfs"),
+              "a mod inside the title id's folder (the emulators' layout) is a mod of its own");
         CHECK(f->problem == MOD_EMPTY, "empty RomFS folder");
         CHECK(g->kind == (MOD_ROMFS | MOD_EXEFS) && g->problem == MOD_OK && g->other_version == 1,
               "RomFS + another version's ExeFS patch: the RomFS is used");

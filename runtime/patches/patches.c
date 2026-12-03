@@ -149,6 +149,29 @@ void rt_patch_switch(int set, int on) {
     if (set >= 0 && set < RT_PATCH_COUNT) __atomic_store_n(&rt_patch_on[set], (uint8_t)(on != 0), __ATOMIC_RELAXED);
 }
 
+int rt_patch_write_sites(int set) {
+#ifdef RT_PATCH_MOD_SITES
+    static const struct { int set; uint64_t at; uint32_t word; } sites[] = {
+#define X(s, a, w) {s, a, w},
+        RT_PATCH_MOD_SITES(X)
+#undef X
+    };
+    int n = 0;
+    for (size_t i = 0; i < sizeof sites / sizeof *sites; i++) {
+        if (sites[i].set != set) continue;
+        uint64_t page = sites[i].at & ~0xFFFull;
+        if (!plat_mem_protect(page, 0x1000, PLAT_PROT_RW)) rt_fatal("patches: cannot open %#llx for a mod's site", (unsigned long long)sites[i].at);
+        memcpy((void *)(uintptr_t)sites[i].at, &sites[i].word, 4);
+        if (!plat_mem_protect(page, 0x1000, PLAT_PROT_READ)) rt_fatal("patches: cannot seal %#llx after a mod's site", (unsigned long long)sites[i].at);
+        n++;
+    }
+    return n;
+#else
+    (void)set;
+    return 0;
+#endif
+}
+
 void *rt_patch_page(void) {
 #if RT_PATCH_COUNT
     return page;

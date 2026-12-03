@@ -13,19 +13,25 @@ def align_up(v, a=ALIGN):
     return (v + a - 1) & ~(a - 1)
 
 
-def layout(exefs):
+def layout(exefs, plugins=None):
     exefs = Path(exefs)
     out, base = [], FIRST_BASE
-    for name in ORDER:
-        path = exefs / name
+    paths = [exefs / name for name in ORDER] + module_paths(plugins)
+    for path in paths:
         if not path.exists():
             continue
         size = Nso(str(path)).size
-        out.append((name, base, size))
+        out.append((path.name, base, size))
         base = align_up(base + size)
     if base > ADDRESS_LIMIT:
         raise ValueError(f'modules end at {base:#x}, above 2^39')
     return out
+
+
+def module_paths(plugins):
+    if plugins is None or not Path(plugins).is_dir():
+        return []
+    return sorted(p for p in Path(plugins).iterdir() if p.is_file())
 
 
 def write(mods, outdir):

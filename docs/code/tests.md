@@ -1048,6 +1048,29 @@ patched, and with them: registers, stack pointer, flags and the memory buffer mu
 make the compares take each of their ways. The sums of the first function say the mod's code ran: 15 more without the
 set, 19 with it.
 
+## `tests/exefs_plugins_check.py`
+
+A mod's code module (plugin) from the mods folder to the lifted C, on NSO files it writes itself (`nso()`): a main
+with two functions and a data slot, a small sdk, and plugins whose `DT_INIT` stores a hook's address. No game files.
+
+- `tools/mod_files.py` `plugin_files()` finds them, two inside the title id's folder of mods.
+- `tools/mod_plugins.py` `build()` takes the good one and one that only imports a weak symbol (its file named
+  `SubSdk1`), and refuses eight: one with `svc 0x74`, one with `svc 0x4B`, one with `DT_NEEDED`, one without
+  `DT_INIT`, one that imports a symbol, two whose hook starts with a word the lifter cannot take (its address taken
+  with `adr`, or with `adrp` and `add`), and a second `subsdk4`. A word the lifter cannot take that is only data (a
+  string the `DT_INIT` loads with `adr`) passes.
+- `tools/mod_files.py` `mod_folders()`: a mod in the title id's folder and one of the same name at the top give the
+  top one.
+- `recomp/layout.py`: the plugin comes after the sdk, and the game's modules keep their bases; no plugins folder gives
+  the layout of before.
+- The mod's pchtxt writes a `bl` into a code cave that reads the slot with `adrp`/`ldar` and branches to it, or to the
+  game's function when it is 0 (`tools/exefs_patches.py`, `recomp/patches.py`). Discovery finds the plugin's
+  `DT_INIT` (a seed of `recomp/module.py` `Module` for plugins) and its hook.
+- The C of both modules is compiled with a driver of its own (`DRIVER`), whose `rt_dispatch()` finds a lifted
+  function by address as the runtime's does, and run with the slot empty and set, and the mod's set off and on,
+  against Unicorn: x0, x30 and sp must match. The game adds 13; with the slot set and the set on, the plugin's hook
+  makes it 103.
+
 ## `tests/exit_order_check.py`
 
 The orderly end of the process (`runtime/gfx/gfx_present.c` `rt_exit_begin()` and `rt_exit_steps()`): the steps run in

@@ -251,7 +251,9 @@ Reads the new environment spelling first, then its legacy alias; a set empty val
 
 ### `main()`
 
-The costliest chunks are emitted first, so the pool does not end on a long tail. A module with code caves gets them
+The costliest chunks are emitted first, so the pool does not end on a long tail. `--plugins` adds the mods' plugins
+to the layout and to the modules lifted, each read from that folder and marked as a plugin (`recomp/module.py`
+`Module`), in the workers too (`_W['mods']` holds (path, base, plugin)). A module with code caves gets them
 after `patches.check()` and before discovery (`recomp/patches.py` `add_caves()`), and each worker's copy of it the same
 way (`_emitter()`).
 
@@ -973,7 +975,12 @@ keeps its flags in `c->nzcv` instead of stopping the generator.
 
 ### `header_text()`
 
-`patches.h`. With caves it adds `RT_PATCH_CAVE_BYTES` (the bytes the caves cover, each once),
+`patches.h`. With plugins (`plugins`: `gen.py --plugins` brought some) and the sets of the mods' ExeFS patches
+(`mod_*`), it adds `RT_PATCH_MOD_SITES(X)`, one `X(set index, address, word)` per site with one replacement word (what
+the file wrote there; a site whose cave was inlined has no such word and is left out): `runtime/patches/patches.c`
+`rt_patch_write_sites()` writes those into main for a mod with a plugin. Without plugins nothing is added, so a game
+with ExeFS patches but no plugin keeps its `patches.h`. With caves it adds `RT_PATCH_CAVE_BYTES` (the
+bytes the caves cover, each once),
 `RT_PATCH_CAVE_WORDS` (every cave word, in file order) and `RT_PATCH_CAVES(X)`, one `X(set index, address, first word,
 words)` per line; without caves the text is as before.
 
@@ -993,9 +1000,20 @@ read.
 Modules are placed in Horizon's load order (rtld is dropped; the host links the modules): main, subsdk0..9, sdk. Each
 base is aligned to 2 MiB. Everything must stay below 2^39, the limit of the addresses IPC buffers can encode.
 
+The mods' plugins (`tools/mod_plugins.py`) come after the sdk, by name, not between subsdk0 and the sdk where the
+console loads them: the game's modules keep their bases, so a mod with a plugin lifts and compiles none of the sdk
+again, and without a plugin the layout is what it was. A plugin that finds main by its size and its MOD0 offset while
+walking the memory map (`svc 0x6`) finds it above or below; one that took the module just below it for main would find
+the sdk. `runtime/loader.c` `ldr_load()` takes every module after the sdk for a plugin.
+
 ### `layout()`
 
-[(name, base, size)] for the modules present in the ExeFS directory, in load order.
+[(name, base, size)] for the modules present in the ExeFS directory, in load order, then the plugins of `plugins` (a
+folder).
+
+### `module_paths()`
+
+The plugins' files in `plugins`, by name; none when it is `None` or no folder.
 
 ### `write()`
 
@@ -1008,7 +1026,10 @@ base is aligned to 2 MiB. Everything must stay below 2^39, the limit of the addr
 ## `recomp/module.py`
 
 One loaded NSO module as the generator and its analyses see it: the image at a guest base, `.text` as words, function
-seeds, and bounded-cache instruction lifting. The function seeds and the `.eh_frame_hdr` reader carry a licence notice
+seeds, and bounded-cache instruction lifting. A module whose `.eh_frame_hdr` is empty (its MOD0 gives the same start
+and end, as the mods' plugins do) is read as one without: `eh_start` 0, which `eh_frame_functions()` and
+`recomp/jumptables.py` `landing_pads()` skip. `plugin`: a mod's plugin, whose `DT_INIT` is a seed: nothing in it may
+branch to it, while the console's loader calls it. The function seeds and the `.eh_frame_hdr` reader carry a licence notice
 (kept as a comment in the file).
 
 `LIFT_CACHE` (2^16) is the number of lifted instructions kept per module; the analyses revisit nearby addresses only.
@@ -1041,8 +1062,8 @@ and the `entries` (absolute addresses) the patch sites branch to. Returns the nu
 
 ### `Module.seeds()`
 
-Known function starts: `.eh_frame_hdr`, exported FUNC symbols, `R_AARCH64_RELATIVE` targets in `.text`, and
-`cave_seeds`.
+Known function starts: `.eh_frame_hdr`, exported FUNC symbols, `R_AARCH64_RELATIVE` targets in `.text`,
+`cave_seeds`, and a plugin's `DT_INIT`.
 
 ## `recomp/nso.py`
 

@@ -354,7 +354,8 @@ parse refuses counts as a tool mode.
 ## `runtime/boot.c`
 
 The boot driver: the guest main thread runs the game's own `nn::init::Start` with three host callbacks, the second of
-which runs DT_INIT of main, subsdk0 and sdk; Start then calls nnMain. The file's first two lines are a licence notice
+which runs DT_INIT of main, subsdk0 and sdk, then those of the mods' plugins (`plugin_inits()`); Start then calls
+nnMain. The file's first two lines are a licence notice
 and stay in the code.
 
 `--boot` checks two checkpoints on the way and ends at the first nvnBootstrapLoader call, at the return address of each
@@ -372,6 +373,22 @@ passed S.
 - `CTOR_DONE`, 2: a module's constructor flag after its DT_INIT ran the init_array.
 - `InitCount` and the `inits_*` tables: the init_array sizes (1.1.0 and 1.2.1: counted in the modules; 1.1.1 and 1.4.3:
   DT_INIT_ARRAYSZ). The four tables carry the same rows, so `cb_module_inits()` walks them by the size of one.
+
+### `plugin_inits()`, `plugin_watch()`, `plugin_fatal_note()`
+
+The `DT_INIT` of every plugin `runtime/loader.c` loaded, after the game's, on the guest main thread, as the console's
+loader runs a module's. A plugin finds main and stores its hooks there; nothing of it runs before.
+
+- A line before (where) and one after: the time it took and how many 8-byte words of main's data and `.bss` changed,
+  compared with a copy taken before: the slots it filled, which its caves then call. Without memory for the copy the
+  line says so instead of a count.
+- `runtime/patches/mods.c` `mods_plugin_init_mark()` leaves a mark in `build-cache` while it runs: a plugin that ends
+  the process there (a fault, a fatal) or that hangs it leaves the mark, and the next start keeps its mod off with the
+  reason, then removes the mark, so the start after tries it again.
+- The process cannot go on safely after a fault in a plugin's `DT_INIT`: the plugin may hold a lock or have half
+  written the game's memory. So there is no recovery in the session; `plugin_fatal_note()` (`rt_fatal_note_add()`)
+  names the plugin in the fatal's log lines, and the next start does the rest.
+- `plugin_watch()`, a thread of its own: a line when the `DT_INIT` still runs after 10 s. It cannot stop it.
 
 ### `ctor_state()`
 
@@ -492,6 +509,15 @@ module must sit at its layout base and relocations may only write the data segme
   (`ldr_describe()`); `plt_slot`, `plt_stub` and `nplt` are the PLT stubs sorted by GOT slot (`ldr_plt_stub()`), built
   on first use; `kinds[]`, `sym_import` and `sym_own` are statistics.
 - `ovr_used` and `obs_used` are per linked table entry, with probe overrides counted separately.
+
+### `ldr_load()`
+
+The modules of the layout in order. Those after the sdk are the mods' plugins (`recomp/layout.py`): one is loaded
+only when `runtime/patches/mods.c` `mods_plugin()` names its mod (on, usable, its files the build's), from that mod's
+`exefs` folder, by the file's own name there (`plugin_files`: its case may differ from the module's); else a line
+says it is left out and its range stays empty. `RtLoaded.plugin_of` is a copy of the mod's name (`Mod.plugin_of`), and
+a plugin has no constructor flag (`ctor_flag` 0): its `DT_INIT` is no SDK's. The loader probe's segment check
+(`check_segments()`) reads the game's modules only.
 
 ### `find_symbol()`
 

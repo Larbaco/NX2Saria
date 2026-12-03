@@ -3,9 +3,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "host.h"
 #include "layout.h"
+#include "mods.h"
 #include "platform/platform.h"
 
 uint64_t hostfn_register_observer(const char *name, GuestFn fn, uint64_t original);
@@ -40,6 +42,7 @@ typedef struct {
     uint64_t kinds[K_COUNT], sym_import, sym_own;
     uint32_t imports, import_to[MOD_COUNT], weak_unresolved, strong_unresolved;
     uint32_t init_off;
+    char plugin_of[256];
 } Mod;
 
 static Mod mods[MOD_COUNT];
@@ -67,7 +70,7 @@ static void hex32(const uint8_t d[32], char out[65]) {
 uint8_t *ldr_read_verified(const char *dir, const char *file, size_t *len) {
     const char *want = NULL;
     for (int i = 0; i < rt_exefs_sha256_count; i++)
-        if (!strcmp(rt_exefs_sha256[i].file, file)) want = rt_exefs_sha256[i].sha256;
+        if (!strcasecmp(rt_exefs_sha256[i].file, file)) want = rt_exefs_sha256[i].sha256;
     if (!want) rt_fatal("loader: no expected SHA-256 for %s in modules.c", file);
     char path[1024];
     snprintf(path, sizeof path, "%s/%s", dir, file);
@@ -256,9 +259,9 @@ static uint64_t decode_ctor_flag(const Mod *m) {
     return 0;
 }
 
-static void load_module(Mod *m, const char *dir, const RtLayoutEntry *lay) {
+static void load_module(Mod *m, const char *dir, const char *file, const RtLayoutEntry *lay) {
     size_t len;
-    uint8_t *raw = ldr_read_verified(dir, lay->name, &len);
+    uint8_t *raw = ldr_read_verified(dir, file, &len);
     Seg seg[3];
     uint64_t size = nso_segments(raw, len, lay->name, seg);
     if (size != lay->size)
@@ -424,8 +427,28 @@ void ldr_load(const char *exefs_dir) {
     if (nmods) rt_fatal("ldr_load called twice");
     if (!mem_layout()->pool) rt_fatal("ldr_load before mem_init");
     if (rt_layout_count > MOD_COUNT) rt_fatal("loader: %d modules in the layout", rt_layout_count);
-    for (int i = 0; i < rt_layout_count; i++) load_module(&mods[i], exefs_dir, &rt_layout[i]);
-    nmods = rt_layout_count;
+    int sdk_at = rt_layout_count;
+    for (int i = 0; i < rt_layout_count; i++)
+        if (!strcmp(rt_layout[i].name, "sdk")) sdk_at = i;
+    for (int i = 0; i < rt_layout_count; i++) {
+        if (i <= sdk_at) {
+            load_module(&mods[nmods++], exefs_dir, rt_layout[i].name, &rt_layout[i]);
+            continue;
+        }
+        const ModInfo *owner = mods_plugin(rt_layout[i].name);
+        if (!owner) {
+            rt_log("loader: plugin %s left out: its mod is off, or its files are not the ones this build lifted",
+                   rt_layout[i].name);
+            continue;
+        }
+        const char *file = rt_layout[i].name;
+        for (int k = 0; k < owner->nplugins; k++)
+            if (!strcmp(owner->plugins[k], rt_layout[i].name)) file = owner->plugin_files[k];
+        load_module(&mods[nmods], owner->exefs, file, &rt_layout[i]);
+        snprintf(mods[nmods].plugin_of, sizeof mods[nmods].plugin_of, "%s", owner->name);
+        mods[nmods].pub.plugin_of = mods[nmods].plugin_of;
+        nmods++;
+    }
     ovr_used = calloc(hostfn_table_size(0) + 1, sizeof(int));
     obs_used = calloc(hostfn_table_size(1) + 1, sizeof(int));
     for (int i = 0; i < nmods; i++) {
@@ -433,7 +456,7 @@ void ldr_load(const char *exefs_dir) {
         relocate_table(&mods[i], mods[i].jmprel, mods[i].njmprel);
         relocate_relr(&mods[i]);
         count_imports(&mods[i]);
-        mods[i].pub.ctor_flag = decode_ctor_flag(&mods[i]);
+        mods[i].pub.ctor_flag = mods[i].pub.plugin_of ? 0 : decode_ctor_flag(&mods[i]);
     }
     verify_identity();
     for (int i = 0; i < nmods; i++) seal(&mods[i]);
@@ -565,6 +588,7 @@ static void probe_override(Cpu *c) {
 static void check_segments(const char *dir) {
     for (int i = 0; i < nmods; i++) {
         const Mod *m = &mods[i];
+        if (m->pub.plugin_of) continue;
         size_t len;
         uint8_t *raw = ldr_read_verified(dir, m->pub.name, &len);
         Seg seg[3];

@@ -2444,9 +2444,9 @@ main's build.
 ### `mod_digest()`
 
 The mods' part of the lift's key: `''` without mod code (the key of a game without mods stays what it was), else the
-files by name and content and the tools that turn them into patch sets: the bytes of `tools/cheats.py`,
-`tools/exefs_patches.py` and `tools/mod_files.py`. An edit of one of those three, a comment's too, makes every game
-folder with mod code lift again.
+files by name and content and the tools that turn them into patch sets and plugins: the bytes of
+`tools/cheats.py`, `tools/exefs_patches.py`, `tools/mod_files.py` and `tools/mod_plugins.py`. An edit of one of those,
+a comment's too, makes every game folder with mod code lift again.
 
 ### `lifter_env()`
 
@@ -2455,7 +2455,27 @@ The environment `recomp/gen.py` runs in: this one, plus the memory gate's option
 
 ### `run_lifter()`
 
-`recomp/gen.py` with the patch file into `lift`; its exit code.
+`recomp/gen.py` with the patch file into `lift`, and the folder of the mods' plugins when there are any; its exit
+code.
+
+### `drop_old_plugins()`
+
+After the lift: the lifted C of a plugin the layout no longer holds (its mod was removed, or its module refused) is
+removed from `build-cache/lift`, since it is derived from the mod's files and nothing compiles it any more.
+
+### `lift_with_plugins()`
+
+The lift with the mods' patch sets and plugins; True when it worked. When the generator refuses it, the plugins go,
+their status lines say the generator refused them (so their mods are unusable with that reason until their files or
+the tools change, not waiting for a build that would do the same), and `step_lift()` lifts again with the rest of the
+mods' code: a bad module costs its own mod, not the others' patches.
+
+### `mod_plugins()`
+
+The mods' code modules checked and copied into `build-cache/plugins` (`PLUGINS`), with `build-cache/plugins.status`
+(`PLUGINS_STATUS`, `tools/mod_plugins.py`): the folder for `gen.py --plugins`, or `None` when no mod brings one or
+none can run. Both are removed first, so a module a mod no longer brings is gone. The modules are the player's
+downloads, so a check that fails costs the plugins, never the build.
 
 ### `mod_patches()`
 
@@ -2466,8 +2486,9 @@ The files are the player's downloads, so one the tools refuse costs its stage, n
 ### `step_lift()`
 
 `recomp/gen.py` into `build-cache/lift`. The folder is kept: `gen.py` rewrites only the chunks whose text changed and
-removes the ones it no longer writes. The mods' code cheats and ExeFS patches go in as patch sets (`mod_patches()`);
-should the lifter refuse those, the game is lifted without them.
+removes the ones it no longer writes. The mods' code cheats and ExeFS patches go in as patch sets (`mod_patches()`)
+and their code modules as plugins (`mod_plugins()`); should the lifter refuse those, the game is lifted without them
+and without the plugins' status, so their mods wait for the next build.
 
 ### `c_string()`
 
@@ -2479,7 +2500,9 @@ a rare Han character in its path failed at the end of the compile.
 
 ### `modules_c()`
 
-`gen/modules.c`: the lifted modules' table, the ExeFS's sha256 and this install's folders. It carries
+`gen/modules.c`: the lifted modules' table, the ExeFS's sha256 and this install's folders. The plugins' sha256 join
+the ExeFS's, by module name: `runtime/loader.c` `ldr_read_verified()` checks a plugin read from its mod's folder as it
+checks the game's modules. It carries
 `GENERATED_MARKER`, which `tools/check_content.py` refuses in a commit: it is derived from the game and names the
 player's paths. One of its definitions is written on Windows only; on Linux `runtime/ui/menu_sdl.cpp` defines it.
 
@@ -3052,7 +3075,13 @@ worked out before the steps run (`steps_to_run()`), and the shaders step itself 
 ### `lifted_level()`
 
 `LIFTED_BUILD` (`lifted-build.json`) records the x86-64 level the lifted code was compiled for, beside the objects.
-`LIFTED_OBJECTS` are the objects of the lifted code, by the module their names start with.
+`LIFTED_OBJECTS` are the objects of the lifted code, by the module their names start with: main, sdk and
+`subsdk0` to `subsdk9`, the game's own and the mods' plugins.
+
+### `lift_modules()`
+
+The lifted modules: main, sdk, subsdk0 (the order the objects have always been linked in, so the exe of a game without
+plugins is what it was), then the plugins of the lift's `layout.json`.
 
 `lifted_level()` gives the x86-64 level to compile the lifted code for. A build from the game files takes this
 processor's (`now`). An update keeps the level the objects were compiled for, so that it compiles only what changed:
@@ -4119,11 +4148,13 @@ The player's mods folder as the game reads it (`runtime/patches/mods.c`): where 
 files of the mods that change the game's code. Standard library only: the launcher imports it from the kit's tools
 folder.
 
-`tools/make_game.py` `mod_digest()` puts the SHA-256 of this file's bytes (with those of `tools/cheats.py` and
-`tools/exefs_patches.py`) into the key of the lift for a game folder that has mod code, so one changed byte here makes
-those players' PCs lift the game again.
+`tools/make_game.py` `mod_digest()` puts the SHA-256 of this file's bytes (with those of `tools/cheats.py`,
+`tools/exefs_patches.py` and `tools/mod_plugins.py`) into the key of the lift for a game folder that has mod code, so
+one changed byte here makes those players' PCs lift the game again.
 
-One folder per mod (a symbolic link or junction to a folder counts). A part (`romfs`, `romfslite`, `exefs`, `cheats`)
+One folder per mod (a symbolic link or junction to a folder counts). A top folder named after the title id that holds
+no part itself is a folder of mods, as emulators lay them out and their ZIPs unpack (`mods/<title>/<mod>/{exefs,romfs}`):
+each of its folders is a mod, named by its folder. A part (`romfs`, `romfslite`, `exefs`, `cheats`)
 is the first of `<mod>/<part>`, `<mod>/atmosphere/contents/<title>/<part>`, `<mod>/contents/<title>/<part>` and
 `<mod>/<title>/<part>` that is a folder (`PLACES`; `runtime/patches/mods.c` `find_root()`). `TITLE` is the game's title
 id: a mod's Atmosphere folders are named after it.
@@ -4138,8 +4169,9 @@ to rebuild the game before it starts when a mod brought new ones.
 
 ### `mod_folders()`, `part()`
 
-`mod_folders()`: the mod folders of the mods folder, by name (as the setup's tools list them: Python's order of the
-names). `part()`: the folder of a mod's part, the first of its places that is a folder, or `None`.
+`mod_folders()`: the mod folders of the mods folder, the title id's folder of mods opened, by name (as the setup's
+tools list them: Python's order of the names). `part()`: the folder of a mod's part, the first of its places that is a
+folder, or `None`. `PARTS` are the parts a mod folder may hold.
 
 ### `cheat_files()`, `patch_files()`, `main_build_id()`
 
@@ -4149,12 +4181,76 @@ any case. `bid` is the first 8 bytes of main's build id in hex, as cheat files n
 `exefs` part and of `atmosphere/exefs_patches/<name>/`. `main_build_id()`: the first 8 bytes of main's build id in
 upper-case hex (the cheat files' name), `''` when main cannot be read.
 
+### `plugin_files()`
+
+Mod folder name, path in the mod and file of the code modules: the files of a mod's `exefs` part named `subsdk0` to
+`subsdk9` (`PLUGIN`, any case). `tools/mod_plugins.py` checks them.
+
 ### `code_files()`, `code_record()`
 
 `code_files()`: mod folder name, path in the mod and file for every file of the mods folder that changes the game's
-code: the cheat files for `bid`, then the ExeFS patch files. `code_record()`: `{"<mod>/<path in the mod>": sha256 of
+code: the cheat files for `bid`, then the ExeFS patch files, then the code modules. `code_record()`: `{"<mod>/<path in the mod>": sha256 of
 its bytes}` of `code_files()`: what a build that lifts them in takes. A file that cannot be read is left out (the tools
 would fail on it too, and the next build tries again).
+
+## `tools/mod_plugins.py`
+
+Code modules of the mods folder to plugins the game is lifted with. A mod's `exefs/subsdkN` is an NSO of its own,
+which the console's loader loads beside the game's modules and starts with its `DT_INIT`. Mods made for emulators
+this way find main from their `DT_INIT` (`svc 0x6`), store the addresses of their hook functions in slots of main's
+`.bss`, and the code caves of their ExeFS patch (`tools/exefs_patches.py`) call through those slots. The lifted game
+cannot load code at run time, so the build lifts such a module with the game (`recomp/gen.py --plugins`) and the
+runtime loads it and runs its `DT_INIT` (`runtime/loader.c`, `runtime/boot.c`).
+
+```
+python tools/mod_plugins.py --exefs <dir> --mods <mods folder> --out <folder> --status <file>
+```
+
+`--out` is emptied, then gets a copy of every module the lifted game can run, by its name (`subsdk4`). `--status` gets
+one line per module, tab separated, in the format of `exefs.status`:
+
+```
+<file hash> <content hash> <kind> <module name> <note>
+```
+
+`lifted`, with its size, entry points and the bytes of code reached from them, or `unsupported` and why. A module is
+refused when:
+- it has `DT_NEEDED` entries or imports a symbol that is not weak: nothing of the game would be linked to it (a weak
+  import the loader binds as it binds the game's, `runtime/loader.c` `resolve()`: to a module or host function of that
+  name, else 0);
+- it calls `svc 0x4B`, `0x4C`, `0x73`, `0x74` or `0x77` (`CODE_SVCS`): it makes or changes code memory, which lifted
+  code does not follow;
+- it has no `DT_INIT`: nothing would start it;
+- its name is one of the game's modules or of a module an earlier mod (by name) brings;
+- its code holds an instruction the lifter cannot take: the code reached (`recomp/patches.py` `cave_code()`) from its
+  `DT_INIT` and from every function whose address it stores into memory (`entries()`), not from every word of its
+  `.text`, where its strings may lie.
+
+A refused module makes its mod unsupported (`runtime/patches/mods.c`). `DESCRIPTION` is the `--help` text.
+
+### `stores()`
+
+1 when the 64-bit store `w` (`str`, `stur`, `stlr`, `stp`, with an immediate or register offset, pre or post indexed)
+writes register `rd` to memory through a base that is not `sp`: a hook published for others to call, not a local.
+
+### `materialised()`
+
+(offset, register, address) of each address the code builds: an `adr`, or an `adrp` and the 64-bit `add` of the same
+register within 8 instructions (what compilers emit for a function's address).
+
+### `entries()`
+
+The module's `DT_INIT`, every `.text` address built (`materialised()`) and written to memory by a store of that
+register within the next 12 instructions, and every `R_AARCH64_RELATIVE` target in `.text` (a table of function
+pointers).
+
+### `check()`
+
+(entry points, code words, image size) of a module the lifted game can run; `ValueError` with the reason otherwise.
+
+### `build()`
+
+The status lines; prints one line per module and a summary. `tests/exefs_plugins_check.py` calls it on hand-made NSOs.
 
 ## `tools/nup.py`
 
