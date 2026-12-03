@@ -41,6 +41,7 @@ void perf_mark_end(int kind, uint64_t t0, uint64_t bytes);
 void perf_mark_add(int kind, uint64_t ns, uint64_t bytes);
 void perf_segment(const char *name);
 void perf_scene(const char *name);
+void perf_scene_now(char *out, size_t cap);
 uint64_t perf_area_load_ns(void);
 typedef struct { char line[1800]; int n; uint64_t frame; const char *group; } PerfSizes;
 void perf_size(PerfSizes *s, const char *name, uint64_t count, uint64_t limit, uint64_t bytes);

@@ -747,6 +747,29 @@ static void draw_marks_report(void) {
     }
 }
 
+void vk_pass_marks_hung(char *o, size_t size) {
+    uint32_t started = 0, finished = 0;
+    if (!size) return;
+    if (!vk_pass_marks_on || !vk_pass_marks_read(&started, &finished)) {
+        snprintf(o, size, "no pass marks");
+        return;
+    }
+    if (!started) {
+        snprintf(o, size, "before the first pass");
+        return;
+    }
+    const char *at = started == finished ? "after" : "in";
+    const VkPassMark *m = vk_pass_mark_record(started);
+    if (!m) snprintf(o, size, "%s a pass whose record is gone", at);
+    else if (m->kind == VK_MARK_DISPATCH)
+        snprintf(o, size, "%s a dispatch, cs %016llx", at, (unsigned long long)gp_shader_hash(m->first[0]));
+    else {
+        const GfxShader *const *s = m->draws && m->draws != UINT32_MAX ? m->last : m->first;
+        snprintf(o, size, "%s a pass, fs %016llx vs %016llx", at, (unsigned long long)gp_shader_hash(s[1]),
+                 (unsigned long long)gp_shader_hash(s[0]));
+    }
+}
+
 void vk_pass_marks_report(void) {
     if (!vk_pass_marks_on) return;
     uint32_t started, finished;

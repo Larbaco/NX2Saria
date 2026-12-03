@@ -7,6 +7,7 @@
 #include <unistd.h>
 #endif
 
+#include "fatal_text.h"
 #include "cfg.h"
 #include "gpu_choice.h"
 #include "host.h"
@@ -1007,8 +1008,10 @@ void vk_device_lost_check(VkResult r, const char *where) {
     log_stamp(at, sizeof at, 0);
     rt_log("vk: device lost at %s local time (seen at: %s)", at, where);
     device_fault_report();
-    rt_fatal_code(RT_LOST_EXIT, "vk: the GPU device was lost (seen at: %s). The run ends here; the lines above name what "
-                                "the GPU was doing", where);
+    char scene[64], pass[96];
+    perf_scene_now(scene, sizeof scene);
+    vk_pass_marks_hung(pass, sizeof pass);
+    rt_fatal_code(RT_LOST_EXIT, VK_LOST_FATAL, where, scene, pass);
 }
 
 

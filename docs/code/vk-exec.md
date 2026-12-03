@@ -208,6 +208,12 @@ NVIDIA checkpoints (the extension is enabled at device creation); 0, none.
   the probe checks it.
 - `vk_pass_marks_report()`: `runtime/vk/vk_device.c` `device_fault_report()`: the AMD words and the NVIDIA checkpoints,
   formatted.
+- `vk_pass_marks_hung()`: for the fatal line of a lost device (`runtime/vk/vk_device.c` `vk_device_lost_check()`), what
+  the GPU last started, in a few words: "in" a pass or dispatch when the last finished mark is an earlier one, "after"
+  it when the two are the same; for a pass the fragment and vertex shaders of its last draw (its first while it was still
+  recording), for a dispatch its compute shader, each as the FNV-1a of its SPIR-V (`gp_shader_hash()`, as the
+  `gpu passes:` lines and `NX2SARIA_SKIP_SHADERS` give them). "no pass marks" without `VK_AMD_buffer_marker`, "before
+  the first pass" when nothing started.
 - `vk_draw_marks_on`: Draw marks (`runtime/vk/vk_crumbs.c`, `NX2SARIA_DRAW_CRUMBS=1` with `VK_AMD_buffer_marker`; off by
   default): a mark where the shaders or the pipeline state change inside pass m, before the draw with index draw in that
   pass, so a lost device's report names the shaders of the draws the GPU had not finished. From any thread that records
@@ -1797,6 +1803,13 @@ The watchdog's line reaches the log file past its cap (`rt_log_ending()`, `runti
 
 When another thread is already ending the run, this one stops here. The local time of the loss is taken before the
 report that follows takes its time.
+
+The fatal line (`runtime/fatal_text.h` `VK_LOST_FATAL`) names, after where the loss was seen, the last area the game
+loaded (`runtime/diag/perf.c` `perf_scene_now()`) and what the GPU last started (`runtime/vk/vk_crumbs.c`
+`vk_pass_marks_hung()`). The log's lines above say all of it already, but the telemetry receives the fatal line alone:
+RX 7600 cards on Windows lost the device in 16 of 25 sessions on six machines, and nothing told where (2026-12-03). The
+area and the shaders come before the line's last sentence, so the 300 characters the telemetry keeps hold them. The
+area is the last one loaded, which can be a neighbour the game loads ahead (Kakariko loads Hyrule Field).
 
 ### `vk_device_lost_poll()`
 

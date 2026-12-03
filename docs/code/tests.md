@@ -1178,6 +1178,9 @@ numbers within `FATAL_KEPT_CHARS`, and the commit line its `Win32 1455
 The Python side checks that number against `telemetry/src/validate.ts` and passes the commit line, cut where the
 telemetry cuts it, to `launcher/commit.py` `fatal_summary()`. With the numbers after the advice, as before, the commit
 line's last number ended at character 388. The widest video memory line, the replay's submit, ends at character 290.
+The lost device's line, with a 150-character place and a 70-character area (cut to 100 and 40), has the area end at
+character 183 and the shaders at 235, the area before the shaders; a player's line, with the longest place the game
+writes and Zora's Fountain, ends its shaders at 170.
 
 ## `tests/fatal_symbols_test.py`
 
