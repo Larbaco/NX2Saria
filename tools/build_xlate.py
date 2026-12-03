@@ -78,8 +78,8 @@ def prepare_sources() -> Path:
     for junk in list(src.glob("src/*/obj")) + list(src.glob("src/*/bin")):
         shutil.rmtree(junk)
     patches = sorted((XLATE / "patches").glob("*.patch"))
-    if len(patches) != 40:
-        sys.exit(f"expected 40 patches, found {len(patches)}")
+    if len(patches) != 41:
+        sys.exit(f"expected 41 patches, found {len(patches)}")
     env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(BUILD.parent), LC_ALL="C")
     for patch in patches:
         for extra in (["--check"], []):

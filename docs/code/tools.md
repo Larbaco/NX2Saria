@@ -819,7 +819,7 @@ Git blob ids of the source files `tree_hashes()` hashes.
 repository's top: those hunks fall outside the directory handed to `--directory`, git skips every file of the patch
 and still exits 0. `GIT_CEILING_DIRECTORIES` stops git from walking up to the checkout, so it reads each patch as it
 would outside a repository, and a "Skipped patch" line fails the build (including 0021's PRMT implementation). The
-build expects exactly 40 patches.
+build expects exactly 41 patches.
 
 ### `strip_code()`
 

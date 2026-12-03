@@ -1624,3 +1624,33 @@ programs' byte stores run that loop for every primitive index.
 A per-invocation count of compare-and-swap attempts, for the storage buffer loops of `GlobalToStorage` (`GenerateAtomicCasLoop()`).
 Private memory, not a local: that pass runs on SSA form, where copy propagation takes a local as assigned once, so no local can
 count round a loop. Made on first use.
+
+## `tools/xlate/patches/0042-forward-goto-exits-as-loop-breaks.patch`
+
+### `Eliminate()`, `EncloseForwardExit()`
+
+`GotoElimination.Eliminate()`, before a goto is moved: a forward goto whose label lies in a block that encloses it, with
+no loop between them (`EncloseForwardExit()`), gets everything from the statement of the label's block that holds it up
+to the label put in a `do { } while (false)`; an `else` that holds it takes its `if` along, since an `else` must follow
+its `if`. The algorithm then meets that loop on the way out (`MoveOutward()`) and does what it does at any loop:
+`if (flag) break;` where the goto was, and the goto after the loop, right at the label, where nothing is left to skip.
+
+Without it the goto went out level by level, each level's remaining statements in `if (!flag)`; when an earlier goto's
+move had put the label inside an `else`, the goto came back as a loop whose back edge tests the flag, one per branch of a
+light loop's switch. The light shaders of the game had 16 such loops each, and a driver's compiler takes a loop whose
+back edge it cannot rule out as one that repeats: every value it carries stays live through it. With the patch those
+are gone, and the shader holds twice as many loops whose back edge is the constant false, which a compiler drops; the
+SPIR-V grows by about 0.6 % (2026-12-02, every shader of the game's pack through both translators). On an RX 6700
+under RADV it changes nothing measurable: the compiler already kept the light shaders out of scratch memory at 256
+registers, before and after, and the fragment shaders lose 2.5 % of their instructions; frame rates moved within the
+spread of two runs in three scenes (2026-12-02). The gain it was written for is on GPUs that spilled those shaders,
+older AMD (GCN) and Intel.
+
+- A `break` or `continue` of a loop around the label's block that the new loop would take as its own is routed through
+  a flag (patch 0017's `RouteOuterExits()`).
+- A loop between the goto and the label is left to the algorithm as before: a `break` there would leave that loop, not
+  reach the label.
+- A stretch whose last statement is a `return`, a `discard`, a `break` or a `continue` is left as before: the SPIR-V
+  generator closes a loop with a branch to its back edge after the last statement whatever it is, and a branch after
+  `OpReturn` in one block is invalid (`spirv-val`: 8 of the game's 44,431 shaders, 4 fragment and 4 compute, before
+  this rule).
