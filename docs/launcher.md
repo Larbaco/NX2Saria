@@ -14,7 +14,9 @@ it. The code is `launcher/`, the release is made by `tools/make_launcher.py`, an
    drive, and proposes `<launcher>\game` as the install folder (or `X:\Games\NX2Saria` on the drive with the most
    free space when that drive has less than 40 GB). Both rows can be changed.
 3. Selects **Begin Installation**. The launcher downloads the build tools (about 170 MB, once), checks the dump,
-   unpacks it, translates and compiles the game: 20 to 45 minutes. It keeps the PC awake meanwhile.
+   unpacks it, translates and compiles the game: 20 to 45 minutes. It keeps the PC awake meanwhile. When the install
+   folder already holds the game files of an earlier build, the dump is not needed: the game is built again from them,
+   in a few minutes to half an hour.
 4. Selects **Play**. The launcher hides while the game runs and comes back when it exits.
 
 From then on the launcher looks for a new version when it opens and every hour while it runs, also while it is

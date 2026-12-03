@@ -13,7 +13,7 @@ import tkinter.font as tkfont
 from pathlib import Path
 
 from .. import (NAME, build, commit, crash_offer, feed, gameini, gamefiles, game_session, jobs, locks, mods, mods_job,
-               saves, steam, telemetry, versions, winsys, play as play_core)
+               saves, steam, telemetry, toolchain, versions, winsys, play as play_core)
 from ..build import FATAL_TAIL, game_log_path, last_fatal  # noqa: F401 (FATAL_TAIL: tests)
 from ..context import Context, shorten
 from ..game_session import (ASKED_SIGNALS, EXIT_CODES, FATAL_CODES, FATAL_SHOWN, GameEnd, GameRun, LOG_CUT_LINE,
@@ -912,11 +912,23 @@ class App:
         free = free_gb(gd) + partial_image_gb(gd)
         folder_desc = (f'The game is built into this folder. {free:.0f} GB free on {drive_of(gd)}; the game needs '
                        f'about {need} GB. Select this row to choose another folder.',)
-        ready = bool(dump)
-        begin_desc = (f'Build Ocarina of Time on this PC from your own dump. It takes 20 to 45 minutes, once, and '
-                      f'downloads 170 MB of build tools. The game needs about {need} GB on {drive_of(gd)} '
-                      f'({free:.0f} GB free).',) if ready else \
-            ('Choose your dump first: select Game Dump above.',)
+        builds_on = build.builds_on(gd)
+        if builds_on and not dump:
+            dump_value, dump_style, check = 'Not needed', 'dim', False
+            dump_desc = ('This folder already holds the game files of an earlier build, so Begin Installation builds '
+                         'the game again from them and does not read a dump.',)
+        ready = bool(dump) or builds_on
+        tools = (' It downloads 170 MB of build tools first.'
+                 if toolchain.download_due(self.layout, self.ctx.version) else '')
+        if builds_on:
+            begin_desc = (f'Build the game again from the game files already in this folder; the dump is not read. '
+                          f'{UPDATE_TAKES}{tools}',)
+        elif ready:
+            begin_desc = (f'Build Ocarina of Time on this PC from your own dump. It takes 20 to 45 minutes, once, and '
+                          f'downloads 170 MB of build tools. The game needs about {need} GB on {drive_of(gd)} '
+                          f'({free:.0f} GB free).',)
+        else:
+            begin_desc = ('Choose your dump first: select Game Dump above.',)
         return [
             Row('value', 'Game Dump', dump_value, dump_style, big=True, check=check, on=self.choose_dump,
                 desc=dump_desc),
@@ -1009,11 +1021,14 @@ class App:
 
     def begin_install(self):
         dump = self.settings.get('dump')
-        if not dump:
+        gd = self.game_dir()
+        if not dump and not build.builds_on(gd):
             self.focus = 0
             self.choose_dump()
             return
-        gd = self.game_dir()
+        if build.builds_on(gd):
+            self.ctx.log(f'install: {gd} holds the game files of an earlier build: the game is built again from them'
+                         + ('' if dump else ', with no dump chosen'))
         too_long = long_path_problem(gd)
         if too_long:
             self.message = App.friendly(too_long)
@@ -1028,7 +1043,7 @@ class App:
         self.settings.save()
         if self.settings.get('desktop_shortcut'):
             winsys.desktop_shortcut(self.layout, True)
-        self.run_job(jobs.InstallJob(self.ctx, dump, gd), 'home', back='first_run')
+        self.run_job(jobs.InstallJob(self.ctx, dump or '', gd), 'home', back='first_run')
 
     def rows_home(self):
         gd = self.settings.get('game_dir')
