@@ -8,6 +8,7 @@
 #include "session_summary.h"
 #include "vk.h"
 #include "vk_gpa.h"
+#include "vk_sg_pin.h"
 
 VkCaps vk_caps = {.float64 = 1, .sg_size = 32};
 static int f64_supported;
@@ -110,10 +111,11 @@ void vk_caps_init(VkCtx *c) {
     vk_caps.sbuf_align = l->minStorageBufferOffsetAlignment > 4 ? (uint32_t)l->minStorageBufferOffsetAlignment : 0;
 
     uint32_t want = env_u32("NX2SARIA_VK_SUBGROUP", 32);
-    int pin = f13.subgroupSizeControl && cfg_bool("NX2SARIA_VK_SUBGROUP_PIN") && p13.minSubgroupSize <= want &&
-              want <= p13.maxSubgroupSize;
+    const char *pin_why = NULL;
     vk_caps.sg_size = want;
-    vk_caps.sg_pin_stages = pin ? p13.requiredSubgroupSizeStages : 0;
+    vk_caps.sg_pin_stages = sg_pin_stages(sg_pin_mode(cfg_value("NX2SARIA_VK_SUBGROUP_PIN")), f13.subgroupSizeControl,
+                                          p13.minSubgroupSize, p13.maxSubgroupSize, want, p13.requiredSubgroupSizeStages,
+                                          vk_caps.amd_sc, &pin_why);
     static const VkShaderStageFlags stage[3] = {VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_FRAGMENT_BIT, VK_SHADER_STAGE_COMPUTE_BIT};
     uint32_t told[3];
     for (int i = 0; i < 3; i++) told[i] = vk_caps.sg_pin_stages & stage[i] ? want : sg.subgroupSize;
@@ -161,5 +163,7 @@ void vk_caps_init(VkCtx *c) {
     rt_log("vk caps: fallbacks: float64 %s, storage buffers %s %u, subgroup pin %u on stages %#x, translator subgroup vs/fs/cs %u/%u/%u",
            vk_caps.float64 ? "native" : "softfloat64", vk_caps.sbuf_align ? "rounded down to" : "exact, alignment",
            (unsigned)l->minStorageBufferOffsetAlignment, want, (unsigned)vk_caps.sg_pin_stages, told[0], told[1], told[2]);
+    rt_log("vk caps: subgroup pin %s (stages %#x of the driver's %#x)", pin_why, (unsigned)vk_caps.sg_pin_stages,
+           (unsigned)p13.requiredSubgroupSizeStages);
     free(ep);
 }

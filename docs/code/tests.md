@@ -4851,6 +4851,19 @@ In the C file:
   (bin 480). The slowest 1% is 10 frames: the 5 of bin 480 and 5 of bin 132, so the 1% low is 1e9 / 33.25 ms. Under
   100 frames the slowest one alone is the 1%; a frame past the last bin lands in it.
 
+## `tests/sg_pin_check.py`
+
+Builds and runs `tests/sg_pin_check.c` on `runtime/vk/vk_sg_pin.h`: which shader stages are pinned to 32 lanes
+(`sg_pin_stages()`) for each device kind and `vk_subgroup_pin` value. No GPU, no game files, any Python.
+
+- AMD's Windows driver for RDNA 1 and 2 (32-64 lanes): `auto` and unset pin compute, task and mesh stages and not vertex
+  and fragment ones; 1 pins every listed stage, 0 none.
+- GCN (64 lanes only): none, with any value.
+- RDNA 3 and 4 on AMD's LLPC driver, RADV, NVIDIA (32 only) and Intel (8 to 32): every stage the driver lists.
+- No subgroup size control: none.
+- The setting's values (`sg_pin_mode()`): unset, empty and unknown read as `auto`.
+- The start line's reason names the RDNA 1 and 2 driver and `NX2SARIA_VK_SUBGROUP_PIN=1` there, and not elsewhere.
+
 ## `tests/sha256_paths_check.py`
 
 Builds and runs `tests/sha256_paths_check.c` with every clang this machine has: `runtime/sha256.c`'s portable C and

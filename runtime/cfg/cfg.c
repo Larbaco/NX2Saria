@@ -438,7 +438,7 @@ static const CfgMeta metas[] = {
     {"PUSH_SKIP", "1", "0|1", RESTART}, {"SPLIT_DRAWS", "64", "0..1000", RESTART},
     {"SPLIT_US", "1000", "0..20000", RESTART}, {"SPLIT_IDLE", "0", "0|1", RESTART}, {"SPLIT_IN_PASS", "1", "0|1", RESTART},
     {"VK_VALIDATION", "0", "0|1", RESTART}, {"VK_LAYERS_OFF", "0", "0|recording|implicit", RESTART}, {"VK_DYN_VERTEX", "", "0|1", RESTART},
-    {"VK_DYN_A2C", "", "0|1", RESTART}, {"VK_SUBGROUP_PIN", "1", "0|1", RESTART},
+    {"VK_DYN_A2C", "", "0|1", RESTART}, {"VK_SUBGROUP_PIN", "auto", "auto|0|1", RESTART},
     {"VK_RECONVERGE", "1", "0|1", RESTART},
     {"VK_MESH_SUBGROUPS", "1", "0|1", RESTART},
     {"VK_MESH_INVARIANT", "1", "0|1", RESTART},

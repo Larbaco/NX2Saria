@@ -1867,6 +1867,45 @@ game's mark and `NX2SARIA_SUBMIT_THREAD`: `SUBMIT_THREAD_CLEAR` takes out a vari
 restart (or a mark alone), `SUBMIT_THREAD_SET` sets both; `why` is the reason the log gives. `tests/submit_thread_check.py`
 checks it.
 
+## `runtime/vk/vk_sg_pin.h`
+
+### `sg_pin_stages()`
+
+Which shader stages `runtime/vk/vk_caps.c` `vk_caps_init()` pins to 32 lanes
+(`VkPipelineShaderStageRequiredSubgroupSizeCreateInfo`, `runtime/vk/vk_pipeline.c` `pin_subgroup32()`), given
+`vk_subgroup_pin` (`NX2SARIA_VK_SUBGROUP_PIN`: `auto`, the default, 0 or 1), the driver's `subgroupSizeControl`, its
+lane range and `requiredSubgroupSizeStages`, and `vk_caps.amd_sc`. `why` is the reason the start line gives
+(`vk caps: subgroup pin ...`).
+
+- No size control, or 32 outside the device's range: none. GCN (64 lanes only) is always here.
+- 0: none. 1: every stage the driver lists.
+- `auto`: every stage the driver lists, except on AMD's Windows driver for RDNA 1 and 2 (`vk_caps.amd_sc` with a 32-64
+  range), where vertex and fragment stages are left out and compute, task and mesh stages stay pinned.
+
+Why the RDNA 1 and 2 exception: in 30 days of telemetry (2026-12), every one of the 37 Windows machines with an RDNA 1
+or 2 card built each recorded pipeline again at every start, 20 to 60 ms each, while GCN cards on the same driver
+version (2.0.279) took theirs from `pipeline-cache.bin` in 0.2 to 0.6 ms. Every translated shader declares subgroup
+capabilities, so on RDNA 1 and 2 every vertex and fragment stage carried the 32-lane requirement, and no GCN stage did:
+it was the one part of the pipelines' create info that told the two apart. Whether the driver's pipeline cache misses
+such pipelines is not shown yet.
+
+What changes for those stages:
+
+- They run at the driver's `subgroupSize`, as on GCN and as vertex and fragment stages on RADV: their SPIR-V is 1.3,
+  where a stage without a required size runs at that size.
+- The translator is told that size for vertex and fragment shaders (`gfx_shader_set_host()`, the job's `subgroup`):
+  ballots and votes span its lanes and a warp shuffle goes through the shuffle helper, which keeps 32-lane warp
+  semantics on a wider subgroup (`docs/code/xlate.md`, `QueryHostSubgroupSize()`). The whole-warp shuffle inlined at 32
+  lanes (patch 0035) does not apply to them. That inlining is for the tensor lowering's thousands of shuffles, which are in
+  compute programs, still at 32: in the shader cache of a RADV machine (vertex and fragment at 64, compute at 32), 813
+  of 21,735 fragment shaders shuffle, at most twice each, and no vertex shader does.
+- The host options are part of every shader's cache key (`runtime/gfx/gfx_shader.c` `host_text()`), so the first start
+  translates every shader again and builds every pipeline again; the pipeline cache's stamp moves with it
+  (`runtime/vk/vk_pipeline.c` `cache_stamp_check()`).
+- `NX2SARIA_VK_SUBGROUP_PIN=1` pins them as before.
+
+`tests/sg_pin_check.py` checks the decision.
+
 ## `runtime/vk/vk_caps.c`
 
 What the runtime branches on, logged once at device creation, and the fallbacks for GPUs other than the RX 9070.
@@ -1883,7 +1922,9 @@ Fallbacks (each also forced on any GPU by an environment switch, to test it wher
   driver for RDNA 2 and older, `vk_caps_gpl()` below): `vk_caps.gpl` = 0, the extension stays disabled, and pipelines
   are built whole.
 - No 32-lane pin (no `subgroupSizeControl`, 32 outside min..max, or `NX2SARIA_VK_SUBGROUP_PIN=0`): stages run at the
-  device's `subgroupSize` (SPIR-V 1.3 without a required size) and the translator is told that size.
+  device's `subgroupSize` (SPIR-V 1.3 without a required size) and the translator is told that size. On AMD's Windows
+  driver for RDNA 1 and 2 the default pins compute, task and mesh stages and not vertex and fragment ones
+  (`runtime/vk/vk_sg_pin.h` `sg_pin_stages()`).
   `NX2SARIA_VK_SUBGROUP=<n>` pins n instead of 32 where the driver allows it.
 
 The defaults (Float64, no storage rounding, 32 everywhere) leave the shader cache keys as they were

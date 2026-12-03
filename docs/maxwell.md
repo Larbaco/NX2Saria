@@ -158,7 +158,9 @@ Grep-level look on 2026-10-22, statuses updated 2026-10-26; "saw" is what the gr
 6. **Subgroup size.** The translator assumes 32; RDNA4 may run fragment shaders in wave64. `vk_caps.c` and
    `vk_pipeline.c` `pin_subgroup32` pin stages to 32 lanes with `VkPipelineShaderStageRequiredSubgroupSizeCreateInfo`
    where `subgroupSizeControl` allows it, and otherwise tell the translator the GPU's own size
-   (`NX2SARIA_VK_SUBGROUP_PIN=0` forces that). The task stage, translated for 32 lanes like compute, was left to the
+   (`NX2SARIA_VK_SUBGROUP_PIN=0` forces that). On AMD's Windows driver for RDNA 1 and 2 the default leaves vertex and
+   fragment stages unpinned and tells the translator the driver's size for them (`runtime/vk/vk_sg_pin.h`
+   `sg_pin_stages()`). The task stage, translated for 32 lanes like compute, was left to the
    driver, and neither it nor the mesh stage asked for full subgroups: on an Intel Arc (16 to 32 lanes) the fog's two
    passes, which share one task program that hands out mesh work by ballots, could draw different fog quads (the
    suspected cause of the holes in issue #13). `stage_sg` pins
