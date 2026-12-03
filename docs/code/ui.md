@@ -241,8 +241,7 @@ The Triforce, its top at (x, y), `h` high, drawn with the title. It is equilater
 
 ### `make_context()`
 
-The window switcher on Ctrl+Tab is turned off: the menu is one window, and the switcher would list its inner windows
-by their ids.
+Dear ImGui's navigation is set up by `runtime/ui/imgui_nav.h` `imgui_nav_setup()`.
 
 ### `menu_vk_check()`
 
@@ -1219,6 +1218,30 @@ step with its count and a bar. The input queue is left alone: keys pressed now r
 - No `ImGui_ImplVulkan_NewFrame`, for the same reason as in `overlay_frame()`.
 - The box has a filled bar while there is a count, else a sweeping segment.
 - The title's size is scaled by `io.FontGlobalScale`, as `GetFontSize` scales the body's.
+
+## `runtime/ui/imgui_nav.h`
+
+### `imgui_nav_setup()`
+
+What the menu changes in a new Dear ImGui context's navigation, by its internal fields (`imgui_internal.h`):
+
+- The window switcher on Ctrl+Tab is turned off: the menu is one window, and the switcher would list its inner windows
+  by their ids.
+- The key whose release toggles the menu layer (`NavWindowingToggleKey`) starts as Left Alt, not `ImGuiKey_None`.
+  Dear ImGui 1.91.9 (`NavUpdateWindowing()`) sets that key only when Alt is pressed, but the pad's Menu button (the
+  menu's `B_Y`, `ImGuiKey_GamepadFaceLeft`) also starts the toggle. When a keyboard navigation key (Space, Enter,
+  Escape, an arrow) is down in the next frame, the input source turns to keyboard, and the keyboard branch then asks
+  `IsKeyReleased(ImGuiKey_None)`. `GetKeyData()` asserts on that key (`IsNamedKey(key)`, `imgui.cpp` line 8787), and
+  the player's game ends in `abort (0x16)`.
+- The telemetry had 14 `abort (0x16)` crashes on Windows in 30 days up to 2026-12-02, from 0.24.0 to 0.28.0; ten of
+  them at offsets close together that grow with each version, as the same function would. The first with a name, from
+  0.28.0, is `nx2saria+0x105a6b55 = ImGui::IsKeyReleased(ImGuiKey)+0x75`: in the release's prebuilt runtime
+  (`lib/libnx2navirt.a`) that is the return address of the `_assert` call for line 0x2253 (8787) inside
+  `IsKeyReleased()`.
+- With Left Alt there, the keyboard branch reads a real key: not down, so the toggle is dropped, as when Alt is let go.
+  The key is set by Dear ImGui only from Alt itself, so it never goes back to `ImGuiKey_None`.
+- `tests/imgui_nav_check.py` plays the pad's Menu button with Escape, then with an arrow, and Alt alone. Without the
+  setup it hits the same assertion; with it, none.
 
 ## `runtime/ui/option_rows.h`
 
