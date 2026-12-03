@@ -1755,11 +1755,18 @@ here, where a file is opened (a few thousand times a session), without a lock: a
 `RETRY_OPENS` is 24 opens, each less than `RETRY_GAP_MS` (3000) after the last; a file reloaded in play stays far
 below.
 
-### `area_name()` `scene_note()`
+### `scene_note()`
 
-`NX2SARIA_TRACE=perf` and the stutter map (`runtime/diag/stutter_map.c`): an area's static placement,
-`Banc/<area>/<area>_<age>_Static.bcett.byml.zs`, is read once when the area loads (the game streams a neighbouring area
-the same way): `perf_scene` names it.
+An area's static placement, `Banc/<area>/<area>_<age>_Static.bcett.byml.zs`, is read once when the area loads (the game
+streams a neighbouring area the same way; `runtime/hle/area_name.h` `area_name()` takes the name from the path). Every
+session names the area (`runtime/diag/perf.c` `perf_scene_name()`) for a lost device's fatal line
+(`runtime/vk/vk_device.c` `vk_device_lost_check()`): the last area whose placement was read, which can be a neighbour the
+game streams in rather than the one Link stands in. With `NX2SARIA_TRACE=perf` or the stutter map
+(`runtime/diag/stutter_map.c`) the load also goes to `perf_scene()`: its stamp, which the memory freezes' area hold
+reads (`runtime/vk/vk_memory.c` `freeze_pass()`), the stutter map's area and the `scene:` line. Until 0.29.0-rc.9 the
+name was set only there, so every lost device of an ordinary session said "no scene yet". The stamp stays on the traced
+path: set in every session it would turn on the freezes' 3 s hold after each area load for every player, a change of
+its own.
 
 ### `area_missing_fatal_note()` `area_missing()`
 
@@ -1773,7 +1780,8 @@ names the area once, and the crash report that follows repeats it, so the report
 
 - `NX2SARIA_NPLN=off`: the online client's configuration (`npln_config.json`) is absent (diagnosis of the crashes that
   follow its start).
-- With the perf trace or the stutter map on, `scene_note()` runs: the stutter map counts hitches by area.
+- `scene_note()` runs for every file opened (an area's placement names the area); with the perf trace or the stutter
+  map on it also stamps the load and the stutter map counts hitches by area.
 - Opening `CAMPACK` calls `cam_pack_opened`: its values come into memory at the start's factor
   (`runtime/input/camera_speed.c`).
 

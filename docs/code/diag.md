@@ -1192,9 +1192,16 @@ line.
 
 ### `perf_scene_now()`
 
-The last area `perf_scene()` was told of (`scene_now`, kept whether or not `NX2SARIA_TRACE=perf` is on), for the fatal
+The last area `perf_scene()` or `perf_scene_name()` was told of (`scene_now`, in every session), for the fatal
 line of a lost device (`runtime/vk/vk_device.c` `vk_device_lost_check()`): "no scene yet" before the first, and "a scene
 not readable now" when `seg_lock` is held, so that the report of a lost device never waits for it.
+
+### `perf_scene_name()`
+
+The area's name alone, from `runtime/hle/romfs.c` `scene_note()` in a session without `NX2SARIA_TRACE=perf` or the
+stutter map: `scene_now` for `perf_scene_now()`, no stamp (`area_load_ns` stays 0, as the memory freezes' area hold
+expects) and no `scene:` line per load. One line at the first area says that from then a lost device's fatal line names
+the area.
 
 ### `perf_segment()`, `perf_scene()`
 

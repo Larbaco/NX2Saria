@@ -5,6 +5,7 @@
 #include <strings.h>
 
 #include "action_prompt.h"
+#include "area_name.h"
 #include "wide_hud.h"
 #include "cfg.h"
 #include "dispatch.h"
@@ -1226,18 +1227,11 @@ static void open_note(uint64_t i, const char *path) {
                "(romfs-check.json lists the files found damaged)", path);
 }
 
-static int area_name(const char *p, char *name, size_t cap) {
-    static const char tail[] = "_Static.bcett.byml";
-    if (strncmp(p, "Banc/", 5)) return 0;
-    const char *leaf = strrchr(p, '/'), *t = leaf ? strstr(leaf, tail) : NULL;
-    if (!t || (t[sizeof tail - 1] && strcmp(t + sizeof tail - 1, ".zs"))) return 0;
-    snprintf(name, cap, "%.*s", (int)(t - leaf - 1), leaf + 1);
-    return 1;
-}
-
-static void scene_note(const char *p) {
+static void scene_note(const char *p, int traced) {
     char name[96];
-    if (area_name(p, name, sizeof name)) perf_scene(name);
+    if (!area_name(p, name, sizeof name)) return;
+    if (traced) perf_scene(name);
+    else perf_scene_name(name);
 }
 
 static char area_missing_name[96];
@@ -1277,7 +1271,7 @@ uint32_t romfs_open(uint64_t *out, const char *path, int mode) {
         return FS_R_PATH_NOT_FOUND;
     }
     open_note(i, p);
-    if ((rt_trace & RT_TRACE_PERF) || stutter_map_on) scene_note(p);
+    scene_note(p, (rt_trace & RT_TRACE_PERF) || stutter_map_on);
     if (!strcasecmp(p, CAMPACK)) cam_pack_opened();
     uint32_t ov = overlay_slot(i);
     PlatFile *f = NULL;
