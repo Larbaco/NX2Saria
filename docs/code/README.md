@@ -17,7 +17,7 @@ requests behind it.
 ## Areas
 
 Each area has its page. The comments the areas held moved to these pages, one area per pull request, in the order
-below, and the code has none now; `tools/xlate/`, the vendored code and the third-party code were never part of it
+below, and the code has none now; the vendored code and the third-party code were never part of it
 (see [The checks](#the-checks)). New code puts its notes on its area's page.
 
 | Order | Area | Page | Status |
@@ -40,6 +40,7 @@ below, and the code has none now; `tools/xlate/`, the vendored code and the thir
 | 17 | `tests/` | [tests.md](tests.md): one line per test, without repeating [building.md](../building.md#checks) | extracted |
 | 18 | `runtime/shaders/` (not `ffx/`, `ffx3/` and `smaa.glsl`) | [shaders.md](shaders.md) | extracted |
 | 19-22 | `runtime/vk/` | [vk-pipeline.md](vk-pipeline.md), [vk-exec.md](vk-exec.md), [vk-memory.md](vk-memory.md), [vk-texture.md](vk-texture.md), [vk-upscalers.md](vk-upscalers.md) | extracted |
+| 23 | `tools/xlate/`: the shader translator's sources and `tools/xlate/patches/` | [xlate.md](xlate.md): the front end, the SM86 lowering, the mesh conversion, then one section per patch, in the order they are applied | extracted |
 
 When an area is done, its row gets a link to the page and the status "extracted".
 
@@ -115,18 +116,26 @@ it looks only there. `--list` prints each line counted, `--kept` each line kept 
 below.
 
 What it reads: the files git tracks (and new files not ignored) under the source folders, in C, C++, C#, GLSL
-(`.comp`, `.frag`, `.vert`, `.glsl`, `.mesh`, `.task`), resource scripts (`.rc`), SPIR-V assembly (`;` comments) and
-Python. A comment line is a line that holds any part of a comment; a line of code with a comment after it counts.
+(`.comp`, `.frag`, `.vert`, `.glsl`, `.mesh`, `.task`), resource scripts (`.rc`), SPIR-V assembly (`;` comments),
+MSBuild files (`.csproj`, `.props`, `.targets`: `<!-- -->` comments), Python and the patches of the shader
+translator (`tools/xlate/patches/*.patch`). A comment line is a line that holds any part of a comment; a line of code
+with a comment after it counts.
+
+A patch counts only the lines it adds (`+`): the C# of a hunk's new side (its context and added lines, each hunk read
+on its own) is scanned like any C# file, and a comment on a context line is the vendored code's, as is a comment on an
+added line whose text is also on a line the patch removes from the same file (the patch moves or re-indents it; it is
+kept as `moved`). The other patches in the repository (`tools/hactool/*.patch`) are not read.
+
+`tools/xlate/` is read like the rest of `tools/`. Its identity, `tools/build_xlate.py` `identity()`, hashes the tree a
+build patched and its own sources with their C# and MSBuild comments left out, so a comment changed there keeps every
+shader cache key; the patch files themselves count byte for byte only when no patched tree is there. The vendored tree a
+patch applies to is `tools/vendor/ryujinx`, which is never read and never changed.
 
 Not read: `tools/vendor/` and `runtime/third_party/` (others' code, unmodified), `runtime/shaders/ffx/` and
 `runtime/shaders/ffx3/` (AMD FidelityFX, unmodified), `runtime/nvn/nvn.h` (the NVN type definitions, another project's
 header, unmodified), `runtime/shaders/smaa.glsl` (the SMAA reference implementation, unmodified),
 `recomp/patches-*.txt` (data that `recomp/patches.py` reads),
-`generated/`, `build/`, the `*_spv.h` shader headers, any file with the `GENERATED_MARKER`, and `tools/xlate/`, the
-shader translator, whose comments go with its next identity change: its identity, `tools/build_xlate.py`
-`identity()`, hashes the tree a build patched and its own sources with their C# and MSBuild comments left out, and,
-when no patched tree is there, the patch files and the vendor tree byte for byte; a new identity makes every player
-prepare the shaders again.
+`generated/`, `build/`, the `*_spv.h` shader headers and any file with the `GENERATED_MARKER`.
 
 Kept with their comments for now, and counted and named in a line of their own at every run (`kept with comments: 3
 files, ...`), outside their area's count: `runtime/cpu.h`, `runtime/simd.h` and `runtime/simd_fp.h`. They are ours and
@@ -147,6 +156,7 @@ Kept in the files it reads:
 | licence header or notice of copied code | the licence requires it; `THIRD_PARTY_NOTICES.md` lists the files |
 | the `GENERATED_MARKER` | the content guard looks for it (`tools/check_content.py`) |
 | shebang, Python coding line | the system and Python read them |
+| a comment of the vendored code a patch moves | `moved`: the patch adds the line and removes the same text from the same file |
 | tool and compiler directives | `# noqa`, `# type: ignore`, `# pragma`, `# fmt:`, `# pylint:`; `# needs:` and `# args:` in `tests/` (`tests/run.py` reads them); `// clang-format off`/`on`, `// NOLINT`, `// IWYU pragma:`; `// build_shaders: keep functions` (`tools/build_shaders.py`); a fall-through marker, which GCC's `-Wimplicit-fallthrough` reads (clang does not) |
 
 Every other Python docstring counts as a comment: a function's, a class's, a string on a line of its own. Preprocessor
@@ -165,6 +175,25 @@ The C-family scanner: one pass over the text that steps over string and characte
 stopping at an unterminated literal's line end), C++ raw strings, C# verbatim strings, `#include <...>` and the text of
 `#error` and `#warning`, and returns each `//` comment (with its backslash continuations) and `/* */` block. On the
 tree at the time it was written it found the same comment lines as Pygments' C and C++ lexers in every C-family file.
+
+#### `xml_comments()`
+
+The `<!-- -->` comments of an MSBuild file, an unterminated one to the end of the text; `comment_lines()` takes the
+`<!--` and `-->` off the lines it gives.
+
+#### `patch_sections()`
+
+The files a patch changes and each file's hunks as (kind, text, line in the patch file), kind being a space for a context
+line, `+` or `-`. A hunk is read for as many lines as its `@@` header counts, so a removed line that starts with `-- `
+is not taken for the next file's header.
+
+#### `patch_lines()`
+
+The comment lines of the lines a patch adds, keyed by their line in the patch file, and the ones it moves. Each hunk's new
+side (context and added lines) is scanned as one text of the file's language, so a block comment or a string that opens
+on a context line of the hunk is seen; only the comment lines that are added lines count. A comment whose line equals a
+removed line of the same file (compared without the margin) is the vendor's and is returned apart, as moved. A comment a
+hunk's context cuts off before its start is not seen.
 
 #### `python_parts()`
 
@@ -185,12 +214,16 @@ nowhere keeps nothing. Empty comment lines next to a kept line are kept with it.
 
 #### `classify()`
 
-Sorts each comment line of one file into counted or kept, with the reason.
+Sorts each comment line of one file into counted or kept, with the reason. A patch under `tools/xlate/` goes through
+`patch_lines()` and then the rules of the C family: the comment lines it returns have the line numbers of the patch file,
+so `--list` points at the line to change.
 
 #### `self_test()`
 
 Planted files in a scratch folder: each kind of line kept, a plain comment and a trailing block counted, comment-like
-text in strings and URLs left alone, a docstring the program prints counted like any other, each folder not read, a file
+text in strings and URLs left alone, a docstring the program prints counted like any other, each folder not read, a
+translator source, an MSBuild file and a patch under `tools/xlate/` counted (a context comment, a moved comment and a
+removed one not), a patch of another tool not read, a file
 kept with its comments counted on the line of its own and not in its area while a plain comment in the file beside it
 still fails, and the check failing on the planted area and passing on one with only directives.
 
@@ -211,8 +244,15 @@ Whether git ignores a path (`git check-ignore -q`): a cited file that does not e
 #### `defined_in_c()`
 
 Looks for the function in the file with its comments blanked out (`c_comments()` of the comment check): a function-like
-`#define`, or the name followed by its parameter list and a body (or, in a header, a `;`), not after `->` or `.` and
-not as a call after `return`, `if` or an `=`.
+`#define`, or the name followed by its parameter list and a body (a block, or `=>` for a C# member with an expression
+body; in a header, a `;`), not after `->` or `.` and not as a call after `return`, `if` or an `=`.
+
+#### `defined_in_patch()`
+
+For a patch of `tools/xlate/patches/`: the function is there when the patch's own text has `name(`, when a file the
+patch changes in `tools/vendor/ryujinx` defines it (`defined_in_c()`), or when an earlier patch of the folder has it. A
+hunk shows only a few lines around a change, so the name of the function a note describes is often not in the patch
+itself: it is in the vendored file, or it was added by an earlier patch.
 
 #### `defined_in_python()`
 
@@ -222,6 +262,7 @@ Looks for a `def` or `class` of that name anywhere in the module; `Class.method`
 
 A planted page with good citations in both forms and one of each fault: a missing file, a function only in a comment,
 a function cited after a folder, a missing method, a function heading whose function is gone, a missing file after a
-section of another repository; citations the check must not read (a function span after other words, a pattern, a
-fenced block, a function heading outside a file's section, the section of another repository); and a file git
-ignores, reported as generated.
+section of another repository, a C# member with an expression body, and functions of a patch (its own, the patched
+vendor file's, an earlier patch's, none); citations the check must not read (a function span after other words, a
+pattern, a fenced block, a function heading outside a file's section, the section of another repository); and a file
+git ignores, reported as generated.

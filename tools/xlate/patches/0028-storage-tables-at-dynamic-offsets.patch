@@ -1,10 +1,9 @@
 --- a/src/Ryujinx.Graphics.Shader/Translation/ResourceManager.cs
 +++ b/src/Ryujinx.Graphics.Shader/Translation/ResourceManager.cs
-@@ -145,6 +145,20 @@
+@@ -145,6 +145,19 @@
              return Properties.AddLocalMemory(new MemoryDefinition(name, type, arrayLength));
          }
  
-+        // NX2NAVI: the constant buffer slot that was given this binding, -1 when none was (no binding is created).
 +        public int GetConstantBufferSlotOfBinding(int binding)
 +        {
 +            for (int slot = 0; slot < _cbSlotToBindingMap.Length; slot++)
@@ -23,7 +22,7 @@
              SetBindingPair setAndBinding = _cbSlotToBindingMap[slot];
 --- a/src/Ryujinx.Graphics.Shader/Translation/Optimizations/GlobalToStorage.cs
 +++ b/src/Ryujinx.Graphics.Shader/Translation/Optimizations/GlobalToStorage.cs
-@@ -709,6 +709,11 @@
+@@ -696,6 +696,11 @@
                  }
              }
  
@@ -35,14 +34,10 @@
              targetCbs.Sort();
  
              if (targetCbs.Count == 0)
-@@ -862,6 +867,109 @@
+@@ -845,6 +850,103 @@
              return "undef";
          }
  
-+        // NX2NAVI: a base read from a constant buffer at a run-time offset is an entry of a table of {u64 address, u32
-+        // size} descriptors (Ocarina's NVN2 compute picks a storage slot of c0's table by index: c0[x * 16 + 0xa0],
-+        // c0[{5,6,7} << 4]). Every entry the offset can reach becomes a candidate of the multi-target helper, which uses
-+        // the one whose range holds the address: E + C gives C, C + 16 ... C + 240; phi(constants) << 4 gives each.
 +        private static void AddTableCandidates(ResourceManager resourceManager, Operand address, List<uint> targetCbs)
 +        {
 +            Operation load = FindDynamicCbLoad(address, 4);
@@ -59,7 +54,6 @@
 +                return;
 +            }
 +
-+            // vecIndex = (E >> 2) >> 2 (EmitLoadConstant): E is the byte offset
 +            Operand vec = load.GetSource(2);
 +
 +            if (vec.AsgOp is not Operation sh1 || sh1.Inst != Instruction.ShiftRightU32 ||
@@ -110,7 +104,6 @@
 +            }
 +        }
 +
-+        // The constant buffer load with a non-constant offset an address is built on (through Add and Copy), or null.
 +        private static Operation FindDynamicCbLoad(Operand value, int depth)
 +        {
 +            if (depth < 0 || value.AsgOp is not Operation op)

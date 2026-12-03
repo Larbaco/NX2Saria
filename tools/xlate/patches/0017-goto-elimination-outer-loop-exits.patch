@@ -6,12 +6,11 @@
  using System;
  using System.Collections.Generic;
  using static Ryujinx.Graphics.Shader.StructuredIr.AstHelper;
-@@ -9,8 +10,12 @@
+@@ -9,8 +10,11 @@
      {
          // This is a modified version of the algorithm presented on the paper
          // "Taming Control Flow: A Structured Approach to Eliminating Goto Statements".
 -        public static void Eliminate(GotoStatement[] gotos)
-+        // NX2NAVI: makes the flags RouteOuterExits needs (StructuredProgramContext.NewTemp).
 +        [ThreadStatic] private static Func<AggregateType, AstOperand> _newTemp;
 +
 +        public static void Eliminate(GotoStatement[] gotos, Func<AggregateType, AstOperand> newTemp)
@@ -20,7 +19,7 @@
              for (int index = gotos.Length - 1; index >= 0; index--)
              {
                  GotoStatement stmt = gotos[index];
-@@ -381,9 +386,84 @@
+@@ -381,9 +385,78 @@
                  first = next;
              }
  
@@ -32,11 +31,6 @@
              return newBlock;
          }
  
-+        // NX2NAVI: a loop made here around statements that already hold a break or continue (made by MoveOutward or
-+        // EncloseDoWhile for an enclosing loop) would take them as its own: the break then left only the new loop and
-+        // the enclosing one never ended (a GPU hang in fragment shaders whose light loop holds a BRX switch, lowered to
-+        // compares and branches by AmpereLowering). Each such exit now sets a flag and breaks the new loop; after it the
-+        // flag repeats the exit for the enclosing loop.
 +        private static void RouteOuterExits(AstBlock loop)
 +        {
 +            List<AstOperation> exits = [];
@@ -83,7 +77,6 @@
 +            }
 +        }
 +
-+        // The breaks and continues in block that belong to a loop around it (those inside a nested loop are its own).
 +        private static void CollectExits(AstBlock block, List<AstOperation> exits)
 +        {
 +            foreach (IAstNode node in block)

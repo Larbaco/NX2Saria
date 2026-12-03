@@ -1,6 +1,6 @@
 --- a/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Declarations.cs
 +++ b/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Declarations.cs
-@@ -33,8 +33,14 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+@@ -33,8 +33,12 @@
          {
              foreach (AstOperand local in function.Locals)
              {
@@ -9,8 +9,6 @@
 +                SpvInstruction localType = context.GetType(local.VarType);
 +                SpvInstruction localPointerType = context.TypePointer(StorageClass.Function, localType);
 +
-+                // NX2NAVI: on hosts that ask for it (Mesa's compilers fold undefined values freely), a register read on a
-+                // path that did not write it reads 0 instead of an undefined value.
 +                SpvInstruction spvLocal = context.HostCapabilities.ZeroLocals
 +                    ? context.Variable(localPointerType, StorageClass.Function, context.ConstantNull(localType))
 +                    : context.Variable(localPointerType, StorageClass.Function);
@@ -19,11 +17,10 @@
                  context.DeclareLocal(local, spvLocal);
 --- a/src/Ryujinx.Graphics.Shader/IGpuAccessor.cs
 +++ b/src/Ryujinx.Graphics.Shader/IGpuAccessor.cs
-@@ -188,6 +188,9 @@ namespace Ryujinx.Graphics.Shader
-         // the user output location it went to (-1: none) and the banks the position depends on (bit n: cn).
+@@ -186,6 +186,8 @@
+ 
          bool QueryMotionPrevious() => false;
  
-+        // NX2NAVI: true when function-local variables start at 0 (CodeGen/Spirv/Declarations.cs DeclareLocals).
 +        bool QueryZeroLocals() => false;
 +
          void ReportMotionPrevious(int location, int banks)
@@ -31,7 +28,7 @@
          }
 --- a/src/Ryujinx.Graphics.Shader/Translation/HostCapabilities.cs
 +++ b/src/Ryujinx.Graphics.Shader/Translation/HostCapabilities.cs
-@@ -12,6 +12,7 @@ namespace Ryujinx.Graphics.Shader.Translation
+@@ -12,6 +12,7 @@
          public readonly bool SupportsShaderNonUniformIndexing;
          public readonly bool SupportsTextureShadowLod;
          public readonly bool SupportsViewportMask;
@@ -39,7 +36,7 @@
  
          public HostCapabilities(
              bool reducedPrecision,
-@@ -23,7 +24,8 @@ namespace Ryujinx.Graphics.Shader.Translation
+@@ -23,7 +24,8 @@
              bool supportsShaderFloat64,
              bool supportsShaderNonUniformIndexing,
              bool supportsTextureShadowLod,
@@ -49,7 +46,7 @@
          {
              ReducedPrecision = reducedPrecision;
              SupportsFragmentShaderInterlock = supportsFragmentShaderInterlock;
-@@ -35,6 +37,7 @@ namespace Ryujinx.Graphics.Shader.Translation
+@@ -35,6 +37,7 @@
              SupportsShaderNonUniformIndexing = supportsShaderNonUniformIndexing;
              SupportsTextureShadowLod = supportsTextureShadowLod;
              SupportsViewportMask = supportsViewportMask;
@@ -59,7 +56,7 @@
  }
 --- a/src/Ryujinx.Graphics.Shader/Translation/TranslatorContext.cs
 +++ b/src/Ryujinx.Graphics.Shader/Translation/TranslatorContext.cs
-@@ -372,7 +372,8 @@ namespace Ryujinx.Graphics.Shader.Translation
+@@ -372,7 +372,8 @@
                  GpuAccessor.QueryHostSupportsShaderFloat64(),
                  GpuAccessor.QueryHostSupportsShaderNonUniformIndexing(),
                  GpuAccessor.QueryHostSupportsTextureShadowLod(),

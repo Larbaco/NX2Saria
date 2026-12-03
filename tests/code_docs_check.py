@@ -31,7 +31,7 @@ BETWEEN = re.compile(r'(?:\s*(?:,|and)?\s*)')
 HEADING = re.compile(r'^(#{1,6})\s+(.*?)\s*#*\s*$')
 FENCE = re.compile(r'^\s*(```|~~~)')
 ELSEWHERE = re.compile(r'^\s*<!--\s*code-docs:\s*other repository\b.*-->\s*$')
-AFTER_PARAMS = re.compile(r'\s*(?:const\b\s*|noexcept\b\s*|override\b\s*|final\b\s*|->\s*[\w:<>*&\s]+?)*([{;])')
+AFTER_PARAMS = re.compile(r'\s*(?:const\b\s*|noexcept\b\s*|override\b\s*|final\b\s*|->\s*[\w:<>*&\s]+?)*([{;]|=>)')
 
 
 def as_path(span):
@@ -151,7 +151,7 @@ def defined_in_c(code, name, header):
         if end < 0:
             continue
         after = AFTER_PARAMS.match(code, end + 1)
-        if after and (after.group(1) == '{' or header):
+        if after and (after.group(1) in ('{', '=>') or header):
             line_start = code.rfind('\n', 0, m.start()) + 1
             lead = code[line_start:m.start()]
             if re.search(r'\b(?:return|if|while|for|switch|sizeof)\b|[=,(]\s*$', lead):
@@ -171,6 +171,25 @@ def defined_in_python(text, tree, name):
         if isinstance(node, ast.ClassDef) and node.name == parts[-2]:
             if any(isinstance(n, kinds) and n.name == parts[-1] for n in node.body):
                 return True
+    return False
+
+
+def defined_in_patch(path, name):
+    last = re.split(r'::|\.', name)[-1]
+    pattern = re.compile(r'\b%s\s*\(' % re.escape(last))
+    mine = path.read_text(encoding='utf-8', errors='replace')
+    if pattern.search(mine):
+        return True
+    vendor = path.parents[3] / 'tools' / 'vendor' / 'ryujinx'
+    for name_in_patch in re.findall(r'^\+\+\+ b/(\S+)', mine, re.M):
+        target = vendor / name_in_patch
+        if target.is_file() and defined(target, name):
+            return True
+    for other in sorted(path.parent.glob('*.patch')):
+        if other.name >= path.name:
+            break
+        if pattern.search(other.read_text(encoding='utf-8', errors='replace')):
+            return True
     return False
 
 
@@ -194,6 +213,8 @@ def defined(path, name):
         return defined_in_python(text, tree, name)
     if suffix in C_LIKE:
         return defined_in_c(text, name, header=suffix in ('.h', '.hpp', '.inc'))
+    if suffix == '.patch' and len(path.parents) > 3:
+        return defined_in_patch(path, name)
     return re.search(r'\b%s\s*\(' % re.escape(name.split('.')[-1].split('::')[-1]), text) is not None
 
 
@@ -258,6 +279,22 @@ def self_test():
                           '// int ghost(void) { return 0; }\n'
                           'void x_use(void) { x_build(1); }\n'),
         'runtime/x/a.h': 'int x_build(int v);\nint x_only_declared(void);\n',
+        'tools/x/B.cs': ('class B\n'
+                         '{\n'
+                         '    int Twice(int v) => v * 2;\n'
+                         '    // int Ghost(int v) => v;\n'
+                         '    void Block() { }\n'
+                         '}\n'),
+        'tools/vendor/ryujinx/src/V.cs': 'class V\n{\n    void VendorFn()\n    {\n    }\n}\n',
+        'tools/xlate/patches/0001-a.patch': ('--- a/src/V.cs\n'
+                                             '+++ b/src/V.cs\n'
+                                             '@@ -1,3 +1,5 @@\n'
+                                             ' class V\n'
+                                             ' {\n'
+                                             '+    void AddedFn() { }\n'
+                                             '+\n'
+                                             '     void VendorFn()\n'),
+        'tools/xlate/patches/0002-b.patch': '--- a/src/W.cs\n+++ b/src/W.cs\n@@ -1,1 +1,1 @@\n-x\n+Y\n',
         'tools/t.py': ('class Box:\n'
                        '    def open(self):\n'
                        '        return 1\n'
@@ -293,6 +330,21 @@ def self_test():
                            '\n'
                            '`runtime/x/gen.h` is written by the build, `runtime/x/gen.h` `made()` too.\n'
                            '\n'
+                           '`tools/x/B.cs` `Twice()` has an expression body, `tools/x/B.cs` `Block()` a block, '
+                           '`tools/x/B.cs` `Ghost()` only a comment.\n'
+                           '\n'
+                           '## `tools/xlate/patches/0001-a.patch`\n'
+                           '\n'
+                           '### `AddedFn()`\n'
+                           '\n'
+                           '### `VendorFn()`\n'
+                           '\n'
+                           '### `NowhereFn()`\n'
+                           '\n'
+                           '## `tools/xlate/patches/0002-b.patch`\n'
+                           '\n'
+                           '### `AddedFn()`\n'
+                           '\n'
                            '## Another repository\n'
                            '\n'
                            '<!-- code-docs: other repository -->\n'
@@ -313,7 +365,9 @@ def self_test():
         'docs/code/x.md:9: `runtime/x/` is a folder: `x_build()` needs a file',
         'docs/code/x.md:10: `Box.close()` is not defined in `tools/t.py`',
         'docs/code/x.md:17: `renamed()` is not defined in `runtime/x/a.c`',
-        'docs/code/x.md:40: `runtime/x/missing.c` does not exist',
+        'docs/code/x.md:29: `Ghost()` is not defined in `tools/x/B.cs`',
+        'docs/code/x.md:37: `NowhereFn()` is not defined in `tools/xlate/patches/0001-a.patch`',
+        'docs/code/x.md:54: `runtime/x/missing.c` does not exist',
     }
     want_generated = {
         'docs/code/x.md:27: `runtime/x/gen.h` is generated (git ignores it): not checked',

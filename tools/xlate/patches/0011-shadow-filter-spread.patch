@@ -1,6 +1,6 @@
 --- a/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs
 +++ b/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs
-@@ -853,7 +853,51 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+@@ -853,7 +853,44 @@
  
          private static OperationResult GenerateLoad(CodeGenContext context, AstOperation operation)
          {
@@ -18,13 +18,6 @@
 +            return result;
 +        }
 +
-+        // NX2NAVI: the spread of the sun shadow filter. The deferred lighting shaders take the sun shadow as four compares
-+        // at the receiver ± h on the cascade map, h = 0.5 * c[56].xy (UV) of their lighting block (fp_c9, or fp_c5 in
-+        // some), the same in every cascade. In the near cascade the map is sharp enough that the four copies of an edge
-+        // show apart. In a fragment shader that has a 2D array shadow sampler, reads of element 56 .x and .y from any
-+        // constant buffer but fp_c4 (which holds the cascade matrices, row 56 being cascade 3's depth row) are multiplied
-+        // by the support buffer's shadow_spread.x (runtime/vk_exec_draw.c support_fill, NX2NAVI_SHADOW_SPREAD; 1 keeps the
-+        // game's spread).
 +        private static bool IsShadowSpread(CodeGenContext context, AstOperation load)
 +        {
 +            if (context.Definitions.Stage != ShaderStage.Fragment ||
@@ -55,7 +48,7 @@
          private static OperationResult GenerateLod(CodeGenContext context, AstOperation operation)
 --- a/src/Ryujinx.Graphics.Shader/SupportBuffer.cs
 +++ b/src/Ryujinx.Graphics.Shader/SupportBuffer.cs
-@@ -26,6 +26,7 @@ namespace Ryujinx.Graphics.Shader
+@@ -26,6 +26,7 @@
          TfeVertexCount,
          PointSize,
          Pcss,
@@ -63,7 +56,7 @@
      }
  
      public struct SupportBuffer
-@@ -84,7 +85,8 @@ namespace Ryujinx.Graphics.Shader
+@@ -84,7 +85,8 @@
                  new StructureField(AggregateType.Vector4 | AggregateType.S32, "tfe_offset"),
                  new StructureField(AggregateType.S32, "tfe_vertex_count"),
                  new StructureField(AggregateType.FP32, "point_size"),
@@ -73,7 +66,7 @@
              ]);
          }
  
-@@ -101,5 +103,6 @@ namespace Ryujinx.Graphics.Shader
+@@ -101,5 +103,6 @@
          public Vector4<int> TfeVertexCount;
          public Vector4<float> PointSize;
          public Vector4<float> Pcss;

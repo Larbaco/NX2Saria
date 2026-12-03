@@ -10,13 +10,10 @@
              StructuredProgramInfo info,
 --- a/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs
 +++ b/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs
-@@ -743,6 +743,15 @@
+@@ -743,6 +743,12 @@
              SpvInstruction imageComponentType = context.GetType(componentType);
              AggregateType swizzledResultType = texOp.GetVectorType(componentType);
  
-+            // NX2NAVI: an image declared without a format (ShaderProperties.GetTextureFormat) is read with OpImageRead,
-+            // which SPIR-V allows only when the module declares StorageImageReadWithoutFormat; Vulkan 1.3, which the
-+            // runtime requires, allows that capability on every device.
 +            if (texOp.Format == TextureFormat.Unknown && !context.WasReadWithoutFormatDeclared)
 +            {
 +                context.AddCapability(Capability.StorageImageReadWithoutFormat);

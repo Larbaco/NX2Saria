@@ -67,30 +67,33 @@ static inline int cache_carry_prune(int action, int had, uint64_t total, uint64_
     return action == CACHE_STAMP_READ && had && cache_carry_over(total, base) ? CACHE_STAMP_PRUNE : action;
 }
 
-static inline int cache_carry_parse(const char *text, size_t n, uint8_t from[32], uint64_t *base) {
-    *base = 0;
+static inline int cache_carry_parse(const char *text, size_t n, uint8_t from[32], uint64_t *base, int *clean) {
+    *base = 0, *clean = 0;
     if (!text || n < 66 || text[64] != ' ' || !cache_stamp_parse(text, 64, from)) return 0;
     size_t k = 65;
     uint64_t v = 0;
-    int digits = 0;
+    int digits = 0, flag = 0;
     for (; k < n && text[k] >= '0' && text[k] <= '9'; k++, digits++) {
         if (digits >= 19) return 0;
         v = v * 10 + (uint64_t)(text[k] - '0');
     }
     if (!digits) return 0;
+    if (k + 1 < n && text[k] == ' ' && (text[k + 1] == '0' || text[k + 1] == '1')) flag = text[k + 1] == '1', k += 2;
     for (; k < n; k++)
         if (text[k] != '\n' && text[k] != '\r' && text[k] != ' ' && text[k] != '\t') return 0;
-    *base = v;
+    *base = v, *clean = flag;
     return 1;
 }
 
-static inline size_t cache_carry_format(const uint8_t from[32], uint64_t base, char out[96]) {
+static inline size_t cache_carry_format(const uint8_t from[32], uint64_t base, int clean, char out[96]) {
     char id[66];
     cache_stamp_format(from, id);
     id[64] = 0;
-    int n = snprintf(out, 96, "%s %llu\n", id, (unsigned long long)base);
+    int n = snprintf(out, 96, "%s %llu %d\n", id, (unsigned long long)base, clean ? 1 : 0);
     return n > 0 && n < 96 ? (size_t)n : 0;
 }
+
+static inline int cache_carry_keeps_play(int clean, int64_t play_size) { return clean && play_size > 0; }
 
 static inline int cache_base_at_exit(int prep, int64_t base_size) { return !prep && base_size <= 0; }
 
