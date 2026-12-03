@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "commit_parts.h"
 #include "flight.h"
 #include "freeze_hold.h"
 #include "gfx.h"
@@ -995,6 +996,7 @@ static void compact_look(void);
 static void outside_watch(uint64_t frame);
 static void up_ts_log(uint64_t frame);
 static void slow_mem_window(uint64_t frame);
+static void parts_sample(void);
 
 static volatile uint64_t mirror_frame;
 
@@ -1009,6 +1011,7 @@ void vk_mem_census(uint64_t frame) {
     static uint64_t window_start;
     uint64_t r0 = qpc(), rv = 0;
     if ((rt_trace & RT_TRACE_PERF) && frame % 600 == 0) vram_log(frame), mirror_pool_log(frame), rv = qpc() - r0;
+    else if (frame % 600 == 0) parts_sample();
     if (frame && frame % ((rt_trace & RT_TRACE_PERF) ? 600 : HOLES_PERIOD) == 0) {
         uint64_t h0 = qpc();
         holes_log(frame);
@@ -5489,6 +5492,38 @@ static void outside_log(VkCtx *c, uint64_t frame, const VkPhysicalDeviceMemoryBu
 }
 
 typedef struct { uint64_t commit, crt, shaders, pipes, texhost, pcache, other; } SysFig;
+static PlatMutex parts_lock = PLAT_MUTEX_INIT;
+static struct { double mb[7]; uint64_t at; } last_parts;
+static const char *const part_names[7] = {"GPU", "heap", "maps", "host VMA", "C heap", "pipe cache", "other"};
+
+int vk_mem_commit_parts(CommitPart *parts, int max, uint64_t *at_ns) {
+    plat_mutex_lock(&parts_lock);
+    int n = last_parts.at ? (max < 7 ? max : 7) : 0;
+    for (int i = 0; i < n; i++) parts[i] = (CommitPart){part_names[i], last_parts.mb[i]};
+    *at_ns = last_parts.at;
+    plat_mutex_unlock(&parts_lock);
+    return n;
+}
+
+static void parts_sample(void) {
+    VkCtx *c = vk_ctx();
+    if (!c) return;
+    VmaBudget vb[VK_MAX_MEMORY_HEAPS];
+    vmaGetHeapBudgets(c->vma, vb);
+    uint64_t hblocks = 0, res, priv, heap, heap_c, maps;
+    for (uint32_t h = 0; h < c->mem_props.memoryHeapCount && h < VK_MAX_MEMORY_HEAPS; h++)
+        if (!(c->mem_props.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)) hblocks += vb[h].statistics.blockBytes;
+    float used = vk_mem_device_used_mb();
+    double dev = plat_commit_counts_vram() && used > 0 ? used : 0;
+    plat_process_memory(&res, &priv);
+    mem_guest_usage(&heap, &heap_c, &maps);
+    const double M = 1048576.0;
+    double other = priv / M - (heap_c / M + maps / M + dev + hblocks / M);
+    plat_mutex_lock(&parts_lock);
+    last_parts.mb[0] = dev, last_parts.mb[1] = heap_c / M, last_parts.mb[2] = maps / M, last_parts.mb[3] = hblocks / M;
+    last_parts.mb[4] = 0, last_parts.mb[5] = 0, last_parts.mb[6] = other > 0 ? other : 0, last_parts.at = plat_now_ns();
+    plat_mutex_unlock(&parts_lock);
+}
 
 static void system_log(uint64_t frame, const ReportFig *f, const VkPipeMem *pm, SysFig *out) {
     const double M = 1048576.0;
@@ -5568,6 +5603,11 @@ static void system_log(uint64_t frame, const ReportFig *f, const VkPipeMem *pm, 
     if (handles) mg_put(line, sizeof line, &k, "; handles %u", handles);
     rt_log("%s", line);
     *out = (SysFig){priv, crt, shaders, pipes, texhost, pcache, other > 0 ? (uint64_t)other : 0};
+    plat_mutex_lock(&parts_lock);
+    last_parts.mb[0] = (dev + wc_gap) / M, last_parts.mb[1] = f->heap_c / M, last_parts.mb[2] = f->maps / M;
+    last_parts.mb[3] = f->hblocks / M, last_parts.mb[4] = crt / M, last_parts.mb[5] = pcache / M;
+    last_parts.mb[6] = other > 0 ? other / M : 0, last_parts.at = plat_now_ns();
+    plat_mutex_unlock(&parts_lock);
 }
 
 enum { G_DEV, G_TEX, G_POOLS, G_VMA_OTHER, G_VMA_FREE, G_OUTSIDE, G_COMMIT, G_HEAP, G_MAPS, G_HOSTVMA, G_CRT, G_SHADERS,

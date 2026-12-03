@@ -3,7 +3,7 @@
 #define FATAL_KEPT_CHARS 300
 
 #define MEM_COMMIT_FATAL                                                                                               \
-    "memory: commit %s %#llx+%#llx failed (%llu bytes, commit %.0f of %.0f MB in use, this process %.0f MB, %s)"
+    "memory: commit %s %#llx+%#llx failed (%llu bytes, commit %.0f of %.0f MB in use, this process %.0f MB%s, %s)"
 #define VK_OOM_NOTE "; fullest heap %d (%s, %.0f MiB): use %.0f of budget %.0f MiB, VMA %.0f MiB"
 #define VK_OOM_VRAM "; VRAM heap %d (%.0f MiB): use %.0f of %.0f MiB, VMA %.0f MiB"
 #define VK_OOM_MIRRORS "; VRAM mirrors %.0f MiB"
