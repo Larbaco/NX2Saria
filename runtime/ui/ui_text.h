@@ -154,6 +154,7 @@ typedef enum {
     UI_MENU_AMIIBO_DAILY_LIMIT, UI_MENU_AMIIBO_DAILY_LIMIT_DESC,
 
     UI_MENU_DISCORD_RPC, UI_MENU_DISCORD_RPC_DESC,
+    UI_MENU_GROUP_TESTING,
     UI_MENU_REPLAY_WORKERS, UI_MENU_REPLAY_WORKERS_DESC, UI_MENU_REPLAY_PIPE, UI_MENU_REPLAY_PIPE_DESC,
     UI_MENU_REPLAY_SMALL, UI_MENU_REPLAY_SMALL_DESC, UI_MENU_TAIL_EARLY, UI_MENU_TAIL_EARLY_DESC,
     UI_MENU_NEEDS_WORKERS, UI_MENU_NEEDS_PIPE,
@@ -253,6 +254,7 @@ const char *ui_text_game_lang_mals(const char *code);
 int ui_text_game_langs_in(const char *const *regions, int nregions, UiGameLang *out, int max);
 
 const char *menu_text(UiTextId id);
+const char *ui_text_menu_lang(void);
 int ui_text_plural_form(const char *lang, int n);
 const char *ui_text_count(const char *lang, UiTextId id, int n, char *buf, size_t size);
 const char *menu_count(UiTextId id, int n, char *buf, size_t size);

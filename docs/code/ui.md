@@ -288,6 +288,12 @@ them for the glyphs they lack; without them the menu keeps Roboto alone.
 
 - Text the menu shows that no catalog row holds, a mod's cheat names and its folder name, both read from disk at
   runtime, is added to the builder too. Their glyphs would otherwise fall back to the missing-glyph box.
+- So are the characters asked for since by text read at run time (`menu_glyphs_want()`). Each goes to the first font
+  whose character map has it: Roboto, then the system font of the menu's language when that is a CJK one, then the
+  other CJK system fonts in `kCjk[]` order. Roboto gets its ranges (`kRanges[]`) plus those characters; the game's
+  ClarimoUDPE keeps `kRanges[]` alone. A character no font has stays out and is drawn as `?`. The log line of the
+  atlas counts the glyphs added and the characters in no font, with the atlas's size in pixels and MiB and the time
+  the atlas took to make, so the cost of the glyphs shows in a player's log.
 - The title font is added after the text font's merges, which go to the font added last.
 - What the title face shows in the CJK languages: the menu's title and tabs (Simplified Chinese menu text) and the
   boot screen's title (the game's language).
@@ -303,6 +309,28 @@ them for the glyphs they lack; without them the menu keeps Roboto alone.
 The atlas for a scale. While the scale keeps changing (the window being resized), the atlas is made again only once it
 has held for a quarter of a second, and the old one is drawn scaled meanwhile (`io.FontGlobalScale`): each atlas reads
 the system fonts from disk and waits for the queue to upload. 0 when no atlas could be made.
+
+At the same scale it is made again when `menu_glyphs_want()` asked for characters since the last one: before the
+frame starts, so a name drawn without its glyphs has them a frame later, and at most once per half second
+(`g_want_built_ns`), since each atlas reads the system fonts from disk again (characters typed one by one into the
+search field come in batches). If that atlas cannot be made (`menu_font_upload()` refused, the GPU short of memory for
+the larger texture), it is made again without the added glyphs and none are added for the rest of the session
+(`g_want_off`), so the menu stays usable instead of closing for the session as a failed atlas does. The log line of
+each atlas carries its number (`g_atlas_n`); the first 8 are logged, then the 16th, 32nd and so on.
+
+### `menu_glyphs_want()`
+
+Text the menu draws that it reads at run time, the files, folder, figure name and nickname of the Amiibo tab
+(`runtime/ui/amiibo_page.cpp`) and its filter field, asks here for its characters. Those the atlas's text font already
+has (`FindGlyphNoFallback`), and ASCII, are skipped; the others join `g_want`, kept sorted, and the next `fonts_for()`
+makes the atlas again with them (`fonts_up()`). Every character is asked for once: one the fonts lack stays in
+`g_want`, so it does not make the atlas again each frame. `g_want` holds at most `WANT_MAX` (4096) characters; past
+that they are counted (`g_want_over`) and drawn as `?`. Before there is an atlas every character past ASCII is kept,
+and `fonts_up()` leaves out those `kRanges[]` already holds.
+
+The other way, all of the common CJK ranges in the atlas, was measured against this: about 2,500 Simplified Chinese
+characters at 26 px per 1080 lines, more at higher resolutions, in an RGBA atlas that every scale change makes again
+from the system fonts. The glyphs of the names a player has are a few hundred at most.
 
 ### `test_parse()`
 
@@ -3332,6 +3360,11 @@ and the search field. `kMaxDepth`, 3: the subfolders listed below the amiibo fol
 The last action is kept as a catalog id (`g_status_id`) and the figure or file it names (`g_status_arg`), and formatted
 when drawn, because the language can change.
 
+The names come from the player's disk and may hold characters no catalog string has (a folder named in Chinese on a
+Russian menu, a nickname). Each label is handed to `runtime/ui/menu.cpp` `menu_glyphs_want()` when the folder is read
+(`scan_dumps()`), and so are the folder, the figure's file name and nickname, the search field and the tap note when
+drawn, so the font atlas gets their glyphs.
+
 *Erase game data* asks twice: the first press arms the button, a second one within `kEraseConfirmS` (3.0) seconds
 erases. `g_erase_armed_at` is `ImGui::GetTime()` of the first press, negative while not armed.
 
@@ -3733,7 +3766,7 @@ For a translator, what a text is for and what its printf arguments take:
 | `UI_MENU_AMIIBO_KEYS` and the ids after it, `UI_MENU_AMIIBO_WRITEBACK` | the keys file (`runtime/hle/amiibo_crypto.h` `amiibo_keys_loaded()`, `runtime/hle/amiibo.h` `amiibo_reload_keys()`) and the write-back setting (`NX2SARIA_AMIIBO_WRITEBACK`); `UI_MENU_AMIIBO_KEYS_FILE`, `UI_MENU_AMIIBO_KEYS_RELOADED` and `UI_MENU_AMIIBO_KEYS_FAILED` take the file's path as `%s` |
 | `UI_MENU_AMIIBO_POPUP`, `UI_MENU_AMIIBO_POPUP_TITLE`, `UI_MENU_AMIIBO_POPUP_HINT` | the picker over the game (`NX2SARIA_AMIIBO_POPUP`): its setting, its title and its controls |
 | `UI_MENU_AMIIBO_DAILY_LIMIT`, `UI_MENU_AMIIBO_DAILY_LIMIT_DESC` | the Game tab's switch for the game's once-a-day amiibo limit (`NX2SARIA_AMIIBO_DAILY_LIMIT`) |
-| `UI_MENU_REPLAY_WORKERS` and the ids after it | the Game tab's Testing rows (`runtime/ui/menu.cpp` `tab_game()`), English only |
+| `UI_MENU_GROUP_TESTING`, `UI_MENU_REPLAY_WORKERS` and the ids after it | the Game tab's Testing group and its rows (`runtime/ui/menu.cpp` `tab_game()`); the labels stay as short as the English ones, since the value takes the rest of the row |
 | `UI_MENU_NEEDS_WORKERS`, `UI_MENU_NEEDS_PIPE` | why a row is greyed out |
 | `UI_MENU_LANGNAME_*` | language names, each in its own language and the same in every row (the game language list) |
 | `UI_MENU_OV_FPS_LABEL`, `UI_MENU_OV_FG_LABEL`, `UI_PERF_LINE_FPS_FG`, `UI_MENU_OV_FRAME_LABEL`, `UI_MENU_OV_FMT_FPS` | the overlay's frame rows: their labels, the rate |
@@ -3838,7 +3871,8 @@ Simplified Chinese.
   (`nvngx_dlss.dll` and `nx2saria.exe` on Windows, `libnvidia-ngx-dlss.so` and `nx2saria` elsewhere).
 - `text_zh_hans`: the Simplified Chinese row covers the software keyboard and the whole menu, so the menu and the
   overlay read Chinese when the menu language is `zh-Hans` (`menu_text()`). The rows are fixed width, so the strings
-  stay close to the English length; an id without a Chinese entry falls back to English.
+  stay close to the English length. Every id has a Chinese entry (`tests/ui_text_ids_check.py`); the fallback to
+  English is left for a string added without one.
 
 What each id's text is for is in the table under `runtime/ui/ui_text.h` above.
 
@@ -3860,6 +3894,11 @@ know in advance, the files of the amiibo folder among them (`runtime/ui/amiibo_p
 characters drew before those rows left and would show `?` without the list. With it, the set of glyphs is the one the
 catalog gave before. `tests/ui_text_ids_check.py` fails when a character leaves the list or the walk stops handing it
 over. A name with a Han character outside the catalog and the list shows `?`, as it always did.
+
+### `ui_text_menu_lang()`
+
+The menu language now, for code outside this file that picks by it: `runtime/ui/menu.cpp` `fonts_up()` tries the
+system font of that language first for a character read at run time.
 
 ### `resolve_menu_lang()`
 
