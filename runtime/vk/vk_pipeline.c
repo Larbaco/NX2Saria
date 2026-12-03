@@ -888,10 +888,13 @@ static void cache_load(VkCtx *c) {
     free(pdata);
     uint64_t fold_at = (uint64_t)strtoull(cfg_value("NX2SARIA_PIPELINE_CACHE_PLAY_MB"), NULL, 10) << 20;
     int carry_fold = pc_fold && pc_base && !base_over && psize < fold_at;
-    int fold = play && psize && (!on || psize >= fold_at || base_over || carry_fold);
+    int exit_fold = P.base_at_exit && !carry_fold && !base_over && psize < fold_at;
+    int fold = play && psize && (!on || psize >= fold_at || base_over || carry_fold || exit_fold);
     const char *why_fold = carry_fold ? "the carry from another translator's stamp: from that write on the play file holds "
                                         "only this stamp's pipelines"
-                                      : "it reached the size at which it is folded in, before play";
+                           : exit_fold ? "pipeline-cache.bin was not there at the start, and this run writes it with the "
+                                         "play file's pipelines in it: folded in, so the two files do not hold them twice"
+                                       : "it reached the size at which it is folded in, before play";
     if (fold && on && !base_over && cache_cap()) {
         VkResult r = vkMergePipelineCaches(c->device, P.cache, 1, &play);
         size_t merged = 0;

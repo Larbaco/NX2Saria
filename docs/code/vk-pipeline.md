@@ -436,13 +436,16 @@ The translator stamp of the two pipeline cache files (`runtime/vk/vk_cache_stamp
   `pipeline-cache.bin` at its exit with what it builds and what the driver's own cache gives (`P.base_at_exit`), the
   pipelines it used. Each pipeline the update changed adds a new entry beside the dead one of the earlier translator,
   so the growth over the base is about what died.
-- Why the play file is kept: an update that changes nearly every shader serves almost nothing from the carried file
-  in its first session, which compiles nearly all of them into the play file and takes the files over the cap at
-  once. Deleting both at the prune made the next session take every pipeline from the driver's own cache (9.1 ms a
-  pipeline against 0.06 ms from the file, 557 ms against 85 ms for the boot's 1060 pipelines on RADV, 2026-12-02): a
-  session more than a deletion at the update itself would cost. With the play file kept, the prune drops only the
-  carried file, and what the next session takes from the driver is only the pipelines the update did not change,
-  the ones the carry served in the session before.
+- Why the play file is kept: an update that changes many shaders serves few of them from the carried file in its
+  first session, which compiles them into the play file and takes the files over the cap. Deleting both at the prune
+  made the next session take every pipeline from the driver's own cache. With the play file kept, the prune drops only
+  the carried file, and the next session takes from the driver only the pipelines the update did not change, the ones
+  the carry served in the session before; it writes `pipeline-cache.bin` again and folds the play file into it
+  (`cache_load()` step 5, `exit_fold`). Measured on RADV with the driver's cache holding only the earlier translator's
+  pipelines, against deleting the files at the update (2026-12-02, Hyrule Field, 606 of 1060 pipelines changed): the
+  first session took 43 % of its pipelines from the files against 5 %, its replay thread waited 28 ms in all for
+  missing pipelines against 81 ms (worst frame 11.7 ms against 54.9); the prune session took 65 % against 100 % and
+  waited 43 ms against 25 ms (worst frame 25.1 against 10.3); the session after it is the same either way.
 - Any other translator in a preparation (`prep_mode`) deletes both files and the note: it builds everything under the
   current translator into that file itself.
 - A file that is still there after a deletion is held open elsewhere: the files are read as before and the stamp is
@@ -495,8 +498,10 @@ Reads the two cache files and decides what the run does with the play file, in t
    missing (`P.base_at_exit`).
 4. The play file ("The play cache"). When both files are over the limit, what one run builds is over it and nothing
    will ever replace either file: the log says so and how to raise the limit.
-5. A fold with the play cache on (the play file reached `NX2SARIA_PIPELINE_CACHE_PLAY_MB`, or the stamp check has just
-   carried the files to a new stamp: `pc_fold`, `carry_fold`) is taken only when its
+5. A fold with the play cache on (the play file reached `NX2SARIA_PIPELINE_CACHE_PLAY_MB`; the stamp check has just
+   carried the files to a new stamp: `pc_fold`, `carry_fold`; or `pipeline-cache.bin` is missing, so this run writes it
+   with the play file's pipelines in it, merged in step 7, and the two files would hold them twice: `exit_fold`, after a
+   prune that kept the play file or a run that ended before writing the file) is taken only when its
    result fits: `pipeline-cache.bin` past the limit would be dropped whole at the next start (`cache_data_read()`). The
    merge into `P.cache` is the one the kept play cache gets in step 7 anyway, so it is done here once and its size
    asked; a play file mostly holds what the other already has (461.2 + 524.9 MB folded to 489.0 MB, 2026-11-12), so the
