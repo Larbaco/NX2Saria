@@ -281,7 +281,7 @@ Files are under `runtime/`; the first three by number of lines, `...` when there
 | `RomFS overlay:` | RomFS overlays and their manifests | `romfs.c` |
 | `RomFS ready:` | RomFS ready, with counts and time | `romfs.c` |
 | `save share:` | Shared save export and import | `save_share.c` |
-| `scene:` | Scene loads, with frame and world time | `perf.c` |
+| `scene:` | Scene loads, with frame and world time (`NX2SARIA_TRACE=perf`); once, the first area loaded, in sessions without the perf trace or the stutter map | `perf.c` |
 | `sched:` | Scheduler periods (NX2SARIA_TRACE=sched) | `kernel.c` |
 | `segment:` | Performance segments | `perf.c` |
 | `selective motion:` | Selective motion vectors for frame generation | `vk_fg_pose.inc` |

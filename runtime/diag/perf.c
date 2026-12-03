@@ -337,6 +337,16 @@ void perf_scene_now(char *out, size_t cap) {
     plat_mutex_unlock(&seg_lock);
 }
 
+void perf_scene_name(const char *name) {
+    static volatile int32_t told;
+    plat_mutex_lock(&seg_lock);
+    snprintf(scene_now, sizeof scene_now, "%s", name ? name : "");
+    plat_mutex_unlock(&seg_lock);
+    if (name && *name && !plat_xchg32(&told, 1))
+        rt_log("scene: %s is the first area loaded; from here a lost device's fatal line names the last area loaded "
+               "(each load's own line needs NX2SARIA_TRACE=perf)", name);
+}
+
 void perf_scene(const char *name) {
     __atomic_store_n(&area_load_ns, plat_now_ns(), __ATOMIC_RELAXED);
     plat_mutex_lock(&seg_lock);

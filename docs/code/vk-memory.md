@@ -1756,7 +1756,8 @@ over.
 
 And no pass runs while the texture pool makes an area's textures (`vk_exec_pool_loading`: the frames are held, and a
 freeze in the load's frame took 32.4 ms) nor for `NX2SARIA_FREEZE_LOAD_HOLD_MS` (default 3000; 0: off) after that or
-after an area's load (`perf_area_load_ns`), when the loaders write and the driver imports the new memory. The regions
+after an area's load (`perf_area_load_ns`, set only with `NX2SARIA_TRACE=perf` or the stutter map, so in other
+sessions only the texture pool's load holds), when the loaders write and the driver imports the new memory. The regions
 that go idle meanwhile stay queued and are frozen after it; until then their write-watch queries go on, a few
 microseconds per MiB per submission for those seconds. `runtime/freeze_hold.h` has the rules.
 

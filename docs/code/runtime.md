@@ -715,7 +715,9 @@ timing (the waits of the render thread). How to read its lines: [performance.md]
   snapshot, and starts one named `name` (the input script's `MARK` lines, `runtime/input/input.c`). `perf_scene()` notes
   an area's load (`runtime/hle/romfs.c`, the area's static placement file) and takes the memory snapshot once no area
   has loaded for 10 s.
-- `perf_area_load_ns()`: `plat_now_ns()` of the last `perf_scene()` (any trace setting), 0 before the first.
+- `perf_area_load_ns()`: `plat_now_ns()` of the last `perf_scene()`, 0 before the first. `perf_scene()` runs only with
+  `NX2SARIA_TRACE=perf` or the stutter map (`runtime/hle/romfs.c` `scene_note()`), so elsewhere it stays 0.
+- `perf_scene_name()`: an area's name alone, in every session, for a lost device's fatal line.
 - `PerfSizes` and the "mem: sizes" lines (`runtime/diag/perf.c` `sizes_log()`): the entries and bytes of the caches,
   pools and tables no other line gives, every 600 presents and with each memory snapshot. Each subsystem's `*_sizes`
   function (weak no-ops in `runtime/diag/perf.c`) adds its own with `perf_size()`, taking its locks briefly on the
