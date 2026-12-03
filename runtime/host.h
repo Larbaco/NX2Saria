@@ -332,6 +332,8 @@ int rt_patch_enabled(int set);
 void rt_patch_disable(int set);
 void rt_patch_switch(int set, int on);
 int rt_patch_write_sites(int set);
+int rt_patch_cave_set(uint64_t pc);
+const char *rt_patch_set_name(int set);
 void *rt_patch_page(void);
 void frame_step_init(void);
 int frame_step_realtime(void);

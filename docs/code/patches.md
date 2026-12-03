@@ -69,14 +69,22 @@ page opened and sealed again around each; the count. Only the sets of a mod with
 A set with a row in the settings table takes its default from there (`cfg_meta()`, `cfg_bool()`); the generated default
 serves the rest.
 
+### `rt_patch_cave_set()`, `rt_patch_set_name()`
+
+`rt_patch_cave_set()`: the set whose code cave holds `pc`, -1 when none does (a game without caves has none).
+`rt_patch_set_name()`: a set's name as `patches.h` has it (`mod_<FNV-1a>`), "" for an index out of range.
+`runtime/patches/mods.c` `mods_cave_dispatch_fail()` finds the mod by them.
+
 ### `caves_write()`
 
 The code caves of the mods' ExeFS patches (`tools/exefs_patches.py`, `recomp/patches.py` `cave` lines), when the
 generated `patches.h` has any (`RT_PATCH_CAVES`). The generator lifted them as code, so they never run from guest
 memory, but their code reads its own data there (name tables, flag bytes, with `adr`), so the words go into main's
-padding between `.text` and `.rodata` as the patch file has them. The loader sealed main read-only (`runtime/loader.c`
+padding between `.text` and `.rodata`, or into the zeros between two functions inside `.text`, as the patch file has
+them. The loader sealed main read-only (`runtime/loader.c`
 `seal()`); the pages of each run are opened for its copy and sealed again, so nothing between two runs is touched. They are written whether their sets are
-on or not: nothing but the caves' own code reads that padding, and a set that is off never enters its caves. One line
+on or not: nothing but the caves' own code reads that padding or those zeros between functions, which the game never
+runs, and a set that is off never enters its caves. One line
 says how many bytes (`RT_PATCH_CAVE_BYTES`: a cave two sets share counts once), where and for which sets.
 
 ## `runtime/patches/cheats.h`
@@ -355,6 +363,12 @@ its ExeFS patch files; `overrides` the port's own patch sets its patches replace
 - `mods_plugin_init_mark()`: the mark `build-cache/plugin-init-<name>` made while the plugin's `DT_INIT` runs
   (`runtime/boot.c` `plugin_inits()`) and removed after; a line when it cannot be written, since a stop there would then
   not keep the mod off.
+- `mods_cave_dispatch_fail()`: `runtime/dispatch.c` `rt_dispatch()` found no function at `pc`, or `runtime/main.c`
+  `rt_udf()` trapped there. When `pc` is in a code
+  cave of a mod's set (`runtime/patches/patches.c` `rt_patch_cave_set()`), it writes the mark
+  `build-cache/mod-stopped-<FNV-1a of the mod's name>` (`mod_mark_path()`), logs a line and returns the mod's name for
+  the fatal; NULL otherwise. `scan_cb()` at the next start finds the mark: the mod is `MOD_PLUGIN_FAILED` for that
+  start, with its own note, and the mark goes, so the start after that tries it again.
 
 ## `runtime/patches/mods.c`
 
@@ -382,8 +396,8 @@ has it. A second folder of a name already listed is left out with a line.
 Code modules (plugins): an `exefs/subsdk0` to `subsdk9` file is lifted with the game when the build took it
 (`tools/mod_plugins.py`, `build-cache/plugins.status`, the format of `exefs.status`); a mod whose module the build
 refused, or whose `exefs/main` would replace the game's, is unusable with the reason; one the build has not seen waits
-for the next build (`MOD_PLUGIN_LATER`); one whose `DT_INIT` did not finish last time is off for this start
-(`MOD_PLUGIN_FAILED`).
+for the next build (`MOD_PLUGIN_LATER`); one whose `DT_INIT` did not finish last time, or whose code jumped into its
+cave where the build lifted nothing, is off for this start (`MOD_PLUGIN_FAILED`).
 
 ExeFS patch files: an `.ips` or `.pchtxt` file in the exefs folder or in `atmosphere/exefs_patches/<name>/` is for the
 game when its build id is main's (an IPS file's name, a pchtxt file's `@nsobid` line); others are another version's and

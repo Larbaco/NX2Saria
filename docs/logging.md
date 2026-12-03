@@ -232,7 +232,7 @@ Files are under `runtime/`; the first three by number of lines, `...` when there
 | `menu_mouse:` | Mouse in the menus (docs/menu-mouse.md) | `menu_mouse.c` |
 | `menu_sound:` | Menu sounds | `menu_sound.c` |
 | `mic:` | Microphone for the ocarina (docs/audio-input.md) | `ov_audio_input.c` |
-| `mods:` | Mods folder; per ExeFS patch file built in with code caves, their bytes; per plugin built in, its size and entry points, the words written into main for it, its `DT_INIT` (time, main's words it changed, or still running after 10 s) | `mods.c`, `romfs.c`, `boot.c` |
+| `mods:` | Mods folder; per ExeFS patch file built in with code caves, their bytes; per plugin built in, its size and entry points, the words written into main for it, its `DT_INIT` (time, main's words it changed, or still running after 10 s); a mod whose code jumped into its own cave where the build lifted nothing, and its mod off at the next start | `mods.c`, `romfs.c`, `boot.c` |
 | `motion:` | Gyro motion settings and calibration (docs/gyro.md) | `input.c`, `motion_fusion.c` |
 | `motion direct:` | Motion vectors: direct shape bindings | `motion_owner.c` |
 | `motion owner:` | Motion vectors: how the player's models are read before each submission, and what it costs | `motion_owner.c` |

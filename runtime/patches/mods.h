@@ -46,3 +46,4 @@ int mods_exefs_pending(uint32_t *key);
 const char *mods_main_build_id(void);
 const ModInfo *mods_plugin(const char *name);
 void mods_plugin_init_mark(const char *name, int running);
+const char *mods_cave_dispatch_fail(uint64_t pc);

@@ -10,6 +10,7 @@ from layout import FIRST_BASE  # noqa: E402
 from lifter import Lifter, Unsupported  # noqa: E402
 from nso import Nso  # noqa: E402
 from patches import cave_code  # noqa: E402
+from module import function_starts  # noqa: E402
 from mod_files import cheat_files  # noqa: E402
 
 DESCRIPTION = ('Cheat files to code patch sets: the code cheats of the mods\' Atmosphere cheat files become patch '
@@ -111,6 +112,7 @@ class Main:
         self.text = n.text
         self.code_end = n.rodata[0]
         self.lifter = Lifter(BASE, 'c')
+        self.starts = function_starts(n, self.image)
 
     def in_text(self, off):
         return self.text[0] <= off < self.text[0] + self.text[1] and off % 4 == 0
@@ -120,6 +122,14 @@ class Main:
 
     def in_padding(self, off):
         return self.text[0] + self.text[1] <= off < self.code_end and off % 4 == 0
+
+    def zero_run(self, off):
+        lo, hi, end = off, off, self.text[0] + self.text[1]
+        while lo > self.text[0] and self.word(lo - 4) == 0:
+            lo -= 4
+        while hi < end and self.word(hi) == 0:
+            hi += 4
+        return lo, hi
 
     def word(self, off):
         return struct.unpack_from('<I', self.image, off)[0]
@@ -203,7 +213,7 @@ def convert_lifting_caves(main, writes):
         raise ValueError(f'an instruction the lifter cannot take: {e}') from None
     if lifted:
         entries = {t for a, repl in sites.items() for t in (branch_target(repl[-1], a),) if t in lifted}
-        cave_code(lifted, entries, main.lift, BASE, strict='main')
+        cave_code(lifted, entries, main.lift, BASE, strict='main', computed=[])
     return sites, lifted
 
 
@@ -248,10 +258,23 @@ def _convert(main, writes, lifted):
 
 
 def lift_caves(main, writes, caves, target, lifted):
-    inside = next((x for x in sorted(caves) if not main.in_padding(x)), None)
-    if inside is not None:
-        raise ValueError(f'the code cave at main+{target:X} cannot be inlined, and main+{inside:X} of its code caves is '
-                         f'inside .text, where they cannot be lifted')
+    def falls(a):
+        return a in writes and writes[a] != main.word(a) and main.lift(writes[a], a).kind not in ('b', 'br', 'ret',
+                                                                                                    'trap')
+    end, seen = main.text[0] + main.text[1], []
+    for x in sorted(caves):
+        if main.in_padding(x) or any(z0 <= x < z1 for z0, z1 in seen[-1:]):
+            continue
+        z0, z1 = main.zero_run(x)
+        seen.append((z0, z1))
+        if z1 != end and z1 not in main.starts:
+            raise ValueError(f'the code cave at main+{target:X} cannot be inlined, and main+{x:X} of its code caves is in '
+                             f'zeros inside a function of the game (main+{z0:X}..{z1:X} ends at no function start)')
+        if falls(z0 - 4):
+            raise ValueError(f'its code at main+{z0 - 4:X} runs from the end of a game function on into the zeros after it')
+        if z1 != end and z1 in writes and writes[z1] != main.word(z1) and falls(z1 - 4):
+            raise ValueError(f'its code at main+{z0:X} starts in the zeros between two functions and runs on into the '
+                             f'next one at main+{z1:X}')
     lifted.update((x, writes[x]) for x in caves)
 
 

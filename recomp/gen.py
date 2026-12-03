@@ -301,11 +301,10 @@ class Emitter:
         return reads, alts[0][1]
 
     def in_cave(self, a):
-        r = getattr(self.mod, 'cave_range', None)
-        return r is not None and r[0] <= a < r[1]
+        return any(lo <= a < hi for lo, hi in getattr(self.mod, 'cave_spans', ()))
 
     def enters_cave(self, entry, end):
-        if getattr(self.mod, 'cave_range', None) is None:
+        if not getattr(self.mod, 'cave_spans', ()):
             return False
         if self.in_cave(entry):
             return True

@@ -149,6 +149,23 @@ void rt_patch_switch(int set, int on) {
     if (set >= 0 && set < RT_PATCH_COUNT) __atomic_store_n(&rt_patch_on[set], (uint8_t)(on != 0), __ATOMIC_RELAXED);
 }
 
+int rt_patch_cave_set(uint64_t pc) {
+#ifdef RT_PATCH_CAVES
+    for (size_t i = 0; i < sizeof caves / sizeof *caves; i++)
+        if (pc >= caves[i].at && pc < caves[i].at + 4ull * caves[i].count) return caves[i].set;
+#endif
+    (void)pc;
+    return -1;
+}
+
+const char *rt_patch_set_name(int set) {
+#if RT_PATCH_COUNT
+    if (set >= 0 && set < RT_PATCH_COUNT) return sets[set].name;
+#endif
+    (void)set;
+    return "";
+}
+
 int rt_patch_write_sites(int set) {
 #ifdef RT_PATCH_MOD_SITES
     static const struct { int set; uint64_t at; uint32_t word; } sites[] = {
