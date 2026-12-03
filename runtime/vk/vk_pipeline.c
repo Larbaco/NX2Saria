@@ -21,6 +21,7 @@
 #include "vk_build_gate.h"
 #include "vk_cache_file.h"
 #include "vk_cache_stamp.h"
+#include "vk_dyn_vertex.h"
 #include "vk_play_gate.h"
 #include "vk_exec.h"
 #include "vk_save_retry.h"
@@ -66,7 +67,7 @@ static struct {
     volatile uint64_t held[2];
     int fold;
     int base_at_exit;
-    volatile uint64_t play_made;
+    volatile uint64_t play_made, cache_taken;
     int pv_last;
     VkShaderStageFlags sg32_stages;
     int reconverge;
@@ -532,6 +533,7 @@ static VkResult pipe_create_in(int kind, void *ci, VkPipeline *pipe, VkPipelineC
         hd->flags = flags | VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
         r = pipe_create_one(kind, ci, pipe, cache);
         hd->flags = flags;
+        if (r == VK_SUCCESS && *pipe) __atomic_fetch_add(&P.cache_taken, 1, __ATOMIC_RELAXED);
         if (r == VK_PIPELINE_COMPILE_REQUIRED) {
             r = pipe_create_one(kind, ci, pipe, P.play);
             if (r == VK_SUCCESS && *pipe) __atomic_fetch_add(&P.play_made, 1, __ATOMIC_RELAXED);
@@ -588,7 +590,8 @@ VkResult vk_pipeline_create_foreign(VkDevice dev, int compute, uint32_t n, const
             hd->flags = flags | VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
             ri = foreign_one(dev, compute, cache, 1, ci, alloc, &out[i]);
             hd->flags = flags;
-            if (ri == VK_SUCCESS) __atomic_fetch_add(&FP.from_cache, 1, __ATOMIC_RELAXED);
+            if (ri == VK_SUCCESS)
+                __atomic_fetch_add(&FP.from_cache, 1, __ATOMIC_RELAXED), __atomic_fetch_add(&P.cache_taken, 1, __ATOMIC_RELAXED);
         }
         if (ri == VK_PIPELINE_COMPILE_REQUIRED) {
             ri = foreign_one(dev, compute, P.play, 1, ci, alloc, &out[i]);
@@ -1098,15 +1101,12 @@ static int ensure_init(void) {
     } else {
         rt_log("vk_pipeline: descriptor update templates unavailable: sets are written with write structs");
     }
-    const char *dv = cfg_get("NX2SARIA_VK_DYN_VERTEX");
-    int intel_legacy = c->props.vendorID == 0x8086 && c->props.apiVersion <= VK_MAKE_API_VERSION(0, 1, 3, 215);
-    int dv_on = dv && *dv ? strcmp(dv, "0") != 0 : !intel_legacy && !vk_caps.amd_llpc;
+    const char *dv_why = NULL;
+    int dv_on = dyn_vertex_wanted(cfg_get("NX2SARIA_VK_DYN_VERTEX"), c->props.vendorID, c->props.apiVersion,
+                                  vk_caps.amd_llpc, vk_caps.amd_sc, &dv_why);
     P.dyn_vi = dv_on && c->has_vertex_input_dynamic_state && PROC(set_vi, "vkCmdSetVertexInputEXT");
     if (!dv_on && c->has_vertex_input_dynamic_state)
-        rt_log("vk_pipeline: dynamic vertex input off (%s)",
-               dv && *dv ? "NX2SARIA_VK_DYN_VERTEX=0"
-               : intel_legacy ? "Intel's older Windows driver draws nothing with it"
-               : "AMD's driver compiles pipelines that have it again at every boot");
+        rt_log("vk_pipeline: dynamic vertex input off (%s): the vertex layout is part of each pipeline", dv_why);
     if (c->has_eds3) {
         P.dyn_clamp = e3.extendedDynamicState3DepthClampEnable && P.f_depth_clamp && PROC(set_clamp, "vkCmdSetDepthClampEnableEXT");
         P.dyn_poly = e3.extendedDynamicState3PolygonMode && PROC(set_poly, "vkCmdSetPolygonModeEXT");
@@ -3265,6 +3265,14 @@ static void fb_note(int kind, const VkPipelineCreationFeedback *fb) {
     if (hit) FB.hit_ms[kind] += ms;
     else FB.miss_ms[kind] += ms;
     plat_mutex_unlock(&FB.lock);
+}
+
+static void play_counts_log(const char *when) {
+    if (!P.play) return;
+    uint64_t taken = __atomic_load_n(&P.cache_taken, __ATOMIC_RELAXED), made = __atomic_load_n(&P.play_made, __ATOMIC_RELAXED);
+    rt_log("vk_pipeline: pipelines %s: %llu taken from the cache files without compiling, %llu compiled into %s (%.0f%% "
+           "taken)", when, (unsigned long long)taken, (unsigned long long)made, P.play_path,
+           taken + made ? 100.0 * (double)taken / (double)(taken + made) : 0.0);
 }
 
 static void fb_log(const char *when) {
@@ -5705,6 +5713,7 @@ static void prewarm_run(void) {
                "translations and %zu were translated now; a recorded pipeline is compiled again only where its shaders' "
                "translation changed, which the pipeline-cache.bin hits below show", u, carried, fresh);
     fb_log("after the boot prewarm");
+    play_counts_log("after the boot prewarm");
     vk_mem_stage_log("the recorded pipelines' prebuild");
     vk_pipeline_prewarm_marker_clear();
     lb_start(pr_hist, fs_hist);
@@ -8265,6 +8274,7 @@ void vk_pipeline_save(void) {
 void vk_pipeline_save_exit(void) {
     journal_close();
     if (plat_cas32(&LW.running, 0, 0) > 0 && !plat_xchg32(&LW.stop, 1)) lw_keep_progress();
+    if (P.ready) play_counts_log("in this run, at exit");
     save_with(SAVE_WAIT_MS, 1);
 }
 
