@@ -154,6 +154,7 @@ int vk_pass_marks_read(uint32_t *started, uint32_t *finished);
 const VkPassMark *vk_pass_mark_record(uint32_t id);
 void vk_pass_marks_format(const char *source, uint32_t started, uint32_t finished, char *o, size_t size);
 void vk_pass_marks_report(void);
+void vk_pass_marks_hung(char *out, size_t size);
 extern int vk_draw_marks_on;
 void vk_draw_mark(VkCommandBuffer cb, const VkPassMark *m, const GfxShader *vs, const GfxShader *fs, uint32_t draw);
 

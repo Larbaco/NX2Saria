@@ -1190,6 +1190,12 @@ Takes the sums since the last present and adds them to the window.
 "; on any thread: file reads 12.3 ms (40, 5.1 MiB, longest 2.0 ms), ..." for the kinds with work, appended to the
 line.
 
+### `perf_scene_now()`
+
+The last area `perf_scene()` was told of (`scene_now`, kept whether or not `NX2SARIA_TRACE=perf` is on), for the fatal
+line of a lost device (`runtime/vk/vk_device.c` `vk_device_lost_check()`): "no scene yet" before the first, and "a scene
+not readable now" when `seg_lock` is held, so that the report of a lost device never waits for it.
+
 ### `perf_segment()`, `perf_scene()`
 
 `NX2SARIA_TRACE=perf` segments and scenes. The present thread keeps the running segment's frame times in 50 us bins

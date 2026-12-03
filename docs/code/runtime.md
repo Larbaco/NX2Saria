@@ -3230,7 +3230,9 @@ Whether a pass may run at `now` (the backoff, then the load).
 
 The formats of the fatal lines whose numbers the telemetry must keep: `MEM_COMMIT_FATAL` (`runtime/memory.c`
 `commit_failed()`), `VK_OOM_NOTE` (`runtime/vk/vk_memory.c` `vk_mem_oom_note()`) and the upload submit, replay submit
-and transient buffer lines that end with it (`VK_UPLOAD_FATAL`, `VK_HELD_FATAL`, `VK_TRANSIENT_FATAL`).
+and transient buffer lines that end with it (`VK_UPLOAD_FATAL`, `VK_HELD_FATAL`, `VK_TRANSIENT_FATAL`), and the lost
+device's line (`VK_LOST_FATAL`, `runtime/vk/vk_device.c` `vk_device_lost_check()`), which cuts where the loss was seen to
+100 characters and the area to 40.
 `FATAL_KEPT_CHARS`, 300, is what the telemetry server keeps of a fatal line (`telemetry/src/validate.ts`). A header of
 its own so that `tests/fatal_numbers_check.py` makes each line with its widest numbers and checks that they end within
 those characters; a number placed after a long text is lost to every session the telemetry receives.

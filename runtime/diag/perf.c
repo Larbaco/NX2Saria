@@ -325,8 +325,23 @@ static volatile uint64_t area_load_ns;
 
 uint64_t perf_area_load_ns(void) { return __atomic_load_n(&area_load_ns, __ATOMIC_RELAXED); }
 
+static char scene_now[64];
+
+void perf_scene_now(char *out, size_t cap) {
+    if (!cap) return;
+    if (!plat_mutex_trylock(&seg_lock)) {
+        snprintf(out, cap, "a scene not readable now");
+        return;
+    }
+    snprintf(out, cap, "%s", scene_now[0] ? scene_now : "no scene yet");
+    plat_mutex_unlock(&seg_lock);
+}
+
 void perf_scene(const char *name) {
     __atomic_store_n(&area_load_ns, plat_now_ns(), __ATOMIC_RELAXED);
+    plat_mutex_lock(&seg_lock);
+    snprintf(scene_now, sizeof scene_now, "%s", name ? name : "");
+    plat_mutex_unlock(&seg_lock);
     stutter_area(name);
     if (!(rt_trace & RT_TRACE_PERF)) return;
     char wb[24];

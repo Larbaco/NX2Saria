@@ -1,5 +1,6 @@
 # needs: exe, gpu
 # args: {exe}
+import re
 import subprocess
 import sys
 import time
@@ -14,7 +15,9 @@ threads report a loss at the same moment. Checked here:
   - with the device marked lost no callback runs, no value counts as done, and the submit, upload and wait paths return
     at once;
   - the process ends with exit code 72 (dispatch.h RT_LOST_EXIT), with one device report and one FATAL line, well
-    before the watchdog's 10 seconds.
+    before the watchdog's 10 seconds;
+  - the FATAL line names, after where the loss was seen, the last area loaded and what the GPU last started (the probe
+    loads no area and starts no pass: "no scene yet", "no pass marks" or "before the first pass").
 
 What a driver answers after a real loss is not covered.
 
@@ -55,6 +58,9 @@ def main():
     check(code == LOST_EXIT, 'exit code %d, expected %d' % (code, LOST_EXIT))
     fatal = [ln for ln in lines if ln.startswith('FATAL: ')]
     check(len(fatal) == 1 and 'the GPU device was lost' in fatal[0], '%d FATAL lines, expected one: %s' % (len(fatal), fatal))
+    check(len(fatal) == 1 and re.search(r'\(seen at: [^)]*\) in [^,]+, (no pass marks|before the first pass|(in|after) a '
+                                        r'(pass|dispatch|pass whose record is gone))', fatal[0]),
+          'the FATAL line does not name the area and what the GPU last started: %s' % fatal)
     reports = [ln for ln in lines if 'video memory when the device was lost' in ln]
     check(len(reports) == 1, '%d device reports, expected one' % len(reports))
     took = ended - reported_at if reported_at else -1
