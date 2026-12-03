@@ -63,6 +63,16 @@ The slots from +0xf50 to +0xff0 not named here belong to other sets (`runtime/in
 A set with a row in the settings table takes its default from there (`cfg_meta()`, `cfg_bool()`); the generated default
 serves the rest.
 
+### `caves_write()`
+
+The code caves of the mods' ExeFS patches (`tools/exefs_patches.py`, `recomp/patches.py` `cave` lines), when the
+generated `patches.h` has any (`RT_PATCH_CAVES`). The generator lifted them as code, so they never run from guest
+memory, but their code reads its own data there (name tables, flag bytes, with `adr`), so the words go into main's
+padding between `.text` and `.rodata` as the patch file has them. The loader sealed main read-only (`runtime/loader.c`
+`seal()`); the pages of each run are opened for its copy and sealed again, so nothing between two runs is touched. They are written whether their sets are
+on or not: nothing but the caves' own code reads that padding, and a set that is off never enters its caves. One line
+says how many bytes (`RT_PATCH_CAVE_BYTES`: a cave two sets share counts once), where and for which sets.
+
 ## `runtime/patches/cheats.h`
 
 Cheats of the mods' Atmosphere cheat files: `mods\<mod>\cheats\<build id>.txt` of each enabled mod, switched from the
@@ -383,7 +393,7 @@ the next build (the launcher's Play), and its mod stays off until then.
 ### `exefs_file_cb()`, `exefs_patches_cb()`, `exefs_check()`, `scan_cb()`
 
 - `exefs_file_cb()`: one file of an exefs folder: its build, then its status line. Its context holds the folder listed
-  and its path in the mod.
+  and its path in the mod. A file built in with a note (the bytes of code caves it lifted) gets a line with it.
 - `exefs_patches_cb()`: `atmosphere/exefs_patches/<name>/` of a mod: each `<name>` folder's files.
 - `exefs_check()`: the ExeFS patch files of mod `m` (folder `path`): 1 when one cannot be applied.
 - `scan_cb()`: one mod folder of the scan. A symbolic link or junction to a folder is a mod, as the build's tools see
