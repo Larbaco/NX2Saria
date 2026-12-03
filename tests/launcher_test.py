@@ -6937,6 +6937,13 @@ class TelemetryHiddenTest(Tmp):
         a.question_end("don't send")
 
 
+def _fnv_hex(text):
+    h = 0x811C9DC5
+    for b in text.encode():
+        h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
+    return f'{h:08X}'
+
+
 class ModsTest(Tmp):
     def setUp(self):
         super().setUp()
@@ -6986,12 +6993,22 @@ class ModsTest(Tmp):
 
     def test_what_the_game_cannot_use_is_named(self):
         self.file('Plugin/exefs/subsdk9')
+        self.file('Refused/exefs/subsdk8')
+        self.file('Main/exefs/main')
+        self.file('0400486024DEC000/Lichii/romfs/x')
+        key = _fnv_hex('Refused/exefs/subsdk8')
+        (self.game / 'build-cache').mkdir(exist_ok=True)
+        (self.game / 'build-cache' / 'plugins.status').write_text(
+            f'{key}\t00000000\tunsupported\tsubsdk8\tit has no DT_INIT, so nothing would start it\n')
         self.file('Other/atmosphere/contents/01007EF00011E000/romfs/x')
         self.file('Readme only/readme.txt')
         self.file('Old patch/exefs/0123456789ABCDEF0123456789ABCDEF.ips', 'PATCHEOF')
         self.file('Patch/exefs/E0F3CCFAF50065AE4EA01EB5AEB13B1A.ips', 'PATCHEOF')
         found = {m.name: m for m in self.mods.scan(self.game)}
-        self.assertIn('code module', found['Plugin'].problem)
+        self.assertEqual((found['Plugin'].problem, found['Plugin'].plugins), ('', 1))
+        self.assertIn('no DT_INIT', found['Refused'].problem)
+        self.assertIn('exefs/main', found['Main'].problem)
+        self.assertEqual(found['Lichii'].problem, '')
         self.assertIn('01007EF00011E000', found['Other'].problem)
         self.assertIn('nothing the game reads', found['Readme only'].problem)
         self.assertIn('another version', found['Old patch'].problem)

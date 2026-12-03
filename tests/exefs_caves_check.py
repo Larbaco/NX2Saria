@@ -132,7 +132,7 @@ class FakeNso:
         self.text, self.rodata, self.data = (0, TEXT_END), (RODATA, 0x100), (0x2000, 0x100)
         self.syms = [(f'f{at:x}', 0x12, 1, at, 4 * len(ws)) for at, ws in GAME.items()]
         self.relocs = []
-        self.eh_start = 0
+        self.eh_start = self.eh_end = 0
 
 
 def pchtxt(writes):
@@ -266,7 +266,7 @@ def main():
         refused(tmp, mods, text, f'cave mod_x main {F_C:x} 1', 'outside the padding')
 
         fns = sorted(starts)
-        gen._worker_init({'main': (str(tmp / 'main'), BASE)}, {'main': np.array(fns)}, table, {}, 1)
+        gen._worker_init({'main': (str(tmp / 'main'), BASE, False)}, {'main': np.array(fns)}, table, {}, 1)
         e = gen._emitter('main')
         expect(e.mod.hi == BASE + RODATA and e.mod.cave_seeds, 'the worker\'s module has no caves')
         chunk = gen.chunk_text('main', 0, e, list(zip(fns, fns[1:] + [e.mod.hi])))

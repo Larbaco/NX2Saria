@@ -29,9 +29,11 @@ def _read_encoded(img, off, enc, pc_base):
 
 
 class Module:
-    def __init__(self, name, path, base, simd='c'):
+    def __init__(self, name, path, base, simd='c', plugin=False):
         self.name = name
         self.nso = Nso(str(path))
+        if self.nso.eh_end <= self.nso.eh_start:
+            self.nso.eh_start = 0
         self.base = base
         n = self.nso
         self.image = bytes(n.image)
@@ -42,6 +44,7 @@ class Module:
         self._cache = OrderedDict()
         self.cave_seeds = ()
         self.cave_range = None
+        self.plugin = plugin
 
 
     def add_caves(self, words, entries):
@@ -126,4 +129,6 @@ class Module:
             if typ == R_AARCH64_RELATIVE:
                 starts.add(self.base + add)
         starts.update(self.cave_seeds)
+        if self.plugin and 12 in self.nso.dyn:
+            starts.add(self.base + self.nso.dyn[12])
         return sorted(a for a in starts if self.in_text(a))

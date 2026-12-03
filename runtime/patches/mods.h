@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 
-enum { MOD_ROMFS = 1, MOD_EXEFS = 2, MOD_SUBSDK = 4, MOD_CHEATS = 8 };
+enum { MOD_ROMFS = 1, MOD_EXEFS = 2, MOD_SUBSDK = 4, MOD_CHEATS = 8, MOD_MAIN = 16 };
 typedef enum {
     MOD_OK,
     MOD_EMPTY,
@@ -10,6 +10,8 @@ typedef enum {
     MOD_EXEFS_UNSUPPORTED,
     MOD_EXEFS_OTHER,
     MOD_BAD_NAME,
+    MOD_PLUGIN_LATER,
+    MOD_PLUGIN_FAILED,
 } ModProblem;
 
 typedef struct {
@@ -28,6 +30,8 @@ typedef struct {
     int nsets;
     uint32_t sets[16];
     char overrides[256];
+    int nplugins;
+    char plugins[4][8], plugin_files[4][8];
 } ModInfo;
 
 void mods_scan(void);
@@ -40,3 +44,5 @@ int mods_changed(void);
 void mods_exefs_switch(void);
 int mods_exefs_pending(uint32_t *key);
 const char *mods_main_build_id(void);
+const ModInfo *mods_plugin(const char *name);
+void mods_plugin_init_mark(const char *name, int running);

@@ -22,7 +22,7 @@ import memgate  # noqa: E402
 import patches  # noqa: E402
 import regs  # noqa: E402
 from check_content import GENERATED_MARKER  # noqa: E402
-from layout import layout, write as write_layout  # noqa: E402
+from layout import layout, module_paths, write as write_layout  # noqa: E402
 from lifter import hx  # noqa: E402
 from module import Module  # noqa: E402
 
@@ -534,8 +534,8 @@ def _worker_init(mods, starts, table, opts, jobs):
 def _emitter(name):
     e = _W['emitters'].get(name)
     if e is None:
-        path, base = _W['mods'][name]
-        mod = Module(name, path, base, 'c')
+        path, base, plugin = _W['mods'][name]
+        mod = Module(name, path, base, 'c', plugin)
         patches.add_caves(_W['patches'], mod, name)
         e = _W['emitters'][name] = Emitter(mod, set(_W['starts'][name].tolist()),
                                            _W['patches'].for_module(name, base),
@@ -744,6 +744,7 @@ def main():
     ap.add_argument('--exefs', type=Path, required=True)
     ap.add_argument('--out', type=Path, required=True)
     ap.add_argument('--modules', default='main,subsdk0,sdk')
+    ap.add_argument('--plugins', type=Path, help='a folder of mods\' code modules, lifted after the sdk')
     ap.add_argument('--jobs', type=int, help='emit workers (default: by free memory and CPU count)')
     ap.add_argument('--limit', type=int, default=0, help='emit only the first N functions of each module')
     ap.add_argument('--chunk-fns', type=int, default=3000, help='functions per chunk at most')
@@ -761,11 +762,13 @@ def main():
     opts = {'reg_locals': args.reg_locals, 'callee_saved': not args.no_callee_saved_trust}
 
     t0 = time.perf_counter()
-    mods = layout(args.exefs)
+    mods = layout(args.exefs, args.plugins)
     write_layout(mods, args.out)
     table = patches.load(args.patches, mods) if args.patches else patches.Table()
-    write_if_changed(args.out / 'patches.h', patches.header_text(table, GENERATED_MARKER))
-    want = args.modules.split(',')
+    write_if_changed(args.out / 'patches.h', patches.header_text(table, GENERATED_MARKER,
+                                                                 bool(module_paths(args.plugins))))
+    plugins = {p.name: p for p in module_paths(args.plugins)}
+    want = args.modules.split(',') + sorted(plugins)
     unknown = set(want) - {n for n, _, _ in mods}
     if unknown:
         raise SystemExit(f'not in {args.exefs}: {", ".join(sorted(unknown))}')
@@ -775,8 +778,8 @@ def main():
         if name not in want:
             continue
         t = time.perf_counter()
-        path = args.exefs / name
-        mod = Module(name, path, base, 'c')
+        path = plugins.get(name, args.exefs / name)
+        mod = Module(name, path, base, 'c', name in plugins)
         patches.check(table, mod, name)
         caves = patches.add_caves(table, mod, name)
         if caves:
@@ -793,7 +796,7 @@ def main():
         for number, (i0, i1) in enumerate(chunks):
             fns = list(zip(abs_starts[i0:i1].tolist(), ends[i0:i1].tolist()))
             tasks.append((int(cost[i0:i1].sum()), (name, number, str(moddir / f'{name}_{number:04d}.c'), fns)))
-        paths[name] = (str(path), base)
+        paths[name] = (str(path), base, name in plugins)
         starts_abs[name] = abs_starts
         info[name] = {'base': base, 'lo': mod.lo, 'hi': mod.hi, 'emitted': abs_starts[:n].tolist(),
                       'chunks': len(chunks), 'discover': dstats, 'discover_seconds': time.perf_counter() - t,

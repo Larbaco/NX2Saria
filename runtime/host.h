@@ -210,6 +210,7 @@ void mem_kernel_free(void *p, uint64_t size);
 typedef struct {
     const char *name; uint64_t base, size, text_end, data_off;
     uint64_t init, init_array, init_array_size, ctor_flag;
+    const char *plugin_of;
 } RtLoaded;
 void ldr_load(const char *exefs_dir);
 int ldr_count(void);
@@ -327,6 +328,7 @@ int rt_patch_set(const char *name);
 int rt_patch_enabled(int set);
 void rt_patch_disable(int set);
 void rt_patch_switch(int set, int on);
+int rt_patch_write_sites(int set);
 void *rt_patch_page(void);
 void frame_step_init(void);
 int frame_step_realtime(void);

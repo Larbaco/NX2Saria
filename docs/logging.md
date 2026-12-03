@@ -220,7 +220,7 @@ Files are under `runtime/`; the first three by number of lines, `...` when there
 | `kernel:` | Kernel emulation: handles, waits, threads | `kernel.c` |
 | `libs:` | Libraries loaded into the process | `main.c` |
 | `loaded` | Each module loaded (loader), no colon | `loader.c` |
-| `loader:` | Module loader: relocations, imports | `loader.c` |
+| `loader:` | Module loader: relocations, imports, a mod's plugin left out | `loader.c` |
 | `log:` | The log itself: path, log thread, slow writes, personal folders written short, a stderr lock given up at the end | `main.c`, `log_privacy.c`, `logq.c` |
 | `longjmp` | Guest longjmp debug lines, no colon | `guest_setjmp.c` |
 | `lowlat:` | Low latency mode (Reflex, anti-lag) | `vk_lowlat.c` |
@@ -232,7 +232,7 @@ Files are under `runtime/`; the first three by number of lines, `...` when there
 | `menu_mouse:` | Mouse in the menus (docs/menu-mouse.md) | `menu_mouse.c` |
 | `menu_sound:` | Menu sounds | `menu_sound.c` |
 | `mic:` | Microphone for the ocarina (docs/audio-input.md) | `ov_audio_input.c` |
-| `mods:` | Mods folder; per ExeFS patch file built in with code caves, their bytes | `mods.c`, `romfs.c` |
+| `mods:` | Mods folder; per ExeFS patch file built in with code caves, their bytes; per plugin built in, its size and entry points, the words written into main for it, its `DT_INIT` (time, main's words it changed, or still running after 10 s) | `mods.c`, `romfs.c`, `boot.c` |
 | `motion:` | Gyro motion settings and calibration (docs/gyro.md) | `input.c`, `motion_fusion.c` |
 | `motion direct:` | Motion vectors: direct shape bindings | `motion_owner.c` |
 | `motion ownership:` | Motion vectors: model ownership | `motion_owner.c` |
