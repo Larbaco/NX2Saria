@@ -698,7 +698,7 @@ static int create_device(void) {
             char until[64] = "";
             if (radv_bug && radv_fixed == MESH_RADV_NO_FIX)
                 snprintf(until, sizeof until, "; no release of this series has the fix yet");
-            else if (radv_bug)
+            else if (radv_fixed != MESH_RADV_NO_FIX)
                 snprintf(until, sizeof until, "; this series has it from %u.%u.%u", dv >> 22, dv >> 12 & 0x3ff, radv_fixed);
             rt_log("vk: mesh path: RADV %u.%u.%u is %s the releases whose task shaders lose the device (Mesa 26.2 and 26.3 "
                    "before their fix%s): mesh_fallback = auto %s", dv >> 22, dv >> 12 & 0x3ff, dv & 0xfff,

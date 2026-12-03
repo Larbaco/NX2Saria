@@ -3563,10 +3563,15 @@ Whether a RADV release is one whose task shaders lose the device.
   device was lost" within seconds of the first mesh draws. A session report shows it on an RX 6800S with Mesa 26.2.7
   after 17 seconds. Mesa's own tracker has it on RX 6000 cards and on the integrated GPUs of the same generation.
 - **The range.** `mesh_radv_task_series` has one row for each release series with the fault, and the patch number of
-  the first release of that series with the fix, or `MESH_RADV_NO_FIX` while none is out. Today both rows are open:
-  26.2.7 and 26.3.1 are the newest releases and neither has the fix, which is on Mesa's main branch since 2026-11-19 and
-  queued for both series. A row gets its number only from a published release that was checked to hold the fix; until
-  then every later release of the series is drawn for through the fallback too, the fixed one included.
+  the first release of that series with the fix, or `MESH_RADV_NO_FIX` while none is out. The fix (mesa!46471, three
+  commits) is on Mesa's main branch since 2026-11-19. 26.2.8, the last release of its series, holds all three (checked
+  in Mesa's git: each "cherry picked from commit" 9df65db8, 48265a5e and 77f46402; 26.2.7 holds none), so 26.2 is
+  fixed from 8. 26.3 stays open: 26.3.1 is its newest release and has none of them (2026-12-03). A row gets its number
+  only from a published release that was checked to hold the fix; until then every later release of the series is
+  drawn for through the fallback too, the fixed one included.
+- **What it gives back.** Inside a series: 1 with `*fixed` its fixed patch (or `MESH_RADV_NO_FIX`). Past the fix: 0,
+  with `*fixed` the fixed patch all the same, so the start line can say why the version is outside. Outside every
+  series: 0, and `*fixed` as it was.
 - **Outside it.** Every release before 26.2.0, and every version that is not of a listed series: a later series
   branches from a main branch that has the fix. A snapshot of the main branch says 27.0.0, and some packagers number
   theirs 26.99.99; both are outside. A snapshot built between 2026-10-16, when the main branch became 27.0.0, and the
@@ -3620,8 +3625,9 @@ as the device's default.
 The log says what was read and what followed from it (`create_device()`, on RADV with mesh shaders only):
 
 - `vk: mesh path: RADV <version> is inside|outside the releases whose task shaders lose the device (...): mesh_fallback
-  = auto takes the mesh fallback|draws mesh programs natively`. Inside, it also says whether the series has a fixed
-  release.
+  = auto takes the mesh fallback|draws mesh programs natively`. It also says whether the series has a fixed release,
+  and from which: inside, "no release of this series has the fix yet" or the fixed one; outside past the fix, "this
+  series has it from 26.2.8".
 - `vk: mesh path: WARNING: mesh_fallback = 0 draws mesh programs natively on this RADV release all the same: the device
   can be lost within seconds`, when the player's setting forces the native path inside the range.
 - The `vk: mesh fallback:` line that follows gives the reason as for the other defaults.

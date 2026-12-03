@@ -13,7 +13,7 @@ typedef struct {
     unsigned major, minor, fixed;
 } MeshRadvSeries;
 
-static const MeshRadvSeries mesh_radv_task_series[] = {{26, 2, MESH_RADV_NO_FIX}, {26, 3, MESH_RADV_NO_FIX}};
+static const MeshRadvSeries mesh_radv_task_series[] = {{26, 2, 8}, {26, 3, MESH_RADV_NO_FIX}};
 
 static inline int mesh_radv_task_in(const MeshRadvSeries *series, int n, unsigned driver_id, unsigned version,
                                     unsigned *fixed) {
@@ -21,9 +21,8 @@ static inline int mesh_radv_task_in(const MeshRadvSeries *series, int n, unsigne
     const unsigned major = version >> 22, minor = version >> 12 & 0x3ff, patch = version & 0xfff;
     for (int i = 0; i < n; i++) {
         if (series[i].major != major || series[i].minor != minor) continue;
-        if (series[i].fixed != MESH_RADV_NO_FIX && patch >= series[i].fixed) return 0;
         if (fixed) *fixed = series[i].fixed;
-        return 1;
+        return series[i].fixed == MESH_RADV_NO_FIX || patch < series[i].fixed;
     }
     return 0;
 }

@@ -3574,10 +3574,11 @@ all, for each device kind and setting. No GPU, no game files, any Python.
   choose it).
 - RADV inside the releases whose task shaders lose the device takes the fallback by default, and `mesh_fallback` = 0
   still draws natively there. The range is checked release by release: the last one before it, the first one in it,
-  each side of a series' fixed release (with a table of its own, since no series has one yet), a series with no fixed
-  release up to its last patch number, the snapshots a packager numbers 26.99.99 and the main branch's 27.0.0, and
-  another driver with the same number. A card without mesh shaders is drawn for as before, and its reason does not
-  name the regression.
+  each side of a series' fixed release (with a table of its own), a series with no fixed release up to its last patch
+  number, the snapshots a packager numbers 26.99.99 and the main branch's 27.0.0, and another driver with the same
+  number. In the game's own table 26.2.7 is inside and 26.2.8 and 26.2.9 are outside (26.2.8 holds the fix, mesa!46471),
+  26.3.0 and 26.3.1 inside. A version past its series' fix still gives the fixed patch (8 for 26.2.8), which the start
+  line names. A card without mesh shaders is drawn for as before, and its reason does not name the regression.
 
 ## `tests/mesh_pipeline_check.c`
 
