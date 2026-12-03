@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../runtime/fatal_text.h"
+#include "../runtime/commit_parts.h"
 #include "../runtime/platform/commit_error.h"
 
 static int fails;
@@ -19,19 +20,39 @@ static void within(const char *what, const char *line, const char *last) {
 }
 
 int main(void) {
-    char reason[320], line[1024], note[256];
+    char reason[320], line[1024], note[256], parts[200];
+    const CommitPart widest[7] = {{"pipe cache", 999999}, {"host VMA", 999998}, {"C heap", 999997},
+                                  {"GPU", 1}, {"heap", 2}, {"maps", 3}, {"other", 4}};
+    commit_parts_text(parts, sizeof parts, 2592000, widest, 7, 2592000);
     snprintf(reason, sizeof reason, "Win32 %u (%s): %s", 1450u, "ERROR_NO_SYSTEM_RESOURCES",
              plat_commit_win_memory_advice(1450));
     snprintf(line, sizeof line, MEM_COMMIT_FATAL, "heap pages on first use", 0xffffffffffffffffull,
-             0xffffffffffffffffull, 18446744073709551615ull, 999999.0, 999999.0, 999999.0, reason);
+             0xffffffffffffffffull, 18446744073709551615ull, 999999.0, 999999.0, 999999.0, parts, reason);
     within("commit", line, "commit 999999 of 999999 MB in use");
     within("commit", line, "this process 999999 MB");
+    within("commit", line, ", 2592000 s in");
+    within("commit", line, "C heap 999997 MB at 2592000 s");
     within("commit", line, "Win32 1450 (ERROR_NO_SYSTEM_RESOURCES)");
     snprintf(reason, sizeof reason, "Win32 %u (%s): %s", 1455u, "ERROR_COMMITMENT_LIMIT", plat_commit_win_memory_advice(1455));
     snprintf(line, sizeof line, MEM_COMMIT_FATAL, "heap pages on first use", 0xffffffffffffffffull,
-             0xffffffffffffffffull, 18446744073709551615ull, 999999.0, 999999.0, 999999.0, reason);
+             0xffffffffffffffffull, 18446744073709551615ull, 999999.0, 999999.0, 999999.0, parts, reason);
     printf("COMMIT %s\n", line);
     within("commit", line, "Win32 1455 (ERROR_COMMITMENT_LIMIT)");
+    const CommitPart player[7] = {{"GPU", 6918}, {"heap", 6910}, {"maps", 2675}, {"host VMA", 408},
+                                  {"C heap", 90}, {"pipe cache", 622}, {"other", 4126}};
+    commit_parts_text(parts, sizeof parts, 828, player, 7, 820);
+    snprintf(line, sizeof line, MEM_COMMIT_FATAL, "physical memory", 0x734490000ull, 0x50000ull, 327680ull, 32842.0,
+             32990.0, 19662.0, parts, reason);
+    printf("COMMIT %s\n", line);
+    within("commit, as a player's", line, ", 828 s in: GPU 6918, heap 6910, other 4126 MB at 820 s");
+    within("commit, as a player's", line, "Win32 1455 (ERROR_COMMITMENT_LIMIT)");
+    commit_parts_text(parts, sizeof parts, 14, player, 0, 0);
+    if (strcmp(parts, ", 14 s in")) printf("FAIL: commit before the first memory report: \"%s\"\n", parts), fails++;
+    else printf("ok: commit before the first memory report: the time alone\n");
+    char small[24];
+    commit_parts_text(small, sizeof small, 828, player, 7, 820);
+    if (strncmp(small, ", 828 s in", 10)) printf("FAIL: a short buffer keeps the time first: \"%s\"\n", small), fails++;
+    else printf("ok: a short buffer keeps the time first: \"%s\"\n", small);
     int n = snprintf(note, sizeof note, VK_OOM_NOTE, 15, "device-local", 999999.0, 999999.0, 999999.0, 999999.0);
     n += snprintf(note + n, sizeof note - (size_t)n, VK_OOM_VRAM, 14, 999999.0, 999999.0, 999999.0, 999999.0);
     snprintf(note + n, sizeof note - (size_t)n, VK_OOM_MIRRORS, 999999.0);

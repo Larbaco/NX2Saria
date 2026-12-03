@@ -11,6 +11,7 @@
 #include "mem_need.h"
 #include "platform/platform.h"
 #include "fatal_text.h"
+#include "commit_parts.h"
 
 #define PAGE 0x1000ull
 #define GiB (1ull << 30)
@@ -68,14 +69,26 @@ static int reserve_at(uint64_t at, uint64_t size, int watch) {
     return ok;
 }
 
+static uint64_t mem_start_ns;
+
+__attribute__((weak)) int vk_mem_commit_parts(CommitPart *parts, int max, uint64_t *at_ns) {
+    (void)parts, (void)max, (void)at_ns;
+    return 0;
+}
+
 static void commit_failed(uint64_t a, uint64_t n, const char *what, uint32_t error) __attribute__((noreturn));
 static void commit_failed(uint64_t a, uint64_t n, const char *what, uint32_t error) {
-    char reason[320];
+    char reason[320], note[200];
     double proc, used, limit;
     plat_mem_commit_error(error, reason, sizeof reason);
     plat_commit_info(&proc, &used, &limit);
+    CommitPart parts[COMMIT_PARTS_MAX];
+    uint64_t at = 0, now = plat_now_ns();
+    int count = vk_mem_commit_parts(parts, COMMIT_PARTS_MAX, &at);
+    commit_parts_text(note, sizeof note, mem_start_ns ? (now - mem_start_ns) / 1e9 : 0, parts, count,
+                      at > mem_start_ns ? (at - mem_start_ns) / 1e9 : 0);
     rt_fatal(MEM_COMMIT_FATAL, what, (unsigned long long)a, (unsigned long long)n, (unsigned long long)n, used, limit,
-             proc, reason);
+             proc, note, reason);
 }
 
 void mem_commit_checked(uint64_t addr, size_t size, const char *what) {
@@ -1198,6 +1211,7 @@ static void reexec_or_fail(const char *what) {
 
 void mem_init(int game) {
     if (L.pool) return;
+    mem_start_ns = plat_now_ns();
     mods_lo = MOD_MAIN_BASE;
     mods_hi = align_up(rt_layout[rt_layout_count - 1].base + rt_layout[rt_layout_count - 1].size, 0x10000);
     if (mods_hi > RT_KERNEL_BASE) rt_fatal("memory: modules end at %#llx, inside the kernel region",

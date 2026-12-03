@@ -2293,6 +2293,19 @@ The game's memory imported for the GPU (`VK_EXT_external_memory_host`): the driv
   walk is a term of its own.
 - `mem_budget_text(room, sizeof room)`: the levels the owners that give memory back go by (`runtime/mem_budget.h`).
 - `uint32_t handles = plat_handle_count()`: they rose at area loads and never fell in a session of 2026-11-13.
+- `last_parts`: the line's terms in MB (the device-local memory with the driver's views beyond it, the heap, the physical
+  maps, VMA's host blocks, the C runtime heap, the pipeline cache data, other) and when, under `parts_lock`, for
+  `vk_mem_commit_parts()`.
+
+### `vk_mem_commit_parts()`, `parts_sample()`
+
+The terms of the last `system_log()` line, named for a fatal line (`runtime/memory.c` `commit_failed()`), and when they
+were measured; none before the first report. `system_log()` runs only with `NX2SARIA_TRACE=perf`, so without it
+`vk_mem_census()` takes `parts_sample()` every 600 frames instead: the device-local figure Windows charges
+(`vk_mem_device_used_mb()`), the heap and the physical maps (`runtime/memory.c` `mem_guest_usage()`), VMA's host blocks,
+and the rest of the process's commit as other (the C runtime heap, the pipelines and the caches are in it). It logs
+nothing; its cost is VMA's budget, one budget query of the driver and one of the process's memory. A commit that fails takes `parts_lock` for a copy; `system_log()` holds it
+only to store, with no commit inside, so a commit failing on the reporting thread itself does not wait on it.
 
 ### Growth bookkeeping
 

@@ -834,7 +834,13 @@ Defined in `runtime/memory.c`.
   the native error's advice: the telemetry keeps 300 characters of a fatal line, and with the numbers last all 29
   commit-limit fatals of Windows 0.27.0 and 0.28.0-rc.1 in its 30 days up to 2026-12-02 arrived without them. The
   launcher's `launcher/commit.py` `fatal_summary()` finds the error by its `Win32 1455 (ERROR_COMMITMENT_LIMIT)` part,
-  which stays.
+  which stays. After this process's commit come the seconds since `mem_init()` and the three largest parts of it at the
+  last memory sample, every 600 frames (`runtime/vk/vk_memory.c` `vk_mem_commit_parts()`, `runtime/commit_parts.h`),
+  with when it was taken: `, 828 s in: GPU 6918, heap 6910, other 4126 MB at 820 s`. Before the first report the seconds alone. The
+  physical-map fatals of 0.27.0 came from 54 sessions of 19 machines, nearly all of 16 GB, with a request of about
+  1 MB each: the commit was full of something else, and only one line of them carried the process's number. Without
+  `runtime/vk/vk_memory.c` (tests that link this file alone), `vk_mem_commit_parts()` is a weak stand-in that gives
+  none.
 - `mem_start_note()`: a game's start: a warning line when the free commit is below the game's need
   (`runtime/mem_need.h`); 1 when it is.
 - `mem_guest_census()`: the committed bytes per guest region (`NX2SARIA_MEM_CENSUS`).
@@ -3247,6 +3253,15 @@ device's line (`VK_LOST_FATAL`, `runtime/vk/vk_device.c` `vk_device_lost_check()
 `FATAL_KEPT_CHARS`, 300, is what the telemetry server keeps of a fatal line (`telemetry/src/validate.ts`). A header of
 its own so that `tests/fatal_numbers_check.py` makes each line with its widest numbers and checks that they end within
 those characters; a number placed after a long text is lost to every session the telemetry receives.
+
+## `runtime/commit_parts.h`
+
+The note `runtime/memory.c` `commit_failed()` puts after the process's commit, alone so that
+`tests/fatal_numbers_check.py` builds the line. `commit_parts_text()`: the seconds first, then the largest
+`COMMIT_PARTS_SHOWN` (3) parts over half a MB by size, then when they were measured; a buffer too short keeps what came
+first, so the time survives any cut. The part names are short (`maps`, `pipe cache`) because with 7-digit seconds and
+6-digit parts the Win32 name of the commit line has to end within 300 characters: 291 with the longest one and the
+three longest part names.
 
 ## `runtime/mem_need.h`
 
