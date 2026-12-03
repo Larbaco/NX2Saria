@@ -57,6 +57,7 @@ uint64_t plat_now_ns(void) { return now_ns(); }
 uint64_t kern_now_ns(void) { return now_ns(); }
 int cfg_bool(const char *name) { (void)name; return 0; }
 const char *cfg_get(const char *name) { (void)name; return NULL; }
+const char *cfg_env(const char *name) { (void)name; return NULL; }
 int cfg_int(const char *name) { (void)name; return 0; }
 int rt_knob(const char *name, const char *def) { (void)name; return def ? atoi(def) : 0; }
 void rt_log(const char *fmt, ...) { (void)fmt; }

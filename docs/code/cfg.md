@@ -213,6 +213,8 @@ The lazy write-back (`memory.c` "Lazy write-back") is on where it has run: its f
 - `SHADER_COMPRESS`: `gfx_shader.c` "SPIR-V at rest": a shader's SPIR-V is kept zstd-compressed in memory once no pipeline was made of it for the idle seconds; 0 keeps every shader's SPIR-V plain
 - `SHADER_COMPRESS_BOOT`: `gfx_shader.c` `boot_tight()`: the prewarm compresses each shader it reads and, until the world clock starts, a plain copy goes at its last reader's unpin (1); 0 waits for the idle seconds
 - `TEX_RELEASED_MAX`: the settings the low-end GPU mode had rows for up to 0.10.1 (lowend_set, below): each is read by itself now `vk_texture.c` released_max: "" by the video memory budget, else 1..16384
+- `SMALL_VRAM_MIRRORS`: `vk_memory.c` vk_mem_small_vram: from the environment only, auto (on at a budget of 4096 MiB or
+  less), 0 or 1: the mirrors within the budget
 - `SUBMIT_FINISH_KINDS`: `vk_sync.c` res_mask
 - `FOLIAGE`: `vk_exec_draw.c` foliage_skip
 - `FOLIAGE_DISTANCE`: `foliage_distance.c` foliage_distance_init: a factor on the foliage's draw distances, 1.1.1 only, read once before the game starts
