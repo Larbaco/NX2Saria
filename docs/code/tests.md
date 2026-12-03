@@ -1025,23 +1025,35 @@ NSO. Four `.pchtxt` files are built (`tools/exefs_patches.py` `build()`):
     alone change the flags, in a function that enters no cave (the generator's `FlagsDiffer` path);
   - in the fifth function, a `bl` over an `add` between a compare and its `b.ne` (flags live across the hook) into a
     cave that calls another cave reached only through that `bl`, and a `bl` over `add x19, x0, #1` into a cave that
-    writes x19 (a register the ABI keeps) and sets the flags the next `b.eq` reads.
+    writes x19 (a register the ABI keeps) and sets the flags the next `b.eq` reads;
+  - a `bl` into a cave written into the two zero words between the first two game functions, inside `.text`.
 
   The table's last word is data that reads as a branch into the middle of a game function. The file is `code`, with
-  `116 bytes of code caves lifted`.
+  `124 bytes of code caves lifted`.
 - `same` is the same file in another mod: its caves are the same words, so it is `code` too.
 - `two` writes other words over `one`'s cave: `unsupported`, its note naming `one`.
 - `fp16` calls a cave with an FP16 instruction: `unsupported`, as the lifter cannot take it.
+- `spill` writes one block from the zeros after a game function into the next function's first word: `unsupported`,
+  "runs on into the next one".
+- `hook` writes a cave into the second of two zero words before a function, entered by a `b`: `code`, and the first
+  zero word becomes a function of its own (the run's start is a seed).
+
+Three caves are checked on `convert_lifting_caves()` alone: a cave that fills the zeros before a function with a hook
+at that function's entry is taken; one whose block starts at the previous function's last word (a `b` there for the
+check, written over with an `add`) and one in zeros that end at no function start are refused. A cave in the
+padding that takes its own address with `adr x17`, adds 12 and branches to it gives that address as a computed entry
+(`recomp/patches.py` `cave_code()` with `computed`); the same cave adding a register instead is refused, "by an
+address it computes".
 
 A cheat with the reordered block is still refused (`convert()`). The patch file loads (`recomp/patches.py` `load()`),
-the caves go into the module (`add_caves()`: 104 of the 116 bytes code, 5 entry points), and discovery finds the
+the caves go into the module (`add_caves()`: 116 of the 128 bytes code, 7 entry points), and discovery finds the
 caves, the split game functions and the end of `.text`, and neither the loop's head nor the data's branch target.
-`patches.h` names the caves' bytes once. Two patch files are refused: one with other words over a cave, one with a
-cave inside `.text`. A module and a `patches.h` without caves are checked to be as before.
+`patches.h` names the caves' bytes once. Three patch files are refused: one with other words over a cave, one with a
+cave over a game instruction, one with a cave in `.rodata`. A module and a `patches.h` without caves are checked to be as before.
 
 The C of every function is emitted by a worker's `Emitter` (`gen.py` `_worker_init()`, `_emitter()`); 13 functions
-keep their flags in `c->nzcv` (the one with the reordered block, the 3 that enter caves and the 9 that start in the
-padding). It is compiled with
+keep their flags in `c->nzcv` (the 5 game functions that enter caves, one of them the reordered block's, and the 12
+that start in caves). It is compiled with
 `tests/diff/harness.c` and run from the five game functions with the first set off and on (`rt_patch_on`), from an
 image with the cave words written as the runtime writes them, against Unicorn running the image without the sites
 patched, and with them: registers, stack pointer, flags and the memory buffer must match in every case. The arguments
@@ -1063,13 +1075,16 @@ with two functions and a data slot, a small sdk, and plugins whose `DT_INIT` sto
   top one.
 - `recomp/layout.py`: the plugin comes after the sdk, and the game's modules keep their bases; no plugins folder gives
   the layout of before.
-- The mod's pchtxt writes a `bl` into a code cave that reads the slot with `adrp`/`ldar` and branches to it, or to the
-  game's function when it is 0 (`tools/exefs_patches.py`, `recomp/patches.py`). Discovery finds the plugin's
-  `DT_INIT` (a seed of `recomp/module.py` `Module` for plugins) and its hook.
+- The mod's pchtxt writes a `b` into a code cave shaped as the mods that hook this way write it: a stub takes its own
+  address with `adr x17`, jumps to common code that reads the slot with `adrp`/`ldar` and branches to it, or, when it
+  is 0, returns into the stub with `add x17, x17, #8; br x17`, where the stub calls the game's function and branches
+  back (`tools/exefs_patches.py`, `recomp/patches.py` `computed_targets()`). The stub's third word must be a function
+  start of main. Discovery finds the plugin's `DT_INIT` (a seed of `recomp/module.py` `Module` for plugins) and its
+  hook.
 - The C of both modules is compiled with a driver of its own (`DRIVER`), whose `rt_dispatch()` finds a lifted
   function by address as the runtime's does, and run with the slot empty and set, and the mod's set off and on,
   against Unicorn: x0, x30 and sp must match. The game adds 13; with the slot set and the set on, the plugin's hook
-  makes it 103.
+  makes it 101.
 
 ## `tests/exit_order_check.py`
 

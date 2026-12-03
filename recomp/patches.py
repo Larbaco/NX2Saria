@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 from lifter import Unsupported
@@ -141,30 +142,130 @@ def add_caves(table, mod, name):
                 entries.add(t)
     code = mod.add_caves(words, sorted(entries))
     sets = len({k for k, _, _ in runs})
+    computed = f' and {mod.cave_computed} the caves branch to by an address they build' if mod.cave_computed else ''
     return (f'{name}: code caves of {sets} patch set{"s" if sets > 1 else ""}: {4 * len(words)} bytes in {len(runs)} '
             f'runs at {name}+{lo:#x}..{name}+{hi:#x}; {4 * code} bytes of code reached from {len(entries)} entry '
-            f'points of patch sites, the rest data')
+            f'points of patch sites{computed}, the rest data')
 
 
-def cave_code(words, entries, lift, base, strict=None):
-    code, todo = set(), list(entries)
-    while todo:
-        off = todo.pop()
-        while off in words and off not in code:
-            code.add(off)
+def cave_code(words, entries, lift, base, strict=None, computed=None):
+    code, todo, seen = set(), list(entries), set(entries)
+    while True:
+        while todo:
+            off = todo.pop()
+            while off in words and off not in code:
+                code.add(off)
+                try:
+                    ins = lift(words[off], off)
+                except Unsupported as e:
+                    if strict:
+                        raise ValueError(f'the code at {strict}+{off:X} holds an instruction the lifter cannot take: '
+                                         f'{e}') from None
+                    break
+                if ins.kind in ('b', 'bcond', 'bl'):
+                    todo.append(ins.target - base)
+                if ins.kind in ('b', 'br', 'ret', 'trap'):
+                    break
+                off += 4
+        if computed is None:
+            return code
+        targets, blind = computed_targets(words, code, lift, base)
+        if blind and strict:
+            raise ValueError(f'the code at {strict}+{min(blind):X} jumps into its own code caves by an address it '
+                             f'computes, which the build cannot know')
+        more = {t for t in targets if t in words and t not in seen}
+        if not more:
+            return code
+        seen |= more
+        todo += sorted(more)
+        computed.extend(sorted(more))
+
+
+def address_of(words, code, off):
+    w = words[off]
+    if w & 0x1F000000 != 0x10000000:
+        return None
+    d = ((w >> 29) & 3) | (((w >> 5) & 0x7FFFF) << 2)
+    d -= (1 << 21) if d & (1 << 20) else 0
+    if not w & 0x80000000:
+        return w & 31, off + d, off + 4
+    nxt = words.get(off + 4, 0) if off + 4 in code else 0
+    if nxt & 0xFFC00000 != 0x91000000 or (nxt >> 5) & 31 != w & 31 or nxt & 31 == 31:
+        return None
+    return nxt & 31, (off & ~0xFFF) + (d << 12) + ((nxt >> 10) & 0xFFF), off + 8
+
+
+def step_of(w, r):
+    if w & 31 == 31:
+        return None
+    if w & 0xFF800000 in (0x91000000, 0xD1000000) and (w >> 5) & 31 == r:
+        k = ((w >> 10) & 0xFFF) << (12 if w & 0x400000 else 0)
+        return -k if w & 0x40000000 else k
+    if w & 0xFFE0FFE0 == 0xAA0003E0 and (w >> 16) & 31 == r:
+        return 0
+    return None
+
+
+def memory_access(w, r, text, reg):
+    pair = w & 0x3A000000 == 0x28000000
+    loads = {w & 31, *(((w >> 10) & 31,) if pair else ())}
+    if f'{reg} = ' not in text:
+        return 'stores' if 'ST' in text and reg + ')' in text else 'keeps'
+    return 'loses' if r in loads else 'moves'
+
+
+def computed_targets(words, code, lift, base):
+    targets, blind = set(), set()
+    for off in sorted(code):
+        made = address_of(words, code, off)
+        if not made or made[1] not in words:
+            continue
+        todo, seen = [(made[2], made[0], 0)], set()
+        while todo:
+            at, r, k = todo.pop()
+            if at not in code or (at, r, k) in seen or len(seen) > 256:
+                continue
+            seen.add((at, r, k))
+            w, reg = words[at], f'c->x[{r}]'
+            step = step_of(w, r)
+            if step is not None:
+                todo.append((at + 4, w & 31, None if k is None else k + step))
+                if w & 31 != r:
+                    todo.append((at + 4, r, k))
+                continue
+            if w & 0xFFDFFFFF == 0xD61F0000 | (r << 5):
+                if k is None:
+                    blind.add(at)
+                else:
+                    targets.add(made[1] + k)
+                continue
             try:
-                ins = lift(words[off], off)
-            except Unsupported as e:
-                if strict:
-                    raise ValueError(f'the code at {strict}+{off:X} holds an instruction the lifter cannot take: '
-                                     f'{e}') from None
-                break
-            if ins.kind in ('b', 'bcond', 'bl'):
-                todo.append(ins.target - base)
-            if ins.kind in ('b', 'br', 'ret', 'trap'):
-                break
-            off += 4
-    return code
+                ins = lift(w, at)
+            except Unsupported:
+                continue
+            if ins.kind == 'b':
+                todo.append((ins.target - base, r, k))
+                continue
+            if ins.kind == 'bcond':
+                todo += [(ins.target - base, r, k), (at + 4, r, k)]
+                continue
+            if ins.kind != 'op':
+                continue
+            if (w >> 25) & 5 == 4:
+                how = memory_access(w, r, ins.code, reg)
+                if how == 'stores' and k is not None and made[1] in code:
+                    targets.add(made[1] + k)
+                if how != 'loses':
+                    todo.append((at + 4, r, None if how == 'moves' else k))
+                continue
+            for d, rhs in re.findall(r'c->x\[(\d+)\] = ([^;]*);', ins.code):
+                if reg in rhs and int(d) != r:
+                    todo.append((at + 4, int(d), None))
+            if f'{reg} = ' not in ins.code:
+                todo.append((at + 4, r, k))
+            elif any(reg in rhs for d, rhs in re.findall(r'c->x\[(\d+)\] = ([^;]*);', ins.code) if int(d) == r):
+                todo.append((at + 4, r, None))
+    return targets, blind
 
 
 def branch_target(w, a):

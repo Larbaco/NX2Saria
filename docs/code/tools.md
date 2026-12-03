@@ -1114,7 +1114,9 @@ last opcode is cut short.
 ### `Main`
 
 `text` is (offset, size) of `.text`; `code_end` is where `.rodata` starts: `.text` and its padding up to `.rodata`,
-where code caves go. `in_padding()`: an aligned offset between the end of `.text` and `code_end`.
+where code caves go. `in_padding()`: an aligned offset between the end of `.text` and `code_end`. `zero_run()`: the
+run of zero words of `.text` around an offset, (first, end). `starts`: main's function starts, by offset
+(`recomp/module.py` `function_starts()`).
 
 ### `code_writes()`
 
@@ -1151,11 +1153,12 @@ branch into a cave is inlined as `convert()` does whenever it can, so a file tha
 and no cave. When one cannot be inlined (a loop, a branch, an `adr` to its own data, more than 64 instructions, a
 `bl` into the game), or the site is a `b.cond`, `cbz` or `tbz` into a cave, the site keeps the written branch and every
 word the file writes into main's zero padding is returned (`lift_caves()`) for the generator (`recomp/patches.py`
-`cave` lines): the cave's data tables come with it, since its code reads them from guest memory. A cave word inside
-`.text` (zeros between the game's functions) cannot be lifted: the generator would read the game's word there, so such
-a file stays unsupported. The code of the caves, as the generator will find it from the sites
+`cave` lines): the cave's data tables come with it, since its code reads them from guest memory. A cave may also lie
+in the zeros between two of the game's functions inside `.text` (`lift_caves()`), where several mods put theirs. The code of the caves, as the generator will find it from the sites
 (`recomp/patches.py` `cave_code()`), must lift: an instruction the lifter cannot take there (an FP16 operation) makes
-the file unsupported, as it did when the cave had to be inlined.
+the file unsupported, as it did when the cave had to be inlined. So does a branch into its own caves by an address
+the build cannot follow (`recomp/patches.py` `computed_targets()`): the build cannot know where it lands, and the game
+would stop there.
 
 The sites of an ExeFS file need not keep the flags one by one (`site_words()` with `flags_free`): a patch may move a
 compare across its branch, so that only the block keeps them, and the generator then keeps that function's flags in
@@ -1176,7 +1179,19 @@ The target offset of a `b` / `bl` or a conditional branch at `off`, else `None`.
 
 ### `lift_caves()`
 
-Adds every cave word of the writes to `lifted`; `ValueError` when one is inside `.text`.
+Adds every cave word of the writes to `lifted`. A cave word inside `.text` must lie in a run of zero words
+(`Main.zero_run()`) that ends at a function start (`Main.starts`) or at the end of `.text`: alignment before a
+function, which the game never runs. The kind of the word before the run would not tell: a function may end in a call
+that does not return, and a literal pool's word may read as a trap. `ValueError`:
+- for a cave in zeros that end at no function start (inside a function);
+- for a block that runs from the game function's last word, written by the file with something that does not end the
+  function, on into the zeros (`falls()`): the generator would make the zeros a function of their own and the patched
+  word would fall into it;
+- for a block that starts in the zeros and runs on into the next function's first word with a word that does not end
+  the cave (a cave that ends in a `ret` or `b` followed by a hook at the next function's entry is two separate things,
+  and taken).
+
+Writes over the game's own words stay sites, as before.
 
 ### `cond_target()`
 

@@ -105,7 +105,9 @@ GAME = {
     F_E: [STP, MOV_FP, cmp_w(0, 2), add(3, 3, 1), b_ne(F_E + 16, F_E + 24), add(0, 0, 2), add(19, 0, 1), add(0, 19, 0),
           b_eq(F_E + 32, F_E + 40), add(0, 0, 4), LDP, RET],
 }
-SITE1, SITE2, SITE3, SITE4, SITE5 = F_A + 4, F_B + 8, F_B + 12, F_E + 12, F_E + 24
+SITE1, SITE2, SITE3, SITE4, SITE5, SITE6 = F_A + 4, F_B + 8, F_B + 12, F_E + 12, F_E + 24, F_D + 20
+GAP, GAP2 = 0x18, 0x38
+JUMPS, BR_X17 = 0x200, 0xD61F0220
 REORDER = {F_D + 8: [cbz_w(2, F_D + 8, F_D + 28)], F_D + 12: [cmp_w(0, 2)], F_D + 16: [b_ne(F_D + 16, F_D + 24)]}
 CAVES = {
     CAVE1: [adr(10, CAVE1, TABLE), movz(11, 0), ldrb_reg(12, 10, 11), add_reg(0, 0, 12), add(11, 11, 1),
@@ -116,9 +118,10 @@ CAVES = {
     CAVE4: [STP, b(CAVE4 + 4, CAVE6, True), LDP, RET],
     CAVE6: [add(3, 3, 7), RET],
     CAVE5: [adr(9, CAVE5, TABLE), ldrb(9, 9, 0), add_reg(19, 0, 9), cmp_w_imm(19, 5), RET],
+    GAP: [adr(9, GAP, GAP), RET],
 }
 SITES = {SITE1: b(SITE1, CAVE1), SITE2: b(SITE2, CAVE2, True), SITE3: cbnz_x(0, SITE3, CAVE3),
-         SITE4: b(SITE4, CAVE4, True), SITE5: b(SITE5, CAVE5, True),
+         SITE4: b(SITE4, CAVE4, True), SITE5: b(SITE5, CAVE5, True), SITE6: b(SITE6, GAP, True),
          **{a: ws[0] for a, ws in REORDER.items()}}
 
 
@@ -217,19 +220,55 @@ def main():
         one = {**{a: [w] for a, w in SITES.items()}, **CAVES}
         two = {F_C + 4: [b(F_C + 4, CAVE2 + 8)], CAVE2 + 8: [adr(0, CAVE2 + 8, 0), RET]}
         fp16 = {F_C + 24: [b(F_C + 24, 0x200, True)], 0x200: [FADD_H0, RET]}
+        spill = {F_E + 20: [b(F_E + 20, GAP2, True)], GAP2: [adr(9, GAP2, GAP2), add(0, 0, 1), RET]}
+        hook = {F_A + 16: [b(F_A + 16, GAP2 + 4)], GAP2 + 4: [b(GAP2 + 4, F_D)]}
         files = []
-        for name, writes in (('one', one), ('same', one), ('two', two), ('fp16', fp16)):
+        for name, writes in (('one', one), ('same', one), ('two', two), ('fp16', fp16), ('spill', spill),
+                             ('hook', hook)):
             f = tmp / name / 'exefs' / 'caves.pchtxt'
             f.parent.mkdir(parents=True)
             f.write_text(pchtxt(writes))
             files.append((name, 'exefs/caves.pchtxt', f))
         text, status = exefs_patches.build(m, BID, '', files)
         kinds = [s.split('\t')[2] for s in status]
-        expect(kinds == ['code', 'code', 'unsupported', 'unsupported'], f'the files are {kinds}')
+        expect(kinds == ['code', 'code', 'unsupported', 'unsupported', 'unsupported', 'code'], f'the files are {kinds}')
+        expect('runs on into the next one' in status[4], f'the cave that runs into a game function: {status[4]}')
         expect('overlaps the one of one/exefs/caves.pchtxt with other code' in status[2],
                f'the third file\'s note: {status[2]}')
-        expect(all('116 bytes of code caves lifted' in s for s in status[:2]), f'the notes: {status[:2]}')
+        expect(all('124 bytes of code caves lifted' in s for s in status[:2]), f'the notes: {status[:2]}')
         expect('lifter cannot take' in status[3], f'the FP16 cave\'s note: {status[3]}')
+        entry_hook = {F_E + 20: b(F_E + 20, GAP2, True), GAP2: adr(9, GAP2, GAP2), GAP2 + 4: RET, F_C: add(0, 0, 0)}
+        expect(sorted(cheats.convert_lifting_caves(m, entry_hook)[1]) == [GAP2, GAP2 + 4],
+               'a cave filling the zeros before a function with a hook at its entry was not taken')
+        for writes, why in (({F_E + 20: b(F_E + 20, GAP2, True), F_B + 20: add(0, 0, 1), GAP2: adr(9, GAP2, GAP2),
+                              GAP2 + 4: RET}, 'runs from the end of a game function'),
+                            ({F_E + 20: b(F_E + 20, GAP2, True), GAP2: adr(9, GAP2, GAP2), GAP2 + 4: RET},
+                             'ends at no function start')):
+            image = m.image
+            if why == 'ends at no function start':
+                m.starts.discard(F_C)
+            else:
+                m.image = image[:F_B + 20] + b(F_B + 20, F_A).to_bytes(4, 'little') + image[F_B + 24:]
+            try:
+                cheats.convert_lifting_caves(m, writes)
+            except ValueError as e:
+                expect(why in str(e), f'a cave was refused for another reason: {e}')
+            else:
+                raise SystemExit(f'exefs_caves_check: a cave that {why} was taken')
+            m.image = image
+        m.starts.add(F_C)
+        stub = {F_E + 20: b(F_E + 20, JUMPS, True), JUMPS: adr(17, JUMPS, JUMPS), JUMPS + 4: add(17, 17, 12),
+                JUMPS + 8: BR_X17, JUMPS + 12: RET}
+        lifted = cheats.convert_lifting_caves(m, stub)[1]
+        computed = []
+        patches.cave_code(lifted, [JUMPS], m.lift, cheats.BASE, computed=computed)
+        expect(computed == [JUMPS + 12], f'the cave\'s jump to its own address plus 12 gave {computed}')
+        try:
+            cheats.convert_lifting_caves(m, {**stub, JUMPS + 4: add_reg(17, 17, 1)})
+        except ValueError as e:
+            expect('by an address it computes' in str(e), f'a computed jump into a cave was refused for another reason: {e}')
+        else:
+            raise SystemExit('exefs_caves_check: a cave that jumps into itself by an address it computes was taken')
         try:
             cheats.convert(m, {a: ws[0] for a, ws in REORDER.items()})
         except ValueError as e:
@@ -244,18 +283,19 @@ def main():
         patches.check(table, mod, 'main')
         summary = patches.add_caves(table, mod, 'main')
         print(summary)
-        expect('116 bytes in 10 runs' in summary and '104 bytes of code reached from 5 entry points' in summary,
+        expect('128 bytes in 13 runs' in summary and '116 bytes of code reached from 7 entry points' in summary,
                'the caves are not what the two files wrote')
         starts = set((mod.lo + gen.discover(mod)[0] * 4).tolist())
         want = {BASE + a for a in (F_A, F_B, F_C, F_D, F_E, F_A + 12, F_B + 16, TEXT_END, CAVE1, CAVE2, CAVE3, CAVE4,
-                                   CAVE5, CAVE6)}
+                                   CAVE5, CAVE6, GAP, GAP2, GAP2 + 4)}
         expect(want <= starts, f'discovery misses {sorted(hex(a) for a in want - starts)}')
         expect(BASE + CAVE1 + 8 not in starts, 'the cave\'s loop head became a function')
         expect(BASE + F_C + 4 not in starts, 'a data word of the caves split a game function')
         header = patches.header_text(table, 'marker')
-        expect('#define RT_PATCH_CAVE_BYTES 116\n' in header and
-               'RT_PATCH_CAVES(X) X(0, 0x7000000100ull, 0, 13) X(0, 0x7000000140ull, 13, 3) X(0, 0x7000000160ull, 16, 2) '
-               'X(0, 0x7000000180ull, 18, 6) X(0, 0x70000001a0ull, 24, 5) X(1, 0x7000000100ull, 29, 13) ' in header,
+        expect('#define RT_PATCH_CAVE_BYTES 128\n' in header and
+               'RT_PATCH_CAVES(X) X(0, 0x7000000018ull, 0, 2) X(0, 0x7000000100ull, 2, 13) X(0, 0x7000000140ull, 15, 3) '
+               'X(0, 0x7000000160ull, 18, 2) X(0, 0x7000000180ull, 20, 6) X(0, 0x70000001a0ull, 26, 5) '
+               'X(1, 0x7000000018ull, 31, 2) ' in header,
                f'patches.h: {header}')
 
         plain = module.Module('main', tmp / 'main', BASE, 'c')
@@ -263,16 +303,17 @@ def main():
         expect('RT_PATCH_CAVE' not in patches.header_text(patches.Table(table.sets), 'marker'),
                'patches.h without caves names them')
         refused(tmp, mods, text, f'cave mod_x main {CAVE1 + 4:x} 1', 'with other words')
-        refused(tmp, mods, text, f'cave mod_x main {F_C:x} 1', 'outside the padding')
+        refused(tmp, mods, text, f'cave mod_x main {F_C:x} 1', 'over a word that is not zero')
+        refused(tmp, mods, text, f'cave mod_x main {RODATA:x} 1', 'outside .text and the padding')
 
         fns = sorted(starts)
         gen._worker_init({'main': (str(tmp / 'main'), BASE, False)}, {'main': np.array(fns)}, table, {}, 1)
         e = gen._emitter('main')
         expect(e.mod.hi == BASE + RODATA and e.mod.cave_seeds, 'the worker\'s module has no caves')
         chunk = gen.chunk_text('main', 0, e, list(zip(fns, fns[1:] + [e.mod.hi])))
-        nzcv = e.stats['flags_in_nzcv']
-        expect(nzcv == 13, f'{nzcv} functions keep their flags in c->nzcv, not the one with the reordered block, the 3 '
-               'game functions that enter caves and the 9 that start in the padding')
+        nzcv = e.stats["flags_in_nzcv"]
+        expect(nzcv == 17, f'{nzcv} functions keep their flags in c->nzcv, not the 5 game functions that enter caves (one '
+               'of them the reordered block\'s) and the 12 that start in caves')
         work = ROOT / 'build' / 'test' / 'exefs_caves'
         work.mkdir(parents=True, exist_ok=True)
         exe, tests = compile_harness(work, chunk, [F_A, F_B, F_D, F_E, F_C], len(table.sets))

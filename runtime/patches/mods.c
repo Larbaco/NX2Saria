@@ -117,7 +117,7 @@ static const char *problem_name(ModProblem p) {
     case MOD_EMPTY: return "empty";
     case MOD_PLUGIN: return "has a code module the port cannot run; the whole mod stays off";
     case MOD_PLUGIN_LATER: return "its code module waits for a rebuild of the game code; the whole mod stays off";
-    case MOD_PLUGIN_FAILED: return "its code module did not finish starting last time; the whole mod stays off this time";
+    case MOD_PLUGIN_FAILED: return "its code stopped the game last time (the log of that session says where); the whole mod stays off this time";
     case MOD_EXEFS_LATER: return "ExeFS patches wait for a rebuild of the game code; the whole mod stays off";
     case MOD_EXEFS_UNSUPPORTED: return "an ExeFS patch file cannot be applied; the whole mod stays off";
     case MOD_EXEFS_OTHER: return "its ExeFS patches are for another game version";
@@ -314,6 +314,12 @@ static int is_plugin_name(const char *leaf) {
     return strlen(leaf) == 7 && !strncasecmp(leaf, "subsdk", 6) && isdigit((unsigned char)leaf[6]);
 }
 
+static void mod_mark_path(const char *mod, char *out, size_t cap) {
+    char file[64];
+    snprintf(file, sizeof file, "mod-stopped-%08X", fnv(mod, strlen(mod)));
+    if (!build_cache_path(file, out, cap)) out[0] = 0;
+}
+
 static void plugin_mark_path(const char *name, char *out, size_t cap) {
     char file[64];
     snprintf(file, sizeof file, "plugin-init-%s", name);
@@ -420,6 +426,14 @@ static int scan_cb(const char *name, int kind, uint64_t size, void *ctx) {
     PluginWalk pw = {m, m->exefs + strlen(path) + 1, 0, 0};
     uint32_t exefs_pending = m->pending;
     if (m->kind & MOD_SUBSDK) plat_fs_list(m->exefs, plugin_file_cb, &pw);
+    char stopped[2100];
+    mod_mark_path(m->name, stopped, sizeof stopped);
+    if (stopped[0] && plat_file_exists(stopped)) {
+        snprintf(m->note, sizeof m->note, "it jumped into its code caves where the build lifted nothing; it is tried "
+                 "again at the next start");
+        if (plat_fs_unlink(stopped) != PLAT_FS_OK) rt_log("mods: %s: cannot remove %s", m->name, stopped);
+        pw.failed = 1;
+    }
     m->problem = strchr(m->name, '|')                                ? MOD_BAD_NAME
                : m->kind & MOD_MAIN                                  ? MOD_PLUGIN
                : pw.refused                                          ? MOD_PLUGIN
@@ -543,6 +557,26 @@ const ModInfo *mods_plugin(const char *name) {
         const ModInfo *m = &mods[i];
         for (int k = 0; k < m->nplugins; k++)
             if (!strcmp(m->plugins[k], name)) return m->start_enabled && m->problem == MOD_OK ? m : NULL;
+    }
+    return NULL;
+}
+
+const char *mods_cave_dispatch_fail(uint64_t pc) {
+    int set = rt_patch_cave_set(pc);
+    const char *name = set >= 0 ? rt_patch_set_name(set) : "";
+    if (strncmp(name, "mod_", 4)) return NULL;
+    uint32_t key = (uint32_t)strtoul(name + 4, NULL, 16);
+    for (int i = 0; i < nmods; i++) {
+        const ModInfo *m = &mods[i];
+        for (int k = 0; k < m->nsets; k++) {
+            if (m->sets[k] != key) continue;
+            char mark[2100];
+            mod_mark_path(m->name, mark, sizeof mark);
+            if (mark[0]) plat_file_write(mark, m->name, strlen(m->name));
+            rt_log("mods: %s: the mod's plugin jumped into its own cave at a place the build did not lift (%#llx, patch "
+                   "set %s); the mod stays off at the next start", m->name, (unsigned long long)pc, name);
+            return m->name;
+        }
     }
     return NULL;
 }

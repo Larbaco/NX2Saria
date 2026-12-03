@@ -1122,6 +1122,10 @@ start, as a 32-bit offset from an anchor address. Lookup is one range check and 
   once, before any guest thread starts: thread creation publishes the table to the threads. Fatal on a malformed table:
   unsorted or duplicate starts, a start outside its module, overlapping modules, host code spread over 4 GiB.
 - `rt_dispatch_lookup()`: the host function for a guest address, or NULL when nothing is there. Does not run guest code.
+- `rt_dispatch()` with no function at `pc`: when `pc` lies in a mod's code cave (`mods_cave_dispatch_fail()`, a weak
+  stand-in that returns NULL for the tests that link this file without the mods), the fatal names the mod, says its
+  plugin jumped into its own cave at a place the build did not lift, and the mod is off at the next start (the mark of
+  `runtime/patches/mods.c` `mods_cave_dispatch_fail()`). Otherwise the fatal of before.
 - `rt_guest_name()`: "0x7000001234 (main+0x1234)" for a guest address inside a module, else the bare address. Returns
   `buf`.
 - `RtDispatchStats`: `lo` and `hi` are the guest range the table covers; `slots` is (hi - lo) / 4; `table_bytes` is what

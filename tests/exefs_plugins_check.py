@@ -27,7 +27,7 @@ BID = '0123456789abcdef' + '0' * 48
 RODATA = 0x1000
 DATA = 0x2000
 SLOT = DATA
-F_A, F_T, TEXT_END, CAVE = 0x20, 0x40, 0x48, 0x100
+F_A, F_T, TEXT_END, CAVE, COMMON = 0x20, 0x40, 0x48, 0x100, 0x120
 INIT, HOOK, STRING = 0x20, 0x40, 0x60
 STACK, SENTINEL = 0x7300000000, 0x7210000000
 DT_NEEDED, DT_HASH, DT_STRTAB, DT_SYMTAB, DT_INIT, DT_STRSZ, DT_SYMENT = 1, 4, 5, 6, 12, 10, 11
@@ -63,6 +63,7 @@ def svc(imm):
 
 
 RET, STP, MOV_FP, LDP, BR_X16, LDAR_X16 = 0xD65F03C0, 0xA9BF7BFD, 0x910003FD, 0xA8C17BFD, 0xD61F0200, 0xC8DFFE10
+BR_X17 = 0xD61F0220
 STLR_X9_X10 = 0xC89FFD49
 DATA_WORD = 0x77617264
 
@@ -115,8 +116,10 @@ def game_code():
 
 
 def cave():
-    return [adrp(CAVE, SLOT, 16), add(16, 16, SLOT & 0xFFF),
-            LDAR_X16, cbz_x(16, CAVE + 12, CAVE + 20), BR_X16, b(CAVE + 20, F_T)]
+    stub = [adr(17, CAVE, CAVE), b(CAVE + 4, COMMON), b(CAVE + 8, F_T, True), b(CAVE + 12, SITE + 4)]
+    common = [adrp(COMMON, SLOT, 16), add(16, 16, SLOT & 0xFFF), LDAR_X16, cbz_x(16, COMMON + 12, COMMON + 20), BR_X16,
+              add(17, 17, 8), BR_X17]
+    return {CAVE: stub, COMMON: common}
 
 
 def adrp(pc, target, rd):
@@ -240,7 +243,7 @@ def main():
         good = plugin_code()
         nso(lich / 'Armory' / 'exefs' / 'subsdk4', good)
         (lich / 'Armory' / 'exefs' / f'{BID[:40].upper()}.pchtxt').write_text(
-            pchtxt({SITE: [b(SITE, CAVE, True)], CAVE: cave()}))
+            pchtxt({SITE: [b(SITE, CAVE)], **cave()}))
         nso(lich / 'Clash' / 'exefs' / 'subsdk4', good)
         nso(mods / 'Svc' / 'exefs' / 'subsdk5', plugin_code(extra=[svc(0x74)]))
         nso(mods / 'Needed' / 'exefs' / 'subsdk6', good, needed='libnx.so')
@@ -284,7 +287,7 @@ def main():
         pfile = tmp / 'patches.txt'
         pfile.write_text(text)
         table = patches.load(pfile, with_plugins)
-        site_line = f'X(0, {FIRST_BASE + SITE:#x}ull, {b(SITE, CAVE, True):#x}u)'
+        site_line = f'X(0, {FIRST_BASE + SITE:#x}ull, {b(SITE, CAVE):#x}u)'
         expect(site_line in patches.header_text(table, 'm', plugins=True) and
                'RT_PATCH_MOD_SITES' not in patches.header_text(table, 'm'),
                'the site words for the plugin go into patches.h with plugins only')
@@ -296,6 +299,8 @@ def main():
         for mod, patched in ((main_mod, table.for_module('main', FIRST_BASE)), (plug, {})):
             starts = set((mod.lo + gen.discover(mod)[0] * 4).tolist())
             mods_.append((mod, starts, gen.Emitter(mod, starts, patched)))
+        expect(FIRST_BASE + CAVE + 8 in mods_[0][1], 'the stub\'s replayed instruction, which the cave reaches with '
+               'adr x17 and add x17, x17, #8, is no function')
         pstarts = mods_[1][1]
         expect({pbase + INIT, pbase + HOOK} <= pstarts, f'the plugin\'s DT_INIT or hook is no function: {sorted(hex(a - pbase) for a in pstarts)}')
         work = ROOT / 'build' / 'test' / 'exefs_plugins'
@@ -326,7 +331,7 @@ def main():
         exe = work / ('plugins.exe' if os.name == 'nt' else 'plugins')
         subprocess.check_call([cc, '-o', str(exe)] + objs, env=env)
 
-        cave_words = {CAVE + 4 * i: w for i, w in enumerate(cave())}
+        cave_words = {at + 4 * i: w for at, ws in cave().items() for i, w in enumerate(ws)}
         main_img, plug_img = bytearray(main_mod.image), bytes(plug.image)
         r = random.Random(3)
         xs = [r.getrandbits(32) for _ in range(8)]
@@ -338,7 +343,7 @@ def main():
             for on in (0, 1):
                 emu_main = bytearray(main_img)
                 if on:
-                    emu_main[SITE:SITE + 4] = le(b(SITE, CAVE, True))
+                    emu_main[SITE:SITE + 4] = le(b(SITE, CAVE))
                 for a, w in cave_words.items():
                     emu_main[a:a + 4] = le(w)
                 p = subprocess.run([str(exe), str(work / 'main.bin'), f'{FIRST_BASE:x}', str(work / 'plugin.bin'),
@@ -349,8 +354,8 @@ def main():
                 want = [emulate([(FIRST_BASE, bytes(emu_main)), (pbase, plug_img)], FIRST_BASE + F_A, x) for x in xs]
                 expect(got == want, f'slot {slot:#x}, set {on}: lifted {got[:2]} against Unicorn {want[:2]}')
                 results[(slot != 0, on)] = got[0][0] - xs[0]
-        expect(results == {(False, 0): 13, (False, 1): 13, (True, 0): 13, (True, 1): 103},
-               f'what f_a adds: {results} (13 the game, 103 the plugin\'s hook)')
+        expect(results == {(False, 0): 13, (False, 1): 13, (True, 0): 13, (True, 1): 101},
+               f'what f_a adds: {results} (13 the game, 101 the plugin\'s hook)')
         print(f'exefs_plugins_check: ok (8 refusals, the plugin after the sdk at {pbase:#x}, {len(xs)} cases for each '
               'of the slot empty or set and the set off or on)')
     return 0
