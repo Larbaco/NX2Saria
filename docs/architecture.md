@@ -506,7 +506,10 @@ keeps per-core data without locks and relies on that, so the host models it (`ru
   `runtime/gfx/spv_store.h`). The SPIR-V keeps about a quarter of its size. What the drawing thread compares at pipeline
   misses and draws (the module's hash and its Binding decorations) is kept apart and needs no decode; a compute
   pipeline created at a dispatch and a mesh shader's first pipeline key decode on that thread, which the memory report
-  counts. `shader_compress = 0` keeps it plain.
+  counts. `shader_compress = 0` keeps it plain. At start (`shader_compress_boot`, 1), the prewarm compresses each shader
+  as it reads it, and until the first frame of play a plain copy goes as soon as its last reader lets go, instead of
+  waiting for the idle seconds: the boot's pipelines and the first area load would otherwise hold the plain SPIR-V
+  (1.1 GiB on the bench) while the game's heap and its first physical maps are committed.
 - Room levels: a thread samples every two seconds how much room the card and the system have and turns each into a
   level, roomy (over 40% free), normal (over 20%), tight (over 8%) or critical, with five points of hysteresis upward
   (`runtime/mem_budget.h`, `mem_budget.c`): the card's from the driver's budget against this process's use, the

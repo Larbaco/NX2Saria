@@ -211,6 +211,7 @@ The lazy write-back (`memory.c` "Lazy write-back") is on where it has run: its f
 - `COMPUTE_KEEP`: all|<count>: the compute pipelines the boot keeps, those dispatched most recently (`vk_pipeline.c`, compute-used.bin)
 - `SHADER_CARRY`: `gfx_shader.c` "Carry": a previous translator's translations until translated again
 - `SHADER_COMPRESS`: `gfx_shader.c` "SPIR-V at rest": a shader's SPIR-V is kept zstd-compressed in memory once no pipeline was made of it for the idle seconds; 0 keeps every shader's SPIR-V plain
+- `SHADER_COMPRESS_BOOT`: `gfx_shader.c` `boot_tight()`: the prewarm compresses each shader it reads and, until the world clock starts, a plain copy goes at its last reader's unpin (1); 0 waits for the idle seconds
 - `TEX_RELEASED_MAX`: the settings the low-end GPU mode had rows for up to 0.10.1 (lowend_set, below): each is read by itself now `vk_texture.c` released_max: "" by the video memory budget, else 1..16384
 - `SUBMIT_FINISH_KINDS`: `vk_sync.c` res_mask
 - `FOLIAGE`: `vk_exec_draw.c` foliage_skip

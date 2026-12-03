@@ -5064,7 +5064,10 @@ while nobody reads it (`runtime/gfx/gfx_shader.c`, "SPIR-V at rest"). No GPU, no
 - The single-thread checks walk one store through its states: plain, pinned, packed (the frame made, checked and the
   plain copy freed), decoded back by a pin bit for bit, idle again (only the plain copy goes, the frame stays), and its
   FNV-1a read from a compressed store without a decode. A reader that arrives while the packer encodes keeps the plain
-  copy.
+  copy. The boot's path: a pack with no wait leaves the frame alone; two readers share one decode, the first unpin with
+  `spv_unpin_drop()` keeps the copy for the other, the last one drops it and stamps the use, and a later reader decodes
+  again; a store without a frame never loses its plain copy. In the stress check half of the readers' unpins are
+  `spv_unpin_drop()`, and two packers run at once, as the prewarm's and the background pass do.
 - The stress check runs reader threads that pin random stores and compare every word against the original (holding
   some pins across a time slice), while a packer thread packs every store as soon as nobody holds it; no reader may
   ever see other words, every pin must be given back, and the final state still gives back the original.

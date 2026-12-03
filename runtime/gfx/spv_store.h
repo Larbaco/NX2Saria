@@ -75,6 +75,17 @@ static inline void spv_unpin(SpvStore *s, PlatMutex *lk, uint64_t now_ms) {
     plat_mutex_unlock(lk);
 }
 
+static inline uint64_t spv_unpin_drop(SpvStore *s, PlatMutex *lk, uint64_t now_ms) {
+    uint32_t *drop = NULL;
+    plat_mutex_lock(lk);
+    s->pins--;
+    if (now_ms > s->used_ms) s->used_ms = now_ms;
+    if (!s->pins && s->z && s->plain) drop = s->plain, __atomic_store_n(&s->plain, NULL, __ATOMIC_RELAXED);
+    plat_mutex_unlock(lk);
+    free(drop);
+    return drop ? (uint64_t)s->words * 4 : 0;
+}
+
 static inline uint64_t spv_fnv(SpvStore *s, PlatMutex *lk, uint64_t now_ms, uint64_t *decode_ns) {
     *decode_ns = 0;
     if (__atomic_load_n(&s->fnv_ok, __ATOMIC_ACQUIRE)) return __atomic_load_n(&s->fnv, __ATOMIC_RELAXED);

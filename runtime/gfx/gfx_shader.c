@@ -1828,7 +1828,26 @@ static struct {
     volatile int64_t frames, frame_fail;
     volatile int64_t dec, dec_ns;
     volatile int64_t dec_draw, dec_draw_ns, dec_draw_max_ns;
+    int32_t boot;
+    volatile int64_t boot_made, boot_raw, boot_packed, boot_freed, boot_ns, drops, drop_bytes;
 } Z = {PLAT_ONCE_INIT, PLAT_MUTEX_INIT};
+
+static int boot_tight(void) {
+    return __atomic_load_n(&Z.state, __ATOMIC_ACQUIRE) == 1 && Z.boot && frame_step_world_us() < 0;
+}
+
+static void boot_pack(GfxShader *g, SpvPacker *pk) {
+    if (!g || !boot_tight()) return;
+    uint64_t t0 = plat_now_ns();
+    int step = spv_pack_begin(&g->spv, &spv_lock, plat_now_ms(), 0);
+    if (step == SPV_PACK_NONE) return;
+    void *z = NULL;
+    uint32_t zn = 0;
+    if (step == SPV_PACK_ENCODE && (z = spv_pack_encode(&g->spv, pk, ZPASS_LEVEL, &zn)))
+        plat_inc64(&Z.boot_made), plat_add64(&Z.boot_raw, (int64_t)g->spv.words * 4), plat_add64(&Z.boot_packed, zn);
+    uint64_t f = spv_pack_end(&g->spv, &spv_lock, step, z, zn, plat_now_ms(), 0);
+    plat_add64(&Z.boot_freed, (int64_t)f), plat_add64(&Z.boot_ns, (int64_t)(plat_now_ns() - t0));
+}
 
 static void zpass_count_decode(uint64_t ns) {
     if (!ns) return;
@@ -1856,9 +1875,16 @@ static uint64_t zpass_idle_ms(void) {
 static void zpass_main(void *arg) {
     (void)arg;
     SpvPacker pk = {0};
-    int logged = 0;
+    int logged = 0, boot_logged = !Z.boot;
     for (;;) {
         plat_sleep_ms(ZPASS_PERIOD_MS);
+        if (!boot_logged && frame_step_world_us() >= 0) {
+            boot_logged = 1;
+            rt_log("gfx_shader: SPIR-V at rest at the boot: until the first game frame, %lld plain copies went at their "
+                   "last reader (%.1f MiB) and %lld decodes were made (%.0f ms), %lld of them on the drawing threads "
+                   "(%.1f ms, the longest %.2f ms)", (long long)Z.drops, Z.drop_bytes / 1048576.0, (long long)Z.dec,
+                   Z.dec_ns / 1e6, (long long)Z.dec_draw, Z.dec_draw_ns / 1e6, Z.dec_draw_max_ns / 1e6);
+        }
         uint64_t idle_ms = zpass_idle_ms(), t0 = plat_now_ns(), raw = 0, packed = 0, freed = 0;
         uint32_t made = 0, dropped = 0;
         plat_mutex_lock(&Z.pass);
@@ -1909,6 +1935,7 @@ static void zpass_start(void *arg) {
     }
     int idle = cfg_int("NX2SARIA_SHADER_COMPRESS_IDLE_S");
     Z.idle_s = idle < 1 ? 1 : (uint32_t)idle;
+    Z.boot = cfg_bool("NX2SARIA_SHADER_COMPRESS_BOOT");
     if (!plat_thread_spawn(zpass_main, NULL, "shader compress", 0)) {
         __atomic_store_n(&Z.state, -1, __ATOMIC_RELEASE);
         rt_log("gfx_shader: SPIR-V at rest: cannot start its thread; every shader keeps its SPIR-V plain");
@@ -2634,11 +2661,13 @@ void gfx_shader_prewarm_progress(int64_t *done, int64_t *total, int64_t *transla
 
 static void warm_worker(void *arg) {
     Warm *w = arg;
+    SpvPacker pk = {0};
     for (;;) {
         size_t i = (size_t)plat_inc64(&w->next) - 1;
-        if (i >= w->n_named + w->n_other) return;
+        if (i >= w->n_named + w->n_other) break;
         if (i < w->n_named) {
             if (!(w->out[i] = gfx_shader_load_input(w->named[i], 1))) plat_inc32(&w->missing);
+            else boot_pack((GfxShader *)w->out[i], &pk);
         } else {
             const uint8_t *iid = w->other[i - w->n_named];
             uint8_t key[32];
@@ -2648,10 +2677,11 @@ static void warm_worker(void *arg) {
             snprintf(p, PATH_CAP + 80, "%s/%s.spv", cache_dir, hex);
             if (pack_find(PACK_SPV, key) || file_exists(p)) plat_inc32(&w->other_cached);
             else if (carry_has_iid(iid)) plat_inc32(&w->other_carried);
-            else gfx_shader_load_input(iid, 1);
+            else boot_pack((GfxShader *)gfx_shader_load_input(iid, 1), &pk);
         }
         plat_inc64(&w->done);
     }
+    spv_packer_free(&pk);
 }
 
 static int iid_cmp(const void *x, const void *y) { return memcmp(x, y, 32); }
@@ -2701,6 +2731,7 @@ void gfx_shader_prewarm(const uint8_t (*iids)[32], size_t n, const GfxShader **o
     memset(out, 0, n * sizeof *out);
     if (!cache_dir[0]) return;
     uint64_t xl0 = (uint64_t)n_xlated, fail0 = (uint64_t)n_failures;
+    int64_t made0 = Z.boot_made, raw0 = Z.boot_raw, packed0 = Z.boot_packed, freed0 = Z.boot_freed, ns0 = Z.boot_ns;
     uint8_t (*sorted)[32] = n ? malloc(n * 32) : NULL;
     if (sorted) memcpy(sorted, iids, n * 32), qsort(sorted, n, 32, iid_cmp);
     Warm w = {.named = iids, .n_named = n, .out = out};
@@ -2737,6 +2768,16 @@ void gfx_shader_prewarm(const uint8_t (*iids)[32], size_t n, const GfxShader **o
            (unsigned long long)((uint64_t)n_xlated - xl0), (unsigned long long)((uint64_t)n_failures - fail0), procs, k,
            (double)plat_now_ms() - t0);
     free(w.other);
+    int64_t made = Z.boot_made - made0, freed = Z.boot_freed - freed0;
+    if (made || freed)
+        rt_log("gfx_shader: SPIR-V at rest at the boot (NX2SARIA_SHADER_COMPRESS_BOOT=1): the prewarm compressed %lld "
+               "shaders, %.1f MiB to %.1f MiB, and freed %.1f MiB of plain SPIR-V, in %.0f ms of its threads; until the "
+               "first game frame a shader's plain copy goes when its last reader lets go", (long long)made,
+               (Z.boot_raw - raw0) / 1048576.0, (Z.boot_packed - packed0) / 1048576.0, freed / 1048576.0,
+               (Z.boot_ns - ns0) / 1e6);
+    else if (__atomic_load_n(&Z.state, __ATOMIC_ACQUIRE) == 1)
+        rt_log("gfx_shader: SPIR-V at rest at the boot: %s", Z.boot ? "nothing to compress" : "off "
+               "(NX2SARIA_SHADER_COMPRESS_BOOT=0): the prewarm keeps the SPIR-V plain until it is idle");
     __atomic_store_n(&pw_ms, (int64_t)((double)plat_now_ms() - t0), __ATOMIC_RELEASE);
 }
 const uint32_t *gfx_shader_spirv_pin(const GfxShader *cs, uint64_t *words) {
@@ -2749,7 +2790,15 @@ const uint32_t *gfx_shader_spirv_pin(const GfxShader *cs, uint64_t *words) {
     return w;
 }
 
-void gfx_shader_spirv_unpin(const GfxShader *s) { spv_unpin(&((GfxShader *)s)->spv, &spv_lock, plat_now_ms()); }
+void gfx_shader_spirv_unpin(const GfxShader *s) {
+    GfxShader *g = (GfxShader *)s;
+    if (!boot_tight()) {
+        spv_unpin(&g->spv, &spv_lock, plat_now_ms());
+        return;
+    }
+    uint64_t f = spv_unpin_drop(&g->spv, &spv_lock, plat_now_ms());
+    if (f) plat_inc64(&Z.drops), plat_add64(&Z.drop_bytes, (int64_t)f);
+}
 
 uint64_t gfx_shader_words(const GfxShader *s) { return s->spv.words; }
 
