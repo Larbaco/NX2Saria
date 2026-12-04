@@ -3522,6 +3522,19 @@ renders into, stale or never initialised. Looked up live (texture lock held), as
 The format a storage view of img takes: the view's integer format when it sets one of the image's texel size (the image
 is `MUTABLE_FORMAT`, `runtime/vk/vk_texture.c`), else the image's own.
 
+### `format_storage()`, `view_usage()`
+
+A view in a format that cannot be a storage image (`VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT` of optimal tiling, asked once
+per format) of an image made with `STORAGE` usage leaves `STORAGE` out of its usage
+(`VkImageViewUsageCreateInfo`, `runtime/vk/vk_view_usage.h` `view_usage_without_storage()`). A view takes its image's
+usage unless told otherwise, and the spec asks that every usage of a view be supported by the view's format
+(`VUID-VkImageViewCreateInfo-usage-02275`).
+- **The case:** a render target is made in a format that can be a storage image, with `MUTABLE_FORMAT`
+  (`runtime/vk/vk_texture.c`). An `R8G8B8A8_SRGB` view of it carried `STORAGE`: three such views in a session in Kokiri
+  Forest under the validation layer (1.4.363, 2026-12-04).
+- **The drivers:** they accept it as it is, but a driver that checked the format would refuse the view.
+- **Untouched:** a view with a usage of its own already (`block_views`) keeps it. The first such view is logged once.
+
 ### `get_view()`
 
 An image view of a registered texture for a shader resource of type `rtype` (`GfxShaderRes.type`); `VK_NULL_HANDLE` when
@@ -3534,7 +3547,8 @@ the image cannot serve it (the caller binds a stand-in). Texture lock held.
 - For a sampled view the view's selectors replace the texture's, then the format's remap applies (`alpha_one`, `chan`);
   a storage view keeps the identity.
 - A view of an image with `block_views` is made with `SAMPLED` usage only: the image's `COLOR_ATTACHMENT` usage is its
-  block views' (`runtime/vk/vk_texture.c`).
+  block views' (`runtime/vk/vk_texture.c`). Any other view in a format without storage leaves the image's `STORAGE`
+  usage out (`view_usage()`), here and in `vk_exec_target_view()`.
 
 ### `vk_exec_target_view()`
 
