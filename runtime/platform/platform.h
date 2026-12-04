@@ -335,6 +335,7 @@ void plat_mem_info(float *used_mb, float *total_mb, float *proc_mb);
 void plat_commit_info(double *proc_mb, double *used_mb, double *limit_mb);
 int plat_commit_enforced(void);
 int plat_commit_note(char *out, size_t cap);
+int plat_thread_stack_note(char *out, size_t cap, int fallbacks_only);
 int plat_commit_counts_vram(void);
 int plat_page_file_managed(void);
 typedef struct {

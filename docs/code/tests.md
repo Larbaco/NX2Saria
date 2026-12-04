@@ -5577,6 +5577,19 @@ thread and the hook is what is checked. A failed read is counted as a failure; t
 so the last threads leave their start function and the system lets go of them. `rt_log()` takes the platform layer's
 lines. No game files, no GPU.
 
+## `tests/thread_stack_check.py`
+
+Builds `tests/thread_stack_check.c`, a program that holds the game's 59,400 bytes of static TLS, and runs it alone and
+with a preloaded library of 16 KiB of initial-exec TLS (Linux only; skipped elsewhere):
+
+- `runtime/platform/thread_stack.h`: no size stays 0; a TLS block rounds to its alignment; `thread_stack_for()` gives at
+  least the size, the TLS and the slack, on a page.
+- `thread_stack_static_tls()` counts at least the program's own block.
+- A raw 64 KiB stack: says whether glibc makes the thread and how much stack is left (the defect it shows: "the thread is
+  never made" or "too little stack for a 4 KiB buffer and a log line").
+- The size from `thread_stack_for()`: the thread is made with at least the 64 KiB asked below its first frame and runs
+  48 KiB of 4 KiB buffers and formatted lines.
+
 ## `tests/tracker_api_check.py`
 
 Builds `tests/tracker_api_check.c` (`runtime/diag/tracker_api.c` over the real platform layer, with a guest memory of

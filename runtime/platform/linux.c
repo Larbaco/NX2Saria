@@ -39,6 +39,7 @@
 #include <unwind.h>
 
 #include "cfg.h"
+#include "thread_stack.h"
 
 #include <SDL3/SDL_clipboard.h>
 
@@ -123,20 +124,71 @@ PlatThread *plat_thread_new(PlatThreadFn fn, void *arg, const char *name) {
     return plat_thread_new_ex(fn, arg, name, 0);
 }
 
+static struct {
+    PlatOnce once;
+    size_t tls;
+    volatile uint32_t sized, fallbacks;
+    volatile int32_t last_err;
+    char last[16];
+    PlatMutex lock;
+} TS = {.lock = PLAT_MUTEX_INIT};
+
+static void ts_measure(void *arg) {
+    (void)arg;
+    TS.tls = thread_stack_static_tls();
+}
+
+static int ts_create(PlatThread *t, size_t size) {
+    pthread_attr_t a;
+    pthread_attr_init(&a);
+    int e = pthread_attr_setstacksize(&a, size);
+    if (!e) {
+        if (cpu_rest_set) pthread_attr_setaffinity_np(&a, sizeof cpu_rest, &cpu_rest);
+        e = pthread_create(&t->t, &a, thread_main, t);
+    }
+    pthread_attr_destroy(&a);
+    return e;
+}
+
 PlatThread *plat_thread_new_ex(PlatThreadFn fn, void *arg, const char *name, size_t stack) {
     PlatThread *t = calloc(1, sizeof *t);
     if (!t) return NULL;
     t->fn = fn;
     t->arg = arg;
     if (name) snprintf(t->name, sizeof t->name, "%s", name);
-    pthread_attr_t a;
-    pthread_attr_init(&a);
-    pthread_attr_setstacksize(&a, stack ? stack : PLAT_STACK_DEFAULT);
-    if (cpu_rest_set) pthread_attr_setaffinity_np(&a, sizeof cpu_rest, &cpu_rest);
-    int e = pthread_create(&t->t, &a, thread_main, t);
-    pthread_attr_destroy(&a);
+    size_t size = PLAT_STACK_DEFAULT;
+    if (stack) {
+        plat_once(&TS.once, ts_measure, NULL);
+        size = thread_stack_for(stack, TS.tls, (size_t)sysconf(_SC_PAGESIZE));
+        __atomic_add_fetch(&TS.sized, 1, __ATOMIC_RELAXED);
+    }
+    int e = ts_create(t, size);
+    if (e && size != PLAT_STACK_DEFAULT && !ts_create(t, PLAT_STACK_DEFAULT)) {
+        plat_mutex_lock(&TS.lock);
+        TS.fallbacks++, TS.last_err = e;
+        snprintf(TS.last, sizeof TS.last, "%s", t->name);
+        plat_mutex_unlock(&TS.lock);
+        e = 0;
+    }
     if (e) { free(t); return NULL; }
     return t;
+}
+
+int plat_thread_stack_note(char *out, size_t cap, int fallbacks_only) {
+    plat_once(&TS.once, ts_measure, NULL);
+    plat_mutex_lock(&TS.lock);
+    uint32_t fb = TS.fallbacks, sized = __atomic_load_n(&TS.sized, __ATOMIC_RELAXED);
+    int n = 0;
+    if (!fallbacks_only)
+        n = snprintf(out, cap, "threads that ask for a stack size get %zu KiB more: the %zu KiB of static TLS this "
+                     "process holds, which glibc takes from a thread's stack, and %u KiB; %u threads so far",
+                     (TS.tls + THREAD_STACK_SLACK) >> 10, TS.tls >> 10, THREAD_STACK_SLACK >> 10, sized);
+    if (fb && n >= 0 && (size_t)n < cap)
+        n += snprintf(out + n, cap - (size_t)n, "%s%u threads ran on the default stack of %u MiB after their own size "
+                      "was refused (the last: %s, error %d)", n ? "; " : "", fb, PLAT_STACK_DEFAULT >> 20, TS.last,
+                      (int)TS.last_err);
+    plat_mutex_unlock(&TS.lock);
+    return n > 0;
 }
 
 static int read_u64_file(const char *path, uint64_t *v);
