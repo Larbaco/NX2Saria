@@ -2821,6 +2821,11 @@ GameBanana's API and file server, with synthetic pages and zips (`launcher/gameb
 - Refused, with nothing left in or beside the mods folder: an MD5 that does not match, a file larger than GameBanana
   says, a redirect to another host, a file that is no archive, no variant, a mod that is gone.
 - The job: four steps done and its note; a variant the file does not hold fails it.
+- Updates: a current mod gives none (and its line); a new file of the same description, under another folder name,
+  updates the mod in place, with its name, its place in `mods_order` and its Off kept, and its line. What
+  `find_update()` finds: current, replaced in place, several to choose, gone, no files. Of two variants, the one
+  updated gets its new files and the other keeps its own; an MD5 that does not match and a file whose variants differ
+  leave the mod as it was; a mod not from GameBanana is refused; `ModUpdateJob` fails and then succeeds.
 
 ## `tests/layout_tools_check.py`
 

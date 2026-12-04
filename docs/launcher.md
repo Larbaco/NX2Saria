@@ -606,6 +606,13 @@ gives, and is unpacked with the checks above; the mod goes in on, with `nx2saria
 the file, its MD5, date and version, the variant), which later updates read. The launcher waits a second between
 requests and keeps answers for ten minutes, and names itself only as the launcher.
 
+**Updates.** Once a session, when the Mods screen shows a mod added from GameBanana, the launcher asks GameBanana
+whether the file it came from is still the current one. A mod with a newer file gets `· Update` after its name and the
+screen an Updates row; selecting a mod there downloads the new file with the same checks and puts it in place of the old
+one, under the same name, so its place in the load order and its On or Off stay. The new file is the one of the same
+description on GameBanana (the variant), else the mod's only file; when the mod now has several, the player chooses.
+Files changed by hand in the mod's folder are replaced. A mod GameBanana no longer offers stays as it is, and says so.
+
 Remove a Mod deletes a mod the player chooses, after a confirmation, while the game is not running (`mods.remove`). Its
 folder goes, and its name leaves `mods_disabled` and `mods_order`. An archive of the same name in the mods folder
 stays, and is noted in `mods/.unpacked` so that Play does not unpack it again.

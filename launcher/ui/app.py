@@ -39,7 +39,7 @@ if os.name != 'nt':
     FRAME_MS = 33
 SPARKS = 22
 DEPTH = {'first_run': 0, 'home': 0, 'job': 1, 'saves': 1, 'settings': 1, 'customize': 1, 'uninstall': 2,
-         'color': 2, 'mods': 1, 'mod_order': 2, 'mod_remove': 2, 'mod_remove_ask': 3, 'mod_gb': 2, 'mod_gb_code': 3, 'udmabuf': 2, 'reports': 2,
+         'color': 2, 'mods': 1, 'mod_order': 2, 'mod_remove': 2, 'mod_remove_ask': 3, 'mod_gb': 2, 'mod_gb_code': 3, 'mod_updates': 2, 'udmabuf': 2, 'reports': 2,
          'consent': 1, 'sent_view': 3,
          'comment': 3, 'crash_offer': 1}
 MODS_PAGE = 7
@@ -186,6 +186,7 @@ class App:
         self.mods_page = 0
         self.gb_text, self.gb_page, self.gb_file, self.gb_layouts, self.gb_chosen = '', None, 0, {}, set()
         self.gb_message, self.gb_busy, self.gb_client, self.gb_twins = '', False, None, []
+        self.gb_updates, self.gb_checked = {}, False
         self.mods_failed = []
         self.steam_busy = False
         self.steam_flatpak_logged = False
@@ -598,7 +599,8 @@ class App:
         if self.offer_guarded():
             return
         if self.screen in ('settings', 'uninstall', 'saves', 'customize', 'job', 'color', 'mods', 'mod_order',
-                           'mod_remove', 'mod_remove_ask', 'mod_gb', 'mod_gb_code', 'udmabuf', 'reports', 'consent',
+                           'mod_remove', 'mod_remove_ask', 'mod_gb', 'mod_gb_code', 'mod_updates', 'udmabuf', 'reports',
+                           'consent',
                            'sent_view', 'comment', 'crash_offer'):
             self.sounds.play('back')
         if self.screen == 'crash_offer':
@@ -633,6 +635,8 @@ class App:
             self.show('mods', self.mods_back_focus('Add from GameBanana'))
         elif self.screen == 'mod_gb_code':
             self.show('mod_gb', self.gb_install_focus())
+        elif self.screen == 'mod_updates':
+            self.show('mods', self.mods_back_focus('Updates'))
         elif self.screen == 'customize':
             self.show('home', self.home_row('Customize Launcher'))
         elif self.screen == 'job' and self.job and self.job.result is None:
@@ -1675,6 +1679,7 @@ class App:
             self.gb_twins = mod_install.variants_on(gd) if found else []
         except OSError:
             self.gb_twins = []
+        self.gb_check_updates(gd, found)
         over = mods.overlaps(found)
         pages = self.mods_page_count(len(found), MODS_PAGE)
         self.mods_page = max(0, min(pages - 1, self.mods_page))
@@ -1695,10 +1700,18 @@ class App:
                 desc=msg + ('Paste the link of a mod\'s page on GameBanana (gamebanana.com/mods/...) or its number: the '
                             'launcher downloads it from there, checks it and puts it in the mods folder.',)),
         ]
+        ready = [u for u in self.gb_updates.values() if u.files]
+        if ready:
+            rows.append(Row('value', 'Updates', f'{len(ready)} Available', 'orange_arrow',
+                            on=lambda: self.show('mod_updates'),
+                            desc=('GameBanana has a newer file for ' + ', '.join(u.name for u in ready) + '. Select to '
+                                  'update: the mod keeps its name, its place in the load order and its On or Off.',)))
         if found:
             rows.append(Row('divider'))
         for m in found[self.mods_page * MODS_PAGE:(self.mods_page + 1) * MODS_PAGE]:
-            label = fit(self.f['label'], m.name, self.X(LABEL_W - 30))
+            u = self.gb_updates.get(m.name)
+            label = (fit(self.f['label'], m.name, self.X(LABEL_W - 110)) + ' · Update' if u and u.files else
+                     fit(self.f['label'], m.name, self.X(LABEL_W - 30)))
             if m.usable:
                 rows.append(Row('toggle', label, on=lambda v, m=m: self.switch_mod(m, v), get=lambda m=m: m.enabled,
                                 desc=lambda m=m: self.mod_desc(m, over)))
@@ -1747,6 +1760,11 @@ class App:
             what = ', '.join(str(x) for x in (src.get('description'), src.get('version')) if x)
             lines.append(f'From GameBanana: {src.get("mod_name", "")} by {src.get("author") or "an unnamed author"}'
                          + (f' ({what})' if what else '') + '.')
+            u = self.gb_updates.get(m.name)
+            if u and u.files:
+                lines.append('An update is on GameBanana: select Updates above.')
+            elif u and u.why == 'gone':
+                lines.append('GameBanana no longer offers it: it stays as it is.')
             if m.enabled:
                 twins = [n for mid, _name, names in self.gb_twins for n in names if mid == src['mod'] and n != m.name]
                 if twins:
@@ -2086,6 +2104,73 @@ class App:
             tid = c.create_text(X(bx + 26), y, text=text, font=font, fill=fill, anchor='nw', width=X(bw - 52),
                                 tags='dyn')
             y = c.bbox(tid)[3] + X(8)
+
+    def gb_check_updates(self, gd, found):
+        if self.gb_checked or not gd or not any(mod_install.source_of(m.path) for m in found):
+            return
+        self.gb_checked = True
+        client = self.gb_api()
+
+        def run():
+            try:
+                return ('ok', mod_install.check_updates(self.ctx, gd, client))
+            except Exception as e:
+                return ('err', f'{type(e).__name__}: {e}')
+
+        def end(got):
+            if isinstance(got, tuple) and got and got[0] == 'ok':
+                self.gb_updates = {u.name: u for u in got[1]}
+            else:
+                self.ctx.log(f'mods: gamebanana: the update check stopped: {got[1] if isinstance(got, tuple) else got}')
+            if self.screen in ('mods', 'mod_updates'):
+                self.show(self.screen, self.focus)
+        self.tasks.start(run, end)
+
+    def rows_mod_updates(self):
+        rows = []
+        for u in sorted(self.gb_updates.values(), key=lambda u: u.name.casefold()):
+            label = fit(self.f['label'], u.name, self.X(LABEL_W - 30))
+            if not u.files:
+                why = {'gone': 'Not Offered', 'no files': 'No File'}.get(u.why, 'Not Read')
+                rows.append(Row('value', label, why, 'salmon', on=lambda: None,
+                                desc=lambda u=u: {'title': u.name, 'text': [
+                                    'GameBanana no longer offers this mod: it stays as it is.' if u.why == 'gone' else
+                                    'The mod has no file on GameBanana now: it stays as it is.' if u.why == 'no files'
+                                    else f'GameBanana could not be read: {u.why}.']}))
+                continue
+            for f in u.files:
+                ver = f.version or u.page.version or f.description or f.name
+                rows.append(Row('value', label, fit(self.f['value'], ver, self.X(200)), 'arrow',
+                                on=lambda u=u, f=f: self.gb_update(u, f),
+                                desc=lambda u=u, f=f: {'title': u.name, 'text': self.gb_update_text(u, f)}))
+        rows.append(Row('action', 'Back', on=lambda: self.show('mods', self.mods_back_focus('Updates')), height=40,
+                        desc=('Back to the mods.',)))
+        return rows
+
+    def gb_update_text(self, u, f):
+        src = u.source
+        was = ', '.join(str(x) for x in (src.get('description'), src.get('version')) if x) or src.get('file_name', '')
+        lines = [f'Installed: {was}.',
+                 f'On GameBanana: {f.name}, {f.size / 1e6:,.1f} MB' + (f', version {f.version}' if f.version else '') +
+                 (f', {f.description}' if f.description else '') + '.']
+        if u.why == 'changed':
+            lines.append('The same file was replaced on GameBanana: its checksum changed.')
+        elif u.why == 'choose':
+            lines.append('The mod has several files now: choose the one for this mod\'s variant.')
+        if not gamebanana.checked_ok(f):
+            lines.append(f'GameBanana\'s own check of this file did not pass ({f.checked[0] or "not done"}, '
+                         f'{f.checked[1] or "not done"}).')
+        lines.append('Select to update: the mod keeps its name, its place in the load order and its On or Off. Files '
+                     'you changed in its folder are replaced.')
+        return lines
+
+    def gb_update(self, u, f):
+        gd = self.settings.get('game_dir')
+        if self.game_busy(gd):
+            self.mods_message = 'Quit the game first: it reads the mods when it starts.'
+            self.show('mods', self.mods_back_focus('Updates'))
+            return
+        self.run_job(jobs.ModUpdateJob(self.ctx, gd, u.name, u.page, f), 'mods', 'mod_updates')
 
     def rows_mod_order(self):
         gd = self.settings.get('game_dir')
@@ -3121,6 +3206,7 @@ class App:
                 self.release = None
             elif j.kind == 'mod':
                 self.mods_message = j.note
+                self.gb_updates.pop(getattr(j, 'name', None), None)
             note = getattr(j, 'note', '')
             if note and j.after is None and j.kind != 'mod':
                 self.message = f'{self.message} {note}'.strip()
