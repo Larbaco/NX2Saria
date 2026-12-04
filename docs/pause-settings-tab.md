@@ -9,8 +9,10 @@ they are. The implementation notes: [code/ui.md](code/ui.md), `runtime/ui/pause_
 
 - The header in five places: the game's four categories move closer together (x -840, -420, 0, 420 instead of -690,
   -230, 230, 690) and L and R a little outwards, and the tab takes the fifth place, after System and before R. The
-  Minus menu's header keeps the game's places. If the header's panes are not where the game puts them, or the move
-  does not take, they stay or go back and the tab stands after the R icon instead.
+  Minus menu's header keeps the game's places, L and R included. Each time the pause menu opens the five places are
+  set again, also when the game has put some of the panes back at its own places meanwhile (it does that to the
+  three categories the Minus menu shows). If the header's panes are anywhere else, or the move does not take, they
+  stay or go back and the tab stands after the R icon instead.
 - The tab's name: "NX2Saria" (`pause_settings_tab_name = product`, the
   default), or the menu language's "Settings" (`pause_settings_tab_name = settings`; English where the menu has no
   translation). It shows only while the pause menu's header shows its four categories, so never in the Minus menu.
@@ -92,7 +94,11 @@ to the game there. A check that fails leaves R to the game: the worst case is a 
 - `pause_tab: the header panes' own position found at +0x..`, once, or `... was not found` and the old place.
 - `pause_tab: the header's categories moved to make room for a fifth (...)`, then `pause_tab: the header's new places
   took effect (the System category's centre at x 420.0)`; `... back where the game puts them (the Minus menu's
-  header)`. If not: `... did not take effect (...)` or `the header's panes are at x ...`, once.
+  header)`. `pause_tab: with the fourth category shown 3 of the header's six panes were back where the game puts
+  them (mask 0x7: ...): the five places set again` and `pause_tab: with the fourth category hidden (the Minus menu's
+  header) 3 of the header's six panes were still in five places (mask 0x38: ...): these put back ...` (16 lines at
+  most each): the game had moved some panes by itself, and the tab put the rest right. If not: `... did not take effect (...)` or `the header's panes are at x ...` with what was done
+  to them (left alone, or all six put back where the game puts them), once.
 - `pause_tab: header: the System category at x 490..890, the tab at 1054..1314 (layout units); its plate found`: once,
   the first time the header shows.
 - `pause_tab: R on the System tab: the tab opens` (or `a click on the tab`), `pause_tab: the tab opened`,
@@ -103,14 +109,16 @@ to the game there. A check that fails leaves R to the game: the worst case is a 
   paused`.
 - At the end of the session: `pause_tab: session: the tab opened 3 time(s) (R 2, a click 1); closed by L 1, B 0,
   Plus 0, Apply 1, Discard 0, More settings 1, other 0; 1 Apply with 2 change(s); More settings 1; the header in five
-  places`.
+  places; the five places set again 2 time(s) after the game put panes back at its x; panes left in five places under
+  the Minus menu's header put back 2 time(s)`.
 - `pause_tab: the tab closed (L) after 5230 ms` (or `B`, `Plus`, `Apply`, `Discard`, a failure), then `pause_tab: the
   System tab's page shown again (...)`.
 
 ## Testing
 
 `NX2SARIA_PAUSE_SETTINGS_TAB_TEST` takes words, for test runs only: `log` writes why R is or is not taken each time
-that changes (at most 120 lines); `screens` names each screen the screens' site runs for; `fail` makes the page fail to draw 30 frames after the tab opens, which closes it
+that changes (at most 120 lines), and the header's six x each time they change (`pause_tab: header: x ...`, at most
+120 lines); `screens` names each screen the screens' site runs for; `fail` makes the page fail to draw 30 frames after the tab opens, which closes it
 and gives the System page back. `nofive` takes the header's new places for not taken: they go back and the tab stands after
 the R icon, as when the game's panes do not move. While the tab is open, `NX2SARIA_INPUT_SCRIPT` reaches its rows too.
 `tests/pause_tab_check.py` checks the R press, the tab's place, the page's settling and the layouts' shape (with
