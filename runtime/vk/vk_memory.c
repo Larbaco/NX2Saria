@@ -25,6 +25,7 @@
 #include "vk_lost_mem.h"
 #include "vk_span_budget.h"
 #include "vk_span_cap.h"
+#include "vk_small_vram.h"
 #include "wb_lazy_choice.h"
 #include "wb_merge_spv.h"
 #include "wb_diffcopy_spv.h"
@@ -1004,7 +1005,14 @@ void vk_mem_snapshot(uint64_t frame) {
     if (rt_trace & RT_TRACE_PERF) vram_log(frame);
 }
 
+static void small_vram_log(const char *when);
+
 void vk_mem_census(uint64_t frame) {
+    if (frame && frame % 18000 == 0) {
+        char when[40];
+        snprintf(when, sizeof when, "frame %llu", (unsigned long long)frame);
+        small_vram_log(when);
+    }
     mirror_frame = frame;
     __atomic_store_n(&span_frame, frame, __ATOMIC_RELAXED);
     if (dmabuf_on && frame % 60 == 0) span_gc(frame, 0);
@@ -1144,6 +1152,42 @@ int vk_mem_vram(uint64_t *used, uint64_t *budget, int *exact) {
     uint64_t cap = budget_cap();
     if (ok && cap && *budget > cap) *budget = cap;
     return ok;
+}
+
+static struct {
+    volatile int decided;
+    int mirrors, k_mirrors;
+    uint64_t budget_mb;
+    volatile int64_t kept_out, kept_out_bytes;
+} SV;
+static PlatMutex sv_lock = PLAT_MUTEX_INIT;
+
+int vk_mem_small_vram(void) {
+    if (!__atomic_load_n(&SV.decided, __ATOMIC_ACQUIRE)) {
+        uint64_t used = 0, budget = 0;
+        int exact = 0;
+        if (!vk_mem_vram(&used, &budget, &exact) || !budget) return 0;
+        plat_mutex_lock(&sv_lock);
+        if (!SV.decided) {
+            SV.budget_mb = budget >> 20;
+            SV.k_mirrors = svr_knob(cfg_env("NX2SARIA_SMALL_VRAM_MIRRORS"));
+            SV.mirrors = svr_on(SV.k_mirrors, SV.budget_mb);
+            rt_log("mem: small VRAM rule: the budget is %llu MiB (on at %d MiB or less): mirrors %s "
+                   "(NX2SARIA_SMALL_VRAM_MIRRORS=%s)",
+                   (unsigned long long)SV.budget_mb, SVR_BUDGET_MB,
+                   SV.mirrors ? "stay within the budget" : "may go over it by up to half the budget",
+                   svr_knob_name(SV.k_mirrors));
+            __atomic_store_n(&SV.decided, 1, __ATOMIC_RELEASE);
+        }
+        plat_mutex_unlock(&sv_lock);
+    }
+    return SV.mirrors;
+}
+
+static void small_vram_log(const char *when) {
+    if (!SV.decided || !SV.mirrors) return;
+    rt_log("mem: small VRAM rule %s: %lld mirrors (%.0f MiB) kept out that would have gone over the budget", when,
+           (long long)SV.kept_out, SV.kept_out_bytes / 1048576.0);
 }
 
 int vk_mem_vram_live(uint64_t *used, uint64_t *budget) {
@@ -2682,7 +2726,8 @@ static void mirror_create(PoolRec *r) {
         }
         if (used + n + budget / 8 > budget) {
             uint64_t over = used + n + budget / 8 - budget;
-            if (evict && (uint64_t)m_live_bytes + n <= budget / MIRROR_SHARE) {
+            int rule = vk_mem_small_vram();
+            if (evict && svr_mirror_over_ok(rule, (uint64_t)m_live_bytes, n, budget, MIRROR_SHARE)) {
                 vk_texture_want_room(over);
                 plat_inc64(&m_over_n);
                 plat_add64(&m_over_bytes, (int64_t)n);
@@ -2696,6 +2741,8 @@ static void mirror_create(PoolRec *r) {
                 snprintf(why, sizeof why, "its %.1f MiB mirror does not fit the VRAM budget (%.0f of %.0f MiB in use)",
                          n / 1048576.0, used / 1048576.0, budget / 1048576.0);
                 refuse(r, MR_BUDGET, why);
+                if (evict && rule && !r->asked_room && (uint64_t)m_live_bytes + n <= budget / MIRROR_SHARE)
+                    plat_inc64(&SV.kept_out), plat_add64(&SV.kept_out_bytes, (int64_t)n);
                 if (evict && !r->asked_room) {
                     vk_texture_want_room(over);
                     r->retry_sub = msub + RETRY_SOON ? msub + RETRY_SOON : 1;
@@ -5652,6 +5699,7 @@ static void growth_take(uint64_t frame, const uint64_t v[G_N]) {
 }
 
 void vk_mem_exit_log(void) {
+    small_vram_log("at exit");
     plat_mutex_lock(&grow_lock);
     if (gbook.play) rank_log_locked("at exit, after", plat_now_ns());
     plat_mutex_unlock(&grow_lock);

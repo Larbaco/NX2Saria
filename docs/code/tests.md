@@ -5020,6 +5020,14 @@ gives the actor the paired entry of last frame belongs to, -1 when the entry is 
 - The palette changes size. A key that was not drawn, and one in an empty list.
 - `skin_near`: every bone's translation within the limit; a turned bone at the same place.
 
+## `tests/small_vram_check.py`
+
+Builds and runs `tests/small_vram_check.c` on `runtime/vk/vk_small_vram.h`, the small VRAM rule's decision
+(`runtime/vk/vk_memory.c` `vk_mem_small_vram()`): an unset switch, an empty one and "auto" follow the budget; 0 and 1
+win over it; auto is on at 3,248 and 4,096 MiB and off above, and off without a budget; under the rule no mirror goes
+over the budget, without it one does while the mirrors stay within half the budget (the edge at 1,624 MiB of 3,248);
+a share of 0 admits nothing. No game files, no GPU.
+
 ## `tests/span_cap_check.py`
 
 Builds and runs `tests/span_cap_check.c` on `runtime/vk/vk_span_cap.h`: the largest dma-buf span is the least of

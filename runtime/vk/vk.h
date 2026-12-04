@@ -544,6 +544,7 @@ void vk_texture_block_freed(uint64_t mem);
 void vk_texture_want_room(uint64_t bytes);
 int vk_texture_commit_low(void);
 int vk_mem_vram_live(uint64_t *used, uint64_t *budget);
+int vk_mem_small_vram(void);
 void vk_texture_shutdown(void);
 void vk_texture_new_submit(void);
 uint32_t vk_texture_epoch(void);

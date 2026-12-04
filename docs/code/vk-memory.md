@@ -455,6 +455,33 @@ program's use.
 
 Before the allocator goes.
 
+### `vk_mem_small_vram()`, `small_vram_log()`
+
+The small VRAM rule, decided once, at the first call that finds the budget `vk_mem_vram()` gives (`NX2SARIA_VRAM_BUDGET_MB`
+included, so a capped bench sees it as a small card does): on when that budget is 4096 MiB or less
+(`runtime/vk/vk_small_vram.h`). Under it no mirror is made over the budget (`mirror_create()`). Its switch is read from
+the environment (`NX2SARIA_SMALL_VRAM_MIRRORS`: auto, 0 or 1). One line gives the budget seen and what the rule does.
+Before the budget is known it answers 0.
+
+Why: on AMD's legacy Windows driver (2.0.279) the cards of 4 GB or less failed `upload submit failed (-2)` and `held
+submissions ... failed` in 28.7 % of their sessions, with device-local use at 75 % to 98 % of the budget and growing at
+each area change; on a capped bench the growth is the mirrors stepping up and the released textures peaking at each warp
+(reports of 2026-12-02 and 2026-12-03).
+
+Measured on a bench capped at 3,248 MiB (RADV, the texture residency off, a 4-minute route through Kokiri Forest, Hyrule
+Field, Kakariko and the Market, two rounds each):
+- In use at the end, 5,938 MiB with the rule against 6,359 without (−421 MiB; −677 and −165 by round), the peak −357 MiB.
+  The mirrors end at 434 MiB against 1,162: the rule kept ~1,570 mirrors (~1,295 MiB) out, and none was made over the
+  budget, against 1,536 (1,272 MiB) without it.
+- 44.4 against 45.2 fps (−0.8, −0.2 and −1.5 by pair), within the 0.8 the same setting gives between rounds, the loss in
+  Hyrule Field. The same setting differs by 130 to 380 MiB in use between rounds.
+- Released textures were bounded to 128 MiB in a first version of the rule, without effect: the textures released at an
+  area change are younger than the two seconds `runtime/vk/vk_texture.c` `drop_stale()` waits, most with content only the
+  GPU made, so every entry past the bound was "released too lately to go" and they still ended at 860 to 920 MiB.
+
+`small_vram_log()`: with the rule on, every 18,000 frames (`vk_mem_census()`) and at exit (`vk_mem_exit_log()`): the
+mirrors the rule kept out that the share would have made over the budget (count and MiB).
+
 ### `vk_mem_vram_live()`
 
 `vk_mem_vram()`'s use less the free space inside VMA's device-local blocks: the driver counts a block whole for as long
@@ -1217,7 +1244,11 @@ Replay thread: the pool's mirror on its first buffer use.
   5 to 13 fps, in two reports from RTX 3060 Laptop cards. A mirror the driver cannot keep in VRAM is paged to system
   memory, where the imported pool already is, so a mirror never reads slower than its pool, and what is drawn from every
   frame is not what the system pages out first. The textures are still asked for the room. Past that share a pool is
-  refused as before.
+  refused as before. Under the small VRAM rule (`vk_mem_small_vram()`) there is no such share: a mirror past the budget
+  is refused, its pool read where it is imported, and counted (`SV.kept_out`) when the share would have taken it. On a
+  card of 4 GiB or less the share let the mirrors alone go 700-800 MiB over the budget in five minutes (RX 6700 capped
+  at 3,248 MiB, 2026-12-03), and those cards' submissions failed for device memory. The cost is the reads above: the
+  rule is measured against it before it stays.
 - `if (evict && !r->asked_room)`: idle textures make the rest; asked again once they had the time.
 - `r->asked_room = 1`: later refusals wait `RETRY_SUBS`: the textures had nothing to give.
 - `__atomic_store_n(&r->mgen, gen_now, __ATOMIC_RELEASE)`: the whole-range copy below holds every write so far.
@@ -2857,3 +2888,14 @@ The GTT budget's rules (`runtime/vk/vk_memory.c` `span_get()`, `gtt_setup()`): t
 (`gtt_effective()`), the margin (`gtt_margin()`: 512 MiB or 1/16), the budget (`gtt_budget()`: the driver's, at most the
 ceiling), whether a size fits (`gtt_fits()`), the span size (`gtt_span_mb()`: 16 MiB under 12 GiB of GTT, else 64,
 `NX2SARIA_DMABUF_MB` first) and the plan for a new span (`gtt_span_plan()`). `tests/gtt_budget_check.py` checks them.
+
+## `runtime/vk/vk_small_vram.h`
+
+The small VRAM rule's decision, without Vulkan (`runtime/vk/vk_memory.c` `vk_mem_small_vram()`); `tests/small_vram_check.py`
+checks it.
+
+- `SVR_BUDGET_MB` (4096): the budget at or under which the rule is on.
+- `svr_knob()`: a switch's text: unset, empty or "auto" is `SVR_AUTO`, else 0 or 1. `svr_knob_name()` writes it back.
+- `svr_on()`: auto follows the budget (none known: off); 0 and 1 win over it.
+- `svr_mirror_over_ok()`: whether a mirror may be made over the budget: never under the rule, else while the mirrors
+  and it stay within one `share`-th of the budget.
