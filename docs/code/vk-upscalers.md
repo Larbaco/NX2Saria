@@ -4870,6 +4870,10 @@ kind that drew no bloom composite after the upscaler leaves the game's picture a
 
 ### `vk_dlaa_upscaler()`
 
+It first waits for the replay workers that may still record the draws before it (`runtime/vk/vk_exec.c`
+`vk_exec_upscaler_wait()`, with `NX2SARIA_REPLAY_PIPE`): what it reads from `D`, and the motion list and poses
+`mv_pass()` reads, are filled by those draws.
+
 The game's own upscaler is the place for DLSS or FSR: its stand-in (`runtime/vk/vk_exec_draw.c`
 `untranslated_dispatch_fallback()`) has just scaled the scene into the image the rest of the frame shows, and the
 upscaler's picture goes over it there. Until this hook the upscaler ran at the pass after it (`vk_dlaa_pass()`), which

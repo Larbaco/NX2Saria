@@ -433,6 +433,8 @@ int vk_exec_turn_due(void);
 int vk_exec_in_chunk(void);
 int vk_exec_shared(void);
 int vk_exec_behind(void);
+void vk_exec_upscaler_wait(void);
+void vk_exec_upscaler_wait_exit_log(void);
 void vk_exec_par(void (*fn)(void *arg, int lo, int hi), void *arg, int n, int grain);
 void vk_exec_hooks_wait(void);
 void vk_exec_hook_turn(void);
