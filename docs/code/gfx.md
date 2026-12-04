@@ -96,7 +96,9 @@ Implemented by `runtime/gfx/gfx_shader.c`.
   `identities.txt` lists): 32 bytes, all zero when there is no translator. `runtime/vk/vk_pipeline.c` stamps the
   pipeline cache files with it (`cache_stamp_check`).
 - `gfx_shader_carries()`: 1 when the shader cache's carry is on and lists the translator id among the previous ones it
-  holds translations of. A preparation carries nothing whatever this says (`C.suspended` in `gfx_shader.c`).
+  holds translations of. A preparation carries nothing whatever this says (`C.suspended` in `gfx_shader.c`). A refused
+  translator (`runtime/gfx/carry_refuse.h`) is not among them, so the pipeline cache stamped with it is moved, not
+  carried (`runtime/vk/vk_pipeline.c` `CACHE_STAMP_MOVE`).
 - `gfx_shader_load_input()`: by input id from memory or disk; `xlate` 1 also translates it from its stored inputs.
   NULL if absent.
 - `gfx_shader_prewarm()`, the boot prewarm: `out[i] = gfx_shader_load_input(iids[i], 1)` on `threads` threads with up
@@ -1291,7 +1293,12 @@ the answers under `rec_io`, so no append happens meanwhile.
   translation goes first.
 - `carry_drop_bad()`, before the pass: for each refused identity, every stored input's entry under it
   (`carry_refuse_scan()`, `bad_present()`, `bad_drop()`): its `.spv` and `.res.json`, and the `.use` of its program
-  (the input is read to learn the program's code hash, once per program). The line "refused the translations of
+  (the input is read to learn the program's code hash, once per program; like the pass, each read waits while
+  on-demand translation runs or is queued, `carry_wait()`). A refused identity is not a previous one, so the boot
+  prewarm translates the inputs only it had (`warm_worker()`'s "other stored inputs" skip only those a served previous
+  translator has): the first start after it is refused translates them again before play, as after a translator change
+  with the carry off. Files of it the scan cannot find (an entry with only one of its two files, a `.use` whose input
+  does not read) stay on the disk, unreachable, as with `carry_prune_one()`. The line "refused the translations of
   translator X (known to crash a graphics driver): N entries" counts them. An identity none of whose files remain
   (packed ones stay until the pruned pack is in place) leaves `identities.txt` at the end of the pass; until then it
   stays listed, refused, so a start before the swap finds what is left.

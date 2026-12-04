@@ -3639,6 +3639,7 @@ static int bad_present(void *ctx, const uint8_t key[32]) {
 static void bad_drop(void *ctx, const uint8_t key[32], const uint8_t iid[32]) {
     BadDrop *b = ctx;
     drop_file(b->d, PACK_SPV, key), drop_file(b->d, PACK_RES, key);
+    carry_wait();
     Inputs in;
     Req r;
     plat_thread_priority(PLAT_PRIO_NORMAL);
