@@ -48,6 +48,9 @@ h2,h3{overflow-wrap:anywhere}
 .card h2,.card h3{margin:0 0 10px;font:400 19px Georgia,serif;color:var(--text)}
 .card legend{padding:0 6px;color:var(--text);font:400 19px Georgia,serif}
 fieldset.card{margin-inline:0}
+.notice-card{border-left:3px solid var(--accent);padding:10px 16px;margin-bottom:10px}
+.card.notice-card h2{margin:0 0 4px;font-size:16px}
+.card.notice-card p{margin:0;color:var(--text);font-size:13px;line-height:1.45;white-space:pre-line}
 .label{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-bottom:2px}
 .path{margin:2px 0 10px;color:var(--text);font-size:13px;overflow-wrap:anywhere}
 .columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px;align-items:start}

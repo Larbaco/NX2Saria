@@ -67,5 +67,8 @@ contextBridge.exposeInMainWorld('launcher', {
   onJobStatus: (callback: (result: unknown) => void) => ipcRenderer.on('job-status', (_event, result) => callback(result)),
   onGameWindowReady: (callback: () => void) => ipcRenderer.on('game-window-ready', () => callback()),
   onPlayEnded: (callback: (result: unknown) => void) => ipcRenderer.on('play-ended', (_event, result) => callback(result)),
-  playMessageShown: (id: number, kind: string) => ipcRenderer.send('play-message-shown', id, kind),
+  playMessageShown: (id: number, kind: string, characters: number) => ipcRenderer.send('play-message-shown', id, kind, characters),
+  screenShown: (name: string) => ipcRenderer.send('screen-shown', name),
+  noticeShown: (name: string) => ipcRenderer.send('notice-shown', name),
+  uninstallRequest: () => ipcRenderer.invoke('uninstall-request'),
 });

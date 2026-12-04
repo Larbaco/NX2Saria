@@ -2103,6 +2103,7 @@ class WorkerTest(unittest.TestCase):
         worker.stdin.close()
         self.assertEqual(worker.wait(timeout=15), 0)
         self.assertEqual(len(payloads), 2)
+        self.assertIn('telemetry: crash log offers in this run of the launcher: ', self.launcher_log())
 
     @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux udmabuf settings')
     def test_udmabuf_requires_confirmation_and_refreshes_the_installed_offer(self):
@@ -2238,7 +2239,8 @@ class WorkerTest(unittest.TestCase):
         self.assertIn(view['result'].pop('udmabuf_action'), (None, 'apply', 'remove') if os.name != 'nt' else (None,))
         self.assertEqual(view['result'], {key: initial[key] for key in (
             'game_dir', 'dump', 'channel', 'auto_check', 'auto_install', 'keep_cache')} |
-            {'warn_low_commit': True if os.name == 'nt' else None, 'uninstall_available': False, 'discord_status': True})
+            {'warn_low_commit': True if os.name == 'nt' else None, 'desktop_shortcut': None,
+             'uninstall_available': False, 'discord_status': True})
         self.assertEqual([frame['result']['key'] for frame in [channel, auto_install, auto_check, keep_cache]],
                          ['channel', 'auto_install', 'auto_check', 'keep_cache'])
         if os.name == 'nt':
@@ -2409,6 +2411,189 @@ class WorkerTest(unittest.TestCase):
         self.assertIn('worker: install dump_search result=kept count=2', log)
         self.assertNotIn(newest.name, log)
         self.assertNotIn(old.name, log)
+
+    def ready_game(self):
+        from launcher.platform import game_executable
+
+        game = self.root / 'game'
+        (game / 'build-cache').mkdir(parents=True)
+        game_executable(game).write_text('synthetic executable marker')
+        (game / 'build-cache' / 'state.json').write_text('{"kit":"0.0.1","steps":{"compile":{}}}')
+        (self.root / 'data' / 'launcher.json').write_text(
+            json.dumps({'game_dir': str(game), 'telemetry': 'off', 'auto_check': False}))
+        return game
+
+    def exchange(self, requests, script=None, env=None, installed_version=None):
+        frames = [{'method': 'hello', 'protocol': 1}, *requests]
+        command = ([sys.executable, '-c', script, str(self.root)] if script else
+                   [sys.executable, '-m', 'launcher.worker', '--root', str(self.root)])
+        if installed_version:
+            command += ['--app-version', installed_version]
+        result = subprocess.run(command, input=''.join(json.dumps({'id': i, **frame}) + '\n'
+                                                       for i, frame in enumerate(frames)),
+                                text=True, capture_output=True, cwd=ROOT, timeout=30,
+                                env={**os.environ, **(env or {})})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return [json.loads(line) for line in result.stdout.splitlines()][1:]
+
+    def launcher_log(self):
+        return (self.root / 'data' / 'logs' / 'launcher.log').read_text(encoding='utf-8')
+
+    def test_inspection_carries_the_write_watch_warning_only_when_there_is_one(self):
+        from types import SimpleNamespace
+        from launcher import worker
+
+        for verdict in ('on', None):
+            status = {'verdict': verdict, 'release': '6.8', 'error': 0} if verdict else None
+            self.assertIsNone(worker.write_watch_view(SimpleNamespace(write_watch=status)))
+        if not sys.platform.startswith('linux'):
+            return
+        self.ready_game()
+        inspection, = self.exchange([{'method': 'inspect'}], env={'NX2SARIA_TEST_NO_UFFD': '6.1'})
+        notice = inspection['result']['write_watch']
+        self.assertEqual((notice['verdict'], notice['release'], notice['required']), ('old', '6.1', '6.7'))
+        self.assertTrue(notice['reason'])
+        self.assertIn('write watch: old (kernel 6.1;', self.launcher_log())
+
+    def test_start_removes_old_runtimes_only_when_nothing_can_need_them(self):
+        def leftovers():
+            for name in ('python.old-12', 'python.failed'):
+                (self.root / name / 'bin').mkdir(parents=True, exist_ok=True)
+                (self.root / name / 'bin' / 'python3').write_text('old runtime')
+
+        leftovers()
+        self.exchange([])
+        self.assertTrue((self.root / 'python.failed').is_dir())
+        self.assertIn('worker: old runtimes found=2 removed=0 kept=2 reason=no_current_runtime', self.launcher_log())
+        (self.root / 'python').mkdir()
+        marker = self.root / 'data' / 'job-running.json'
+        marker.write_text('{}')
+        self.exchange([])
+        self.assertTrue((self.root / 'python.old-12').is_dir())
+        self.assertIn('worker: old runtimes found=2 removed=0 kept=2 reason=build_marker', self.launcher_log())
+        marker.unlink()
+        self.exchange([])
+        self.assertEqual(sorted(path.name for path in self.root.glob('python*')), ['python'])
+        self.assertIn('worker: old runtimes found=2 removed=2 kept=0', self.launcher_log())
+        self.exchange([])
+        self.assertIn('worker: old runtimes found=0 removed=0 kept=0', self.launcher_log())
+
+    def test_rolled_back_notice_is_offered_until_the_window_reports_it_shown(self):
+        self.ready_game()
+        app = self.root / 'app' / '0.0.1'
+        (app / 'tools').mkdir(parents=True)
+        (app / 'tools' / 'make_game.py').touch()
+        (app / 'VERSION').write_text('0.0.1')
+        settings = self.root / 'data' / 'launcher.json'
+        values = json.loads(settings.read_text())
+        preferences = self.root / 'data' / 'electron-preferences.json'
+        preferences.write_text('{"locale":"ru"}')
+
+        def installed(*requests):
+            return self.exchange(list(requests), installed_version='0.0.1')
+
+        settings.write_text(json.dumps({**values, 'rolled_back': '0.0.0'}))
+        inspection, refused = installed({'method': 'inspect'}, {'method': 'rolled_back_seen'})
+        self.assertNotIn('rolled_back', inspection['result'])
+        self.assertEqual(refused['error']['code'], 'notice_unavailable')
+
+        settings.write_text(json.dumps({**values, 'rolled_back': '0.0.2'}))
+        development, = self.exchange([{'method': 'inspect'}])
+        self.assertNotIn('rolled_back', development['result'])
+        unshown, = installed({'method': 'inspect'})
+        self.assertEqual(unshown['result']['rolled_back'], {'version': '0.0.2', 'current': '0.0.1'})
+        before = settings.read_bytes()
+        shown, saved, again = installed({'method': 'inspect'}, {'method': 'rolled_back_seen'}, {'method': 'inspect'})
+        self.assertEqual(saved['result'], {'status': 'saved'})
+        self.assertEqual(again['result']['rolled_back'], shown['result']['rolled_back'])
+        self.assertEqual(settings.read_bytes(), before)
+        self.assertEqual(json.loads(preferences.read_text()), {'locale': 'ru', 'rolled_back_noticed': '0.0.2'})
+        self.assertIn('worker: rolled back notice shown from=0.0.2 to=0.0.1', self.launcher_log())
+        later, = installed({'method': 'inspect'})
+        self.assertNotIn('rolled_back', later['result'])
+
+    def test_dump_search_looks_in_the_folder_from_the_command_line(self):
+        from fixtures.worker_install_dump import write_dump
+
+        folder = Path(self.tmp.name) / 'setup folder'
+        folder.mkdir()
+        dump = folder / 'from-setup.nup'
+        write_dump(dump)
+        script = ("import contextlib,runpy,sys\n"
+                  "from pathlib import Path\n"
+                  "from unittest import mock\n"
+                  "from launcher import gamefiles\n"
+                  "def directories(extra):\n"
+                  " return [Path(d) for d in extra if Path(d).name=='setup folder']\n"
+                  "sys.argv=['launcher.worker','--root',sys.argv[1]]\n"
+                  "drives=(mock.patch('launcher.platform.linux.mounted_drives',return_value=[]) "
+                  "if sys.platform.startswith('linux') else contextlib.nullcontext())\n"
+                  "with mock.patch.object(gamefiles,'candidate_dirs',directories), drives:\n"
+                  " runpy.run_module('launcher.worker',run_name='__main__')\n")
+
+        def search(value):
+            worker = subprocess.Popen([sys.executable, '-c', script, str(self.root)], stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=ROOT)
+            self.addCleanup(self.stop_worker, worker)
+
+            def request(request_id, method, **fields):
+                worker.stdin.write(json.dumps({'id': request_id, 'method': method, **fields}) + '\n')
+                worker.stdin.flush()
+                return json.loads(worker.stdout.readline())['result']
+
+            request(1, 'hello', protocol=1)
+            for i in range(2, 202):
+                result = request(i, 'search_install_dump', **{'from': value})
+                if result['status'] != 'searching':
+                    break
+                time.sleep(0.025)
+            worker.stdin.close()
+            self.assertEqual(worker.wait(timeout=15), 0)
+            return result
+
+        self.assertEqual(search(str(folder)), {'status': 'complete', 'file': str(dump)})
+        self.assertIn('dump_search result=found count=1', self.launcher_log())
+        self.assertRegex(self.launcher_log(), r'dump_search result=found .* from=used')
+        for refused in ('setup folder', str(dump)):
+            self.assertEqual(search(refused), {'status': 'complete', 'file': None})
+        self.assertEqual(self.launcher_log().count('from=invalid'), 2)
+        self.assertNotIn(dump.name, self.launcher_log())
+
+    def test_installed_desktop_shortcut_follows_the_stub_and_keeps_the_choice_on_failure(self):
+        self.ready_game()
+        settings = self.root / 'data' / 'launcher.json'
+        before = settings.read_bytes()
+        change = {'method': 'settings_preference', 'key': 'desktop_shortcut', 'value': False}
+        if os.name != 'nt':
+            info, refused = self.exchange([{'method': 'settings_info'}, change])
+            self.assertIsNone(info['result']['desktop_shortcut'])
+            self.assertEqual(refused['error']['code'], 'invalid_preference')
+            self.assertEqual(settings.read_bytes(), before)
+
+        receipt = Path(self.tmp.name) / 'shortcut-calls'
+        script = ("import runpy,sys\n"
+                  "from pathlib import Path\n"
+                  "from unittest import mock\n"
+                  "from launcher import winsys\n"
+                  f"receipt=Path({str(receipt)!r})\n"
+                  "def desktop(layout,enabled):\n"
+                  " with receipt.open('a') as log: log.write('on\\n' if enabled else 'off\\n')\n"
+                  " return not enabled\n"
+                  "sys.argv=['launcher.worker','--root',sys.argv[1]]\n"
+                  "with mock.patch.object(winsys,'desktop_shortcut_available',lambda layout: True), "
+                  "mock.patch.object(winsys,'desktop_shortcut',desktop):\n"
+                  " runpy.run_module('launcher.worker',run_name='__main__')\n")
+        info, removed, failed, after = self.exchange(
+            [{'method': 'settings_info'}, change, {**change, 'value': True}, {'method': 'settings_info'}], script=script)
+        self.assertIs(info['result']['desktop_shortcut'], True)
+        self.assertEqual(removed['result'], {'key': 'desktop_shortcut', 'value': False})
+        self.assertEqual(failed['error']['code'], 'shortcut_failed')
+        self.assertIs(after['result']['desktop_shortcut'], False)
+        self.assertIs(json.loads(settings.read_text())['desktop_shortcut'], False)
+        self.assertEqual(receipt.read_text(), 'off\non\n')
+        log = self.launcher_log()
+        self.assertIn('worker: desktop shortcut enabled=False result=updated', log)
+        self.assertIn('worker: desktop shortcut enabled=True result=failed', log)
 
     def test_first_run_starts_install_job_only_after_confirmed_proposals(self):
         from fixtures.worker_install_dump import write_dump

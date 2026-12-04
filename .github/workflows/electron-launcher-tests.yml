@@ -12,6 +12,7 @@ on:
       - tests/fixtures/worker_held_game.c
       - tests/fixtures/worker_install_dump.py
       - tests/fixtures/worker_restart_game.c
+      - tests/fixtures/worker_startup_parity.py
       - tests/fixtures/worker_udmabuf.py
 
 permissions:

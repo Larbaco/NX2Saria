@@ -2,7 +2,9 @@ import { parseUpdateInfo, type UpdateInfo } from './worker-protocol';
 type Recovery = { state: 'alive' | 'interrupted' | 'unverified'; kind: 'install' | 'rebuild' | 'update' | 'other' };
 type FirstRunPreferences = { channel: 'stable' | 'preview'; auto_check: boolean; desktop_shortcut: boolean | null };
 type FirstRunRequirements = { status: string; message?: string };
-export type Inspection = { status: string; reason?: string; rebuild_required?: true; build_version?: string; app_version?: string; root?: string; game_dir?: string | null; job_marker_present?: boolean; game_running?: true | null; hide_while_playing?: boolean | null; recovery?: Recovery; first_run_preferences?: FirstRunPreferences; first_run_requirements?: FirstRunRequirements; update_info?: UpdateInfo };
+type WriteWatch = { verdict: 'old' | 'refused'; release: string; required: string; reason: string };
+type RolledBack = { version: string; current: string };
+export type Inspection = { write_watch?: WriteWatch; rolled_back?: RolledBack; status: string; reason?: string; rebuild_required?: true; build_version?: string; app_version?: string; root?: string; game_dir?: string | null; job_marker_present?: boolean; game_running?: true | null; hide_while_playing?: boolean | null; recovery?: Recovery; first_run_preferences?: FirstRunPreferences; first_run_requirements?: FirstRunRequirements; update_info?: UpdateInfo };
 const statuses = new Set(['ready', 'not_ready', 'not_configured', 'inspection_error']);
 export function parseInspection(data: unknown): Inspection {
   if (!data || typeof data !== 'object') throw new Error();
@@ -45,5 +47,22 @@ export function parseInspection(data: unknown): Inspection {
       ? { message: result.message } : {}) };
   }
   const updateInfo = value.update_info === undefined || value.status !== 'ready' ? undefined : parseUpdateInfo(value.update_info);
-  return { status: value.status, root: value.root, game_dir: value.game_dir as string | null, job_marker_present: value.job_marker_present as boolean, game_running: value.game_running as true | null, hide_while_playing: value.hide_while_playing as boolean | null, ...(typeof value.reason === 'string' ? { reason: value.reason } : {}), ...(value.rebuild_required === true ? { rebuild_required: true as const } : {}), ...(typeof built === 'string' && typeof app === 'string' ? { build_version: built, app_version: app } : {}), ...(recovery ? { recovery } : {}), ...(preferences ? { first_run_preferences: preferences } : {}), ...(requirements ? { first_run_requirements: requirements } : {}), ...(updateInfo ? { update_info: updateInfo } : {}) };
+  let writeWatch: WriteWatch | undefined;
+  if (value.write_watch !== undefined) {
+    const result = value.write_watch as Record<string, unknown> | null;
+    if (!result || (result.verdict !== 'old' && result.verdict !== 'refused') ||
+        typeof result.release !== 'string' || result.release.length > 64 ||
+        typeof result.required !== 'string' || !version.test(result.required) ||
+        typeof result.reason !== 'string' || result.reason.length > 128) throw new Error();
+    writeWatch = { verdict: result.verdict, release: result.release, required: result.required, reason: result.reason };
+  }
+  let rolledBack: RolledBack | undefined;
+  if (value.rolled_back !== undefined) {
+    const result = value.rolled_back as Record<string, unknown> | null;
+    if (!result || typeof result.version !== 'string' || typeof result.current !== 'string' ||
+        result.version.length > 64 || result.current.length > 64 ||
+        !version.test(result.version) || !version.test(result.current)) throw new Error();
+    rolledBack = { version: result.version, current: result.current };
+  }
+  return { ...(writeWatch ? { write_watch: writeWatch } : {}), ...(rolledBack ? { rolled_back: rolledBack } : {}), status: value.status, root: value.root, game_dir: value.game_dir as string | null, job_marker_present: value.job_marker_present as boolean, game_running: value.game_running as true | null, hide_while_playing: value.hide_while_playing as boolean | null, ...(typeof value.reason === 'string' ? { reason: value.reason } : {}), ...(value.rebuild_required === true ? { rebuild_required: true as const } : {}), ...(typeof built === 'string' && typeof app === 'string' ? { build_version: built, app_version: app } : {}), ...(recovery ? { recovery } : {}), ...(preferences ? { first_run_preferences: preferences } : {}), ...(requirements ? { first_run_requirements: requirements } : {}), ...(updateInfo ? { update_info: updateInfo } : {}) };
 }

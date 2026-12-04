@@ -5,7 +5,7 @@ import type { Inspection } from './inspection';
 
 export type DiscoverySource = 'default' | 'registry' | 'explicit';
 
-function absoluteRoot(value: string, platform: NodeJS.Platform) {
+export function absoluteRoot(value: string, platform: NodeJS.Platform) {
   if (/[\x00-\x1f]/.test(value)) return false;
   if (platform !== 'win32') return path.posix.isAbsolute(value);
   const { root } = path.win32.parse(value);

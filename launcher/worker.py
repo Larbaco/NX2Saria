@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import queue
+import shutil
 import signal
 import subprocess
 import sys
@@ -215,10 +216,62 @@ def start_worker_play(ctx, prepared, game):
     return play.start(ctx, prepared, game)
 
 
+def write_watch_view(ctx):
+    status = ctx.write_watch
+    if not status:
+        return None
+    from .platform import linux
+    if not linux.write_watch_text(status):
+        return None
+    error_number = status['error']
+    return {'verdict': status['verdict'], 'release': bounded_text(status['release'] or 'unknown', 64),
+            'required': '.'.join(map(str, linux.WRITE_WATCH_MIN)),
+            'reason': bounded_text(os.strerror(error_number), 128) if error_number else ''}
+
+
+def rolled_back_view(ctx):
+    version = ctx.settings.get('rolled_back', '')
+    if ctx.layout.dev or not version or version == worker_preferences.rolled_back_noticed(ctx.layout):
+        return None
+    try:
+        if len(version) > 64 or len(ctx.version) > 64 or not versions.newer(version, ctx.version):
+            return None
+    except ValueError:
+        return None
+    return {'version': versions.display(version), 'current': versions.display(ctx.version)}
+
+
+def drop_old_runtimes(ctx, lock_state):
+    root = ctx.layout.root
+    found = sorted(path for pattern in ('python.old*', 'python.failed*') for path in root.glob(pattern))
+    reason = ''
+    if found:
+        game = ctx.settings.get('game_dir')
+        if lock_state != 'held':
+            reason = 'lock_unavailable'
+        elif build_recovery.blocked(ctx.layout):
+            reason = 'build_marker'
+        elif game and saves.game_running(game):
+            reason = 'game_running'
+        elif not (root / 'python').is_dir():
+            reason = 'no_current_runtime'
+    if not reason:
+        for old in found:
+            shutil.rmtree(old, ignore_errors=True)
+    kept = sum(os.path.lexists(old) for old in found)
+    ctx.log(f'worker: old runtimes found={len(found)} removed={len(found) - kept} kept={kept}'
+            + (f' reason={reason}' if reason else ''))
+
+
 def installation_view(ctx, recovery, counts):
     result = inspect_installation(ctx.layout.root)
     if result['status'] == 'ready':
         result.update(pending_rebuild(ctx, result['game_dir']))
+        kernel = write_watch_view(ctx)
+        if kernel:
+            result['write_watch'] = kernel
+        if ctx.rolled_back_notice:
+            result['rolled_back'] = ctx.rolled_back_notice
     if result['status'] in ('not_configured', 'not_ready'):
         settings = ctx.settings
         requirements = first_run_requirements(ctx)
@@ -532,6 +585,7 @@ def installed_settings(ctx):
             'game_dir': settings['game_dir'], 'dump': settings['dump'],
             'channel': 'preview' if settings['channel'] == 'preview' else 'stable',
             'warn_low_commit': settings['warn_low_commit'] if os.name == 'nt' else None,
+            'desktop_shortcut': settings['desktop_shortcut'] if winsys.desktop_shortcut_available(ctx.layout) else None,
             'uninstall_available': winsys.uninstall_available(ctx.layout), 'discord_status': discord,
             'udmabuf_action': udmabuf_action(ctx)}
 
@@ -554,11 +608,19 @@ def write_installed_setting(ctx, request):
     if key == 'channel':
         valid = value in ('stable', 'preview')
     else:
-        valid = (key in SETTINGS_FLAGS or (key == 'warn_low_commit' and os.name == 'nt')) and type(value) is bool
+        valid = (key in SETTINGS_FLAGS or (key == 'warn_low_commit' and os.name == 'nt')
+                 or (key == 'desktop_shortcut' and winsys.desktop_shortcut_available(ctx.layout))) and type(value) is bool
     if not valid:
         return None, 'invalid_preference'
+    previous = ctx.settings.get(key)
     try:
         ctx.settings.save_preference(key, value)
+        if key == 'desktop_shortcut':
+            applied = winsys.desktop_shortcut(ctx.layout, value)
+            ctx.log(f'worker: desktop shortcut enabled={value} result={"updated" if applied else "failed"}')
+            if not applied:
+                ctx.settings.save_preference(key, previous)
+                return None, 'shortcut_failed'
     except (OSError, ValueError):
         return None, 'preference_save_failed'
     return {'key': key, 'value': value}, None
@@ -622,7 +684,18 @@ def install_dump(ctx, request):
     return None
 
 
-def search_install_dump(layout, messages):
+def dump_search_folder(value):
+    if value is None:
+        return None, 'none'
+    try:
+        if isinstance(value, str) and '\0' not in value and Path(value).is_absolute() and Path(value).is_dir():
+            return value, 'used'
+    except (OSError, ValueError):
+        pass
+    return None, 'invalid'
+
+
+def search_install_dump(layout, messages, folder=None):
     started = time.monotonic()
     report = {}
     try:
@@ -630,7 +703,9 @@ def search_install_dump(layout, messages):
         if sys.platform.startswith('linux'):
             from .platform.linux import mounted_drives
             drives = mounted_drives()
-        found = gamefiles.find_dumps(layout, [str(layout.root.parent)], drives=drives, report=report)
+        extra = [folder] if folder else []
+        extra.append(str(layout.root.parent))
+        found = gamefiles.find_dumps(layout, extra, drives=drives, report=report)
     except Exception:
         found, failed = [], True
     else:
@@ -752,6 +827,7 @@ def main(argv=None):
         lock_state = 'held' if held.key is not None else 'unavailable'
         ctx.log(f'worker: started version={ctx.version} protocol={PROTOCOL} lock={lock_state} update_waiting={waiting}')
         ctx.log(f'worker: runtime={sys.executable} python={sys.version.split()[0]} app={layout.app}')
+        ctx.rolled_back_notice = rolled_back_view(ctx)
         capabilities = ['inspect', 'play', 'install', 'rebuild', 'recovery', 'check_updates',
                         'saves', 'mods', 'gamebanana', 'settings', 'reports', 'steam', 'language', 'uninstall']
         try:
@@ -763,6 +839,10 @@ def main(argv=None):
             capabilities.append('appearance')
         emit({'id': request['id'], 'result': {'protocol': PROTOCOL, 'version': ctx.version, 'lock': lock_state,
                                               'capabilities': capabilities, 'update_waiting': waiting}})
+        try:
+            drop_old_runtimes(ctx, lock_state)
+        except OSError:
+            ctx.log('worker: old runtimes cleanup failed')
         counts = {}
         reports = Reports(ctx) if lock_state == 'held' else None
         requests = queue.Queue(maxsize=64)
@@ -776,6 +856,7 @@ def main(argv=None):
         failed_mods = []
         install_choices = {}
         dump_search = 'idle'
+        dump_search_from = 'none'
         session = 0
         attempt = 0
         pending = None
@@ -967,7 +1048,7 @@ def main(argv=None):
                     result = 'none'
                 action_log(ctx, counts, 'install',
                            f'dump_search result={result} count={len(found)} folders={report.get("folders", 0)} '
-                           f'seconds={seconds:.2f} stopped={bool(report.get("stopped"))}')
+                           f'seconds={seconds:.2f} stopped={bool(report.get("stopped"))} from={dump_search_from}')
                 continue
             if kind == 'gb_done':
                 (request_id, method, subject), got = request
@@ -1113,7 +1194,8 @@ def main(argv=None):
                     continue
                 if dump_search == 'idle':
                     dump_search = 'searching'
-                    threading.Thread(target=search_install_dump, args=(ctx.layout, requests), daemon=True).start()
+                    folder, dump_search_from = dump_search_folder(request.get('from'))
+                    threading.Thread(target=search_install_dump, args=(ctx.layout, requests, folder), daemon=True).start()
                 emit({'id': request['id'], 'result': {'status': dump_search, 'file': install_choices.get('dump')
                                                       if dump_search == 'complete' else None}})
             elif request.get('method') in ('install', 'rebuild'):
@@ -1182,6 +1264,20 @@ def main(argv=None):
                     emit({'id': request['id'], 'result': {'key': key, 'value': value}})
                 else:
                     error(request['id'], 'preference_unavailable')
+            elif request.get('method') == 'rolled_back_seen':
+                notice = ctx.rolled_back_notice
+                if not notice or lock_state != 'held':
+                    error(request['id'], 'notice_unavailable')
+                    continue
+                try:
+                    worker_preferences.set_rolled_back_noticed(layout, ctx.settings.get('rolled_back', ''))
+                except (OSError, ValueError):
+                    action_log(ctx, counts, 'rolled back notice', 'result=save_failed')
+                    error(request['id'], 'notice_unavailable')
+                    continue
+                action_log(ctx, counts, 'rolled back notice',
+                           f'shown from={notice["version"]} to={notice["current"]}')
+                emit({'id': request['id'], 'result': {'status': 'saved'}})
             elif request.get('method') == 'set_hide_while_playing':
                 value = request.get('value')
                 if type(value) is not bool:
@@ -1728,6 +1824,8 @@ def main(argv=None):
             action_log(ctx, counts, 'steam', f'add result={steam_result["status"]}')
         if reports and not run:
             reports.flush()
+        if reports and reports.crash.offers and reports.crash.offers.shown:
+            ctx.log(f'telemetry: crash log offers in {reports.crash.offers.counts()}')
         if ctx and ctx._file:
             ctx._file.close()
         held.release()

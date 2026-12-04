@@ -471,6 +471,10 @@ def stub_run(layout, args, timeout=30):
         return False
 
 
+def desktop_shortcut_available(layout):
+    return os.name == 'nt' and layout.stub.is_file()
+
+
 def desktop_shortcut(layout, enable):
     return stub_run(layout, ['--desktop-shortcut', 'on' if enable else 'off'])
 

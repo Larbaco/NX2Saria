@@ -1,5 +1,6 @@
 type FirstRunPreferences = { channel: 'stable' | 'preview'; auto_check: boolean; desktop_shortcut: boolean | null };
-type Result = { update_info?: UpdateInfoView; status: string; root?: string; game_dir?: string | null; reason?: string; rebuild_required?: true; build_version?: string; app_version?: string; job_marker_present?: boolean; game_running?: true | null; hide_while_playing?: boolean | null; recovery?: { state: 'alive' | 'interrupted' | 'unverified'; kind: string }; first_run_preferences?: FirstRunPreferences; first_run_requirements?: { status: string; message?: string } };
+type Result = { update_info?: UpdateInfoView; status: string; root?: string; game_dir?: string | null; reason?: string; rebuild_required?: true; build_version?: string; app_version?: string; job_marker_present?: boolean; game_running?: true | null; hide_while_playing?: boolean | null; recovery?: { state: 'alive' | 'interrupted' | 'unverified'; kind: string }; first_run_preferences?: FirstRunPreferences; first_run_requirements?: { status: string; message?: string }; write_watch?: { verdict: 'old' | 'refused'; release: string; required: string; reason: string }; rolled_back?: { version: string; current: string } };
+type UninstallRequest = { available: boolean; hasGame: boolean; system: string };
 type PlayFeedback = { error?: string; messageId?: number; outcome?: 'game_ended' | 'monitor_lost'; code?: number | null; alarm?: boolean; message?: string; state?: Result | null };
 type SaveOptions = { destination: string; with_log: boolean; waiting: boolean; pending: boolean };
 type SaveImport = { status: string; files?: number; slot?: string | null; backup?: string | null; detail?: string };
@@ -20,15 +21,15 @@ type GbInstall = { status: 'started' } | { status: 'needs_confirmation'; reasons
 type ModRemove = { status: 'removed'; name: string; kept: string[]; page: ModPage | null } | { status: 'refused' | 'failed' | 'game_running'; name: string; detail?: string };
 type ModInstallEnd = { outcome: 'complete' | 'failed' | 'cancelled'; targets: string[]; code: boolean; detail?: string; state: Result | null };
 type SteamView = { status: string; running: boolean; linux: boolean };
-type InstalledKey = 'channel' | 'auto_check' | 'auto_install' | 'keep_cache' | 'warn_low_commit';
+type InstalledKey = 'channel' | 'auto_check' | 'auto_install' | 'keep_cache' | 'warn_low_commit' | 'desktop_shortcut';
 type UdmabufAction = 'apply' | 'remove';
 type InstalledSettings = { game_dir: string; dump: string; channel: 'stable' | 'preview'; auto_check: boolean;
-  auto_install: boolean; keep_cache: boolean; warn_low_commit: boolean | null; writable: boolean; uninstall_available: boolean; discord_status: boolean | null; udmabuf_action: UdmabufAction | null; system: string };
+  auto_install: boolean; keep_cache: boolean; warn_low_commit: boolean | null; desktop_shortcut: boolean | null; writable: boolean; uninstall_available: boolean; discord_status: boolean | null; udmabuf_action: UdmabufAction | null; system: string };
 type BuildAction = 'install' | 'rebuild';
 type RecoveryAction = 'wait' | 'stop' | 'confirm';
 type BuildFeedback = { action: BuildAction; outcome: string; state: Result | null };
 type InstallDestination = { folder: string; available: number; required: number; completeImage: boolean; pathTooLong: boolean };
-interface Window { launcher: { viewOpened(name: string, source: string): void; languageInfo(): Promise<LanguageView>; languagePreference(value: string): Promise<LanguageView | null>; controllerUsed(): void; discoverInstallation(): Promise<Result | null>; selectInstallation(): Promise<Result | null>; installDestination(pick: boolean): Promise<InstallDestination | null>; installDump(pick: boolean): Promise<string | null>; searchInstallDump(): Promise<{ status: 'searching' | 'complete'; file: string | null }>; install(): Promise<string>; rebuild(): Promise<string>; recoverBuild(action: RecoveryAction): Promise<string>; onRecoveryChanged(callback: (state: Result | null) => void): void; onBuildEnded(callback: (result: BuildFeedback) => void): void; setFirstRunPreference(key: keyof FirstRunPreferences, value: string | boolean): Promise<string | boolean>; setHideWhilePlaying(value: boolean): Promise<boolean>; play(): Promise<{ started?: boolean; building?: boolean; error?: string; messageId?: number; state?: Result | null }>; cancelJob(): Promise<unknown>; onJobStatus(callback: (result: { status: string; task?: BuildAction | 'mods' | 'mod_install'; fraction?: number }) => void): void; onGameWindowReady(callback: () => void): void; savesInfo(): Promise<SaveOptions>; chooseSaveExport(): Promise<string | null>; setSaveReport(value: boolean): Promise<boolean>; exportSave(): Promise<SaveExport>; importSave(source: 'archive' | 'folder'): Promise<SaveImport | null>; openSavesDir(): Promise<void>; modsList(page: number): Promise<ModPage>; modAdd(kind: 'archive' | 'folder'): Promise<ModAction | null>; modEnabled(name: string, value: boolean): Promise<ModAction>; modMove(name: string, direction: -1 | 1): Promise<ModAction>; openModsDir(): Promise<ModAction>; modRemove(name: string, page: number): Promise<ModRemove>; gbLookup(text: string): Promise<GbLookup>; gbFile(modId: number, fileId: number): Promise<{ status: 'ok'; layout: GbLayout } | { status: 'error'; message: string }>; gbInstall(modId: number, fileId: number, chosen: string[], confirmed: boolean): Promise<GbInstall>; onModInstallEnded(callback: (result: ModInstallEnd) => void): void; appearanceInfo(): Promise<AppearanceState | null>; appearancePreference(key: string, value: string | number | boolean): Promise<AppearanceState | null>; appearanceImage(): Promise<string | null>; appearanceAssets(): Promise<{ title: string | null; select: string | null; back: string | null } | null>; appearanceBackground(choose: boolean): Promise<{ status: string; appearance: AppearanceState | null } | null>; steamInfo(): Promise<SteamView>; steamAdd(): Promise<{ status: string; detail?: string; view: SteamView }>; settingsInfo(): Promise<InstalledSettings>; settingsDiscord(value: boolean): Promise<boolean>; settingsUdmabuf(action: UdmabufAction): Promise<{ status: string; action: UdmabufAction | null }>; uninstall(removeGame: boolean): Promise<string>; uninstallCancelled(): void; settingsPreference(key: InstalledKey, value: string | boolean): Promise<string | boolean>; settingsDump(): Promise<{ status: string; name?: string } | null>; settingsOpen(target: 'game' | 'logs'): Promise<void>; reportsHome(after: string): Promise<ReportsState | null>; reportsStatus(): Promise<ReportsState | null>; reportsTouch(): Promise<ReportsState | null>; reportsAnswer(answer: string): Promise<ReportsState | null>; reportsConsent(value: boolean): Promise<ReportsState | null>; reportsPreview(): Promise<{ text: string; example: boolean } | null>; reportsComment(text: string, attach: boolean): Promise<{ status: string; reason?: string }>; reportsCrashOpen(): Promise<CrashOffer | null>; reportsCrashPreview(): Promise<{ text: string; example: boolean } | null>; reportsCrashPreference(value: boolean): Promise<ReportsState | null>; reportsCrashAnswer(answer: string): Promise<{ status: string; reason?: string }>; checkUpdates(automatic?: AutomaticUpdateCheck): Promise<string>; updateNotesShown(version: string, lines: number, scrolls: boolean): void; onUpdateChecked(callback: (update: UpdateView) => void): void; onPlayEnded(callback: (result: PlayFeedback) => void): void; playMessageShown(id: number, kind: string): void } }
+interface Window { launcher: { viewOpened(name: string, source: string): void; languageInfo(): Promise<LanguageView>; languagePreference(value: string): Promise<LanguageView | null>; controllerUsed(): void; discoverInstallation(): Promise<Result | null>; selectInstallation(): Promise<Result | null>; installDestination(pick: boolean): Promise<InstallDestination | null>; installDump(pick: boolean): Promise<string | null>; searchInstallDump(): Promise<{ status: 'searching' | 'complete'; file: string | null }>; install(): Promise<string>; rebuild(): Promise<string>; recoverBuild(action: RecoveryAction): Promise<string>; onRecoveryChanged(callback: (state: Result | null) => void): void; onBuildEnded(callback: (result: BuildFeedback) => void): void; setFirstRunPreference(key: keyof FirstRunPreferences, value: string | boolean): Promise<string | boolean>; setHideWhilePlaying(value: boolean): Promise<boolean>; play(): Promise<{ started?: boolean; building?: boolean; error?: string; messageId?: number; state?: Result | null }>; cancelJob(): Promise<unknown>; onJobStatus(callback: (result: { status: string; task?: BuildAction | 'mods' | 'mod_install'; fraction?: number }) => void): void; onGameWindowReady(callback: () => void): void; savesInfo(): Promise<SaveOptions>; chooseSaveExport(): Promise<string | null>; setSaveReport(value: boolean): Promise<boolean>; exportSave(): Promise<SaveExport>; importSave(source: 'archive' | 'folder'): Promise<SaveImport | null>; openSavesDir(): Promise<void>; modsList(page: number): Promise<ModPage>; modAdd(kind: 'archive' | 'folder'): Promise<ModAction | null>; modEnabled(name: string, value: boolean): Promise<ModAction>; modMove(name: string, direction: -1 | 1): Promise<ModAction>; openModsDir(): Promise<ModAction>; modRemove(name: string, page: number): Promise<ModRemove>; gbLookup(text: string): Promise<GbLookup>; gbFile(modId: number, fileId: number): Promise<{ status: 'ok'; layout: GbLayout } | { status: 'error'; message: string }>; gbInstall(modId: number, fileId: number, chosen: string[], confirmed: boolean): Promise<GbInstall>; onModInstallEnded(callback: (result: ModInstallEnd) => void): void; appearanceInfo(): Promise<AppearanceState | null>; appearancePreference(key: string, value: string | number | boolean): Promise<AppearanceState | null>; appearanceImage(): Promise<string | null>; appearanceAssets(): Promise<{ title: string | null; select: string | null; back: string | null } | null>; appearanceBackground(choose: boolean): Promise<{ status: string; appearance: AppearanceState | null } | null>; steamInfo(): Promise<SteamView>; steamAdd(): Promise<{ status: string; detail?: string; view: SteamView }>; settingsInfo(): Promise<InstalledSettings>; settingsDiscord(value: boolean): Promise<boolean>; settingsUdmabuf(action: UdmabufAction): Promise<{ status: string; action: UdmabufAction | null }>; uninstall(removeGame: boolean): Promise<string>; uninstallCancelled(): void; settingsPreference(key: InstalledKey, value: string | boolean): Promise<string | boolean>; settingsDump(): Promise<{ status: string; name?: string } | null>; settingsOpen(target: 'game' | 'logs'): Promise<void>; reportsHome(after: string): Promise<ReportsState | null>; reportsStatus(): Promise<ReportsState | null>; reportsTouch(): Promise<ReportsState | null>; reportsAnswer(answer: string): Promise<ReportsState | null>; reportsConsent(value: boolean): Promise<ReportsState | null>; reportsPreview(): Promise<{ text: string; example: boolean } | null>; reportsComment(text: string, attach: boolean): Promise<{ status: string; reason?: string }>; reportsCrashOpen(): Promise<CrashOffer | null>; reportsCrashPreview(): Promise<{ text: string; example: boolean } | null>; reportsCrashPreference(value: boolean): Promise<ReportsState | null>; reportsCrashAnswer(answer: string): Promise<{ status: string; reason?: string }>; checkUpdates(automatic?: AutomaticUpdateCheck): Promise<string>; updateNotesShown(version: string, lines: number, scrolls: boolean): void; onUpdateChecked(callback: (update: UpdateView) => void): void; onPlayEnded(callback: (result: PlayFeedback) => void): void; playMessageShown(id: number, kind: string, characters: number): void; screenShown(name: string): void; noticeShown(name: 'write_watch' | 'rolled_back'): void; uninstallRequest(): Promise<UninstallRequest | null> } }
 const statusElement = document.querySelector<HTMLElement>('#status')!;
 const detail = document.querySelector<HTMLElement>('#detail')!;
 const button = document.querySelector<HTMLButtonElement>('#select')!;
@@ -105,7 +106,17 @@ const settingsChecks = {
   auto_install: document.querySelector<HTMLInputElement>('#settings-auto-install')!,
   keep_cache: document.querySelector<HTMLInputElement>('#settings-keep-cache')!,
   warn_low_commit: document.querySelector<HTMLInputElement>('#settings-warn-commit')!,
+  desktop_shortcut: document.querySelector<HTMLInputElement>('#settings-desktop')!,
 };
+const settingsDesktopOption = document.querySelector<HTMLElement>('#settings-desktop-option')!;
+const gameEndNotice = document.querySelector<HTMLElement>('#game-end-notice')!;
+const gameEndMessage = document.querySelector<HTMLElement>('#game-end-message')!;
+const rolledBackNotice = document.querySelector<HTMLElement>('#rolled-back-notice')!;
+const rolledBackMessage = document.querySelector<HTMLElement>('#rolled-back-message')!;
+const kernelNotice = document.querySelector<HTMLElement>('#kernel-notice')!;
+const kernelHeading = document.querySelector<HTMLElement>('#kernel-heading')!;
+const kernelMessage = document.querySelector<HTMLElement>('#kernel-message')!;
+const uninstallRemoveOption = document.querySelector<HTMLElement>('#uninstall-remove-option')!;
 const settingsUdmabuf = document.querySelector<HTMLButtonElement>('#settings-udmabuf')!;
 const settingsDiscordOption = document.querySelector<HTMLElement>('#settings-discord-option')!;
 const settingsDiscord = document.querySelector<HTMLInputElement>('#settings-discord')!;
@@ -178,6 +189,54 @@ let askingRecovery = false;
 let proposedFolder: InstallDestination | null = null;
 let proposedDump: string | null = null;
 let pendingView: ViewName | null = null;
+let lastGameMessage = '';
+let announcedScreen = '';
+const announcedNotices = new Set<'write_watch' | 'rolled_back'>();
+
+function announceScreen() {
+  const view = currentView();
+  const screen = uninstallDialog.open ? 'uninstall' : view === 'home' && !firstRun.hidden ? 'first_run' : view;
+  if (screen !== announcedScreen) {
+    announcedScreen = screen;
+    window.launcher.screenShown(screen);
+  }
+}
+
+function setText(element: HTMLElement, text: string) {
+  if (element.textContent !== text) element.textContent = text;
+}
+
+function showNotice(name: 'write_watch' | 'rolled_back', card: HTMLElement, shown: boolean) {
+  card.hidden = !shown;
+  if (shown && !viewHome.hidden && !announcedNotices.has(name)) {
+    announcedNotices.add(name);
+    window.launcher.noticeShown(name);
+  }
+}
+
+function updateNotices(ready: boolean) {
+  gameEndNotice.hidden = !lastGameMessage;
+  setText(gameEndMessage, lastGameMessage);
+  const rolledBack = ready ? installation?.rolled_back : undefined;
+  setText(rolledBackMessage, rolledBack
+    ? tr('A versão {value1} não iniciou, então o NX2Saria voltou para a {value2}.', { value1: rolledBack.version, value2: rolledBack.current }) : '');
+  showNotice('rolled_back', rolledBackNotice, Boolean(rolledBack));
+  const kernel = ready ? installation?.write_watch : undefined;
+  setText(kernelHeading, kernel
+    ? tr(kernel.verdict === 'old' ? 'Kernel antigo demais' : 'Rastreamento de memória desativado') : '');
+  let warning = '';
+  if (kernel?.verdict === 'old') {
+    warning = tr('O Linux {value1} é anterior ao {value2}: o jogo não consegue acompanhar a memória que escreveu e fica muito mais lento, cerca de 1 fps onde essa memória não é compartilhada com a GPU pelo udmabuf. Atualize o sistema para o Linux {value2} ou mais novo antes de jogar.',
+      { value1: kernel.release, value2: kernel.required });
+  } else if (kernel) {
+    warning = tr('O Linux {value1} recusou o rastreamento de memória que o jogo precisa{value2}: ele fica muito mais lento, cerca de 1 fps onde essa memória não é compartilhada com a GPU pelo udmabuf. O jogo precisa do Linux {value3} ou mais novo, compilado com userfaultfd, e sem sandbox que o bloqueie (um perfil de Flatpak ou de contêiner).',
+      { value1: kernel.release, value2: kernel.reason ? ` (${kernel.reason})` : '', value3: kernel.required });
+  }
+  setText(kernelMessage, warning);
+  showNotice('write_watch', kernelNotice, Boolean(kernel));
+  if (kernel) playButton.setAttribute('aria-describedby', 'kernel-heading kernel-message');
+  else playButton.removeAttribute('aria-describedby');
+}
 
 type ViewName = 'home' | 'saves' | 'mods' | 'steam' | 'appearance' | 'settings';
 
@@ -317,6 +376,7 @@ function updateControls() {
   languageSelect.disabled = busy || !languageView?.writable || installation?.job_marker_present === true;
   settingsFields.disabled = settingsDump.disabled = busy || !launcherSettings?.writable || installation?.job_marker_present === true;
   settingsCommitOption.hidden = launcherSettings?.warn_low_commit == null;
+  settingsDesktopOption.hidden = launcherSettings?.desktop_shortcut == null;
   settingsDiscordOption.hidden = launcherSettings?.discord_status == null;
   settingsDiscord.disabled = settingsUdmabuf.disabled = installation?.game_running === true;
   settingsUdmabuf.hidden = !launcherSettings?.udmabuf_action;
@@ -373,6 +433,8 @@ function updateControls() {
     firstRunAutoCheck.checked = preferences?.auto_check === true;
     firstRunDesktop.checked = preferences?.desktop_shortcut === true;
   }
+  updateNotices(ready);
+  announceScreen();
   if (focused instanceof HTMLElement && focused !== document.body && !activeDialog() && focused.getClientRects().length === 0) {
     focusLauncherControl(homeButton);
   }
@@ -484,7 +546,25 @@ async function searchForDump(selected: Result) {
   }
 }
 
+async function openRequestedUninstall(request: UninstallRequest) {
+  const unavailable = tr('A desinstalação não está disponível nesta instalação.');
+  if (installation?.status === 'ready') {
+    closeViews('settings');
+    const token = viewToken;
+    await runSettingsAction(async () => {
+      const options = await window.launcher.settingsInfo();
+      if (token === viewToken) launcherSettings = options;
+    }, tr("Não foi possível abrir as configurações."));
+    if (token !== viewToken) return;
+    if (!request.available) settingsResult.textContent = unavailable;
+  } else if (!request.available) {
+    detail.textContent = unavailable;
+  }
+  if (request.available) openUninstallDialog(request.system, request.hasGame);
+}
+
 async function loadSelection(action: () => Promise<Result | null>, keepUpdate = false) {
+  let requestedUninstall: UninstallRequest | null = null;
   selecting = true;
   installation = null;
   playFailed = false;
@@ -493,7 +573,12 @@ async function loadSelection(action: () => Promise<Result | null>, keepUpdate = 
   resetReportScreen();
   resetAppearance();
   checkingUpdates = false;
-  if (!keepUpdate) clearUpdateResult();
+  if (!keepUpdate) {
+    clearUpdateResult();
+    lastGameMessage = '';
+    announcedNotices.clear();
+  }
+  announcedScreen = '';
   recoveryAction = null;
   settingError.textContent = firstRunSettingsError.textContent = '';
   proposedFolder = proposedDump = null;
@@ -506,12 +591,13 @@ async function loadSelection(action: () => Promise<Result | null>, keepUpdate = 
     await loadLanguage();
     updateControls();
     showResult(installation);
+    if (installation) requestedUninstall = await window.launcher.uninstallRequest();
     if (!keepUpdate) {
       applyUpdateInfo(installation?.update_info);
-      checkAutomatically('home');
+      if (!requestedUninstall) checkAutomatically('home');
     } else updateControls();
     if (installation) await loadAppearance();
-    if (installation?.status === 'ready' && !installation.job_marker_present) await loadReportsHome('');
+    if (installation?.status === 'ready' && !installation.job_marker_present && !requestedUninstall) await loadReportsHome('');
     if (installation?.status === 'not_configured' || installation?.status === 'not_ready') {
       firstRun.hidden = false;
       await showInstallDestination(false);
@@ -521,6 +607,7 @@ async function loadSelection(action: () => Promise<Result | null>, keepUpdate = 
   }
   catch { statusElement.textContent = tr("Não foi possível verificar"); detail.textContent = tr("Tente novamente."); }
   finally { selecting = false; updateControls(); }
+  if (requestedUninstall) await openRequestedUninstall(requestedUninstall);
 }
 button.onclick = async () => {
   selecting = true;
@@ -1187,13 +1274,19 @@ function updateUninstallChoice() {
     : tr('A pasta do jogo, os saves e os mods serão preservados.');
 }
 
-uninstallOpen.onclick = () => {
+function openUninstallDialog(system: string | undefined, hasGame: boolean) {
+  if (activeDialog()) return;
   uninstallRemoveGame.checked = false;
-  uninstallLinuxNote.hidden = launcherSettings?.system !== 'linux';
+  uninstallRemoveGame.disabled = uninstallCancel.disabled = uninstallConfirm.disabled = false;
+  uninstallRemoveOption.hidden = uninstallGameChoice.hidden = !hasGame;
+  uninstallLinuxNote.hidden = system !== 'linux';
   uninstallResult.textContent = '';
   updateUninstallChoice();
   uninstallDialog.showModal();
-};
+  announceScreen();
+}
+uninstallOpen.onclick = () => { openUninstallDialog(launcherSettings?.system, Boolean(launcherSettings?.game_dir)); };
+uninstallDialog.onclose = announceScreen;
 uninstallRemoveGame.onchange = updateUninstallChoice;
 function cancelUninstall() {
   if (uninstallCancel.disabled) return;
@@ -1312,8 +1405,10 @@ function showPlayFeedback(result: PlayFeedback) {
     const failed = Boolean(result.alarm || (typeof result.code === 'number' && result.code !== 0));
     kind = failed ? 'ended_with_error' : 'game_ended';
     title = failed ? tr("O jogo terminou com erro") : tr("Fluxo de jogo encerrado");
-    description = failed ? result.message || tr("Confira os logs do launcher para identificar o problema.")
-      : tr("Confira os logs para o resultado. Você pode jogar novamente quando a instalação estiver pronta.");
+    description = result.message || (failed ? tr("Confira os logs do launcher para identificar o problema.")
+      : tr("Confira os logs para o resultado. Você pode jogar novamente quando a instalação estiver pronta."));
+    lastGameMessage = result.message ?? '';
+    updateControls();
   } else if (result.outcome === 'monitor_lost') {
     kind = 'monitor_lost';
     title = tr("Não foi possível acompanhar o jogo");
@@ -1321,7 +1416,9 @@ function showPlayFeedback(result: PlayFeedback) {
   }
   statusElement.textContent = title;
   detail.textContent = description;
-  if (result.messageId !== undefined) window.launcher.playMessageShown(result.messageId, kind);
+  if (result.messageId !== undefined) {
+    window.launcher.playMessageShown(result.messageId, kind, result.outcome === 'game_ended' ? lastGameMessage.length : 0);
+  }
 }
 
 function showOpeningGame() {
@@ -1330,6 +1427,7 @@ function showOpeningGame() {
 }
 
 playButton.onclick = async () => {
+  lastGameMessage = '';
   playing = true;
   updateControls();
   showOpeningGame();
@@ -1388,6 +1486,7 @@ const buildLabels = {
 };
 
 async function startBuild(action: BuildAction) {
+  lastGameMessage = '';
   playing = true;
   updateControls();
   const labels = buildLabels[action];

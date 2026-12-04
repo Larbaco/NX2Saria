@@ -3179,6 +3179,50 @@ Linux follows its AppImage ownership plan and retains the logs. A log line
 records the choice and the scheduling result; the Linux helper records how
 many paths it removed once the worker closed.
 
+### Electron startup, notices and command line
+
+These bring behaviours of the installed Tk window (`launcher/ui/app.py` `start()`, `rows_home()`, `on_close()`,
+`watch_game()`) to the Electron window. Home shows three notice cards above its options, each hidden when it has nothing
+to say; with all three Home scrolls inside itself.
+
+- **Old kernel.** `launcher/worker.py` `write_watch_view()` adds `write_watch` to the inspection of a ready game when
+  `launcher/platform/linux.py` `write_watch_text()` has a warning for the probe `Context` made: the verdict (`old` or
+  `refused`), the kernel release, the required version and the probe's error text. `launcher-electron/src/renderer.ts`
+  `updateNotices()` writes the text in the window's language into `#kernel-notice` and points `#play`'s
+  `aria-describedby` at it. Tk's English sentences stay the source of what it says.
+- **Rolled back.** `rolled_back_view()` offers `rolled_back` when the saved `rolled_back` version (written by Tk from
+  `--rolled-back`) is newer than the installed one, so a later update retires it, and never in a checkout. The window
+  shows `#rolled-back-notice` and sends `rolled_back_seen`; `launcher/worker_preferences.py`
+  `set_rolled_back_noticed()` records the version in `data/electron-preferences.json`, where an installed Tk release
+  does not rewrite it. The card stays while that worker runs and is not offered by the next one. Tk's own notice does
+  not set this record, so a player who saw it there sees it once more here.
+- **Last game session.** When a game ends with a message from `launcher/game_session.py` `game_end()`,
+  `launcher-electron/src/renderer.ts` `showPlayFeedback()`
+  puts the whole message in `#game-end-notice` as well as in `#detail`, which clips it to two lines. It stays until the
+  next Play or build, or another installation; changing the language keeps it. The message is the core's English text,
+  as Tk shows it.
+- **Old runtimes.** After the handshake `drop_old_runtimes()` removes `python.old*` and `python.failed*` from the
+  launcher folder, as Tk does at start. It keeps them without the lock, with a build marker, with a game running or when
+  there is no `python` folder, because the leftover may then be the only runtime.
+- **Command line.** `launcher-electron/src/command-line.ts` `startupArguments()` reads `--uninstall` (a bare flag) and
+  `--from <folder>` or `--from=<folder>` (one absolute folder; `launcher-electron/src/main.ts` also requires it to
+  exist). A malformed or repeated value is ignored and logged. `--from` goes with `search_install_dump`, and
+  `dump_search_folder()` puts the folder first in the first-run search. `--uninstall` is handed to the window once, for
+  the first installation that is ready, not ready or not configured: `uninstall-request` answers whether uninstalling is
+  available, the window skips the start-up update check and the reports question, opens Settings when the game is ready,
+  and opens the uninstall dialog. Without a built game the dialog opens over Home and `uninstallWorker()` accepts the
+  uninstall that Settings would not offer; without a game folder the "remove the game" choice is hidden.
+- **Desktop shortcut.** Settings shows the toggle only where `launcher/winsys.py` `desktop_shortcut_available()` finds
+  Windows and the stub. `write_installed_setting()` saves the preference, asks the stub as Tk does and puts the previous
+  value back when the stub fails. Linux shows none: the AppImage writes its menu entry at every install
+  (`tools/appimage_install.py`), so a switch there would not last, and the launcher core only removes the entry.
+- **Window close.** The close line carries what Tk's `on_close()` logs: the screen, the seconds the window was open, a
+  cancelled install, rebuild or mod build, and a game left running. The worker adds Tk's crash-offer counts when it ends.
+
+The checks are in `tests/launcher_worker_test.py`, `launcher-electron/tests/command-line.test.cjs` and
+`launcher-electron/ui-tests/startup-parity-synthetic.cjs` (Linux; `tests/fixtures/worker_startup_parity.py` stands in for
+the Windows shortcut and the install job).
+
 ### Build compatibility before Electron Play
 
 `launcher/worker.py` `pending_rebuild()` compares the last compiled kit
@@ -4351,7 +4395,8 @@ stderr. Repeated action logs are limited to ten per category, followed by one su
 releases the lock. On EOF, parent exit or a broken output pipe during a game, the worker follows the game
 through completion. During a job it requests cancellation and waits for marker, lock and claim cleanup.
 
-`inspect` uses the read-only installation check. `set_hide_while_playing` accepts a boolean while idle
+`inspect` uses the read-only installation check, with the notices of "Electron startup, notices and command line"
+added by `installation_view()`. `set_hide_while_playing` accepts a boolean while idle
 and requires a held lock. It acknowledges the change after the settings write succeeds.
 
 First-run preference requests allow the existing update channel and check-at-start setting,
@@ -4378,7 +4423,7 @@ rejected outcome without the dump's filename.
 `search_install_dump()` runs the Tk launcher's finder in a background thread, using the parent of
 the launcher root and the normal search folders and mounted drive limits. Only the worker loop
 may accept a result into the draft. It keeps a prior manual choice and logs completion with
-counts and time. The status request is nonblocking, so the renderer can poll for the result
+counts, time and whether a `--from` folder was used. The status request is nonblocking, so the renderer can poll for the result
 without delaying inspection or manual selection.
 
 

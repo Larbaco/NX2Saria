@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain } from 'electron';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { startupArguments } from './command-line';
 import { localeChoice, systemLocale, translateMessage, type LanguageChoice } from './locale';
 import { messageTables } from './messages';
 import { parseAppearance, validAppearancePreference } from './appearance-protocol';
@@ -53,6 +54,22 @@ app.whenReady().then(() => {
   let viewLines = 0;
   let windowLoaded = false;
   let layoutLoggedFor: DevelopmentLog | null = null;
+  const commandLine = startupArguments(process.argv.slice(app.isPackaged ? 1 : 2), process.platform);
+  if (commandLine.from) {
+    let folder = false;
+    try { folder = statSync(commandLine.from).isDirectory(); } catch {}
+    if (!folder) {
+      commandLine.from = null;
+      commandLine.fromState = 'invalid';
+    }
+  }
+  let argumentsLoggedFor: DevelopmentLog | null = null;
+  let uninstallPending = commandLine.uninstall === 'accepted';
+  let commandUninstall = false;
+  let screen = 'home';
+  let modsJob = false;
+  const screenNames = ['first_run', 'uninstall'];
+  const noticesLogged = new Set<string>();
   const viewNames = ['home', 'saves', 'mods', 'steam', 'appearance', 'settings'];
   const viewSources = ['mouse', 'key', 'pad'];
   const viewLineLimit = 40;
@@ -60,6 +77,11 @@ app.whenReady().then(() => {
     if (!log || !windowLoaded || layoutLoggedFor === log) return;
     layoutLoggedFor = log;
     log.write('window', 'layout=views');
+  }
+  function logArguments() {
+    if (!log || argumentsLoggedFor === log || (commandLine.uninstall === 'absent' && commandLine.fromState === 'absent')) return;
+    argumentsLoggedFor = log;
+    log.write('args', `uninstall=${commandLine.uninstall} from=${commandLine.fromState}`);
   }
   window.webContents.once('did-finish-load', () => {
     windowLoaded = true;
@@ -78,6 +100,8 @@ app.whenReady().then(() => {
       log = createDevelopmentLog(root, process.platform, build, startedAt);
       if (shown) log?.write('window', 'shown');
       logLayout();
+      logArguments();
+      noticesLogged.clear();
     }
   }
   function restoreWindow() {
@@ -163,6 +187,9 @@ app.whenReady().then(() => {
     worker = null;
     state = null;
     pendingPlayMessage = null;
+    screen = 'home';
+    commandUninstall = false;
+    modsJob = false;
     if (previous) await previous.close();
     attachLog(root);
     let current: WorkerClient | null = null;
@@ -214,10 +241,12 @@ app.whenReady().then(() => {
           log?.write('recovery', `state=${state?.recovery?.state ?? 'none'}`);
           if (!window.isDestroyed()) window.webContents.send('recovery-changed', settingsView(state));
         } else if (frame.event === 'job_started') {
+          modsJob = !buildAction;
           if (!window.isDestroyed()) window.webContents.send('job-status', { status: 'running', task: buildAction ?? (modInstall ? 'mod_install' : 'mods') });
         } else if (frame.event === 'job_progress') {
           if (!window.isDestroyed()) window.webContents.send('job-status', { status: 'running', task: buildAction ?? (modInstall ? 'mod_install' : 'mods'), fraction: frame.fraction });
         } else if (frame.event === 'job_ended') {
+          modsJob = false;
           if (buildAction) {
             await finishBuild(active, frame.outcome);
             return;
@@ -356,7 +385,7 @@ app.whenReady().then(() => {
   ipcMain.handle('search-install-dump', async event => {
     if (event.sender !== window.webContents || !worker || playing || !firstRunAvailable(state)) throw new Error('Unavailable');
     const active = worker;
-    const result = await active.request('search_install_dump');
+    const result = await active.request('search_install_dump', commandLine.from ? { from: commandLine.from } : {});
     if (worker !== active || !['searching', 'complete'].includes(result?.status) ||
         (result.file !== null && (typeof result.file !== 'string' || !path.isAbsolute(result.file)))) {
       throw new Error('Unavailable');
@@ -806,9 +835,37 @@ app.whenReady().then(() => {
       uninstall_available: result.uninstall_available && active.handshake.capabilities.includes('uninstall'),
       system: process.platform };
   });
+  function uninstallWorker(event: Electron.IpcMainInvokeEvent) {
+    if (!commandUninstall || state?.status === 'ready') return settingsWorker(event, true);
+    if (event.sender !== window.webContents || !worker?.handshake.capabilities.includes('settings') ||
+        worker.handshake.lock !== 'held' || playing || state?.job_marker_present ||
+        (state?.status !== 'not_ready' && state?.status !== 'not_configured')) {
+      throw new Error('Settings unavailable');
+    }
+    return worker;
+  }
+  ipcMain.handle('uninstall-request', async event => {
+    if (event.sender !== window.webContents || !uninstallPending || !worker || playing ||
+        (state?.status !== 'ready' && state?.status !== 'not_ready' && state?.status !== 'not_configured')) return null;
+    uninstallPending = false;
+    commandUninstall = true;
+    const active = worker;
+    let available = false;
+    let hasGame = false;
+    try {
+      if (!state.job_marker_present && active.handshake.lock === 'held' && active.handshake.capabilities.includes('uninstall')) {
+        const result = parseInstalledSettings(await active.request('settings_info'));
+        available = result.uninstall_available;
+        hasGame = Boolean(result.game_dir);
+      }
+    } catch {}
+    if (worker !== active) return null;
+    log?.write('uninstall', `request=command_line result=${available ? 'dialog' : 'unavailable'}`);
+    return { available, hasGame, system: process.platform };
+  });
   ipcMain.handle('uninstall', async (event, removeGame) => {
     if (uninstalling || typeof removeGame !== 'boolean') return 'busy';
-    const active = settingsWorker(event, true);
+    const active = uninstallWorker(event);
     if (!active.handshake.capabilities.includes('uninstall')) return 'unsupported';
     uninstalling = true;
     let status = 'failed';
@@ -1106,29 +1163,57 @@ app.whenReady().then(() => {
     notesLogged.add(version);
     log?.write('update', `notes version=${version} lines=${lines} scroll=${scrolls ? 'yes' : 'no'}`);
   });
-  ipcMain.on('play-message-shown', (event, id, kind) => {
+  ipcMain.on('play-message-shown', (event, id, kind, characters) => {
     if (event.sender !== window.webContents || pendingPlayMessage === null || id !== pendingPlayMessage ||
-        !['could_not_start', 'ended_with_error', 'game_ended', 'monitor_lost'].includes(kind)) return;
+        !['could_not_start', 'ended_with_error', 'game_ended', 'monitor_lost'].includes(kind) ||
+        !Number.isSafeInteger(characters) || characters < 0 || characters > 1024) return;
     pendingPlayMessage = null;
-    log?.write('window', `message_shown kind=${kind}`);
+    log?.write('window', `message_shown kind=${kind}${characters ? ` full_chars=${characters}` : ''}`);
   });
+  ipcMain.on('screen-shown', (event, name) => {
+    if (event.sender === window.webContents && (viewNames.includes(name) || screenNames.includes(name))) screen = name;
+  });
+  ipcMain.on('notice-shown', (event, name) => {
+    if (event.sender !== window.webContents || !log || noticesLogged.has(name)) return;
+    if (name === 'write_watch' && state?.write_watch) {
+      noticesLogged.add(name);
+      log.write('window', `notice=write_watch verdict=${state.write_watch.verdict}`);
+    } else if (name === 'rolled_back' && state?.rolled_back && worker) {
+      noticesLogged.add(name);
+      const { version, current } = state.rolled_back;
+      const target = log;
+      void worker.request('rolled_back_seen').then(() => 'saved', () => 'save_failed')
+        .then(result => target.write('window', `notice=rolled_back from=${version} to=${current} result=${result}`));
+    }
+  });
+  function closedLine() {
+    const shownScreen = questionOwner ? 'consent' : crashOwner ? 'crash_offer' : screen;
+    const cancelled = buildAction ?? (modsJob ? (modInstall ? 'mod_install' : 'mods') : null);
+    return `closed screen=${shownScreen} seconds=${Math.round((Date.now() - startedAt.getTime()) / 1000)}` +
+      (cancelled ? ` cancelled=${cancelled}` : '') + (gameSpawned ? ' game=running' : '');
+  }
+  let closingScreen: string | null = null;
   window.on('close', event => {
     const active = questionOwner ?? crashOwner;
     if (!active || active !== worker) return;
     event.preventDefault();
     if (closingReport) return;
     closingReport = true;
+    closingScreen = questionOwner ? 'consent' : 'crash_offer';
     const action = questionOwner ? 'question' : 'crash';
     void active.request('reports_close').then(() => {
       log?.write('reports', `${action} answer=closed`);
-    }).catch(() => {}).finally(() => {
+    }).catch(() => {
+      log?.write('reports', `${action} answer=close_failed`);
+    }).finally(() => {
       questionOwner = crashOwner = null;
       closingReport = false;
       if (!window.isDestroyed()) window.close();
     });
   });
   window.on('closed', () => {
-    log?.write('window', 'closed');
+    if (closingScreen) screen = closingScreen;
+    log?.write('window', closedLine());
     if (worker) void worker.close();
   });
   app.once('quit', (_, code) => log?.write('exit', `code=${code} play_active=${playing}`));
