@@ -133,6 +133,14 @@ jobs:
           cd build/launcher-release
           ls -la
           sha256sum NX2Saria-Setup-*.exe NX2Saria-app-*.zip NX2Saria-runtime-*.zip NX2Saria-update.json NX2navi-update.json
+      - name: CLANG64 clang probe
+        # make_launcher has run the lock's CLANG64 clang (check_fast_clang). tests/fast_clang_check.py on Windows: a
+        # compiler whose DLL is missing ends with STATUS_DLL_NOT_FOUND inside the probe's time, with no system error
+        # dialog holding the build, and fast_choice() refuses it by name before running it; the release's UCRT64 clang
+        # passes the same check.
+        run: |
+          CC=$($PY -c 'import sys; from pathlib import Path; sys.path.insert(0, "."); from launcher.paths import Layout; print(Layout(root=Path("toolchain/launcher-msys").resolve()).msys / "bin" / "clang.exe")' | tr -d '\r')
+          $PY tests/fast_clang_check.py --cc "$CC"
       - name: Button art in the release
         # The launcher's build draws the Xbox, PlayStation, Steam Deck and keyboard prompts from app/<version>/prompt-art
         # (tools/make_game.py, its prompts step); a release without it leaves the Controls menu saying their files are

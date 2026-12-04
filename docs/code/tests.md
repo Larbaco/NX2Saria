@@ -1148,6 +1148,30 @@ leaves (`CASES`: the mode, whether the queued line is in the file, whether a not
 | `platexit` | `plat_exit()` | the queued line (its hook writes the queue), no note |
 | `return` | main returns after `plat_exit_orderly()`, as `runtime/main.c` does after a tool mode | no note |
 
+## `tests/fast_clang_check.py`
+
+The CLANG64 clang of the build tools: the packages the toolchain lock takes for it
+(`launcher/toolchain.py` `resolve()` with `FAST_ROOTS` and `FAST_NOT_FOLLOWED`), and the check that chooses it for a
+build (`tools/make_game.py` `fast_choice()`). No game files, no network; `--cc` names a MinGW clang for the Windows
+cases (`C:\msys64\ucrt64\bin\clang.exe` when it is there). `windows-release.yml` runs it on Windows with the
+release's own UCRT64 clang.
+
+- `ResolveTest`: a made-up `clang64.db` laid out as MSYS2's since `libc++` 23.1.6-2, where `libc++` holds no DLL and
+  depends on `libc++-runtime`, which provides `cc-libs`. The lock follows clang's dependencies to `libc++-runtime`
+  and `libunwind`, and not to `lld`, `llvm-tools`, `headers`, `crt`, `compiler-rt` or `winpthreads`. UCRT64's
+  resolution is as before.
+- `MissingDllsTest`: made-up PE files (`pe_file()`: a PE32+ header and one `.idata` section with the import
+  descriptors and names). `missing_dlls()` names the DLL no file in the folder holds and the file that loads it, also
+  two levels down; with a system folder, a Windows DLL counts only when it is there. A clang whose DLL is missing is
+  refused without running it.
+- `ProbeTest` (not Windows): shell scripts stand in for the two compilers. The same version is used; another version,
+  an exit code, a compiler that does not start and one that does not answer within `CLANG_PROBE_S` (made 1 s) are
+  refused with the reason.
+- `ExitCauseTest`: `exit_cause()` names STATUS_DLL_NOT_FOUND, signed or not, and a POSIX signal.
+- `WindowsTest` (Windows, with `--cc`): a program built against a DLL that is then deleted. `clang_ident()` gets its
+  0xC0000135 back well within the probe's time, which a system error dialog left open would not allow;
+  `fast_choice()` refuses it by the DLL's name before running it, and accepts the working UCRT64 clang.
+
 ## `tests/fatal_exit_check.py`
 
 Builds and runs `tests/fatal_exit_check.c`: the end of a fatal error (`runtime/dispatch.c` `fatal_end()`) with the
@@ -2064,8 +2088,10 @@ What it covers, in the order of the file:
   in the past). `CountingContext` is a client `SSLContext` that counts its handshakes.
 - `tar_bytes()`: a tar (zstd-compressed when the standard library has zstd, else gzip) of {name: bytes}.
 - `fake_repo()`: a pacman repository with the ten root packages (each holding one of `make_game.py`'s required
-  files), one dependency and one name provided by another package. `fake_fast_repo()`: the CLANG64 packages
-  `toolchain.FAST_PACKAGES` names, in `folder/clang64`.
+  files), one dependency and one name provided by another package. `fake_fast_repo()`: CLANG64 packages in
+  `folder/clang64` (`FAKE_FAST`) laid out as MSYS2's: `libc++` holds only the import library and headers and depends
+  on `libc++-runtime`, which holds `libc++.dll` and provides `cc-libs`; clang also depends on `lld` and `headers`,
+  which the lock leaves out. `FAKE_FAST_LOCKED`: the packages the lock takes, in order.
 - `compiled_sleeper()`: an executable compiled from a C program that sleeps for a number of milliseconds and exits
   with a code, with the ucrt64 clang or a clang on `PATH`; False without one. It stands in for the game under a name
   that no game runner watches.
@@ -2136,7 +2162,8 @@ What it covers, in the order of the file:
   checkout, the Python's path written short in the log. Resolution takes a dependency with a version constraint and
   resolves `vulkan` to its provider once; the install leaves documentation out; with cached package files a second
   install downloads nothing. CLANG64's clang goes into `msys64/clang64` when its version matches UCRT64's:
-  `clang.exe`, the DLLs and its headers only.
+  `clang.exe`, the DLLs and its headers only; the lock follows clang's dependencies to `libc++-runtime` and its
+  `libc++.dll`, and leaves out the linker and the headers clang depends on.
 - `NetTest`:
   - A connection reset (WinError 10054 during Gather Build Tools) or a server error is tried again; a 404 is not.
     When every try failed the last error goes up.

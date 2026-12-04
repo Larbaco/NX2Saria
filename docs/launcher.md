@@ -300,8 +300,8 @@ does not redraw. On Windows, Tk's chooser is the system's own.
 
 1. **Gather Build Tools** (`launcher/toolchain.py`): the packages `toolchain.lock.json` pins (MSYS2 UCRT64 clang,
    gcc, lld, SDL3, Opus, libvpx, dav1d, zstd, Vulkan headers and loader, VMA and their dependencies: about 32
-   packages, 175 MB; and, when the release found the same clang version there, MSYS2 CLANG64's clang with the DLLs
-   it loads: 9 packages, about 100 MB),
+   packages, 175 MB; and, when the release found the same clang version there, MSYS2 CLANG64's clang with the
+   packages it depends on, less its linker, tools and C runtime: 11 packages, about 99 MB),
    each checked against its sha256 and unpacked into `toolchain/msys64.new`, which replaces `toolchain/msys64` once
    complete. No MSYS2 shell or pacman runs. Then zbic: the wheel for the bundled Python from PyPI, checked against
    PyPI's sha256, into `pydeps/`.
@@ -319,7 +319,8 @@ does not redraw. On Windows, Tk's chooser is the system's own.
      earlier builds (`tools/memgate.py`; [the build's memory gate](build-memory.md)).
    - The lifted code compiles with MSYS2 CLANG64's clang when the toolchain has it: the same LLVM release as
      UCRT64's, built with profile-guided optimisation, about a fifth faster on this code and writing the same objects
-     (it reads UCRT64's headers; `make_game.py` `fast_clang` checks that both report the same version and target).
+     (it reads UCRT64's headers; `make_game.py` `fast_clang` checks that every DLL it loads is there and that both
+     report the same version and target, and the build log says why when it compiles with UCRT64's instead).
    - The lifted code is compiled for the processor's own level, x86-64-v3 (AVX2, FMA) or v2 (`cpu_level`): the game
      runs on the PC that builds it, and a generic build would do every fused multiply-add of the game in software.
    - A version with an execution profile (`app/<version>/data/pgo-v111.profdata`) compiles the lifted code at -O2
