@@ -3178,7 +3178,9 @@ bar. The controller uses the standard mapping.
 
 While a job runs, Home shows the job card (`#job-card`) in place of the introduction, the first-run block, the
 preferences and the updates card, which come back when the card goes. `launcher-electron/src/job-view.ts` draws it from
-the frames of `launcher/worker_job_view.py` `job_view()`; the renderer never builds a report or reads a path.
+the frames of `launcher/worker_job_view.py` `job_view()`; the renderer never builds a report or reads a path. A GameBanana mod install does not use the card: `launcher-electron/src/main.ts` sends its
+frames without the view and `applyJobStatus()` hides the card, so the Mods panel stays open, its progress stays in the
+action bar and its result reaches the panel; Try Again on the card only ever restarts an install, a rebuild or Play.
 
 - **Generic over actions.** `launcher-electron/src/job-protocol.ts` `parseJobView()` checks a frame (the size of the
   step list, the limits of every string, the states, the fraction and the ETA) and

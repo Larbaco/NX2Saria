@@ -247,7 +247,7 @@ app.whenReady().then(() => {
           lastJob = { task: buildAction ?? (modInstall ? 'mod_install' : 'mods'), failed: false, shown: false };
           if (!window.isDestroyed()) window.webContents.send('job-status', { status: 'running', task: lastJob.task });
         } else if (frame.event === 'job_progress') {
-          const view: JobView | undefined = frame.view;
+          const view: JobView | undefined = modInstall ? undefined : frame.view;
           if (view && lastJob && !lastJob.shown) {
             lastJob.shown = true;
             log?.write('job', `view shown task=${lastJob.task} steps=${view.steps.length}`);
@@ -255,7 +255,7 @@ app.whenReady().then(() => {
           if (!window.isDestroyed()) window.webContents.send('job-status', { status: 'running', task: buildAction ?? (modInstall ? 'mod_install' : 'mods'), fraction: frame.fraction, view });
         } else if (frame.event === 'job_ended') {
           modsJob = false;
-          const view: JobView | undefined = frame.view;
+          const view: JobView | undefined = modInstall ? undefined : frame.view;
           const task = lastJob?.task ?? buildAction ?? (modInstall ? 'mod_install' : 'mods');
           lastJob = { task, failed: frame.result === 'failed', shown: true };
           if (view) {

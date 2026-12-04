@@ -212,7 +212,8 @@ function hideJobCard() {
 }
 
 function applyJobStatus(result: JobStatusFrame) {
-  if (result.status === 'running') showJobProgress(result);
+  if (result.task === 'mod_install') hideJobCard();
+  else if (result.status === 'running') showJobProgress(result);
   else if (result.status === 'failed' && result.view) showJobFailure(result);
   else hideJobCard();
 }

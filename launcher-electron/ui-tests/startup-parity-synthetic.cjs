@@ -176,6 +176,10 @@ async function notices(base) {
     await dialog.waitFor({ state: 'hidden' });
     assert.equal(await page.locator('#settings-control').isVisible(), true);
     await page.locator('#select').isEnabled();
+    await page.evaluate(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      await window.launcher.languageInfo();
+    });
     await app.close();
     app = null;
     const second = await logOf(root, 'launcher-electron.log');
