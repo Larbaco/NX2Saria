@@ -493,6 +493,18 @@ earlier length that enter the memory cache for the warning of `vk_texture.c`, co
 is not carried. `gfx_shader.c` does not include `vk.h`, so it states the earlier length itself: its `POOL_TEX_SHORT`
 must equal `VK_POOL_TEX_CARRIED`.
 
+## `tests/carry_refuse_check.py`
+
+Builds and runs `tests/carry_refuse_check.c` against `runtime/gfx/carry_refuse.h` alone. No GPU, no game files.
+
+- The two refused identities are the ones the 0.29.0-rc.5 release files name, written out in hex here, so a typo in
+  the header's table fails.
+- `carry_split()` of six identities (the current one, both refused ones, the test one and two good ones): the current
+  one goes, the refused and the test one go to the refused list, the good ones stay in order; without the test hook,
+  the test identity is a good one.
+- `carry_refuse_scan()` over a store with entries of a good identity, of a refused one and of the current one: only
+  the refused identity's entries are dropped, the others are all still found, and a second scan finds nothing.
+
 ## `tests/census_charge_check.py`
 
 Builds and runs `tests/census_charge_check.c` on `runtime/diag/perf_census.h`, which charges the part of a frame that

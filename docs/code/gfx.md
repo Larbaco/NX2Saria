@@ -102,7 +102,8 @@ Implemented by `runtime/gfx/gfx_shader.c`.
 - `gfx_shader_prewarm()`, the boot prewarm: `out[i] = gfx_shader_load_input(iids[i], 1)` on `threads` threads with up
   to `procs` translators, then every other stored input not cached under this translator is translated (one that a
   previous translator's translation serves is left to `gfx_shader_carry_start`'s pass). It logs progress and the total.
-- `gfx_shader_carry_start()`, after the boot prewarm of a game run (`runtime/boot.c`): when the shader cache holds
+- `gfx_shader_carry_start()`, after the boot prewarm of a game run (`runtime/boot.c`), also when the cache holds only
+  refused translators (`C.bad`), to drop them: when the shader cache holds
   translations of a previous translator (`NX2SARIA_SHADER_CARRY`), it starts the background pass that translates them
   again under the current one for the next start and then drops the old ones.
 - `gfx_shader_prewarm_progress()`: how far the running (or last) `gfx_shader_prewarm` is: shaders done of total, and
@@ -574,7 +575,9 @@ follows `tools/shader_census.py`.
   (`gfx_shader_set_host()`); `suspended`, a preparation runs and everything is translated anew; `noted`,
   `identities.txt` names the current identity first, or will; `dropped`, the identities the pass found nothing of
   (under `ids_lock`); `served`, the shaders served from a previous translator this session; `refused`, the previous
-  translations not used (`carry_usable()`). `ids_lock` guards the rewrites of `identities.txt` and `C.dropped`.
+  translations not used (`carry_usable()`). `bad` the identities in `identities.txt` that `runtime/gfx/carry_refuse.h`
+  refuses, `n_bad` their count and `bad_eff` their cache keys' identities, mixed with the host options as `prev_eff`.
+  `ids_lock` guards the rewrites of `identities.txt` and `C.dropped`.
 
 ### `pack_open()` `pack_find()` `pack_read()`
 
@@ -625,7 +628,9 @@ locals) are mixed into the translator identity, so they get their own cache keys
 - `ids_parse()`: the identities of the text `f` (may be NULL) into `out`; it returns their count. Lines that are no
   identity are skipped, and a repeated line counts once.
 - `ids_load()` (from `init_paths()`): the previous identities, and whether the current one is first already
-  (`C.noted`: then there is nothing to write).
+  (`C.noted`: then there is nothing to write). An identity `carry_refused()` names goes to `C.bad`, not `C.prev`, so
+  no lookup ever serves its translations, and a line at each start says so. `NX2SARIA_TEST_CARRY_REFUSE` (64 hex
+  digits) refuses one more identity, for a test with a cache of the current translator's.
 - `ids_write()` rewrites `identities.txt` from what it holds now: the current identity first when a translation under
   it was stored or read (`C.noted`), then the others in their order, without the ones the pass dropped. The file is
   read again first, so an identity another process wrote meanwhile stays.
@@ -1284,6 +1289,12 @@ the answers under `rec_io`, so no append happens meanwhile.
   pass ran before), the whole pack is not copied a second time; the pass after the swap prunes what it left in. The
   data starts at 16 + the index's bytes; the buffer is written out when it is full, and between writes on-demand
   translation goes first.
+- `carry_drop_bad()`, before the pass: for each refused identity, every stored input's entry under it
+  (`carry_refuse_scan()`, `bad_present()`, `bad_drop()`): its `.spv` and `.res.json`, and the `.use` of its program
+  (the input is read to learn the program's code hash, once per program). The line "refused the translations of
+  translator X (known to crash a graphics driver): N entries" counts them. An identity none of whose files remain
+  (packed ones stay until the pruned pack is in place) leaves `identities.txt` at the end of the pass; until then it
+  stays listed, refused, so a start before the swap finds what is left.
 - `carry_main()` first deletes a copy an earlier process did not finish. It lists the stored inputs a previous
   translator has an entry of. `req_init()` and `in_load()` run at normal priority: `req_init()` takes the cache lock
   the render thread reads under. An input the current translator has already is covered. Then come the entries the pass
@@ -2840,6 +2851,24 @@ function, one return, and the interface or the store it looks for found exactly 
   new code is placed after the function's own variables.
 - `spirv_water_absorption()`: NMax(distance, 0): a negative distance through the water must not turn the dimming into a
   gain.
+
+## `runtime/gfx/carry_refuse.h`
+
+The translator identities whose translations the carry never serves: a translation of theirs has made a graphics
+driver crash. `tests/carry_refuse_check.py` runs this file alone.
+
+- `carry_refused_ids`: the translator of 0.29.0-rc.5 and rc.6 (the shader translator change reverted in 0.29.0-rc.7),
+  as the Windows release (`4cef6dbc…`) and the Linux one (`692216b8…`) name it in `bin/nx2navi_xlate.id`. Its
+  translation of a compute shader made AMD's Windows driver 2.0.279 (Polaris) fault reading address 0x10
+  (`amdvlk64.dll+0x20e85xx`) while it built the pipeline. A player who played that release and then a later one had
+  the carry serve its translations of the shaders first met there, and the game ended at every start in the boot's
+  compute prebuild, before the background pass could translate them again (0.30.0-rc.2, 2026-12-04: four starts on one
+  RX 580). The identities are the ones the release files carry; a source identity of `tools/build_xlate.py` differs.
+- `carry_refused()`: whether `id` is one of them, or `extra` (the test hook; NULL for none).
+- `carry_split()`: the identities of `identities.txt` without the current one: refused ones to `refused`, the others
+  to `prev` in their order; it returns how many went to `prev`.
+- `CarryRefuseOps` and `carry_refuse_scan()`: for each stored input, the key under `eff`; an entry present there is
+  dropped. It returns the count.
 
 ## `runtime/gfx/spv_store.h`
 

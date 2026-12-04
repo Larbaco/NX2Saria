@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "carry_refuse.h"
 #include "cfg.h"
 #include "gfx.h"
 #include "host.h"
@@ -112,6 +113,9 @@ static struct {
     int64_t served_logged;
     volatile int64_t refused;
     int64_t refused_logged;
+    uint8_t bad[IDS_MAX][32];
+    uint8_t bad_eff[IDS_MAX][32];
+    int n_bad;
 } C;
 static PlatMutex ids_lock = PLAT_MUTEX_INIT;
 
@@ -329,6 +333,7 @@ void gfx_shader_set_host(int float64, uint32_t sbuf_align, const uint32_t subgro
     int n = host_text(t);
     host_mix(xlate_base, xlate_id);
     for (int i = 0; i < C.n_prev; i++) host_mix(C.prev[i], C.prev_eff[i]);
+    for (int i = 0; i < C.n_bad; i++) host_mix(C.bad[i], C.bad_eff[i]);
     __atomic_store_n(&C.ready, 1, __ATOMIC_RELEASE);
     if (n) rt_log("gfx_shader: host options %s: own shader cache keys", t + 5);
 }
@@ -368,9 +373,15 @@ static void ids_load(void) {
     char *f = (char *)read_file(p, &size);
     int n = ids_parse(f, ids);
     free(f);
-    for (int i = 0; i < n; i++)
-        if (memcmp(ids[i], xlate_base, 32)) memcpy(C.prev[C.n_prev++], ids[i], 32);
+    uint8_t extra[32];
+    const char *test = cfg_get("NX2SARIA_TEST_CARRY_REFUSE");
+    int has_extra = test && hex32(test, extra);
+    C.n_prev = carry_split((const uint8_t (*)[32])ids, n, xlate_base, has_extra ? extra : NULL, C.prev, C.bad, &C.n_bad);
     C.noted = id_zero(xlate_base) || (n && !memcmp(ids[0], xlate_base, 32));
+    for (int i = 0; i < C.n_bad; i++)
+        rt_log("gfx_shader: carry: the cache holds translations of translator %02x%02x%02x%02x, which is known to crash a "
+               "graphics driver: they are not served, and the background pass drops them", C.bad[i][0], C.bad[i][1],
+               C.bad[i][2], C.bad[i][3]);
     if (C.n_prev)
         rt_log("gfx_shader: carry: the cache holds translations of %d previous translators (newest %02x%02x%02x%02x); "
                "shaders the current one has not translated yet use theirs", C.n_prev, C.prev[0][0], C.prev[0][1],
@@ -3614,6 +3625,49 @@ static int carry_repack(Drops *d) {
     return ok;
 }
 
+typedef struct {
+    Drops *d;
+    const uint8_t *eff;
+    Set64 done;
+} BadDrop;
+
+static int bad_present(void *ctx, const uint8_t key[32]) {
+    (void)ctx;
+    return entry_present(key);
+}
+
+static void bad_drop(void *ctx, const uint8_t key[32], const uint8_t iid[32]) {
+    BadDrop *b = ctx;
+    drop_file(b->d, PACK_SPV, key), drop_file(b->d, PACK_RES, key);
+    Inputs in;
+    Req r;
+    plat_thread_priority(PLAT_PRIO_NORMAL);
+    int ok = in_load(iid, &in);
+    if (ok && !req_init(&r, in.stage, in.control, in.code, in.length, in.c1, &in.a)) free(in.buf), ok = 0;
+    plat_thread_priority(PLAT_PRIO_LOWEST);
+    if (!ok) return;
+    if (set_add(&b->done, hash8(r.code_hash))) {
+        uint8_t name[32];
+        use_name_id(b->eff, r.code_hash, name);
+        drop_file(b->d, PACK_USE, name);
+    }
+    free(in.buf);
+}
+
+static int carry_drop_bad(const uint8_t (*iids)[32], size_t n, Drops *d, uint8_t (*gone)[32]) {
+    int n_gone = 0;
+    for (int j = 0; j < C.n_bad; j++) {
+        BadDrop b = {.d = d, .eff = C.bad_eff[j]};
+        CarryRefuseOps o = {.ctx = &b, .key_of = key_of_input_id, .present = bad_present, .drop = bad_drop};
+        size_t left0 = d->left, found = carry_refuse_scan(C.bad_eff[j], iids, n, &o);
+        free(b.done.v);
+        rt_log("gfx_shader: carry: refused the translations of translator %02x%02x%02x%02x (known to crash a graphics "
+               "driver): %zu entries", C.bad[j][0], C.bad[j][1], C.bad[j][2], C.bad[j][3], found);
+        if (d->left == left0) memcpy(gone[n_gone++], C.bad[j], 32);
+    }
+    return n_gone;
+}
+
 static void carry_main(void *arg) {
     (void)arg;
     plat_thread_priority(PLAT_PRIO_LOWEST);
@@ -3623,6 +3677,9 @@ static void carry_main(void *arg) {
     plat_file_delete(tmp);
     uint8_t (*ids)[32] = NULL;
     size_t n = other_inputs(NULL, 0, &ids), m = 0, per[IDS_MAX] = {0};
+    Drops d = {0};
+    uint8_t bad_gone[IDS_MAX][32];
+    int n_bad_gone = carry_drop_bad((const uint8_t (*)[32])ids, n, &d, bad_gone);
     CarryItem *it = calloc(n + 1, sizeof *it);
     for (size_t i = 0; it && i < n; i++) {
         uint8_t has = 0;
@@ -3636,14 +3693,16 @@ static void carry_main(void *arg) {
     free(ids);
     if (!it) {
         rt_log("gfx_shader: carry: out of memory; no background pass");
+        free(d.v);
         return;
     }
     char list[IDS_MAX * 32] = "";
     for (int j = 0, k = 0; j < C.n_prev && k < (int)sizeof list; j++)
         k += snprintf(list + k, sizeof list - (size_t)k, "%s%02x%02x%02x%02x: %zu", j ? ", " : "", C.prev[j][0],
                       C.prev[j][1], C.prev[j][2], C.prev[j][3], per[j]);
-    rt_log("gfx_shader: carry: background pass started: %zu of %zu stored inputs have a previous translator's "
-           "translation (%s); they are translated again at idle priority for the next start", m, n, list);
+    if (C.n_prev)
+        rt_log("gfx_shader: carry: background pass started: %zu of %zu stored inputs have a previous translator's "
+               "translation (%s); they are translated again at idle priority for the next start", m, n, list);
     size_t had = 0, xlated = 0, failed = 0, skipped = 0;
     int unavailable = 0;
     for (size_t i = 0; i < m && unavailable < 3; i++) {
@@ -3687,11 +3746,11 @@ static void carry_main(void *arg) {
         }
     }
     child_stop(&carry_svc);
-    rt_log("gfx_shader: carry: background pass finished in %.0f s: %zu stored inputs, %zu translated again, %zu had the "
+    if (C.n_prev)
+        rt_log("gfx_shader: carry: background pass finished in %.0f s: %zu stored inputs, %zu translated again, %zu had the "
            "current translator's already, %zu failed (their previous translations stay in use), %zu skipped or not "
            "reached; %lld shaders served from a previous translator so far", ((double)plat_now_ms() - t0) / 1000, m,
            xlated, had, failed, m - xlated - had - failed, (long long)C.served);
-    Drops d = {0};
     uint8_t gone[IDS_MAX][32];
     int n_gone = 0;
     for (int j = 0; j < C.n_prev; j++)
@@ -3700,6 +3759,7 @@ static void carry_main(void *arg) {
     int repacked = d.n && carry_repack(&d);
     plat_mutex_lock(&ids_lock);
     for (int j = 0; j < n_gone && C.n_dropped < IDS_MAX; j++) memcpy(C.dropped[C.n_dropped++], gone[j], 32);
+    for (int j = 0; j < n_bad_gone && C.n_dropped < IDS_MAX; j++) memcpy(C.dropped[C.n_dropped++], bad_gone[j], 32);
     plat_mutex_unlock(&ids_lock);
     if (had || xlated) plat_xchg32(&C.noted, 1);
     ids_write();
@@ -3712,7 +3772,8 @@ static void carry_main(void *arg) {
 void gfx_shader_carry_start(void) {
     static volatile int32_t started;
     paths();
-    if (!carry_on() || !cache_dir[0] || plat_xchg32(&started, 1)) return;
+    int bad = C.n_bad && __atomic_load_n(&C.ready, __ATOMIC_ACQUIRE) && !__atomic_load_n(&C.suspended, __ATOMIC_ACQUIRE);
+    if (!(carry_on() || bad) || !cache_dir[0] || plat_xchg32(&started, 1)) return;
     mkdir_p(cache_dir);
     int lk = carry_lock();
     if (lk != 1) {
