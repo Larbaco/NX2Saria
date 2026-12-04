@@ -982,6 +982,17 @@ position, and the output report's layout.
 - Other reports are refused and leave the outputs alone. An output buffer too short for the layout (20 bytes) gets
   zeros.
 
+## `tests/dyn_vertex_check.py`
+
+Builds and runs `tests/dyn_vertex_check.c` on `runtime/vk/vk_dyn_vertex.h`: whether pipelines take their vertex layout
+as dynamic state (`dyn_vertex_wanted()`) for each driver and `vk_dyn_vertex` value. No GPU, no game files, any Python.
+
+- RDNA 1 and 2 on AMD's Windows driver (`dyn_vertex_rdna12()`: 32-64 lanes) and AMD's LLPC driver: off by default,
+  with a reason; the RDNA 1 and 2 reason names that driver and how to turn it on. 1 turns it on.
+- GCN on the same driver (64 lanes only, or no subgroup size control): on by default, as before.
+- RADV and NVIDIA: on by default; 0 turns it off, with `NX2SARIA_VK_DYN_VERTEX=0` as the reason.
+- Intel: off on Vulkan 1.3.215 and older, on past it; 1 turns it on.
+
 ## `tests/evo_peek_check.py`
 
 Builds and runs `tests/evo_peek_check.c` on `runtime/vk/vk_evo_peek.h`: the copy of each event-ordered queue's first
