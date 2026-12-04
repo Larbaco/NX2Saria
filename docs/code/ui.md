@@ -1677,6 +1677,11 @@ Puts a key at a value in the draft. A change back to the value the key had when 
 log names a key when it enters the draft and when it leaves it (a slider dragged through many values is not every
 step); Apply and Discard list the values they settle on.
 
+A key not in the draft that a change leaves at the value it has does not enter it: a row that sets several keys at once
+(the upscaling row sets `UPSCALER`, `DLAA`, `TAA` and `FSR4` at every step) put each unchanged key in and took it out
+again on the same call, two log lines each and nothing else (the config's version moved twice, in the call that moves
+it for the key that did change). Only the group's "to" is still updated, when the group is in the draft.
+
 A key the player set that a preset choice hands back to the preset (`runtime/ui/menu.cpp` `row_preset()`) stays in the
 draft though the preset gives it the same value (`handed`): its line leaves the settings file, so a later tier sets it
 again.

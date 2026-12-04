@@ -4363,6 +4363,10 @@ hardware in `NX2SARIA_TEST_HW`, then each action:
 After the start and after each action ("--- after <action>") it prints "got: ..." lines: the staged tier, the handback
 for every tier, and for each key of `cfg_preset_keys` what `opt_value`, `opt_get` and `opt_default` give.
 
+`tests/preset_check.py` also runs the upscaling row's steps (`runtime/ui/menu.cpp` sets `UPSCALER`, `DLAA`, `DLSS`,
+`TAA` and `FSR4` at each one) from FSR 3.1 Quality to Balanced and back: only `DLSS` enters and leaves the draft, and
+the log has no draft line for the four keys set to the value they have (`runtime/ui/option_rows.cpp` `record()`).
+
 ## `tests/private_paths_test.py`
 
 `tools/private_paths.py`: the account's folders written short in what the launcher and the build tools write for

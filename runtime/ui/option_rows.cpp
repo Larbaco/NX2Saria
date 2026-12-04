@@ -471,6 +471,11 @@ std::string shown(const std::string &v) { return v.empty() ? "(default)" : "'" +
 void record(const std::string &key, const char *value, const std::string &gid, bool has_id, UiTextId label,
             const char *label_str, const char *from, const char *to) {
     Change *c = find_change(key);
+    if (!c && !(value[0] == 0 && cfg_is_set(key.c_str()) && is_preset_key(key) && staged_tier() >= 0) &&
+        eff_of(key, value) == eff_now(key)) {
+        if (Group *g = find_group(gid)) g->to = to;
+        return;
+    }
     if (!c) {
         Change n;
         n.key = key;
