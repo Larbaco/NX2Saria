@@ -584,8 +584,9 @@ checked, and any of these refuses the whole archive with the reason in the log a
 The files written are counted against that list, and an archive that holds more than its list says is refused too.
 Programs and scripts for a PC in an archive (`.exe`, `.dll`, `.so`, `.bat`, `.ps1`, `.sh`, `.py`, shortcuts) are left
 out of the mod's folder, with a line that names them: the game runs no program a mod brings, and mods made for other
-ports bring them. `.7z` and `.rar` are read with libarchive when the launcher finds it (beside its Python, else on the
-system), and else with the system's `tar` (Windows 10 and 11 have one; on Linux it is `bsdtar`).
+ports bring them. `.7z` and `.rar` (RAR 4 and 5) are read with the libarchive the releases carry beside their Python
+(`tools/build_libarchive.py`), else one of the system, else with the system's `tar` (Windows 10 and 11 have one; on
+Linux it is `bsdtar`).
 
 Nothing is deleted by Play. Add a Mod and Add a Mod Folder do the same for an archive or folder the player picks, which is
 unpacked or copied into the mods folder under a free name; Open Mods Folder opens it. The picked mod is put together
@@ -727,6 +728,9 @@ stays playable and Rebuild the Game, or Begin Installation, goes on from the ste
    ```powershell
    uv run --no-project --python 3.14 --with numpy tools\make_launcher.py --xlate build\xlate --ffx amd_fidelityfx_vk.dll --feed owner/name --notes notes.md
    ```
+
+   The release builds the libarchive it carries for `.7z` and `.rar` mods (`tools/build_libarchive.py`, with MSYS2
+   UCRT64's `clang`, `cmake` and `ninja`) unless `--libarchive <folder>` names one built before.
 
    `--ffx` puts AMD's signed `amd_fidelityfx_vk.dll` (FidelityFX SDK 1.1.4) in the release for FSR 3.1.
    `--ffx4 <folder>` puts AMD's signed `amd_fidelityfx_loader_vk.dll` and `amd_fidelityfx_upscaler_vk.dll` (FSR SDK

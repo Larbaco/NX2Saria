@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import build_libarchive
+
 DESCRIPTION = ('Build NX2Saria-Linux-<version>-x86_64.AppImage: the Linux build kit as one file, which builds '
                'Ocarina of Time on the')
 
@@ -18,7 +20,8 @@ PYTHON_REMOVED = {
     '_dbm': 'links Berkeley DB 6.0.19, whose Sleepycat licence asks for the complete source of every program that uses '
             'it; dbm.ndbm is its only user, and nothing here imports dbm',
 }
-RUNTIME_PINS = PACKAGES + tuple(f'without {name}' for name in sorted(PYTHON_REMOVED))
+RUNTIME_PINS = (PACKAGES + tuple(f'without {name}' for name in sorted(PYTHON_REMOVED))
+                + (f'libarchive {build_libarchive.build_id()}',))
 
 
 def removed_modules(python):
@@ -205,6 +208,9 @@ def main():
     ap.add_argument('--dlss', type=Path, help="NVIDIA's libnvidia-ngx-dlss.so.<version> from disk instead of "
                                                "downloading it from NVIDIA's DLSS SDK repository")
     ap.add_argument('--no-dlss', action='store_true', help='leave NVIDIA DLSS out of the AppImage')
+    ap.add_argument('--libarchive', type=Path, metavar='FOLDER',
+                    help='the folder tools/build_libarchive.py wrote (libarchive.so.13 and its licence texts), '
+                         'instead of building it here')
     ap.add_argument('--out', type=Path, default=ROOT / 'dist', help='where the AppImage goes (default dist/)')
     ap.add_argument('--prompt-art', type=Path, nargs='+', metavar='FOLDER',
                     help='folders holding XGamepad, P5Gamepad and Keyboard_Mouse (or those folders): the button art, as '
@@ -278,6 +284,14 @@ def main():
     for f in removed_modules(py):
         print(f'{f.relative_to(py)}: left out ({PYTHON_REMOVED[f.name.split(".")[0]]})')
         f.unlink()
+    built = a.libarchive or build_libarchive.build(ROOT / 'build' / 'libarchive', ROOT / 'build' / 'libarchive-work',
+                                                   ROOT / 'build' / 'dl').parent
+    so, stamp = Path(built) / 'libarchive.so.13', Path(built) / 'build-id.txt'
+    if not so.is_file() or not stamp.is_file() or stamp.read_text().strip() != build_libarchive.build_id():
+        sys.exit(f'{built} holds no libarchive.so.13 of build {build_libarchive.build_id()} (tools/build_libarchive.py)')
+    shutil.copy2(so, py / 'lib' / 'libarchive.so.13')
+    copy_tree(Path(built) / 'licenses', kit / 'licenses' / 'libarchive')
+    print(f'libarchive: {so.stat().st_size / 1e6:.2f} MB, build {build_libarchive.build_id()}')
     texts = python_licences.pbs_licences(kit / 'licenses' / 'python')
     python_licences.cpython_license(kit / 'licenses' / 'python')
     print(f'Python licence texts: {len(texts)} files from python-build-standalone {python_licences.PBS_BUILD}, and '

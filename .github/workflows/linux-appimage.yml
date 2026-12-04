@@ -104,6 +104,7 @@ jobs:
           EOF
           )
           chmod +x "$RUNNER_TEMP/appimagetool"
+          command -v ninja >/dev/null || sudo apt-get install -y ninja-build
           # the button art is the checkout's prompt-art (make_appimage.py's default): an AppImage without it would build
           # games whose Controls menu says the Xbox, PlayStation, Steam Deck and keyboard prompts' files are missing
           APPIMAGE_EXTRACT_AND_RUN=1 .venv/bin/python tools/make_appimage.py --python "$py" \

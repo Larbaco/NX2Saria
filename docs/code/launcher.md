@@ -1353,8 +1353,9 @@ entries hold more than their list says stops).
 
 ### `libarchive()`, `libarchive_candidates()`, `_bind()`
 
-libarchive is looked for beside the launcher's Python first (`libarchive.dll` on Windows, `libarchive.so.13`
-elsewhere), then on the system (`ctypes.util.find_library`). The functions used are bound with their types. None found:
+libarchive is looked for beside the launcher's Python first (`libarchive.dll` beside `python.exe` in the Windows
+release, `libarchive.so.13` in the Python folder's `lib/` in the AppImage and the Linux runtime:
+`tools/build_libarchive.py`), then on the system (`ctypes.util.find_library`). The functions used are bound with their types. None found:
 the `tar` path.
 
 ### `_Reader`, `_unarchive()`

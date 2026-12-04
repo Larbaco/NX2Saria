@@ -104,8 +104,24 @@ def tcltk_files():
 
 
 def runtime_id():
+    import build_libarchive
     req = (ROOT / 'tools' / 'requirements-launcher.txt').read_bytes()
-    return f'py{PY_VERSION}-{hashlib.sha256(req + PINS["tcltk"][1].encode()).hexdigest()[:8]}'
+    extra = PINS['tcltk'][1] + ' libarchive ' + build_libarchive.build_id()
+    return f'py{PY_VERSION}-{hashlib.sha256(req + extra.encode()).hexdigest()[:8]}'
+
+
+def place_libarchive(folder, ver, built):
+    import build_libarchive
+    if built is None:
+        built = build_libarchive.build(MAIN_ROOT / 'build' / 'libarchive', MAIN_ROOT / 'build' / 'libarchive-work',
+                                       DL).parent
+    dll = Path(built) / 'libarchive.dll'
+    stamp = Path(built) / 'build-id.txt'
+    if not dll.is_file() or not stamp.is_file() or stamp.read_text().strip() != build_libarchive.build_id():
+        sys.exit(f'{built} holds no libarchive.dll of build {build_libarchive.build_id()} (tools/build_libarchive.py)')
+    shutil.copy2(dll, folder / 'python' / 'libarchive.dll')
+    copy_tree(Path(built) / 'licenses', folder / 'app' / ver / 'licenses' / 'libarchive')
+    say(f'libarchive: {dll.stat().st_size / 1e6:.2f} MB, build {build_libarchive.build_id()}')
 
 
 def build_python(py):
@@ -353,6 +369,9 @@ def main():
                     help='the execution profile to carry, with its record beside it (tools/pgo.py merge writes '
                          'build/pgo/pgo-v111.profdata and .json; derived from the game\'s code, they stay out of the '
                          'repository)')
+    ap.add_argument('--libarchive', type=Path, metavar='FOLDER',
+                    help='the folder tools/build_libarchive.py wrote (libarchive.dll and its licence texts), instead '
+                         'of building it here')
     ap.add_argument('--out', type=Path, default=MAIN_ROOT / 'build' / 'launcher-release')
     ap.add_argument('--feed', default=DEFAULT_FEED, help='the GitHub repository the launcher looks for releases in')
     ap.add_argument('--notes', type=Path, help='release notes (markdown) for the manifest and the GitHub release')
@@ -402,6 +421,7 @@ def main():
               a.pgo)
     (folder / 'app' / 'current.txt').write_text(ver + '\n', encoding='utf-8')
     build_python(folder / 'python')
+    place_libarchive(folder, ver, a.libarchive)
     python_texts(folder, ver)
     cc, windres = native_compiler(lock)
     check_fast_clang(lock)

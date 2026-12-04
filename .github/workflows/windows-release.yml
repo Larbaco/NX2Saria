@@ -75,7 +75,8 @@ jobs:
         run: |
           echo 'C:\Program Files (x86)\Microsoft Visual Studio\Installer' >> "$GITHUB_PATH"
           uv python install -q 3.14.9
-          /c/msys64/usr/bin/pacman.exe -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-shaderc mingw-w64-ucrt-x86_64-spirv-tools
+          /c/msys64/usr/bin/pacman.exe -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-shaderc mingw-w64-ucrt-x86_64-spirv-tools \
+            mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
           /c/msys64/ucrt64/bin/glslc.exe --version | head -1
       - name: Notes
         # Called by the release workflow: docs/releases/<tag>.md of the tag's commit, which must exist (the manifest

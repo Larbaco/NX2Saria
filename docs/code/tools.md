@@ -273,6 +273,33 @@ downloaded or built.
   MSYS2's own C library headers must not shadow MSVC's.
 - The folder of `vswhere.exe` is put on `PATH` for the build: `vcvars64.bat` runs vswhere itself and needs it there.
 
+## `tools/build_libarchive.py`
+
+The libarchive the launcher reads `.7z` and `.rar` mods with (`launcher/mod_archive.py` `libarchive()`), built for
+the release it goes into: `libarchive.dll` with MSYS2 UCRT64's clang on Windows, `libarchive.so.13` with the system's
+clang (or `cc`) on Linux. Both need `cmake` and `ninja`.
+
+- `PINS`: the official source archives of libarchive 3.8.1, zlib 1.3.1, xz 5.8.1, bzip2 1.0.8 and Zstandard 1.5.7,
+  each with its sha256 (libarchive's as its GitHub release states it, Zstandard's as its `.sha256` file does). A
+  download that does not match stops the build. They are kept in `--cache` (`build/dl`).
+- The four compression libraries are built static and position independent and linked into the one library, so it
+  needs the C library alone (Linux; `check()` reads `ldd`) or Windows' own DLLs. bzip2 1.0.8 has no CMake build:
+  `BZIP2_CMAKE` is the seven files of its library.
+- `OFF`: what of libarchive is left out: its programs, crypto (no archive with a password is read), ACLs, extended
+  attributes, iconv, XML (xar), LZ4, LZO, libb2 (libarchive's own BLAKE2s, for RAR 5, stays). Ubuntu's own
+  `libarchive.so.13` links ICU and libxml2, some 30 MB, so the AppImage does not take the system's.
+- `build_id()`: a hash of the pins and the options. The output's `build-id.txt` holds it: an output of the same build
+  is not built again, and `tools/make_launcher.py` and `tools/make_appimage.py` refuse one of another build. The
+  runtimes' ids take it in (`tools/make_launcher.py` `runtime_id()`, `tools/make_appimage.py` `RUNTIME_PINS`), so a
+  new libarchive brings players a new runtime.
+- `check()`: the built library must load, name zlib, liblzma, bz2lib and libzstd in `archive_version_details()`, and
+  need nothing but the C library on Linux (`ldd`) or Windows' own DLLs on Windows (`WINDOWS_DLLS` and the
+  `api-ms-win-` sets, read with MSYS2's `objdump -p`): inside MSYS2 a DLL that needs one of its runtime DLLs still
+  loads, and on a player's PC would not.
+- Its licence texts go into `--out/licenses/` (`LICENCES`), one file per library.
+
+In December 2026: 1.38 MB on Linux, about 1.5 MB on Windows (720 KB in a zip).
+
 ## `tools/build_game.py`
 
 The developer build of a game version from its generated C ([building.md](../building.md)): it compiles the generated
@@ -2150,9 +2177,13 @@ the kit's tools or the game build imports needs them; `tests/shipped_notices_che
 imports. `_dbm` is the one so far: it links Berkeley DB 6.0.19, whose Sleepycat licence asks for the complete source of
 every program that uses it. `dbm.ndbm` is its only user; `dbm.dumb` still works without it.
 
-`RUNTIME_PINS` is what the Linux runtime's id is made from (`tools/linux_runtime.py` `runtime_id()`): the packages and
-the modules taken out, so that a change of either brings the launcher a new runtime. `tools/package_launcher_linux.py`
-`main()` takes the same tuple for the runtime zip.
+`RUNTIME_PINS` is what the Linux runtime's id is made from (`tools/linux_runtime.py` `runtime_id()`): the packages,
+the modules taken out and the libarchive build (`tools/build_libarchive.py` `build_id()`), so that a change of any
+brings the launcher a new runtime. `tools/package_launcher_linux.py` `main()` takes the same tuple for the runtime zip.
+
+`main()` puts `libarchive.so.13` into the Python folder's `lib/` (where `launcher/mod_archive.py` looks, `sys.prefix`),
+and its licence texts into the kit's `licenses/libarchive/`: the one `--libarchive` names, else one it builds
+(`tools/build_libarchive.py` `build()`). The runtime zip is made from that Python folder, so it carries it too.
 
 ### `removed_modules()`
 
@@ -3668,6 +3699,16 @@ the unpack is an administrative image (`msiexec /a`): it copies the files and in
 
 The embeddable Python's `sys.path` is exactly the list written into `python314._pth`; `../pydeps` holds zbic
 (`launcher/toolchain.py`).
+
+### `runtime_id()`, `place_libarchive()`
+
+The runtime's id is made from `tools/requirements-launcher.txt`, the Tcl/Tk pin and the libarchive build
+(`tools/build_libarchive.py` `build_id()`): a change of any brings players a new runtime.
+
+`place_libarchive()` puts `libarchive.dll` beside `python.exe` (where `launcher/mod_archive.py` looks first) and its
+licence texts into `app/<version>/licenses/libarchive/`: the build `--libarchive` names, else one it makes with MSYS2
+UCRT64's clang, `cmake` and `ninja` (`tools/build_libarchive.py` `build()`). A folder of another build stops the
+release.
 
 ### `check_xlate()`
 
