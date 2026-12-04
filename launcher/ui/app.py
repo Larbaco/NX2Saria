@@ -12,8 +12,9 @@ import tkinter as tk
 import tkinter.font as tkfont
 from pathlib import Path
 
-from .. import (NAME, build, commit, crash_offer, feed, gameini, gamefiles, game_session, jobs, locks, mods, mods_job,
-               saves, steam, telemetry, toolchain, versions, winsys, play as play_core)
+from .. import (NAME, build, commit, crash_offer, feed, gamebanana, gameini, gamefiles, game_session, jobs, locks,
+               mod_install, mod_layout, mods, mods_job, saves, steam, telemetry, toolchain, versions, winsys,
+               play as play_core)
 from ..build import FATAL_TAIL, game_log_path, last_fatal  # noqa: F401 (FATAL_TAIL: tests)
 from ..context import Context, shorten
 from ..game_session import (ASKED_SIGNALS, EXIT_CODES, FATAL_CODES, FATAL_SHOWN, GameEnd, GameRun, LOG_CUT_LINE,
@@ -38,7 +39,7 @@ if os.name != 'nt':
     FRAME_MS = 33
 SPARKS = 22
 DEPTH = {'first_run': 0, 'home': 0, 'job': 1, 'saves': 1, 'settings': 1, 'customize': 1, 'uninstall': 2,
-         'color': 2, 'mods': 1, 'mod_order': 2, 'mod_remove': 2, 'mod_remove_ask': 3, 'udmabuf': 2, 'reports': 2,
+         'color': 2, 'mods': 1, 'mod_order': 2, 'mod_remove': 2, 'mod_remove_ask': 3, 'mod_gb': 2, 'mod_gb_code': 3, 'udmabuf': 2, 'reports': 2,
          'consent': 1, 'sent_view': 3,
          'comment': 3, 'crash_offer': 1}
 MODS_PAGE = 7
@@ -54,6 +55,10 @@ SOUND_LEVELS = (('off', 'Off'), ('low', 'Low'), ('medium', 'Medium'), ('high', '
 REPORT_VALUES = {'': 'Not Asked Yet', 'on': 'On', 'off': 'Off'}
 SENT_BOX = (632, 200, 932, 520)
 COMMENT_BOX = (640, 158, 924, 312)
+GB_BOX = (640, 158, 924, 194)
+CODE_WARNING = ('This mod changes the game\'s code: it runs inside the game, with the same access to your PC as the '
+                'game has. Add it only from an author you trust. The game is built again with it at the next Play, '
+                'which takes a few minutes.')
 COMMENT_WARNING = ('Your text is sent as you write it: leave out your e-mail or name if you do not want them sent. '
                    'The log lines have your folders written short.')
 
@@ -179,6 +184,8 @@ class App:
         self.steam_message = ''
         self.mods_message = ''
         self.mods_page = 0
+        self.gb_text, self.gb_page, self.gb_file, self.gb_layouts, self.gb_chosen = '', None, 0, {}, set()
+        self.gb_message, self.gb_busy, self.gb_client, self.gb_twins = '', False, None, []
         self.mods_failed = []
         self.steam_busy = False
         self.steam_flatpak_logged = False
@@ -585,14 +592,14 @@ class App:
         return next((i for i, r in enumerate(self.rows_home()) if r.label == label), None)
 
     def back(self):
-        if self.screen == 'comment' and self.typing:
+        if self.screen in ('comment', 'mod_gb') and self.typing:
             self.leave_comment_box()
             return
         if self.offer_guarded():
             return
         if self.screen in ('settings', 'uninstall', 'saves', 'customize', 'job', 'color', 'mods', 'mod_order',
-                           'mod_remove', 'mod_remove_ask', 'udmabuf', 'reports', 'consent', 'sent_view', 'comment',
-                           'crash_offer'):
+                           'mod_remove', 'mod_remove_ask', 'mod_gb', 'mod_gb_code', 'udmabuf', 'reports', 'consent',
+                           'sent_view', 'comment', 'crash_offer'):
             self.sounds.play('back')
         if self.screen == 'crash_offer':
             self.offer_end('closed')
@@ -622,6 +629,10 @@ class App:
             self.show('mods', self.mods_back_focus('Remove a Mod'))
         elif self.screen == 'mod_remove_ask':
             self.show('mod_remove', self.mod_remove_focus())
+        elif self.screen == 'mod_gb':
+            self.show('mods', self.mods_back_focus('Add from GameBanana'))
+        elif self.screen == 'mod_gb_code':
+            self.show('mod_gb', self.gb_install_focus())
         elif self.screen == 'customize':
             self.show('home', self.home_row('Customize Launcher'))
         elif self.screen == 'job' and self.job and self.job.result is None:
@@ -844,7 +855,7 @@ class App:
         self.focus = focus if focus is not None and focus in idx else (idx[0] if idx else 0)
         if screen == 'job' and focus is None:
             self.focus = self.job_focus()
-        if screen in ('sent_view', 'comment'):
+        if screen in ('sent_view', 'comment', 'mod_gb'):
             self.open_overlay()
         self.render()
 
@@ -1660,6 +1671,10 @@ class App:
         gd = self.settings.get('game_dir')
         folder = mods.mods_dir(gd) if gd else Path('mods')
         found = self.mod_list(gd)
+        try:
+            self.gb_twins = mod_install.variants_on(gd) if found else []
+        except OSError:
+            self.gb_twins = []
         over = mods.overlaps(found)
         pages = self.mods_page_count(len(found), MODS_PAGE)
         self.mods_page = max(0, min(pages - 1, self.mods_page))
@@ -1676,6 +1691,9 @@ class App:
             Row('value', 'Add a Mod Folder', 'Choose a Folder', 'arrow', on=lambda: self.add_mod(folder=True),
                 desc=msg + ('Choose the folder of a mod (one with a romfs, exefs or cheats folder in it, or an '
                             'atmosphere folder): it is copied into the mods folder.',)),
+            Row('value', 'Add from GameBanana', 'Link or Number', 'arrow', on=self.gb_open,
+                desc=msg + ('Paste the link of a mod\'s page on GameBanana (gamebanana.com/mods/...) or its number: the '
+                            'launcher downloads it from there, checks it and puts it in the mods folder.',)),
         ]
         if found:
             rows.append(Row('divider'))
@@ -1724,6 +1742,16 @@ class App:
         if m.name == mods.STAND_INS:
             lines.append('The launcher made it: stand-ins for game files its check found damaged, so that the game '
                          'can load what needs them.')
+        src = mod_install.source_of(m.path)
+        if src:
+            what = ', '.join(str(x) for x in (src.get('description'), src.get('version')) if x)
+            lines.append(f'From GameBanana: {src.get("mod_name", "")} by {src.get("author") or "an unnamed author"}'
+                         + (f' ({what})' if what else '') + '.')
+            if m.enabled:
+                twins = [n for mid, _name, names in self.gb_twins for n in names if mid == src['mod'] and n != m.name]
+                if twins:
+                    lines.append(f'{", ".join(twins)} is another variant of the same mod and is on too: where they '
+                                 'change the same file, the one higher in the load order wins.')
         if m.other_version:
             lines.append(f'{m.other_version} of its code patch files are for another version of the game and are '
                          'left out.')
@@ -1789,6 +1817,275 @@ class App:
                 self.mods_message = f'Added {target.name}.' + (f' {added.problem}' if added and not added.usable else
                                                               ' It is on: the game loads it at its next start.')
         self.show('mods', self.focus)
+
+    def gb_api(self):
+        if self.gb_client is None:
+            self.gb_client = gamebanana.Client(version=self.ctx.version, log=self.ctx.log)
+        return self.gb_client
+
+    def gb_open(self):
+        gd = self.settings.get('game_dir')
+        if not gd or not Path(gd).is_dir():
+            self.mods_message = 'Install the game first.'
+            self.show('mods', self.focus)
+            return
+        self.gb_message = ''
+        self.show('mod_gb', 0)
+
+    def gb_files(self):
+        return self.gb_page.files if self.gb_page else []
+
+    def gb_current(self):
+        files = self.gb_files()
+        return files[self.gb_file] if 0 <= self.gb_file < len(files) else None
+
+    def gb_layout(self):
+        f = self.gb_current()
+        return self.gb_layouts.get(f.id) if f else None
+
+    def gb_default_choice(self):
+        lay = self.gb_layout()
+        self.gb_chosen = {lay.roots[0].path} if lay and lay.roots else set()
+
+    def gb_fetch(self, work, done, busy_text):
+        self.gb_busy, self.gb_message = True, busy_text
+
+        def run():
+            try:
+                return ('ok', work())
+            except gamebanana.GameBananaError as e:
+                return ('err', str(e))
+            except Exception as e:
+                return ('err', f'{type(e).__name__}: {e}')
+
+        def end(got):
+            self.gb_busy = False
+            kind, value = got if isinstance(got, tuple) and len(got) == 2 and got[0] in ('ok', 'err') else ('err', str(got))
+            if kind == 'err':
+                self.gb_message = f'{value}.'
+                self.ctx.log(f'mods: gamebanana: {value}')
+            else:
+                self.gb_message = ''
+                done(value)
+            if self.screen == 'mod_gb':
+                self.show('mod_gb', self.focus)
+        self.tasks.start(run, end)
+        if self.screen == 'mod_gb':
+            self.render()
+
+    def gb_lookup(self):
+        if self.overlay and self.screen == 'mod_gb':
+            self.gb_text = self.overlay.get().strip()
+        if self.gb_busy:
+            return
+        try:
+            mid, fid = gamebanana.parse_ref(self.gb_text)
+        except gamebanana.GameBananaError as e:
+            self.gb_message = f'{e}.'
+            self.render()
+            return
+        client = self.gb_api()
+
+        def work():
+            page = client.mod(mid)
+            ix = next((i for i, f in enumerate(page.files) if f.id == fid), 0)
+            lay = mod_layout.classify(client.file_list(page.files[ix].id)) if page.files else None
+            return page, ix, lay
+
+        def done(got):
+            page, ix, lay = got
+            self.gb_page, self.gb_file = page, ix
+            if lay is not None:
+                self.gb_layouts[page.files[ix].id] = lay
+            self.gb_default_choice()
+            self.ctx.log(f'mods: gamebanana: mod {page.id} looked up: {len(page.files)} file(s)')
+        self.gb_fetch(work, done, 'Asking GameBanana…')
+
+    def gb_turn(self, d):
+        files = self.gb_files()
+        if not files or self.gb_busy:
+            return
+        self.gb_file = (self.gb_file + d) % len(files)
+        f = files[self.gb_file]
+        if f.id in self.gb_layouts:
+            self.gb_default_choice()
+            self.show('mod_gb', self.focus)
+            return
+        client = self.gb_api()
+
+        def done(lay):
+            self.gb_layouts[f.id] = lay
+            self.gb_default_choice()
+        self.gb_fetch(lambda: mod_layout.classify(client.file_list(f.id)), done, 'Reading what the file holds…')
+
+    def gb_choose(self, path, on):
+        if on:
+            self.gb_chosen.add(path)
+        else:
+            self.gb_chosen.discard(path)
+
+    def gb_file_label(self):
+        f = self.gb_current()
+        if not f:
+            return 'None'
+        return (f.description or f.version or f.name)[:40]
+
+    def gb_page_text(self):
+        page = self.gb_page
+        lines = [f'By {page.author or "an unnamed author"}' + (f', version {page.version}' if page.version else '') +
+                 (f', updated {time.strftime("%Y-%m-%d", time.localtime(page.updated))}' if page.updated else '') + '.',
+                 page.page]
+        if page.gone:
+            lines.append('GameBanana no longer offers this mod.')
+        if page.rated:
+            lines.append('GameBanana marks this mod as content for adults.')
+        if not page.files:
+            lines.append('It has no file on GameBanana' + (': its files are on another site, linked from its page.'
+                                                           if page.elsewhere else '.'))
+        elif page.elsewhere:
+            lines.append('Some of its files are on another site, linked from its page: those the launcher cannot add.')
+        return lines
+
+    def gb_file_text(self):
+        f, lay = self.gb_current(), self.gb_layout()
+        lines = [f'{f.name}, {f.size / 1e6:,.1f} MB' + (f', version {f.version}' if f.version else '') +
+                 (f', added {time.strftime("%Y-%m-%d", time.localtime(f.added))}' if f.added else '') + '.']
+        if not gamebanana.checked_ok(f):
+            lines.append(f'GameBanana\'s own check of this file did not pass ({f.checked[0] or "not done"}, '
+                         f'{f.checked[1] or "not done"}).')
+        if lay is None:
+            lines.append('What it holds is being read.')
+        elif not lay.roots:
+            lines.append('It holds nothing the game reads (a program for another port, an installer, a save or '
+                         'source code): it cannot be added.')
+        elif len(lay.roots) == 1:
+            lines.append(f'It holds {mod_layout.what(lay.roots[0])}.')
+        else:
+            lines.append(f'It holds {len(lay.roots)} variants: choose the ones to add below. Each becomes a mod of its '
+                         'own, which you switch on and order like any other.')
+        if lay is not None and lay.programs:
+            lines.append(f'{len(lay.programs)} program file(s) in it are left out: the game runs none.')
+        return lines
+
+    def gb_code_chosen(self):
+        lay = self.gb_layout()
+        return [r for r in (lay.roots if lay else []) if r.path in self.gb_chosen and mod_layout.has_code(r)]
+
+    def rows_mod_gb(self):
+        page, lay = self.gb_page, self.gb_layout()
+        rows = [
+            Row('value', 'Link or Number', fit(self.f['value'], self.gb_text, self.X(260)) or 'Select to Type',
+                'arrow', on=self.focus_comment_box,
+                desc=('Type or paste (Ctrl+V) the link of the mod\'s page, gamebanana.com/mods/<number>, or its number, '
+                      'then Enter. A keyboard is needed; Esc or B leaves the box.',)),
+            Row('value', 'Look Up', 'Asking…' if self.gb_busy else '', 'arrow', on=self.gb_lookup,
+                desc=('Asks GameBanana for the mod: its files and what each holds.',)),
+        ]
+        if page:
+            rows.append(Row('value', fit(self.f['label'], page.name, self.X(LABEL_W - 30)), page.author, on=lambda: None,
+                            desc=lambda: {'title': page.name, 'text': self.gb_page_text()}))
+            if page.files:
+                rows.append(Row('enum', 'File', get=self.gb_file_label, left=lambda: self.gb_turn(-1),
+                                right=lambda: self.gb_turn(1),
+                                desc=lambda: {'title': self.gb_current().name, 'text': self.gb_file_text()}))
+            if lay and len(lay.roots) > 1:
+                for r in lay.roots:
+                    rows.append(Row('toggle', fit(self.f['label'], r.name or page.name, self.X(LABEL_W - 30)),
+                                    on=lambda v, r=r: self.gb_choose(r.path, v), get=lambda r=r: r.path in self.gb_chosen,
+                                    desc=lambda r=r: {'title': r.name or page.name, 'text': [
+                                        f'It holds {mod_layout.what(r)}.',
+                                        'On: added as a mod of its own. Variants of one mod that change the same file '
+                                        'can be on together: the one higher in the load order wins.']}))
+        rows.append(Row('divider'))
+        rows.append(Row('pair', actions=[('Install', self.gb_install),
+                                         ('Back', lambda: self.show('mods', self.mods_back_focus('Add from GameBanana')))],
+                        desc=lambda: {'title': 'Install', 'text': self.gb_install_text()}))
+        return rows
+
+    def gb_install_text(self):
+        if not self.gb_page:
+            return ['Look up a mod first.']
+        lines = ['Install downloads the chosen file from GameBanana, checks it against GameBanana\'s checksum, '
+                 'unpacks it with checks (nothing in it runs) and adds each chosen variant to the mods folder, on.']
+        if self.gb_code_chosen():
+            lines.append(CODE_WARNING)
+        return lines
+
+    def gb_install_focus(self):
+        return next((i for i, r in enumerate(self.rows_mod_gb()) if r.kind == 'pair'), None)
+
+    def gb_ready(self):
+        page, f, lay = self.gb_page, self.gb_current(), self.gb_layout()
+        if not page or not f:
+            return 'Look up a mod with a file first.'
+        if page.gone:
+            return 'GameBanana no longer offers this mod.'
+        if lay is None:
+            return 'What the file holds is still being read.'
+        if not lay.roots:
+            return 'That file holds nothing the game reads.'
+        if not self.gb_chosen:
+            return 'Choose at least one variant.'
+        try:
+            mod_install.archive_suffix(f)
+        except mod_install.InstallError as e:
+            return f'{e}.'
+        return ''
+
+    def gb_install(self):
+        why = self.gb_ready()
+        if why:
+            self.gb_message = why
+            self.show('mod_gb', self.focus)
+            return
+        if self.gb_code_chosen() or not gamebanana.checked_ok(self.gb_current()):
+            self.show('mod_gb_code')
+            return
+        self.gb_start()
+
+    def gb_start(self):
+        gd = self.settings.get('game_dir')
+        page, f = self.gb_page, self.gb_current()
+        self.run_job(jobs.ModInstallJob(self.ctx, gd, page, f, sorted(self.gb_chosen)), 'mods', 'mod_gb')
+
+    def rows_mod_gb_code(self):
+        page, f = self.gb_page, self.gb_current()
+        code = self.gb_code_chosen()
+        text = []
+        if code:
+            text += [CODE_WARNING, 'It brings ' + '; '.join(f'{r.name or page.name}: {mod_layout.what(r)}' for r in code)
+                     + '.']
+        if f and not gamebanana.checked_ok(f):
+            text.append(f'GameBanana\'s own check of this file did not pass ({f.checked[0] or "not done"}, '
+                        f'{f.checked[1] or "not done"}).')
+        text.append(f'By {page.author or "an unnamed author"}: {page.page}')
+        return [
+            Row('value', fit(self.f['label'], page.name, self.X(LABEL_W - 30)), page.author, on=lambda: None,
+                desc=lambda: {'title': page.name, 'text': text}),
+            Row('divider'),
+            Row('pair', actions=[('Install', self.gb_start), ('Cancel', lambda: self.show('mod_gb', self.gb_install_focus()))],
+                desc=lambda: {'title': 'Install?', 'text': text}),
+        ]
+
+    def draw_gb(self):
+        c, X = self.canvas, self.X
+        bx, by, bw, bh = self.side_box()
+        self.text(X(bx + 26), X(by + 20), 'Add from GameBanana', self.f['heading'], P['text_bright'], anchor='nw')
+        y = X(GB_BOX[3] + 14)
+        parts = []
+        if self.gb_message:
+            parts.append((self.gb_message, self.f['desc'], P['gold'] if self.gb_busy else P['salmon']))
+        r = self.focused()
+        d = r.desc if r else None
+        d = d() if callable(d) else d
+        if isinstance(d, dict):
+            parts += [(t, self.f['small'], P['muted']) for t in d.get('text', []) if t]
+        elif isinstance(d, tuple):
+            parts += [(t, self.f['small'], P['muted']) for t in d if t]
+        for text, font, fill in parts:
+            tid = c.create_text(X(bx + 26), y, text=text, font=font, fill=fill, anchor='nw', width=X(bw - 52),
+                                tags='dyn')
+            y = c.bbox(tid)[3] + X(8)
 
     def rows_mod_order(self):
         gd = self.settings.get('game_dir')
@@ -2518,6 +2815,22 @@ class App:
 
     def open_overlay(self):
         X = self.X
+        if self.screen == 'mod_gb':
+            x0, y0, x1, y1 = GB_BOX
+            e = tk.Entry(self.canvas, font=self.f['value'], bg=P['value'], fg=P['value_text'],
+                         insertbackground=P['value_text'], selectbackground=P['orange'], selectforeground=P['on_text'],
+                         relief='flat', highlightthickness=1, highlightcolor=P['orange'],
+                         highlightbackground=P['value_border'])
+            e.insert(0, self.gb_text)
+            e.bindtags((str(e), 'Entry', 'all'))
+            e.bind('<Escape>', lambda ev: (self.leave_comment_box(), 'break')[1])
+            e.bind('<Return>', lambda ev: (self.leave_comment_box(), self.gb_lookup(), 'break')[2])
+            e.bind('<FocusIn>', lambda ev: self.set_typing(True))
+            e.bind('<FocusOut>', lambda ev: self.set_typing(False))
+            self.overlay = e
+            self.canvas.create_window(X(x0), X(y0), anchor='nw', window=e, width=X(x1 - x0), height=X(y1 - y0),
+                                      tags='overlay')
+            return
         x0, y0, x1, y1 = SENT_BOX if self.screen == 'sent_view' else COMMENT_BOX
         sent = self.screen == 'sent_view'
         t = tk.Text(self.canvas, font=self.f['mono'] if sent else self.f['value'], bg=P['value'],
@@ -2544,6 +2857,8 @@ class App:
         if self.overlay:
             if self.screen == 'comment':
                 self.save_comment_draft()
+            elif self.screen == 'mod_gb':
+                self.gb_text = self.overlay.get().strip()
             t, self.overlay = self.overlay, None
             self.typing = False
             self.canvas.delete('overlay')
@@ -2566,7 +2881,7 @@ class App:
         self.render()
 
     def focus_comment_box(self):
-        if self.overlay and self.screen == 'comment':
+        if self.overlay and self.screen in ('comment', 'mod_gb'):
             self.overlay.focus_set()
             self.set_typing(True)
 
@@ -2582,7 +2897,7 @@ class App:
             self.typing = on
             if on:
                 self.focus = 0
-            if self.screen == 'comment':
+            if self.screen in ('comment', 'mod_gb'):
                 self.render()
 
     def side_box(self):
@@ -2804,8 +3119,10 @@ class App:
                 self.message = 'The game is rebuilt and up to date.' if j.kind == 'rebuild' else \
                     f'NX2Saria is now {versions.display(self.layout.version)}.'
                 self.release = None
+            elif j.kind == 'mod':
+                self.mods_message = j.note
             note = getattr(j, 'note', '')
-            if note and j.after is None:
+            if note and j.after is None and j.kind != 'mod':
                 self.message = f'{self.message} {note}'.strip()
             self.reload_fonts_if_new()
             self.show(self.job_return)
@@ -2954,6 +3271,8 @@ class App:
             self.draw_sent()
         elif self.screen == 'comment':
             self.draw_comment()
+        elif self.screen == 'mod_gb':
+            self.draw_gb()
         else:
             self.draw_desc()
         self.slide_applied = int(self.slide)

@@ -6887,7 +6887,7 @@ class WindowTest(Tmp):
         r = subprocess.run([sys.executable, '-m', 'launcher', '--root', str(self.tmp / 'w'), '--selftest'],
                            cwd=ROOT, capture_output=True, text=True, timeout=180)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn('28 screens drawn', r.stdout)
+        self.assertIn('30 screens drawn', r.stdout)
 
 
 class TelemetryHiddenTest(Tmp):
@@ -7481,6 +7481,183 @@ class ModArchiveTest(Tmp):
             with self.assertRaises(self.mods.ModError):
                 self.mods.remove(self.game, bad)
         self.assertTrue((self.folder / 'Beta').is_dir())
+
+
+@unittest.skipUnless(shutil.which('openssl'), 'needs the openssl command')
+class GameBananaTest(Tmp):
+    def setUp(self):
+        super().setUp()
+        import types
+        from launcher import gamebanana, mod_install, mod_layout, mods
+        self.gb, self.mi, self.ml, self.mods = gamebanana, mod_install, mod_layout, mods
+        saved = net._CHECKS, dict(net._ACCEPTED)
+        self.addCleanup(lambda: setattr(net, '_CHECKS', saved[0]) or setattr(net, '_ACCEPTED', saved[1]))
+        net._ACCEPTED = {}
+        mock.patch.object(gamebanana, 'GAP_SECONDS', 0).start()
+        self.addCleanup(mock.patch.stopall)
+        self.game = self.tmp / 'game'
+        made_up_game(self.game)
+        self.lines = []
+        self.ctx = types.SimpleNamespace(version='test', log=self.lines.append, layout=self.layout)
+        self.site = self.tmp / 'site'
+        (self.site / 'files').mkdir(parents=True)
+        self.routes = {}
+        cert = make_cert(self.tmp / 'cert', time.time() - 86400, time.time() + 86400)
+        self.srv = Server(self.site, self.routes, cert=cert)
+        self.addCleanup(self.srv.close)
+        net._CHECKS = [("Python's check", client_context(trust=cert))]
+        self.client = gamebanana.Client(version='test', api=self.srv.url + 'apiv11/', hosts={'127.0.0.1'},
+                                        log=self.lines.append)
+
+    def archive(self, fid, members):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w') as z:
+            for name, data in members:
+                z.writestr(name, data)
+        data = buf.getvalue()
+        (self.site / 'files' / f'f{fid}.zip').write_bytes(data)
+        self.routes[f'/dl/{fid}'] = (302, {'Location': f'/files/f{fid}.zip'}, b'')
+        self.routes[f'/apiv11/File/{fid}/RawFileList'] = (200, {}, '\n'.join(n for n, _d in members).encode())
+        return data
+
+    def file_entry(self, fid, data, **over):
+        f = {'_idRow': fid, '_sFile': f'f{fid}.zip', '_nFilesize': len(data),
+             '_sMd5Checksum': hashlib.md5(data).hexdigest(), '_tsDateAdded': 1790000000, '_sVersion': '1.0',
+             '_sDescription': f'option {fid}', '_sAnalysisResult': 'ok', '_sAvResult': 'clean',
+             '_sDownloadUrl': f'https://gamebanana.com/dl/{fid}'}
+        f.update(over)
+        return f
+
+    def page(self, mid, files, game=26242, **over):
+        d = {'_idRow': mid, '_sName': 'Blue Tunic', '_aGame': {'_idRow': game, '_sName': 'Other Game'},
+             '_aSubmitter': {'_sName': 'Someone'}, '_sVersion': '1.0', '_tsDateUpdated': 1790000000,
+             '_sProfileUrl': f'https://gamebanana.com/mods/{mid}', '_aFiles': files}
+        d.update(over)
+        self.routes[f'/apiv11/Mod/{mid}/ProfilePage'] = (200, {'Content-Type': 'application/json'},
+                                                         json.dumps(d).encode())
+
+    def mods_tree(self):
+        return sorted(p.relative_to(self.game / 'mods').as_posix() for p in (self.game / 'mods').rglob('*') if p.is_file())
+
+    def test_links_and_numbers(self):
+        parse = self.gb.parse_ref
+        self.assertEqual(parse(' 738051 '), (738051, None))
+        self.assertEqual(parse('https://gamebanana.com/mods/738051'), (738051, None))
+        self.assertEqual(parse('gamebanana.com/mods/738051/'), (738051, None))
+        self.assertEqual(parse('https://www.gamebanana.com/mods/738051?x=1'), (738051, None))
+        self.assertEqual(parse('nx2saria:https://gamebanana.com/mmdl/1889402,Mod,738051'), (738051, 1889402))
+        for bad, words in (('https://gamebanana.com/dl/1889402', 'the link of one file'),
+                           ('https://example.com/mods/1', 'no GameBanana link'),
+                           ('https://gamebanana.com/games/26242', 'not a mod\'s page'), ('', 'no GameBanana link')):
+            with self.assertRaises(self.gb.GameBananaError) as r:
+                parse(bad)
+            self.assertIn(words, str(r.exception))
+
+    def test_the_page_is_read_checked_and_kept_for_ten_minutes(self):
+        data = self.archive(11, [('Blue/romfs/a.bin', 'a')])
+        self.page(1001, [self.file_entry(11, data)])
+        page = self.client.mod(1001)
+        self.assertEqual((page.name, page.author, len(page.files), page.files[0].md5),
+                         ('Blue Tunic', 'Someone', 1, hashlib.md5(data).hexdigest()))
+        self.assertEqual(page.files[0].url, self.srv.url + 'dl/11')
+        hits = len(self.srv.hits)
+        self.client.mod(1001)
+        self.assertEqual(len(self.srv.hits), hits)
+        self.assertEqual(self.srv.hits[0][1].get('User-Agent'), 'NX2Saria-Launcher/test')
+        self.page(1002, [], game=99)
+        with self.assertRaises(self.gb.GameBananaError) as r:
+            self.client.mod(1002)
+        self.assertIn('Blue Tunic is a mod for Other Game, not for this game', str(r.exception))
+        self.page(1003, [self.file_entry(12, data, _sMd5Checksum=None)])
+        with self.assertRaises(self.gb.GameBananaError) as r:
+            self.client.mod(1003)
+        self.assertIn('a form the launcher does not know', str(r.exception))
+        self.assertTrue(any(ln.startswith('gamebanana: the answer to Mod/1003/ProfilePage is not in the form')
+                            for ln in self.lines), self.lines)
+        with self.assertRaises(self.gb.GameBananaError) as r:
+            self.client.mod(4040)
+        self.assertIn('no such mod', str(r.exception))
+
+    def test_layouts(self):
+        lay = self.ml.classify(['A/readme.txt', 'A/romfs/x', 'A/Setup.exe'])
+        self.assertEqual([(r.path, r.name, r.files) for r in lay.roots], [('A', 'A', 1)])
+        self.assertEqual((lay.programs, lay.other), (['A/Setup.exe'], 1))
+        lay = self.ml.classify(['0400486024DEC000/Red/romfs/x', '0400486024DEC000/Green/exefs/E0F3CCFAF50065AE.ips',
+                                '0400486024DEC000/Green/exefs/subsdk9', 'Pack/atmosphere/contents/0400486024DEC000/romfs/y',
+                                'cheats/0123.txt', 'other/atmosphere/exefs_patches/p/x.ips'])
+        self.assertEqual([(r.path, r.files, r.patches, r.plugins, r.cheats) for r in lay.roots],
+                         [('', 0, 0, 0, 1), ('0400486024DEC000/Green', 0, 1, 1, 0), ('0400486024DEC000/Red', 1, 0, 0, 0),
+                          ('Pack', 1, 0, 0, 0), ('other', 0, 1, 0, 0)])
+        self.assertTrue(self.ml.has_code(lay.roots[1]))
+        self.assertEqual(self.ml.classify(['hsml/mod.dll', 'README.md']).roots, [])
+
+    def install(self, mid, fid, chosen):
+        page = self.client.mod(mid)
+        f = next(x for x in page.files if x.id == fid)
+        return self.mi.install(self.ctx, self.game, page, f, chosen, hosts={'127.0.0.1'})
+
+    def test_a_mod_is_downloaded_checked_and_added_with_its_source(self):
+        data = self.archive(21, [('Blue Tunic v2/romfs/Actor/a.bin', 'a'), ('Blue Tunic v2/Installer.exe', 'MZ')])
+        self.page(2001, [self.file_entry(21, data)])
+        targets, code = self.install(2001, 21, ['Blue Tunic v2'])
+        self.assertEqual(([t.name for t in targets], code), (['Blue Tunic'], False))
+        self.assertEqual(self.mods_tree(), ['Blue Tunic/nx2saria-source.json', 'Blue Tunic/romfs/Actor/a.bin'])
+        src = json.loads((self.game / 'mods' / 'Blue Tunic' / 'nx2saria-source.json').read_text())
+        self.assertEqual((src['site'], src['mod'], src['file'], src['md5'], src['variant']),
+                         ('gamebanana', 2001, 21, hashlib.md5(data).hexdigest(), 'Blue Tunic v2'))
+        self.assertTrue(any('1 program file in it left out (Installer.exe)' in ln for ln in self.lines), self.lines)
+        self.assertTrue(any(ln.startswith('mods: gamebanana: mod 2001 file 21 (') and 'MD5 OK' in ln and
+                            'installed as Blue Tunic; code: no' in ln for ln in self.lines), self.lines)
+        self.assertEqual([m.name for m in self.mods.scan(self.game) if m.enabled and m.usable], ['Blue Tunic'])
+        self.assertFalse(list(self.game.glob('.adding-mod*')))
+
+    def test_variants_become_mods_of_their_own(self):
+        data = self.archive(31, [('0400486024DEC000/Red/romfs/a.bin', 'r'), ('0400486024DEC000/Green/romfs/a.bin', 'g'),
+                                 ('0400486024DEC000/Green/exefs/E0F3CCFAF50065AE.ips', 'PATCH')])
+        self.page(3001, [self.file_entry(31, data)])
+        lay = self.ml.classify(self.client.file_list(31))
+        self.assertEqual([r.name for r in lay.roots], ['Green', 'Red'])
+        targets, code = self.install(3001, 31, ['0400486024DEC000/Green', '0400486024DEC000/Red'])
+        self.assertEqual(([t.name for t in targets], code), (['Blue Tunic - Green', 'Blue Tunic - Red'], True))
+        self.assertIn('mods: Blue Tunic - Green, Blue Tunic - Red are variants of the same GameBanana mod (Blue Tunic, '
+                      '3001) and are on together: where they change the same file, the one higher in the load order '
+                      'wins', self.lines)
+        self.mods.set_enabled(self.game, 'Blue Tunic - Red', False)
+        self.assertEqual(self.mi.variants_on(self.game), [])
+
+    def refused(self, mid, fid, chosen, words):
+        with self.assertRaises((self.mi.InstallError, net.DownloadError)) as r:
+            self.install(mid, fid, chosen)
+        self.assertIn(words, str(r.exception))
+        self.assertEqual(self.mods_tree(), [])
+        self.assertFalse(list(self.game.glob('.adding-mod*')))
+
+    def test_a_download_that_does_not_match_is_refused(self):
+        data = self.archive(41, [('M/romfs/a.bin', 'a')])
+        self.page(4001, [self.file_entry(41, data, _sMd5Checksum='0' * 32),
+                         self.file_entry(42, data, _nFilesize=len(data) - 10, _sMd5Checksum=hashlib.md5(data).hexdigest()),
+                         self.file_entry(43, data), self.file_entry(44, data, _sFile='f44.exe')])
+        self.routes['/dl/42'] = (302, {'Location': '/files/f41.zip'}, b'')
+        self.refused(4001, 41, ['M'], "does not match GameBanana's checksum")
+        self.refused(4001, 42, ['M'], 'could not be downloaded')
+        self.routes['/dl/43'] = (302, {'Location': 'https://example.com/f41.zip'}, b'')
+        self.refused(4001, 43, ['M'], 'not a host it may go to')
+        self.refused(4001, 44, ['M'], 'no archive the launcher unpacks')
+        self.refused(4001, 41, [], 'no variant was chosen')
+        self.page(4002, [self.file_entry(41, data)], _bIsTrashed=True)
+        self.refused(4002, 41, ['M'], 'no longer offered')
+
+    def test_the_install_job(self):
+        data = self.archive(51, [('Mod/romfs/a.bin', 'a')])
+        self.page(5001, [self.file_entry(51, data)])
+        page = self.client.mod(5001)
+        job = jobs.ModInstallJob(self.ctx, self.game, page, page.files[0], ['Mod'], hosts={'127.0.0.1'}).run_inline()
+        self.assertEqual((job.result, job.error), ('ok', ''))
+        self.assertEqual([s.state for s in job.steps], [jobs.DONE] * 4)
+        self.assertEqual(job.note, 'Added Blue Tunic from GameBanana.')
+        job = jobs.ModInstallJob(self.ctx, self.game, page, page.files[0], ['Nope'], hosts={'127.0.0.1'}).run_inline()
+        self.assertEqual(job.result, 'failed')
+        self.assertIn('holds no Nope once unpacked', job.error)
 
 
 if __name__ == '__main__':

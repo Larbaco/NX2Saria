@@ -985,6 +985,14 @@ Play with a mod whose code cheats or ExeFS patches the game was not built with (
 the game is built again with them, compiling only what they change, and then starts (`launcher/ui/app.py`
 `App.play()`).
 
+### `ModInstallJob`
+
+Add from GameBanana (`launcher/ui/app.py` `App.gb_start()`): the steps `mod_download`, `mod_check`, `mod_unpack` and
+`mod_install` of `launcher/mod_install.py` `install()`, with the download's progress and its cancel. It claims nothing:
+a mod can be added while the game runs, as Add a Mod can (the game reads the mods at its next start). `note` is the
+Mods screen's message; `targets` and `code` say what went in. `InstallError` and `GameBananaError` are failures with a
+plain line in the log (`PLAIN_FAILURES`), not a traceback.
+
 ### `UpdateDownloadJob`
 
 Before the restart: download, check and stage the release, then switch `app/current.txt` to it. A checkout runs from
@@ -1374,6 +1382,62 @@ character of the mode and the fifth field; `link to` marks a hard link), which m
 `tar -xf`, the folder is walked without following links: a link or a special file, or more bytes or entries than the
 list said, refuses the archive. Programs are then deleted, and on Linux the files lose their execute bits.
 
+## `launcher/gamebanana.py`
+
+GameBanana's public API, read without an account, for Add from GameBanana: the site's own `apiv11`, which has no
+published documentation and no published terms or limits.
+
+- `parse_ref()`: a mod's number, the address of its page (`gamebanana.com/mods/<number>`, with or without `www.` and
+  `https://`), or a 1-click link (`<scheme>:https://gamebanana.com/mmdl/<file>,Mod,<mod>`, which also chooses the
+  file). A file's own link (`/dl/<number>`) names no mod, so it is refused with what to paste instead.
+- `Client`: one request at a time, at least `GAP_SECONDS` (1 s) apart, and each answer kept for `CACHE_SECONDS` (10
+  minutes, as the site's own cache); the User-Agent is the launcher's own (`launcher/net.py` `user_agent()`), nothing
+  of the player. Every request goes to `HOSTS` only (`gamebanana.com`, `files.gamebanana.com`,
+  `images.gamebanana.com`), over https. An answer is read with `ANSWER_LIMIT` (8 MB), a file list with `LIST_LIMIT`.
+- `Client.mod()`: `Mod/<id>/ProfilePage`. A mod of another game is refused by name. `_aFiles` (and `_aArchivedFiles`,
+  for updates) become `ModFile`s: id, name, size, MD5 (required, 32 hex digits), date, version, description, the
+  site's own check of the file (`_sAnalysisResult`, `_sAvResult`; `checked_ok()`) and the download address the
+  launcher makes itself (`download_url()`, `/dl/<id>` on the API's host), not the one in the answer. Trashed,
+  withheld or private mods are `gone`; files on another site (`_aAlternateFileSources`) are `elsewhere`; a mod with
+  content ratings is `rated`.
+- `Client.file_list()`: `File/<id>/RawFileList`, the names inside the archive, without downloading it.
+- An answer in another form (a field missing or of another type, `ShapeError`) is a `GameBananaError` that says the
+  site may have changed, with a line `gamebanana: the answer to <path> is not in the form the launcher knows (...)`;
+  404 is "no such mod", other HTTP errors and no connection say so.
+
+## `launcher/mod_layout.py`
+
+What an archive holds, from its names: the list GameBanana gives before the download, and the unpacked folder after.
+
+- `classify()`: each file under a part folder (`romfs`, `romfslite`, `exefs`, `cheats`, also
+  `atmosphere/exefs_patches/`) belongs to the root above its place (the four places of `tools/mod_files.py`); each
+  root is one mod, and an archive with several is one with variants (an emulator's `<title>/<mod>/`, or option
+  folders side by side). Per root: game files, code patches (`.ips`, `.pchtxt`), code modules (`exefs/subsdkN`),
+  cheat files and `exefs/main`. Programs (`launcher/mod_archive.py` `is_program()`) and other files are counted
+  apart. No root: nothing the game reads (a DLL for another port, an installer, a save, source code).
+- `has_code()`, `what()`: whether a root brings code, and what it holds in words.
+
+## `launcher/mod_install.py`
+
+`install()`: one GameBanana file into the mods folder.
+
+1. Refused before the download: a mod no longer offered, no variant chosen, more than `MAX_DOWNLOAD` (2 GB), a file
+   that is no `.zip`, `.7z` or `.rar` (`archive_suffix()`).
+2. Download into a staging folder beside the mods folder (`launcher/mods.py` `_staging()`), with the size GameBanana
+   gives as the most it may be, through `launcher/net.py` `download()` with `hosts`.
+3. Its MD5 must be GameBanana's (`md5_file()`); else nothing is unpacked.
+4. Unpack with `launcher/mods.py` `unpack()` (`launcher/mod_archive.py`'s checks; programs left out, with their line),
+   and the unpacked folder is classified again (`launcher/mod_layout.py`): a chosen variant it does not hold refuses
+   the install.
+5. Each chosen variant moves in as a mod folder of its own (`folder_name()`: the mod's name, and ` - <variant>` when
+   the file has several, made a name Windows keeps), with `SOURCE` (`nx2saria-source.json`, `source_record()`): the
+   mod and file ids, the MD5, the file's date, version and description, the variant and the time. A new mod is on,
+   also when a stale `mods_disabled` entry had its name. The staging folder is removed in a `finally`.
+
+One line says what went in (`mods: gamebanana: mod <id> file <id> (<bytes>, MD5 OK, <n> files) installed as ...;
+code: yes|no`). `variants_on()` lists the GameBanana mods two or more of whose variants are on (by `source_of()`),
+and `variants_line()` is its line: after an install, and at each Play (`launcher/play.py` `prepare()`).
+
 ## `launcher/mods_job.py`
 
 `drop_build_cache()` removes the lifted sources and objects when the player does not keep the build cache, while
@@ -1537,6 +1601,10 @@ The open response to a GET of the address (or `method`, with `data` as its body:
 DELETE, `launcher/telemetry.py`). An https address is tried with each certificate check in turn, first the one that
 accepted the host last, until one accepts the server; `CertificateError` when none does. Plain http is refused but for
 this PC's own address.
+
+With `hosts`, the address and every redirect must be on one of those hosts (`_Redirect`): GameBanana's addresses
+(`launcher/gamebanana.py` `HOSTS`) send a download to its file server, and nowhere else is followed. `get_bytes()` and
+`download()` pass it on; a refused redirect says so in `DownloadError`.
 
 ### `server_clock()`
 
@@ -2957,6 +3025,21 @@ instead of ending the launcher.
 `App.mod_list()` gives the game folder's mods in the game's load order (empty before the game is installed or when the
 folder cannot be read). `App.mods_row()` is the row of the Mods screen; orange while a mod's code waits to be built
 into the game.
+
+### `App.gb_open()`, `App.rows_mod_gb()`, `App.gb_lookup()`, `App.gb_turn()`, `App.gb_install()`, `App.rows_mod_gb_code()`, `App.draw_gb()`
+
+Add from GameBanana. The link or number is typed into a one-line box (`GB_BOX`, a `tk.Entry` over the side panel,
+which the comment's typing rules drive: Enter looks it up, Esc and B leave it), and Look Up asks `launcher/gamebanana.py`
+for the mod and the first file's list (or the file a 1-click link named) on a background task (`App.gb_fetch()`,
+`telemetry.Tasks`); the answer or the error is the panel's message, and an error goes into the log. The file row
+turns through the mod's files, reading each one's list once (`gb_layouts`). With several variants each has an On/Off
+row (`gb_chosen`, the first one on); they are added as separate mods. Install checks what is missing
+(`App.gb_ready()`); when a chosen variant brings code, or GameBanana's own check of the file did not pass, a second
+screen says so first (`CODE_WARNING`, what each variant brings, the author and the page): the warning comes before the
+install, and the mod goes in on. The install is `launcher/jobs.py` `ModInstallJob` on the job
+screen; when it ends, the Mods screen's message says what was added. `App.mod_desc()` names the GameBanana origin of a
+mod and, while two variants of one mod are on, the other one (`App.rows_mods()` reads `variants_on()` once per
+showing, `gb_twins`).
 
 ### `App.rows_mod_remove()`, `App.mod_remove_ask()`, `App.rows_mod_remove_ask()`, `App.do_mod_remove()`
 
