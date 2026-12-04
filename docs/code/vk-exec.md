@@ -1573,6 +1573,31 @@ starts, and `create_instance` calls it for the other modes. Every call happens b
 - The swapchain colour space extension (HDR10 surface formats) when HDR is armed, not wanted: the menu switches HDR on
   during the run (`runtime/vk/vk_hdr.c`), and the extensions are fixed here.
 
+### `debug_cb()`, `vk_validation_counts_log()`, `vk_debug_name()`
+
+With `NX2SARIA_VK_VALIDATION=1` and the layer installed, the messenger's messages go to the log by kind (VUID, or the
+message id). The first 10 of each kind (`VAL_PER_KIND`) are logged, then only counted, and 2,000 in all at most. One
+line at the start says so.
+- **Why per kind:** with one limit for the whole session (500 until now), a layer older than an extension the game
+  turns on used it up during the boot's pipelines. On the bench (layer 1.3.275, 2026-12-04), 496 of the 500 were the
+  layer not knowing maximal reconvergence (`VUID-VkShaderModuleCreateInfo-pCode-08741` and `-08737`, execution mode
+  6023), so nothing it said about draws reached the log.
+- **The counts:** `vk_validation_counts_log()` writes them once per process, sorted, up to 32 kinds: count, name, id
+  and errors. It runs:
+  - at the teardown after `vkDestroyDevice()` (`destroy_all()`), so the objects left undestroyed (`05137`) are in it;
+  - at the game's exit (`runtime/gfx/gfx_present.c`), since a game session does not run the teardown;
+  - as a fatal note, with a try-lock, since a fault can come from inside the layer.
+- **`vk_debug_name()`:** with the messenger on, names an object (`vkSetDebugUtilsObjectNameEXT`) so the layer's messages
+  say what it is. Without validation it does nothing.
+  - Every pipeline the runtime makes is named: `runtime/vk/vk_pipeline.c` `pipe_name()` from what `crash_note()`
+    recorded, the upscaler libraries' pipelines, and a fixed label in `vk_astc.c`, `vk_fsr3.c`, `vk_fsr3fg.c`,
+    `vk_tonemap.c`, `vk_contact.c`, `vk_hdr.c`, `vk_fsr.c`, `vk_dlaa.c`, `vk_aa.c`, `vk_color.c`, `vk_mesh_fb.c`,
+    `vk_memory.c` and `vk_exec_draw.c`.
+  - It is there to say which pipeline the probes leave undestroyed.
+- **`vk_validation_subject()`, `vk_validation_subject_end()`:** a call can name what it is about on its own thread.
+  The messages the layer reports during it get "[<subject>]" at their end, and the end says whether any came. Used by
+  `runtime/vk/vk_pipeline.c` `make_module()`: the shader-module messages name no module.
+
 ### `missing_required()`
 
 Name of the first missing required extension, or NULL.
@@ -1867,6 +1892,16 @@ game's mark and `NX2SARIA_SUBMIT_THREAD`: `SUBMIT_THREAD_CLEAR` takes out a vari
 restart (or a mark alone), `SUBMIT_THREAD_SET` sets both; `why` is the reason the log gives. `tests/submit_thread_check.py`
 checks it.
 
+## `runtime/vk/vk_val_count.h`
+
+### `val_count_add()`, `val_count_order()`, `val_count_keep()`
+
+The validation messages counted by kind, without Vulkan (`runtime/vk/vk_device.c` `debug_cb()`). A kind is the
+message id with its name (no name: "no id"). Up to `VAL_KINDS` (128) kinds are kept, and messages of a further kind are
+only counted in `uncounted`. `val_count_add()` gives the message's number within its kind (0 when it was not counted),
+`val_count_keep()` whether that number is still logged, and `val_count_order()` the kinds by count, most first.
+`tests/val_count_check.py` checks them.
+
 ## `runtime/vk/vk_caps.c`
 
 What the runtime branches on, logged once at device creation, and the fallbacks for GPUs other than the RX 9070.
@@ -2092,8 +2127,8 @@ whose command buffers are not in their part yet.
   (`vk_exec_mesh_run` reads on from it); `rw_ordered` says every earlier chunk of its group is done. `rw_behind`: the
   submitting thread records on past groups whose chunks may not all be done yet (`NX2SARIA_REPLAY_PIPE`); `PW_*` (in
   `RW.pw_*`) say why it waited for them: room for the next group, an op chunks never record, a pass's hooks, an effect
-  that waits for its turn (`vk_exec_turn`), a texture entry, a part split, the submission's end; and the waits that
-  found every group done already. `tfr_lock` guards the target frames (`runtime/vk/vk_target_frames.h`) that several
+  that waits for its turn (`vk_exec_turn`), a texture entry, a part split, the submission's end, the upscaler
+  (`vk_exec_upscaler_wait`); and the waits that found every group done already. `tfr_lock` guards the target frames (`runtime/vk/vk_target_frames.h`) that several
   chunks note at once.
 - `replay_counts`: a chunk's counts are written only by the thread recording it. The submitting thread's other work is
   local until the submission ends. Publishing whole batches avoids contention per draw; a concurrent present can report
@@ -2781,6 +2816,24 @@ Records chunk c with the command pool `pool` (a worker's index; the submitting t
 
 The submitting thread past groups it handed out (RW.pipe): until every chunk of them is done. With `help` (only between
 two ops) it records the chunks no worker took yet itself. Then nothing of them runs beside it any more.
+
+### `vk_exec_upscaler_wait()`, `vk_exec_upscaler_wait_exit_log()`
+
+`runtime/vk/vk_dlaa.c` `vk_dlaa_upscaler()` calls it first, before it reads anything the draws collected. The upscaler is
+entered from the game's dispatch (`runtime/vk/vk_exec_draw.c` `untranslated_dispatch_fallback()`), and a dispatch is a
+`pipe_op()`: with `NX2SARIA_REPLAY_PIPE` (the menu's "Helpers work ahead"), the submitting thread reaches it while the
+workers may still record the groups before it.
+- **What those draws fill:** the per-object motion list (`MQ`: `mvobj_draw()` adds to it under `mo_lock`) and the
+  poses (`runtime/vk/vk_fg_pose.inc`), which `vk_fg_pose_prepare()` and `vk_mvobj_execute()` then read, compact and
+  emit without a lock; and the upscaler's inputs (`vk_dlaa_draw()`).
+- **The race:** a worker's `mo_grow()` could move the list while the upscaler emitted it, giving a freed `MoDraw` and
+  pushes built from a stale `VkPipeInfo`, and the motion pass could miss the draws still being recorded.
+- **The wait:** so it waits for every group out (`group_wait(PW_UPSCALER, 1)`, helping with their chunks) when the
+  calling thread is behind (`vk_exec_behind()`). With `NX2SARIA_REPLAY_PIPE=0`, the default, a group is always done
+  before the ops after it, and this does nothing.
+- **Logging:** the first wait that found a group not done is logged with its time. The exit line gives how often the
+  upscaler came ahead of the workers, how often it had to wait, and the time in all and at most. The start line of the
+  workers with `NX2SARIA_REPLAY_PIPE` says it.
 
 ### `group_put()`
 
@@ -3472,6 +3525,19 @@ renders into, stale or never initialised. Looked up live (texture lock held), as
 The format a storage view of img takes: the view's integer format when it sets one of the image's texel size (the image
 is `MUTABLE_FORMAT`, `runtime/vk/vk_texture.c`), else the image's own.
 
+### `format_storage()`, `view_usage()`
+
+A view in a format that cannot be a storage image (`VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT` of optimal tiling, asked once
+per format) of an image made with `STORAGE` usage leaves `STORAGE` out of its usage
+(`VkImageViewUsageCreateInfo`, `runtime/vk/vk_view_usage.h` `view_usage_without_storage()`). A view takes its image's
+usage unless told otherwise, and the spec asks that every usage of a view be supported by the view's format
+(`VUID-VkImageViewCreateInfo-usage-02275`).
+- **The case:** a render target is made in a format that can be a storage image, with `MUTABLE_FORMAT`
+  (`runtime/vk/vk_texture.c`). An `R8G8B8A8_SRGB` view of it carried `STORAGE`: three such views in a session in Kokiri
+  Forest under the validation layer (1.4.363, 2026-12-04).
+- **The drivers:** they accept it as it is, but a driver that checked the format would refuse the view.
+- **Untouched:** a view with a usage of its own already (`block_views`) keeps it. The first such view is logged once.
+
 ### `get_view()`
 
 An image view of a registered texture for a shader resource of type `rtype` (`GfxShaderRes.type`); `VK_NULL_HANDLE` when
@@ -3484,7 +3550,8 @@ the image cannot serve it (the caller binds a stand-in). Texture lock held.
 - For a sampled view the view's selectors replace the texture's, then the format's remap applies (`alpha_one`, `chan`);
   a storage view keeps the identity.
 - A view of an image with `block_views` is made with `SAMPLED` usage only: the image's `COLOR_ATTACHMENT` usage is its
-  block views' (`runtime/vk/vk_texture.c`).
+  block views' (`runtime/vk/vk_texture.c`). Any other view in a format without storage leaves the image's `STORAGE`
+  usage out (`view_usage()`), here and in `vk_exec_target_view()`.
 
 ### `vk_exec_target_view()`
 

@@ -938,8 +938,8 @@ against a pool's finalize), have no check without a device. Windows only; no gam
 A change to when the freezing of idle guest regions waits (`runtime/freeze_hold.h`, `runtime/vk/vk_memory.c`
 `freeze_pass`) passes `python tests\freeze_hold_check.py`, which builds the header alone: the backoff after a slow
 freeze doubles while slow ones come within the quiet time, fast freezes between them included, stops at its cap and
-starts over after the quiet time (with a quiet time of 0, at the first fast freeze); and an area load holds the passes
-while the texture pool loads and for the hold after it or after the area's load. No GPU, no game files.
+starts over after the quiet time (with a quiet time of 0, at the first fast freeze); and the texture pool's load holds
+the passes while it loads and for the hold after it. No GPU, no game files.
 
 A change to what a boot map changes in what the game reads (`runtime/patches/boot_map_core.h`, `runtime/patches/boot_map.c`,
 `docs/boot-to-map.md`) passes `python tests\boot_map_check.py`, which builds the header alone on made-up files: the

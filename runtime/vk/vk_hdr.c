@@ -902,6 +902,7 @@ static int init(VkCtx *c) {
                                                 .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main"},
                                       .layout = H.enc_layout};
     VkResult r = m ? vkCreateComputePipelines(c->device, VK_NULL_HANDLE, 1, &ci, NULL, &H.enc) : VK_ERROR_UNKNOWN;
+    vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)H.enc, "vk_hdr: the encoder");
     if (m) vkDestroyShaderModule(c->device, m, NULL);
     if (r != VK_SUCCESS) {
         rt_log("hdr: the present passes could not be created; the picture goes out unconverted");
@@ -1014,6 +1015,7 @@ static int ui_pipeline(VkCtx *c, VkFormat fmt) {
                                        .pMultisampleState = &ms, .pColorBlendState = &cb, .pDynamicState = &ds,
                                        .layout = H.ui_layout};
     VkResult r = vs && fs ? vkCreateGraphicsPipelines(c->device, VK_NULL_HANDLE, 1, &gi, NULL, &H.ui) : VK_ERROR_UNKNOWN;
+    vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)H.ui, "vk_hdr: the interface");
     if (vs) vkDestroyShaderModule(c->device, vs, NULL);
     if (fs) vkDestroyShaderModule(c->device, fs, NULL);
     if (r != VK_SUCCESS) {

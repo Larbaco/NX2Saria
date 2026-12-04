@@ -1,4 +1,5 @@
 // Contains code Copyright (c) 2026 Peiikai (MIT; see THIRD_PARTY_NOTICES.md).
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +10,7 @@
 
 #include "fatal_text.h"
 #include "cfg.h"
+#include "dispatch.h"
 #include "gpu_choice.h"
 #include "host.h"
 #include "hw_detect.h"
@@ -30,6 +32,7 @@
 #include "vk_mesh_path.h"
 #include "vk_mesh_fb.h"
 #include "vk_layers.h"
+#include "vk_val_count.h"
 
 PFN_vkGetDeviceProcAddr vk_dpa = vkGetDeviceProcAddr;
 
@@ -45,14 +48,70 @@ static PlatMutex g_lock = PLAT_MUTEX_INIT;
 static VkFence lost_fence;
 static PlatMutex lost_fence_lock = PLAT_MUTEX_INIT;
 
+#define VAL_LOGGED_MAX 2000
+
+static ValCount val_count;
+static PlatMutex val_lock = PLAT_MUTEX_INIT;
+static volatile int32_t val_counts_said;
+static PFN_vkSetDebugUtilsObjectNameEXT val_name_fn;
+static __thread const char *val_subject;
+static __thread int val_subject_hit;
+
+void vk_validation_subject(const char *what) { val_subject = what, val_subject_hit = 0; }
+int vk_validation_subject_end(void) {
+    int hit = val_subject_hit;
+    val_subject = NULL, val_subject_hit = 0;
+    return hit;
+}
+
 static VKAPI_ATTR VkBool32 VKAPI_CALL debug_cb(VkDebugUtilsMessageSeverityFlagBitsEXT sev, VkDebugUtilsMessageTypeFlagsEXT type,
                                                const VkDebugUtilsMessengerCallbackDataEXT *d, void *user) {
     (void)type, (void)user;
     int err = (sev & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0;
     if (err) plat_inc32(&g_vk.validation_errors);
+    plat_mutex_lock(&val_lock);
+    uint32_t n = val_count_add(&val_count, d->messageIdNumber, d->pMessageIdName, err);
+    plat_mutex_unlock(&val_lock);
     static volatile int32_t logged;
-    if (plat_inc32(&logged) <= 500) rt_log("vk validation %s: %s", err ? "error" : "warning", d->pMessage);
+    if (val_subject) val_subject_hit = 1;
+    if (val_count_keep(n) && plat_inc32(&logged) <= VAL_LOGGED_MAX) {
+        if (val_subject) rt_log("vk validation %s: %s [%s]", err ? "error" : "warning", d->pMessage, val_subject);
+        else rt_log("vk validation %s: %s", err ? "error" : "warning", d->pMessage);
+        if (n == VAL_PER_KIND)
+            rt_log("vk validation: %s reached %d messages; the next ones are only counted, in the line at the end",
+                   d->pMessageIdName ? d->pMessageIdName : "a message without an id", VAL_PER_KIND);
+    }
     return VK_FALSE;
+}
+
+void vk_validation_counts_log(void) {
+    if (!g_vk.validation || plat_xchg32(&val_counts_said, 1)) return;
+    uint16_t idx[VAL_KINDS];
+    if (!plat_mutex_trylock(&val_lock)) {
+        rt_log("vk validation: the counts are not readable now (their lock is held)");
+        return;
+    }
+    uint32_t kinds = val_count_order(&val_count, idx);
+    rt_log("vk validation: %u messages of %u kinds in this run, each kind logged up to %d times%s", val_count.total, kinds,
+           VAL_PER_KIND, val_count.uncounted ? " (some past the kinds this count keeps)" : "");
+    for (uint32_t i = 0; i < kinds && i < 32; i++) {
+        const ValKind *k = &val_count.k[idx[i]];
+        rt_log("vk validation: %u x %s (id %#x, %u errors)", k->n, k->name, (unsigned)k->id, k->errors);
+    }
+    if (val_count.uncounted) rt_log("vk validation: %u messages of further kinds were not counted", val_count.uncounted);
+    plat_mutex_unlock(&val_lock);
+}
+
+void vk_debug_name(VkObjectType type, uint64_t handle, const char *fmt, ...) {
+    if (!val_name_fn || !handle || !g_vk.device) return;
+    char name[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(name, sizeof name, fmt, ap);
+    va_end(ap);
+    VkDebugUtilsObjectNameInfoEXT ni = {.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT, .objectType = type,
+                                        .objectHandle = handle, .pObjectName = name};
+    val_name_fn(g_vk.device, &ni);
 }
 
 static int has_ext(const VkExtensionProperties *e, uint32_t n, const char *name) {
@@ -250,6 +309,13 @@ static int create_instance(void) {
                            VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT,
             .pfnUserCallback = debug_cb};
         if (f) f(g_vk.instance, &mi, NULL, &g_vk.messenger);
+        if (g_vk.messenger) {
+            val_name_fn =
+                (PFN_vkSetDebugUtilsObjectNameEXT)vkGetInstanceProcAddr(g_vk.instance, "vkSetDebugUtilsObjectNameEXT");
+            rt_fatal_note_add(vk_validation_counts_log);
+            rt_log("vk validation: on: messages are logged up to %d of each kind and %d in all, with their counts at the end; "
+                   "pipelines carry debug names%s", VAL_PER_KIND, VAL_LOGGED_MAX, val_name_fn ? "" : " (not available here)");
+        }
     }
     return 1;
 }
@@ -901,6 +967,8 @@ static void destroy_all(void) {
     if (g_vk.vma) vk_mem_ballast_release(g_vk.vma);
     if (g_vk.vma) vma_destroy_logged(g_vk.vma);
     if (g_vk.device) vkDestroyDevice(g_vk.device, NULL);
+    vk_validation_counts_log();
+    val_name_fn = NULL;
     if (g_vk.messenger) {
         PFN_vkDestroyDebugUtilsMessengerEXT f =
             (PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(g_vk.instance, "vkDestroyDebugUtilsMessengerEXT");

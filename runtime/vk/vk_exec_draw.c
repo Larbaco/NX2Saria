@@ -16,6 +16,7 @@
 #define NX2SARIA_TONEMAP_STANDIN 1
 #endif
 #include "vk_exec.h"
+#include "vk_view_usage.h"
 #include "vk_gpa.h"
 #include "mesh_fb.h"
 #include "mesh_fb_hold.h"
@@ -680,6 +681,30 @@ static const VkTexImage *raw_9e5_twin(const VkTexImage *t) {
 
 int vk_exec_raw_9e5(VkImage img, VkFormat f) { return raw_9e5(img, f); }
 
+static int format_storage(VkFormat f) {
+    static uint8_t known[1024];
+    uint32_t i = (uint32_t)f < 1024 ? (uint32_t)f : 0;
+    uint8_t k = i ? __atomic_load_n(&known[i], __ATOMIC_RELAXED) : 0;
+    if (k) return k == 2;
+    VkFormatProperties fp = {0};
+    vkGetPhysicalDeviceFormatProperties(vk_ctx()->phys, f, &fp);
+    int can = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0;
+    if (i) __atomic_store_n(&known[i], (uint8_t)(can ? 2 : 1), __ATOMIC_RELAXED);
+    return can;
+}
+
+static void view_usage(const VkTexImage *img, VkFormat vf, VkImageViewCreateInfo *ci, VkImageViewUsageCreateInfo *use) {
+    if (ci->pNext || !(img->usage & VK_IMAGE_USAGE_STORAGE_BIT)) return;
+    uint32_t u = view_usage_without_storage((uint32_t)img->usage, format_storage(vf), 0);
+    if (!u) return;
+    use->usage = (VkImageUsageFlags)u;
+    ci->pNext = use;
+    static int said;
+    if (!__atomic_exchange_n(&said, 1, __ATOMIC_RELAXED))
+        rt_log("vk: a view in format %d of a texture made for storage leaves storage out of its usage, since that "
+               "format cannot be a storage image (logged once)", (int)vf);
+}
+
 static VkFormat storage_view_format(const VkTexImage *img, const view_t *v, int hv) {
     VkFormat f;
     if (hv && v->set_format && int_view_format(v->format, &f) && texel_bytes(f) && texel_bytes(f) == texel_bytes(img->format)) {
@@ -767,6 +792,7 @@ static VkImageView get_view(VkExec *ex, const VkTexImage *img, const view_t *v, 
     VkImageViewUsageCreateInfo use = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
                                       .usage = VK_IMAGE_USAGE_SAMPLED_BIT};
     if (img->block_views) ci.pNext = &use;
+    view_usage(img, vf, &ci, &use);
     VkImageView view;
     if (vkCreateImageView(vk_ctx()->device, &ci, NULL, &view) != VK_SUCCESS) return VK_NULL_HANDLE;
     ViewNode *n = malloc(sizeof *n);
@@ -789,6 +815,7 @@ VkImageView vk_exec_target_view(const VkTexImage *img, VkFormat format, VkImageV
         VkImageViewUsageCreateInfo use = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
                                           .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT};
         if (blocks) ci.pNext = &use;
+        view_usage(img, format, &ci, &use);
         if (vkCreateImageView(vk_ctx()->device, &ci, NULL, &view) != VK_SUCCESS)
             rt_fatal("vk: render target view (format %d) could not be created", (int)format);
         if (img->gone) {
@@ -5715,6 +5742,7 @@ static int me_alloc_pipe(void) {
                                                 .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main"},
                                       .layout = ME.alayout};
     VkResult r = vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &ci, NULL, &ME.apipe);
+    vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)ME.apipe, "vk_exec_draw: the mesh emulation's argument pass");
     vkDestroyShaderModule(dev, m, NULL);
     if (r != VK_SUCCESS) return ME.apipe = VK_NULL_HANDLE, 0;
     return 1;

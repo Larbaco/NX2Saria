@@ -2455,9 +2455,18 @@ zbic (GPL-2.0) unpacks the game's compressed program files. The release does not
 wheel for its own Python from PyPI and unpacks it into `pydeps/`, as `pip install zbic` would.
 
 - `ROOTS` has `lld` because the game links several times faster with it than with GNU ld.
-- The CLANG64 package list is exactly the packages `clang.exe` loads DLLs from, not the dependency closure, which adds
-  the linker, the LLVM tools and the CLANG64 C runtime the lifted code does not use. They come from repo.msys2.org
-  (`FAST_REPO`), with mirror.msys2.org as the second of `FAST_MIRRORS`.
+- The CLANG64 packages are clang's dependencies as the database names them (`resolve()` from `FAST_ROOTS`), except
+  those `FAST_NOT_FOLLOWED` names: the linker, the LLVM tools, the CLANG64 C runtime and headers, compiler-rt and
+  winpthreads, which compile and link CLANG64's own programs and hold no DLL `clang.exe` loads; with them the download
+  would be about 38 MB larger (MSYS2's packages of December 2026). They come from repo.msys2.org (`FAST_REPO`), with
+  mirror.msys2.org as the second of `FAST_MIRRORS`.
+- A fixed list of packages broke once: from 0.28.0 to 0.29.0-rc.9 the lock held `libc++` 23.1.6-2, which MSYS2 had
+  cut down to the import library and headers, with `libc++.dll` moved to `libc++-runtime`. The DLL never reached the
+  players, the CLANG64 `clang.exe` could not start, and Windows held the first build of each update on a system error
+  dialog until the player closed it (`tools/make_game.py` `fast_clang()` then fell back to UCRT64's clang). A release
+  now checks that every DLL the CLANG64 clang loads is in the lock's packages (`tools/make_launcher.py`
+  `check_fast_clang()`), and a build does not run a CLANG64 clang that lacks one (`tools/make_game.py`
+  `fast_choice()`; a DLL file it cannot read skips that check, and the probe then runs with no error dialogs).
 
 ### `zstd_missing()`
 
@@ -2476,12 +2485,15 @@ A tarfile over a `.tar.zst` (or plain or gzip tar) file or bytes.
 
 ### `resolve()`
 
-Every package the roots need, roots first; names a package provides resolve to the package.
+Every package the roots need, roots first; names a package provides resolve to the package. `prefix` is the
+repository's package prefix (`PREFIX` for UCRT64, `FAST_PREFIX` for CLANG64); a dependency `not_followed` names is
+left out with what only it would bring in; `env` marks the packages for `_wanted()` (`clang64`).
 
 ### `make_lock()`
 
 The lock a release ships: the resolved package files of the repository's current database. With `fast_repo`
-(`FAST_REPO`), also CLANG64's clang, when that repository has the same clang version as UCRT64's.
+(`FAST_REPO`), also CLANG64's clang and the packages it depends on (`resolve()` with `FAST_ROOTS` and
+`FAST_NOT_FOLLOWED`), when that repository has the same clang version as UCRT64's.
 
 ### `load_lock()`
 

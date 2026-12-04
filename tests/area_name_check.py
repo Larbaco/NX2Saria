@@ -29,6 +29,8 @@ def main():
     romfs = (ROOT / 'runtime' / 'hle' / 'romfs.c').read_text(encoding='utf-8')
     perf = (ROOT / 'runtime' / 'diag' / 'perf.c').read_text(encoding='utf-8')
     device = (ROOT / 'runtime' / 'vk' / 'vk_device.c').read_text(encoding='utf-8')
+    backend = (ROOT / 'runtime' / 'vk' / 'vk_backend.c').read_text(encoding='utf-8')
+    watch = body(perf, 'void perf_area_watch(')
     opened = body(romfs, 'uint32_t romfs_open(')
     note = body(romfs, 'static void scene_note(')
     named = body(perf, 'void perf_scene_name(')
@@ -40,9 +42,13 @@ def main():
          'if (traced) perf_scene(name);' in note),
         ('perf_scene_name() sets the name a lost device reads', 'snprintf(scene_now, sizeof scene_now' in named),
         ('perf_scene_name() says once that the naming is on', 'plat_xchg32(&told, 1)' in named),
-        ("perf_scene_name() leaves the area's load stamp alone, which the memory freezes' hold reads",
-         'area_load_ns' not in named),
+        ("no area load stamp is left for the memory freezes to read", 'area_load_ns' not in perf),
         ("a lost device's fatal line reads the name", 'perf_scene_now(scene, sizeof scene)' in device),
+        ("every present asks for the game's current area", 'perf_area_watch();' in body(backend, 'static void vk_be_present(')),
+        ('the watch reads the current area and steps it', 'dbg_area(a)' in watch and 'area_watch_step(&w, a)' in watch),
+        ('the watch names the area traced or not', 'perf_scene(a);' in watch and 'perf_scene_name(a);' in watch),
+        ('the watch reads every sixth present', '++tick % 6' in watch),
+        ("the placement read is only the reserve once the watch reads the area", 'perf_area_watch_live()' in note),
     ]
     for what, ok in static:
         print(f'static: {what}: {"ok" if ok else "FAIL"}')

@@ -1757,16 +1757,17 @@ below.
 
 ### `scene_note()`
 
-An area's static placement, `Banc/<area>/<area>_<age>_Static.bcett.byml.zs`, is read once when the area loads (the game
+The reserve: on game 1.1.1 the area comes from the game's current area (`runtime/diag/perf.c` `perf_area_watch()`), and
+once that has been read this does nothing. Before it, or on a version whose game data the runtime cannot read: an
+area's static placement, `Banc/<area>/<area>_<age>_Static.bcett.byml.zs`, is read once when the area loads (the game
 streams a neighbouring area the same way; `runtime/hle/area_name.h` `area_name()` takes the name from the path). Every
 session names the area (`runtime/diag/perf.c` `perf_scene_name()`) for a lost device's fatal line
 (`runtime/vk/vk_device.c` `vk_device_lost_check()`): the last area whose placement was read, which can be a neighbour the
-game streams in rather than the one Link stands in. With `NX2SARIA_TRACE=perf` or the stutter map
-(`runtime/diag/stutter_map.c`) the load also goes to `perf_scene()`: its stamp, which the memory freezes' area hold
-reads (`runtime/vk/vk_memory.c` `freeze_pass()`), the stutter map's area and the `scene:` line. Until 0.29.0-rc.9 the
-name was set only there, so every lost device of an ordinary session said "no scene yet". The stamp stays on the traced
-path: set in every session it would turn on the freezes' 3 s hold after each area load for every player, a change of
-its own.
+game streams in rather than the one Link stands in. The game reads a placement on an area's first visit only: in a bench
+round of 2026-12-04, six loads between Hyrule Field and Castle Town and the boot read three, so a return to an area
+already visited was never named here. With `NX2SARIA_TRACE=perf` or the stutter map
+(`runtime/diag/stutter_map.c`) the load also goes to `perf_scene()`: the stutter map's area and the `scene:` line.
+Until 0.29.0-rc.9 the name was set only there, so every lost device of an ordinary session said "no scene yet".
 
 ### `area_missing_fatal_note()` `area_missing()`
 

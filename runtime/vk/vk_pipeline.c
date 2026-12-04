@@ -21,6 +21,7 @@
 #include "vk_build_gate.h"
 #include "vk_cache_file.h"
 #include "vk_cache_stamp.h"
+#include "vk_dyn_vertex.h"
 #include "vk_play_gate.h"
 #include "vk_exec.h"
 #include "vk_save_retry.h"
@@ -66,7 +67,7 @@ static struct {
     volatile uint64_t held[2];
     int fold;
     int base_at_exit;
-    volatile uint64_t play_made;
+    volatile uint64_t play_made, cache_taken;
     int pv_last;
     VkShaderStageFlags sg32_stages;
     int reconverge;
@@ -508,6 +509,7 @@ static void cache_build_enter(void) {
     }
 }
 
+static void pipe_name(VkPipeline pipe);
 static __thread VkPipelineCache own_cache;
 static __thread int no_cache;
 static volatile uint32_t cache_merges;
@@ -532,6 +534,7 @@ static VkResult pipe_create_in(int kind, void *ci, VkPipeline *pipe, VkPipelineC
         hd->flags = flags | VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
         r = pipe_create_one(kind, ci, pipe, cache);
         hd->flags = flags;
+        if (r == VK_SUCCESS && *pipe) __atomic_fetch_add(&P.cache_taken, 1, __ATOMIC_RELAXED);
         if (r == VK_PIPELINE_COMPILE_REQUIRED) {
             r = pipe_create_one(kind, ci, pipe, P.play);
             if (r == VK_SUCCESS && *pipe) __atomic_fetch_add(&P.play_made, 1, __ATOMIC_RELAXED);
@@ -541,6 +544,7 @@ static VkResult pipe_create_in(int kind, void *ci, VkPipeline *pipe, VkPipelineC
     }
     if (shared) plat_mutex_unlock_shared(&cache_rw);
     perf_mark_end(PERF_M_PIPE, t0, 0);
+    if (r == VK_SUCCESS && *pipe) pipe_name(*pipe);
     return r;
 }
 
@@ -553,8 +557,12 @@ void vk_pipeline_foreign_counts(VkForeignPipes *o) {
 
 static VkResult foreign_one(VkDevice dev, int compute, VkPipelineCache cache, uint32_t n, const void *ci,
                             const VkAllocationCallbacks *alloc, VkPipeline *out) {
-    return compute ? vkCreateComputePipelines(dev, cache, n, ci, alloc, out)
-                   : vkCreateGraphicsPipelines(dev, cache, n, ci, alloc, out);
+    VkResult r = compute ? vkCreateComputePipelines(dev, cache, n, ci, alloc, out)
+                         : vkCreateGraphicsPipelines(dev, cache, n, ci, alloc, out);
+    for (uint32_t i = 0; r == VK_SUCCESS && i < n; i++)
+        vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)out[i], "vk_pipeline: an upscaler library's %s pipeline",
+                      compute ? "compute" : "graphics");
+    return r;
 }
 
 VkResult vk_pipeline_create_foreign(VkDevice dev, int compute, uint32_t n, const void *infos,
@@ -588,7 +596,8 @@ VkResult vk_pipeline_create_foreign(VkDevice dev, int compute, uint32_t n, const
             hd->flags = flags | VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
             ri = foreign_one(dev, compute, cache, 1, ci, alloc, &out[i]);
             hd->flags = flags;
-            if (ri == VK_SUCCESS) __atomic_fetch_add(&FP.from_cache, 1, __ATOMIC_RELAXED);
+            if (ri == VK_SUCCESS)
+                __atomic_fetch_add(&FP.from_cache, 1, __ATOMIC_RELAXED), __atomic_fetch_add(&P.cache_taken, 1, __ATOMIC_RELAXED);
         }
         if (ri == VK_PIPELINE_COMPILE_REQUIRED) {
             ri = foreign_one(dev, compute, P.play, 1, ci, alloc, &out[i]);
@@ -1098,15 +1107,13 @@ static int ensure_init(void) {
     } else {
         rt_log("vk_pipeline: descriptor update templates unavailable: sets are written with write structs");
     }
-    const char *dv = cfg_get("NX2SARIA_VK_DYN_VERTEX");
-    int intel_legacy = c->props.vendorID == 0x8086 && c->props.apiVersion <= VK_MAKE_API_VERSION(0, 1, 3, 215);
-    int dv_on = dv && *dv ? strcmp(dv, "0") != 0 : !intel_legacy && !vk_caps.amd_llpc;
+    const char *dv_why = NULL;
+    int dv_on = dyn_vertex_wanted(cfg_get("NX2SARIA_VK_DYN_VERTEX"), c->props.vendorID, c->props.apiVersion,
+                                  vk_caps.amd_llpc, dyn_vertex_rdna12(vk_caps.amd_sc, sg_max != 0, sg_min, sg_max),
+                                  &dv_why);
     P.dyn_vi = dv_on && c->has_vertex_input_dynamic_state && PROC(set_vi, "vkCmdSetVertexInputEXT");
     if (!dv_on && c->has_vertex_input_dynamic_state)
-        rt_log("vk_pipeline: dynamic vertex input off (%s)",
-               dv && *dv ? "NX2SARIA_VK_DYN_VERTEX=0"
-               : intel_legacy ? "Intel's older Windows driver draws nothing with it"
-               : "AMD's driver compiles pipelines that have it again at every boot");
+        rt_log("vk_pipeline: dynamic vertex input off (%s): the vertex layout is part of each pipeline", dv_why);
     if (c->has_eds3) {
         P.dyn_clamp = e3.extendedDynamicState3DepthClampEnable && P.f_depth_clamp && PROC(set_clamp, "vkCmdSetDepthClampEnableEXT");
         P.dyn_poly = e3.extendedDynamicState3PolygonMode && PROC(set_poly, "vkCmdSetPolygonModeEXT");
@@ -2607,6 +2614,24 @@ static int spirv_mark_list_test(const char *list) {
     return bad;
 }
 
+#define MODULES_KEPT 64
+
+static void module_keep(uint64_t h, const uint32_t *w, uint64_t words) {
+    static volatile int32_t kept;
+    const char *log = rt_log_path();
+    if (!log && P.cache_path[0]) log = P.cache_path;
+    const char *sep = log ? plat_last_sep(log) : NULL;
+    if (!sep || plat_inc32(&kept) > MODULES_KEPT) return;
+    char dir[PLAT_PATH_MAX], path[PLAT_PATH_MAX + 40];
+    snprintf(dir, sizeof dir, "%.*s/validation-modules", (int)(sep - log), log);
+    plat_file_mkdir_p(dir);
+    snprintf(path, sizeof path, "%s/%016llx.spv", dir, (unsigned long long)h);
+    int ok = plat_file_write(path, w, (size_t)words * 4);
+    rt_log("vk validation: shader module %016llx (%llu words) %s %s, for spirv-dis (up to %d a run)",
+           (unsigned long long)h, (unsigned long long)words, ok ? "written to" : "could not be written to", path,
+           MODULES_KEPT);
+}
+
 static VkShaderModule make_module(const uint32_t *w, uint64_t words, int early_ok) {
     const uint32_t *orig_w = w;
     uint64_t orig_words = words, fixed_n = 0;
@@ -2680,7 +2705,16 @@ static VkShaderModule make_module(const uint32_t *w, uint64_t words, int early_o
     if (P.feedback >= 2) mm_hash = fnv(FNV0, w, (size_t)words * 4);
     VkShaderModuleCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = (size_t)words * 4, .pCode = w};
     VkShaderModule m = VK_NULL_HANDLE;
+    char subject[80];
+    uint64_t vh = 0;
+    if (vk_ctx()->validation) {
+        vh = fnv(FNV0, w, (size_t)words * 4);
+        snprintf(subject, sizeof subject, "shader module %016llx, %llu words", (unsigned long long)vh,
+                 (unsigned long long)words);
+        vk_validation_subject(subject);
+    }
     VkResult r = vkCreateShaderModule(P.device, &ci, NULL, &m);
+    if (vh && vk_validation_subject_end()) module_keep(vh, w, words);
     free(fixed);
     return r == VK_SUCCESS ? m : VK_NULL_HANDLE;
 }
@@ -2724,8 +2758,16 @@ static const char *origin_name(const GfxShader *s) {
     return s ? name[gfx_shader_origin(s)] : "none";
 }
 
+static __thread char crash_buf[320];
+
+static void pipe_name(VkPipeline pipe) {
+    const char *t = crash_buf;
+    if (!strncmp(t, "building ", 9)) t += 9;
+    vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)pipe, "vk_pipeline: %s", *t ? t : "a pipeline");
+}
+
 static void crash_note(const char *what, const GfxShader *a, const GfxShader *b, const GfxShader *c) {
-    static __thread char buf[320];
+    char *buf = crash_buf;
     char *o = buf;
     o += snprintf(o, 160, "building %s", what);
     const GfxShader *sh[3] = {a, b, c};
@@ -2969,6 +3011,7 @@ static VkPipeline emu_compute(const uint32_t *w, size_t n, VkPipelineLayout layo
                                       .layout = layout};
     VkPipeline p = VK_NULL_HANDLE;
     if (vkCreateComputePipelines(P.device, P.cache, 1, &ci, NULL, &p) != VK_SUCCESS) p = VK_NULL_HANDLE;
+    vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)p, "vk_pipeline: the mesh emulation's compute pipeline");
     vkDestroyShaderModule(P.device, m, NULL);
     return p;
 }
@@ -3265,6 +3308,14 @@ static void fb_note(int kind, const VkPipelineCreationFeedback *fb) {
     if (hit) FB.hit_ms[kind] += ms;
     else FB.miss_ms[kind] += ms;
     plat_mutex_unlock(&FB.lock);
+}
+
+static void play_counts_log(const char *when) {
+    if (!P.play) return;
+    uint64_t taken = __atomic_load_n(&P.cache_taken, __ATOMIC_RELAXED), made = __atomic_load_n(&P.play_made, __ATOMIC_RELAXED);
+    rt_log("vk_pipeline: pipelines %s: %llu taken from the cache files without compiling, %llu compiled into %s (%.0f%% "
+           "taken)", when, (unsigned long long)taken, (unsigned long long)made, P.play_path,
+           taken + made ? 100.0 * (double)taken / (double)(taken + made) : 0.0);
 }
 
 static void fb_log(const char *when) {
@@ -4114,6 +4165,7 @@ static VkPipeline gpl_link(const VkPipeState *s, const GKey *k, const Layout *lc
                  k->depth, k->stencil, k->samples, pk.missing);
         crash_note(what, s->vs, s->fs, mesh ? s->ts : NULL);
         if (vkCreateGraphicsPipelines(P.device, VK_NULL_HANDLE, 1, &pi, NULL, &pipe) != VK_SUCCESS) pipe = VK_NULL_HANDLE;
+        if (pipe) pipe_name(pipe);
         plat_crash_context(NULL);
         double ms = ms_since(t1);
         if (build) plat_mutex_lock(&P.lock);
@@ -5705,6 +5757,7 @@ static void prewarm_run(void) {
                "translations and %zu were translated now; a recorded pipeline is compiled again only where its shaders' "
                "translation changed, which the pipeline-cache.bin hits below show", u, carried, fresh);
     fb_log("after the boot prewarm");
+    play_counts_log("after the boot prewarm");
     vk_mem_stage_log("the recorded pipelines' prebuild");
     vk_pipeline_prewarm_marker_clear();
     lb_start(pr_hist, fs_hist);
@@ -8265,6 +8318,7 @@ void vk_pipeline_save(void) {
 void vk_pipeline_save_exit(void) {
     journal_close();
     if (plat_cas32(&LW.running, 0, 0) > 0 && !plat_xchg32(&LW.stop, 1)) lw_keep_progress();
+    if (P.ready) play_counts_log("in this run, at exit");
     save_with(SAVE_WAIT_MS, 1);
 }
 
@@ -8347,6 +8401,15 @@ void vk_pipeline_shutdown(void) {
         pipes[i] = NULL;
     }
     libs_destroy();
+    for (int i = 0; i < EMU_BUCKETS; i++) {
+        for (MeshEmuEnt *e = emu_ents[i], *n; e; e = n) {
+            n = e->next;
+            if (e->mesh) vkDestroyPipeline(P.device, e->mesh, NULL);
+            if (e->task) vkDestroyPipeline(P.device, e->task, NULL);
+            free(e);
+        }
+        emu_ents[i] = NULL;
+    }
     for (int i = 0; i < LAYOUT_BUCKETS; i++) {
         for (Layout *l = layouts[i], *n; l; l = n) {
             n = l->next;

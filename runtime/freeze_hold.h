@@ -24,17 +24,16 @@ static inline void frz_freeze_done(FrzHold *h, uint64_t t1, uint64_t took, uint6
     h->last_slow = t1;
 }
 
-static inline int frz_load_hold(FrzHold *h, uint64_t now, uint64_t load_hold_ns, int loading, uint64_t area_at) {
+static inline int frz_load_hold(FrzHold *h, uint64_t now, uint64_t load_hold_ns, int loading) {
     if (!load_hold_ns) return 0;
     if (loading) {
         h->load_until = now + load_hold_ns;
         return 1;
     }
-    if (area_at && area_at <= now && area_at + load_hold_ns > h->load_until) h->load_until = area_at + load_hold_ns;
     return now < h->load_until;
 }
 
-static inline int frz_may_run(FrzHold *h, uint64_t now, uint64_t load_hold_ns, int loading, uint64_t area_at) {
-    int load = frz_load_hold(h, now, load_hold_ns, loading, area_at);
+static inline int frz_may_run(FrzHold *h, uint64_t now, uint64_t load_hold_ns, int loading) {
+    int load = frz_load_hold(h, now, load_hold_ns, loading);
     return now >= h->hold_until && !load;
 }

@@ -1198,10 +1198,22 @@ not readable now" when `seg_lock` is held, so that the report of a lost device n
 
 ### `perf_scene_name()`
 
-The area's name alone, from `runtime/hle/romfs.c` `scene_note()` in a session without `NX2SARIA_TRACE=perf` or the
-stutter map: `scene_now` for `perf_scene_now()`, no stamp (`area_load_ns` stays 0, as the memory freezes' area hold
-expects) and no `scene:` line per load. One line at the first area says that from then a lost device's fatal line names
-the area.
+The area's name alone, from `perf_area_watch()` or the reserve (`runtime/hle/romfs.c` `scene_note()`) in a session
+without `NX2SARIA_TRACE=perf` or the stutter map: `scene_now` for `perf_scene_now()`, nothing else. Where the game's
+current area cannot be read, one line at the first placement read says that a lost device's fatal line names the last
+placement read; where it can, the watch's own `scene: now in` lines say it.
+
+### `perf_area_watch()`, `perf_area_watch_live()`
+
+Every sixth present (`runtime/vk/vk_backend.c` `vk_be_present()`), the game's current area
+(`runtime/diag/debug_tools.c` `dbg_area()`, the game data's `Sequence_CurrentBanc`, which the tracker reads too). It
+changes on every area load, a return to an area already visited included, where the placement file the reserve reads
+(`runtime/hle/romfs.c` `scene_note()`) is read on the first visit only. A new area counts once it reads the same twice in
+a row (`runtime/hle/area_name.h` `area_watch_step()`: the present thread reads text the game's threads write) and is
+made of letters, digits and underscores. Then it goes where the placement's did: `perf_scene()` with the perf trace or the
+stutter map (its stamp, the stutter map's area, and its `scene:` line with the perf trace), `perf_scene_name()`
+otherwise; without the perf trace a `scene: now in <area>` line marks each change (at most 200). `perf_area_watch_live()`: whether it has read an area, after which the placement read does
+nothing. Only the present thread calls it.
 
 ### `perf_segment()`, `perf_scene()`
 
@@ -1210,8 +1222,7 @@ the area.
 is exact to 50 us at any frame rate. `perf_segment()` and `perf_scene()` come from any thread (the input script's
 guest thread, the game's loading threads) and leave a request under `seg_lock` for the present: `seg_next` the
 requested segment's name, `scene_name` the areas loaded since the last snapshot, `seg_asked`, and `scene_at`, the
-last area load (`plat_now_ns`; 0 none since the last snapshot). `area_load_ns` is the last area load for
-`perf_area_load_ns()`, 0 none.
+last area load (`plat_now_ns`; 0 none since the last snapshot).
 
 ### `perf_size()`
 
@@ -1880,6 +1891,9 @@ Linux".
   its writes are dropped, as at /dev/null. `sl_fd` stays -1, so `stderr_log_end()` writes no count for a reading that
   never happened.
 - After the end line nothing is logged (`sl_ended`); the reader returns at its next wake.
+- The reader asks for 64 KiB of stack. Until `runtime/platform/linux.c` `plat_thread_new_ex()` added the static TLS to
+  it, glibc left it a few KiB next to the game's 58 KiB of TLS, or refused the thread: on 0.28.0 a Linux player's every
+  start ended at 0 s in `sl_drain()`, writing below the stack.
 
 ### `stderr_log_end()`
 

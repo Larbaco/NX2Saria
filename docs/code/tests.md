@@ -493,6 +493,18 @@ earlier length that enter the memory cache for the warning of `vk_texture.c`, co
 is not carried. `gfx_shader.c` does not include `vk.h`, so it states the earlier length itself: its `POOL_TEX_SHORT`
 must equal `VK_POOL_TEX_CARRIED`.
 
+## `tests/carry_refuse_check.py`
+
+Builds and runs `tests/carry_refuse_check.c` against `runtime/gfx/carry_refuse.h` alone. No GPU, no game files.
+
+- The two refused identities are the ones the 0.29.0-rc.5 release files name, written out in hex here, so a typo in
+  the header's table fails.
+- `carry_split()` of six identities (the current one, both refused ones, the test one and two good ones): the current
+  one goes, the refused and the test one go to the refused list, the good ones stay in order; without the test hook,
+  the test identity is a good one.
+- `carry_refuse_scan()` over a store with entries of a good identity, of a refused one and of the current one: only
+  the refused identity's entries are dropped, the others are all still found, and a second scan finds nothing.
+
 ## `tests/census_charge_check.py`
 
 Builds and runs `tests/census_charge_check.c` on `runtime/diag/perf_census.h`, which charges the part of a frame that
@@ -982,6 +994,17 @@ position, and the output report's layout.
 - Other reports are refused and leave the outputs alone. An output buffer too short for the layout (20 bytes) gets
   zeros.
 
+## `tests/dyn_vertex_check.py`
+
+Builds and runs `tests/dyn_vertex_check.c` on `runtime/vk/vk_dyn_vertex.h`: whether pipelines take their vertex layout
+as dynamic state (`dyn_vertex_wanted()`) for each driver and `vk_dyn_vertex` value. No GPU, no game files, any Python.
+
+- RDNA 1 and 2 on AMD's Windows driver (`dyn_vertex_rdna12()`: 32-64 lanes) and AMD's LLPC driver: off by default,
+  with a reason; the RDNA 1 and 2 reason names that driver and how to turn it on. 1 turns it on.
+- GCN on the same driver (64 lanes only, or no subgroup size control): on by default, as before.
+- RADV and NVIDIA: on by default; 0 turns it off, with `NX2SARIA_VK_DYN_VERTEX=0` as the reason.
+- Intel: off on Vulkan 1.3.215 and older, on past it; 1 turns it on.
+
 ## `tests/evo_peek_check.py`
 
 Builds and runs `tests/evo_peek_check.c` on `runtime/vk/vk_evo_peek.h`: the copy of each event-ordered queue's first
@@ -1094,7 +1117,10 @@ Builds and runs `tests/area_name_check.c`, `runtime/hle/area_name.h` alone: an a
 buffer is cut. Then statically: `runtime/hle/romfs.c` `romfs_open()` notes every file whatever the trace,
 `scene_note()` names the area with `perf_scene_name()` and keeps `perf_scene()` for the traced sessions,
 `runtime/diag/perf.c` `perf_scene_name()` sets the name and leaves the load stamp alone, and
-`runtime/vk/vk_device.c` reads the name for a lost device's line. No game files, any Python.
+`runtime/vk/vk_device.c` reads the name for a lost device's line. The watch of the game's current area
+(`area_watch_step()`): a new area counts on its second read in a row, text with other characters and a one-read blip do
+not, and a return to an area already visited is named; statically, every present calls `perf_area_watch()`, which reads
+`dbg_area()`, names the area traced or not, and makes the placement read a reserve. No game files, any Python.
 
 ## `tests/exit_order_check.py`
 
@@ -1136,6 +1162,30 @@ leaves (`CASES`: the mode, whether the queued line is in the file, whether a not
 | `terminate` | TerminateProcess | no note; the queued line may or may not have been written, the kill came while it gathered |
 | `platexit` | `plat_exit()` | the queued line (its hook writes the queue), no note |
 | `return` | main returns after `plat_exit_orderly()`, as `runtime/main.c` does after a tool mode | no note |
+
+## `tests/fast_clang_check.py`
+
+The CLANG64 clang of the build tools: the packages the toolchain lock takes for it
+(`launcher/toolchain.py` `resolve()` with `FAST_ROOTS` and `FAST_NOT_FOLLOWED`), and the check that chooses it for a
+build (`tools/make_game.py` `fast_choice()`). No game files, no network; `--cc` names a MinGW clang for the Windows
+cases (`C:\msys64\ucrt64\bin\clang.exe` when it is there). `windows-release.yml` runs it on Windows with the
+release's own UCRT64 clang.
+
+- `ResolveTest`: a made-up `clang64.db` laid out as MSYS2's since `libc++` 23.1.6-2, where `libc++` holds no DLL and
+  depends on `libc++-runtime`, which provides `cc-libs`. The lock follows clang's dependencies to `libc++-runtime`
+  and `libunwind`, and not to `lld`, `llvm-tools`, `headers`, `crt`, `compiler-rt` or `winpthreads`. UCRT64's
+  resolution is as before.
+- `MissingDllsTest`: made-up PE files (`pe_file()`: a PE32+ header and one `.idata` section with the import
+  descriptors and names). `missing_dlls()` names the DLL no file in the folder holds and the file that loads it, also
+  two levels down; with a system folder, a Windows DLL counts only when it is there. A clang whose DLL is missing is
+  refused without running it.
+- `ProbeTest` (not Windows): shell scripts stand in for the two compilers. The same version is used; another version,
+  an exit code, a compiler that does not start and one that does not answer within `CLANG_PROBE_S` (made 1 s) are
+  refused with the reason.
+- `ExitCauseTest`: `exit_cause()` names STATUS_DLL_NOT_FOUND, signed or not, and a POSIX signal.
+- `WindowsTest` (Windows, with `--cc`): a program built against a DLL that is then deleted. `clang_ident()` gets its
+  0xC0000135 back well within the probe's time, which a system error dialog left open would not allow;
+  `fast_choice()` refuses it by the DLL's name before running it, and accepts the working UCRT64 clang.
 
 ## `tests/fatal_exit_check.py`
 
@@ -1511,8 +1561,8 @@ No GPU, no game files, any Python.
   after the last slow one, with a quiet time of 5 s, starts over.
 - With quiet 0 a fast freeze starts the doubling over (the rule of 0.10.1).
 - The backoff holds the passes until `hold_until`.
-- An area load holds the passes while the texture pool loads, and the hold lasts after it ends; an area's load
-  (`perf_scene`) 1 s ago holds, one 4 s ago does not (a hold of 3 s). A hold of 0 never holds for loads.
+- The texture pool's load holds the passes while it loads, and the hold lasts after it ends (3 s); long after it they
+  run, nothing else holding them. A hold of 0 never holds for loads.
 
 ## `tests/fs_file_use_check.py`
 
@@ -2053,8 +2103,10 @@ What it covers, in the order of the file:
   in the past). `CountingContext` is a client `SSLContext` that counts its handshakes.
 - `tar_bytes()`: a tar (zstd-compressed when the standard library has zstd, else gzip) of {name: bytes}.
 - `fake_repo()`: a pacman repository with the ten root packages (each holding one of `make_game.py`'s required
-  files), one dependency and one name provided by another package. `fake_fast_repo()`: the CLANG64 packages
-  `toolchain.FAST_PACKAGES` names, in `folder/clang64`.
+  files), one dependency and one name provided by another package. `fake_fast_repo()`: CLANG64 packages in
+  `folder/clang64` (`FAKE_FAST`) laid out as MSYS2's: `libc++` holds only the import library and headers and depends
+  on `libc++-runtime`, which holds `libc++.dll` and provides `cc-libs`; clang also depends on `lld` and `headers`,
+  which the lock leaves out. `FAKE_FAST_LOCKED`: the packages the lock takes, in order.
 - `compiled_sleeper()`: an executable compiled from a C program that sleeps for a number of milliseconds and exits
   with a code, with the ucrt64 clang or a clang on `PATH`; False without one. It stands in for the game under a name
   that no game runner watches.
@@ -2125,7 +2177,8 @@ What it covers, in the order of the file:
   checkout, the Python's path written short in the log. Resolution takes a dependency with a version constraint and
   resolves `vulkan` to its provider once; the install leaves documentation out; with cached package files a second
   install downloads nothing. CLANG64's clang goes into `msys64/clang64` when its version matches UCRT64's:
-  `clang.exe`, the DLLs and its headers only.
+  `clang.exe`, the DLLs and its headers only; the lock follows clang's dependencies to `libc++-runtime` and its
+  `libc++.dll`, and leaves out the linker and the headers clang depends on.
 - `NetTest`:
   - A connection reset (WinError 10054 during Gather Build Tools) or a server error is tried again; a 404 is not.
     When every try failed the last error goes up.
@@ -3555,6 +3608,15 @@ builds and runs it. No game files.
   layout's name, and the step toward a clicked tab. A walk to a clicked tab stops when the page goes the other way
   (the player's own L or R), not on its own steps.
 
+## `tests/mesh_cs_shader_check.py`
+
+Builds the probe's own mesh and task programs (`runtime/shaders/meshfb_probe_m.mesh`, `meshfb_probe_t.task`) with
+glslc as `tools/build_shaders.py` does. They declare MeshShading and not Shader. Then it runs `runtime/gfx/mesh_fb.c`
+`meshfb_mesh_cs()` and `meshfb_task_cs()` on them. The compute modules must declare Shader and drop MeshShading.
+spirv-val (Vulkan 1.2) must not find the memory model without Shader, as it did before the fix ("requires one of these
+capabilities: Shader"). Names of the removed entry function's locals, which the converter keeps (see `runtime/gfx/mesh_fb.c`
+`convert()`), are reported and allowed. Needs clang, glslc and spirv-val; no GPU, no game files.
+
 ## `tests/mesh_fb_hold_check.py`
 
 Builds and runs `tests/mesh_fb_hold_check.c` on `runtime/gfx/mesh_fb_hold.h`, the table behind the mesh fallback's
@@ -3570,6 +3632,20 @@ game's memory has them (0x59220f600 and 0x26d876000).
 - The present count's 24 bits wrap (77 hours at 60 fps): the hold counts across the wrap. The highest address the
   game's memory has keeps its bits above the count.
 - Every index is inside the table, and a field of records (256 records of 12 bytes) spreads over it.
+
+## `tests/mesh_fb_identity_check.py`
+
+Whether the mesh fallback's compute modules of the translator's programs are bit for bit what a reference
+`runtime/gfx/mesh_fb.c` makes (`--ref`, default `v0.30.0-rc.1`), so that a change to the converter does not make
+drivers compile them again.
+- **Its input:** a shader cache pack (`--pack`, game data: run by hand). Without one it says it is skipped and
+  passes. It writes the task and mesh inputs and their translations under `build/test/mesh_fb_identity`.
+- **Matching:** a translation is found by its key, sha256 of "TKSK", the key version, the translator identity mixed
+  with the host options (`--host`, `runtime/gfx/gfx_shader.c` `host_text()`, default a RADV bench's) and the input id.
+- **The comparison:** it builds a small converter from the reference's `mesh_fb.c` and one from the working tree's,
+  converts every pair with both and compares the modules.
+- **Results** (2026-12-04, the bench's 520 translations): 520 of 520 identical to 0.29.0 and 0.30.0-rc.1 with names
+  kept; 0 of 520 with 0.30.0-rc.2's converter.
 
 ## `tests/mesh_invariant_check.py`
 
@@ -3783,6 +3859,12 @@ the string `DESCRIPTION`. `main()` builds one synthetic layer -> controller -> p
 engines. The samples are the selected 60 Hz video's millisecond-rounded PTS at different redraw rates: pauses,
 repeated pictures and skipped pictures must follow PTS, never the redraw count; the last ones hold a picture and then
 start a new movie.
+
+## `tests/mvobj_fs_check.py`
+
+Runs `tools/make_mvobj_fs.py` in memory and puts input locations 0, 13, 15 and 31 in its Location word, as
+`runtime/vk/vk_exec_draw.c` does. Each module must pass spirv-val (Vulkan 1.1, as `tools/build_shaders.py` targets the
+runtime's shaders). Before the vector condition, every location failed it on the `OpSelect`. Needs spirv-val.
 
 ## `tests/nvidia_cache_check.py`
 
@@ -4979,6 +5061,14 @@ gives the actor the paired entry of last frame belongs to, -1 when the entry is 
 - The palette changes size. A key that was not drawn, and one in an empty list.
 - `skin_near`: every bone's translation within the limit; a turned bone at the same place.
 
+## `tests/small_vram_check.py`
+
+Builds and runs `tests/small_vram_check.c` on `runtime/vk/vk_small_vram.h`, the small VRAM rule's decision
+(`runtime/vk/vk_memory.c` `vk_mem_small_vram()`): an unset switch, an empty one and "auto" follow the budget; 0 and 1
+win over it; auto is on at 3,248 and 4,096 MiB and off above, and off without a budget; under the rule no mirror goes
+over the budget, without it one does while the mirrors stay within half the budget (the edge at 1,624 MiB of 3,248);
+a share of 0 admits nothing. No game files, no GPU.
+
 ## `tests/span_cap_check.py`
 
 Builds and runs `tests/span_cap_check.c` on `runtime/vk/vk_span_cap.h`: the largest dma-buf span is the least of
@@ -5064,7 +5154,10 @@ while nobody reads it (`runtime/gfx/gfx_shader.c`, "SPIR-V at rest"). No GPU, no
 - The single-thread checks walk one store through its states: plain, pinned, packed (the frame made, checked and the
   plain copy freed), decoded back by a pin bit for bit, idle again (only the plain copy goes, the frame stays), and its
   FNV-1a read from a compressed store without a decode. A reader that arrives while the packer encodes keeps the plain
-  copy.
+  copy. The boot's path: a pack with no wait leaves the frame alone; two readers share one decode, the first unpin with
+  `spv_unpin_drop()` keeps the copy for the other, the last one drops it and stamps the use, and a later reader decodes
+  again; a store without a frame never loses its plain copy. In the stress check half of the readers' unpins are
+  `spv_unpin_drop()`, and two packers run at once, as the prewarm's and the background pass do.
 - The stress check runs reader threads that pin random stores and compare every word against the original (holding
   some pins across a time slice), while a packer thread packs every store as soon as nobody holds it; no reader may
   ever see other words, every pin must be given back, and the final state still gives back the original.
@@ -5566,6 +5659,19 @@ thread and the hook is what is checked. A failed read is counted as a failure; t
 so the last threads leave their start function and the system lets go of them. `rt_log()` takes the platform layer's
 lines. No game files, no GPU.
 
+## `tests/thread_stack_check.py`
+
+Builds `tests/thread_stack_check.c`, a program that holds the game's 59,400 bytes of static TLS, and runs it alone and
+with a preloaded library of 16 KiB of initial-exec TLS (Linux only; skipped elsewhere):
+
+- `runtime/platform/thread_stack.h`: no size stays 0; a TLS block rounds to its alignment; `thread_stack_for()` gives at
+  least the size, the TLS and the slack, on a page.
+- `thread_stack_static_tls()` counts at least the program's own block.
+- A raw 64 KiB stack: says whether glibc makes the thread and how much stack is left (the defect it shows: "the thread is
+  never made" or "too little stack for a 4 KiB buffer and a log line").
+- The size from `thread_stack_for()`: the thread is made with at least the 64 KiB asked below its first frame and runs
+  48 KiB of 4 KiB buffers and formatted lines.
+
 ## `tests/tracker_api_check.py`
 
 Builds `tests/tracker_api_check.c` (`runtime/diag/tracker_api.c` over the real platform layer, with a guest memory of
@@ -5744,6 +5850,17 @@ blanked code `extern "C"` reads as `extern " "`. `functions()` returns [(name, b
 defined; `calls()` [(line, enclosing function)] of each call of a callee, its definition's own head and declarations
 left out; `call_offsets()` the offsets of each call of a callee between two places.
 
+## `tests/upscaler_wait_check.py`
+
+Reads `runtime/vk/vk_dlaa.c` and `runtime/vk/vk_exec.c` (no build, no GPU):
+- `vk_dlaa_upscaler()` calls `vk_exec_upscaler_wait()` before it reads `D.` and before `prebloom_upscaler()`,
+  `mv_pass()` or `evaluate()`;
+- the `PW_` kinds and `pw_name` match one for one, with `PW_UPSCALER` named "upscaler";
+- `vk_exec_upscaler_wait()` waits for the groups (`group_wait(PW_UPSCALER, 1)`) when the thread is behind;
+- `pipe_op()` still lets a dispatch go past the workers, which is why the wait is there.
+
+It fails on the source before the wait, with the first three.
+
 ## `tests/usnap_concurrency_check.py`
 
 Builds the real `runtime/vk/vk_usnap.c` concurrency probe (`tests/usnap_concurrency_check.c`) on Linux, with optional
@@ -5802,6 +5919,19 @@ when the GPU runs this draw, in stream order) and `read` (the value the draw rea
 who steps first, and returns the value the reader's draw read; with `expect_right` the read must be the stream
 order's value, else the case is the known open one and must read wrong.
 
+## `tests/val_count_check.py`
+
+Builds and runs `tests/val_count_check.c` on `runtime/vk/vk_val_count.h`, the validation messages counted by kind
+(`runtime/vk/vk_device.c` `debug_cb()`):
+
+- a kind of 282 messages (the old layer's maximal-reconvergence error) keeps only `VAL_PER_KIND` for the log, and a kind
+  that comes after it still keeps its own;
+- a message without a name and one with an empty name are the same kind; the same name with another id is another;
+- the order by count, the error counts;
+- past `VAL_KINDS` kinds a new kind is only counted, and a known one goes on counting.
+
+No GPU, any Python.
+
 ## `tests/validate_shader_cache_test.py`
 
 `tools/validate_shader_cache.py` on a fake shader cache: the entries the game would refuse (a cut or zero-filled
@@ -5816,6 +5946,15 @@ its instructions are OpCapability Shader (17), OpMemoryModel Logical GLSL450 (14
 OpReturn (253), OpFunctionEnd (56). `cut_module()` is a module whose last instruction says three words and has one:
 what a write cut short leaves. The cut cases: not a whole number of words, and a last instruction that runs past the
 end.
+
+## `tests/view_usage_check.py`
+
+Builds and runs `tests/view_usage_check.c` on `runtime/vk/vk_view_usage.h`. `view_usage_without_storage()` must:
+- take `STORAGE` out of a render target's usage for a view in a format that cannot be a storage image, and keep the
+  other usages (sampled, colour attachment, feedback loop);
+- leave alone a view in a storage format, an image without `STORAGE`, and a view that has a usage chained already.
+
+No GPU, any Python.
 
 ## `tests/vk_layers_check.py`
 

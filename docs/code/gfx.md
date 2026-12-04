@@ -96,13 +96,16 @@ Implemented by `runtime/gfx/gfx_shader.c`.
   `identities.txt` lists): 32 bytes, all zero when there is no translator. `runtime/vk/vk_pipeline.c` stamps the
   pipeline cache files with it (`cache_stamp_check`).
 - `gfx_shader_carries()`: 1 when the shader cache's carry is on and lists the translator id among the previous ones it
-  holds translations of. A preparation carries nothing whatever this says (`C.suspended` in `gfx_shader.c`).
+  holds translations of. A preparation carries nothing whatever this says (`C.suspended` in `gfx_shader.c`). A refused
+  translator (`runtime/gfx/carry_refuse.h`) is not among them, so the pipeline cache stamped with it is moved, not
+  carried (`runtime/vk/vk_pipeline.c` `CACHE_STAMP_MOVE`).
 - `gfx_shader_load_input()`: by input id from memory or disk; `xlate` 1 also translates it from its stored inputs.
   NULL if absent.
 - `gfx_shader_prewarm()`, the boot prewarm: `out[i] = gfx_shader_load_input(iids[i], 1)` on `threads` threads with up
   to `procs` translators, then every other stored input not cached under this translator is translated (one that a
   previous translator's translation serves is left to `gfx_shader_carry_start`'s pass). It logs progress and the total.
-- `gfx_shader_carry_start()`, after the boot prewarm of a game run (`runtime/boot.c`): when the shader cache holds
+- `gfx_shader_carry_start()`, after the boot prewarm of a game run (`runtime/boot.c`), also when the cache holds only
+  refused translators (`C.bad`), to drop them: when the shader cache holds
   translations of a previous translator (`NX2SARIA_SHADER_CARRY`), it starts the background pass that translates them
   again under the current one for the next start and then drops the old ones.
 - `gfx_shader_prewarm_progress()`: how far the running (or last) `gfx_shader_prewarm` is: shaders done of total, and
@@ -574,7 +577,9 @@ follows `tools/shader_census.py`.
   (`gfx_shader_set_host()`); `suspended`, a preparation runs and everything is translated anew; `noted`,
   `identities.txt` names the current identity first, or will; `dropped`, the identities the pass found nothing of
   (under `ids_lock`); `served`, the shaders served from a previous translator this session; `refused`, the previous
-  translations not used (`carry_usable()`). `ids_lock` guards the rewrites of `identities.txt` and `C.dropped`.
+  translations not used (`carry_usable()`). `bad` the identities in `identities.txt` that `runtime/gfx/carry_refuse.h`
+  refuses, `n_bad` their count and `bad_eff` their cache keys' identities, mixed with the host options as `prev_eff`.
+  `ids_lock` guards the rewrites of `identities.txt` and `C.dropped`.
 
 ### `pack_open()` `pack_find()` `pack_read()`
 
@@ -625,7 +630,9 @@ locals) are mixed into the translator identity, so they get their own cache keys
 - `ids_parse()`: the identities of the text `f` (may be NULL) into `out`; it returns their count. Lines that are no
   identity are skipped, and a repeated line counts once.
 - `ids_load()` (from `init_paths()`): the previous identities, and whether the current one is first already
-  (`C.noted`: then there is nothing to write).
+  (`C.noted`: then there is nothing to write). An identity `carry_refused()` names goes to `C.bad`, not `C.prev`, so
+  no lookup ever serves its translations, and a line at each start says so. `NX2SARIA_TEST_CARRY_REFUSE` (64 hex
+  digits) refuses one more identity, for a test with a cache of the current translator's.
 - `ids_write()` rewrites `identities.txt` from what it holds now: the current identity first when a translation under
   it was stored or read (`C.noted`), then the others in their order, without the ones the pass dropped. The file is
   read again first, so an identity another process wrote meanwhile stays.
@@ -934,6 +941,33 @@ translation that `carry_usable()` refused serves after all, the last resort. Dra
 numbered from 32768 up are wrong, where without it every draw of the shader would be skipped, or a compute dispatch
 left out, for the whole session. It enters the memory cache, so the lookups' memory step serves it from then on. NULL
 when none has one. `carry_has_iid()`: whether the cache holds a previous translator's entry of input `iid`.
+
+### `boot_tight()`, `boot_pack()`, `gfx_shader_spirv_unpin()`
+
+The boot (`NX2SARIA_SHADER_COMPRESS_BOOT`, default 1, with SPIR-V at rest on): from the start until the world clock starts
+(`runtime/pacing/frame_rate.c` `frame_step_world_us()`, the first frame with the player in an area). On a bench boot of
+2026-12-03 the prewarm raised the process's commit by 1,157 MB of plain SPIR-V, and the first pass of `zpass_main()`
+compressed it (1,121.7 MiB to 296.5 MiB) only after the arrival in the area, 37.6 s after the start: the boot's
+prebuild and the first area load keep pinning shaders, so none was idle for its seconds. On Windows the game's heap
+(6.9 GB) and its first physical maps are committed in that window, where 35% of the physical-map commit fatals of
+0.27.0 came.
+
+- `boot_pack()`: a `warm_worker()` packs each shader it read or translated, with no wait (its own `SpvPacker`), so the
+  prewarm leaves frames alone. The prewarm's line says how many (this call's, as the prewarm can run twice), the bytes
+  before and after, and the time on its threads. A shader first loaded elsewhere before the world clock starts (at a
+  draw) has no frame until the background pass makes one, and its copy is not dropped early.
+- `gfx_shader_spirv_unpin()`: while the boot is tight, the last reader's unpin drops the plain copy at once
+  (`runtime/gfx/spv_store.h` `spv_unpin_drop()`). The boot's pipelines read most of these shaders again, and without it
+  each read would leave its decoded copy until the shader was idle. A shader read by several pipelines in a row is
+  decoded each time: about 60 us for a mean module.
+- `gfx_shader_exit_log()`: at exit (`runtime/gfx/gfx_present.c` `rt_exit_steps()`), the decodes made from the first
+  game frame on (`zpass_count_decode()` counts them once the world clock runs), by thread: the render thread, the replay
+  thread, and the pipeline workers with the other threads, each with its time and the longest. A shader compressed at
+  the boot and first read in play is decoded where that read happens, so a pipeline the drawing thread builds in play
+  shows here. One line; nothing per decode.
+- `zpass_main()` logs once, within a pass (2 s) of the world clock's start, how many plain copies went at their last
+  reader and how many decodes were made until then, those on the drawing threads apart with the longest: the cost of
+  the early drops.
 
 ### `zpass_main()` `zpass_idle_ms()` `zpass_kick()` `spv_held()`
 
@@ -1257,6 +1291,17 @@ the answers under `rec_io`, so no append happens meanwhile.
   pass ran before), the whole pack is not copied a second time; the pass after the swap prunes what it left in. The
   data starts at 16 + the index's bytes; the buffer is written out when it is full, and between writes on-demand
   translation goes first.
+- `carry_drop_bad()`, before the pass: for each refused identity, every stored input's entry under it
+  (`carry_refuse_scan()`, `bad_present()`, `bad_drop()`): its `.spv` and `.res.json`, and the `.use` of its program
+  (the input is read to learn the program's code hash, once per program; like the pass, each read waits while
+  on-demand translation runs or is queued, `carry_wait()`). A refused identity is not a previous one, so the boot
+  prewarm translates the inputs only it had (`warm_worker()`'s "other stored inputs" skip only those a served previous
+  translator has): the first start after it is refused translates them again before play, as after a translator change
+  with the carry off. Files of it the scan cannot find (an entry with only one of its two files, a `.use` whose input
+  does not read) stay on the disk, unreachable, as with `carry_prune_one()`. The line "refused the translations of
+  translator X (known to crash a graphics driver): N entries" counts them. An identity none of whose files remain
+  (packed ones stay until the pruned pack is in place) leaves `identities.txt` at the end of the pass; until then it
+  stays listed, refused, so a start before the swap finds what is left.
 - `carry_main()` first deletes a copy an earlier process did not finish. It lists the stored inputs a previous
   translator has an entry of. `req_init()` and `in_load()` run at normal priority: `req_init()` takes the cache lock
   the render thread reads under. An input the current translator has already is covered. Then come the entries the pass
@@ -1369,15 +1414,16 @@ The steps:
 6. `prof_write`: "frametime: exit" and the stutter map; `plat_exit` runs no atexit handlers.
 7. `session_summary_exit`: `logs/session-summary.json`, from the session's frame times `prof_write` closed.
 8. `vk_mem_exit_log`: the memory report's ranking of the session.
-9. `heap_retry_exit_log`: the model heaps' retries of the session.
-10. `changebank_hold_exit_log`: the neighbouring map preloads held.
-11. `camera_clearance_exit_log`: what the camera's clearance loaded.
-12. `cheats_exit_log`.
-13. `pause_tab_exit_log`: the pause menu's settings tab's session (`runtime/ui/pause_tab.c`), with it on.
-14. `vk_exec_mfb_batch_exit_log`: the mesh fallback batch's totals (`runtime/vk/vk_exec_draw.c`), with it on.
-15. `logq_flush`: the lines so far on the disk before the slow part; the queue stays on.
-16. `vk_pipeline_save_exit`.
-17. `fs_save_flush`, last: a Commit started since `fs_save_wait` finishes, and one after this is refused.
+9. `gfx_shader_exit_log`: the SPIR-V decodes made in play, by thread.
+10. `heap_retry_exit_log`: the model heaps' retries of the session.
+11. `changebank_hold_exit_log`: the neighbouring map preloads held.
+12. `camera_clearance_exit_log`: what the camera's clearance loaded.
+13. `cheats_exit_log`.
+14. `pause_tab_exit_log`: the pause menu's settings tab's session (`runtime/ui/pause_tab.c`), with it on.
+15. `vk_exec_mfb_batch_exit_log`: the mesh fallback batch's totals (`runtime/vk/vk_exec_draw.c`), with it on.
+16. `logq_flush`: the lines so far on the disk before the slow part; the queue stays on.
+17. `vk_pipeline_save_exit`.
+18. `fs_save_flush`, last: a Commit started since `fs_save_wait` finishes, and one after this is refused.
 
 ### `gfx_window_closed()`
 
@@ -2361,6 +2407,18 @@ word count. `is_decl()` says an opcode is a type, constant or global variable de
 - Pass 2 writes the module again without the old entry function, the MeshShading capability and the
   SPV_EXT_mesh_shader extension. In the OpEntryPoint every global variable is its interface (SPIR-V 1.4); the name is
   "main" (0x6e69616d). In a mesh module, main and what it calls read the workgroup id from the private variable.
+- MeshShading implies Shader. A module that declares only MeshShading gets Shader in its place: the probe's own programs
+  (`runtime/shaders/meshfb_probe_*`, built by glslc) did not have it, and their compute modules broke the rule that the
+  memory model needs Shader (`VUID-VkShaderModuleCreateInfo-pCode-08737` under the validation layer, six in the
+  `--probe-meshfb` runs). The translator's modules declare Shader themselves.
+- Names (`OpName`) go only with the ids pass 2 removes; the others stay.
+  - **Why:** the game's modules converted here stay bit for bit what earlier versions made, so a driver's cache keeps
+    their pipelines across an update. `tests/mesh_fb_identity_check.py` checks this against a reference `mesh_fb.c`
+    (520 of 520 of the bench's translations, against 0.29.0 and 0.30.0-rc.1).
+  - **0.30.0-rc.2** left every name out: the same 520 came out 120 to 250 bytes smaller, each one a module the
+    driver compiled again.
+  - **The probe's programs:** glslc's also name the old entry function's locals, which stay named after it is gone. A
+    driver ignores such names; spirv-val reports them, and `tests/mesh_cs_shader_check.py` allows them.
 
 ### `meshfb_vs()`
 
@@ -2806,6 +2864,24 @@ function, one return, and the interface or the store it looks for found exactly 
 - `spirv_water_absorption()`: NMax(distance, 0): a negative distance through the water must not turn the dimming into a
   gain.
 
+## `runtime/gfx/carry_refuse.h`
+
+The translator identities whose translations the carry never serves: a translation of theirs has made a graphics
+driver crash. `tests/carry_refuse_check.py` runs this file alone.
+
+- `carry_refused_ids`: the translator of 0.29.0-rc.5 and rc.6 (the shader translator change reverted in 0.29.0-rc.7),
+  as the Windows release (`4cef6dbc…`) and the Linux one (`692216b8…`) name it in `bin/nx2navi_xlate.id`. Its
+  translation of a compute shader made AMD's Windows driver 2.0.279 (Polaris) fault reading address 0x10
+  (`amdvlk64.dll+0x20e85xx`) while it built the pipeline. A player who played that release and then a later one had
+  the carry serve its translations of the shaders first met there, and the game ended at every start in the boot's
+  compute prebuild, before the background pass could translate them again (0.30.0-rc.2, 2026-12-04: four starts on one
+  RX 580). The identities are the ones the release files carry; a source identity of `tools/build_xlate.py` differs.
+- `carry_refused()`: whether `id` is one of them, or `extra` (the test hook; NULL for none).
+- `carry_split()`: the identities of `identities.txt` without the current one: refused ones to `refused`, the others
+  to `prev` in their order; it returns how many went to `prev`.
+- `CarryRefuseOps` and `carry_refuse_scan()`: for each stored input, the key under `eff`; an entry present there is
+  dropped. It returns the count.
+
 ## `runtime/gfx/spv_store.h`
 
 A translated shader's SPIR-V that is kept zstd-compressed while nobody reads it ("SPIR-V at rest" in
@@ -2825,8 +2901,18 @@ Lock rules, which make a reader never see a buffer swapped or freed under it:
   copy it holds cannot be freed before its unpin;
 - `z` is set once, by the packer, before any plain copy is dropped, and stays until `spv_store_free()`: a reader that
   found `plain` NULL under the lock decodes `z` outside it;
-- one packer per owner at a time (the owner's own lock around its passes): `spv_pack_begin()` and `spv_pack_end()` of
-  one store pair up, and nothing else drops plain copies.
+- two encoders never work on one store: `spv_pack_begin()` returns an encode only with `pins` at 0 and `z` unset, and
+  pins the store for it until `spv_pack_end()`, so another packer (the owner's background pass, or
+  `runtime/gfx/gfx_shader.c` `boot_pack()` on the prewarm's threads) sees it pinned or framed. `spv_pack_begin()` and
+  `spv_pack_end()` of one call pair up; `z` is installed once, only while unset;
+- a plain copy is dropped under the lock with `pins` at 0 and `z` set, by `spv_pack_end()` or by `spv_unpin_drop()`.
+  With no idle wait, `spv_pack_end()` takes the time after the encode: a reader that came and went during the encode
+  stamped a later use, and an earlier time would keep the copy.
+
+`spv_unpin_drop()`: an unpin that also frees the plain copy when it was the last reader and the frame exists (a store
+without one keeps it), for
+`runtime/gfx/gfx_shader.c` `gfx_shader_spirv_unpin()` while the boot is tight. The same rule as the packer's drop: under
+the lock, only with `pins` at 0, so a reader that pins after it decodes the frame again.
 
 Two readers that find the frame alone both decode it; the first one to come back installs its copy and the other frees
 its own. The frame is checked by decoding it before the plain copy may go (`spv_pack_encode()`), so a store never holds

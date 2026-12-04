@@ -264,7 +264,10 @@ address and the word below the module dispatch to nothing.
 
 The memory SVCs without modules: heap, physical memory in the alias region, a stack move, QueryMemory, GetInfo. The
 over-limit request is one page more than the whole pool (GetInfo 6), so it is over the limit whatever the title's pool
-is.
+is. Then the host reads' check on the heap and on a page of the gap after the alias region, which QueryMemory calls
+Code: `mem_readable()`, `mem_read_hold()` and `mem_readable_held()` (under `mem_read_hold_map()`) must take the heap
+and refuse the gap (`runtime/memory.c` `gap_readable()`), so a stale pointer of the game's into a gap reads nothing
+instead of faulting. Its `mem: a readability check of ...` line shows in the selftest's output.
 
 ### `probe_crash()`
 
@@ -715,8 +718,6 @@ timing (the waits of the render thread). How to read its lines: [performance.md]
   snapshot, and starts one named `name` (the input script's `MARK` lines, `runtime/input/input.c`). `perf_scene()` notes
   an area's load (`runtime/hle/romfs.c`, the area's static placement file) and takes the memory snapshot once no area
   has loaded for 10 s.
-- `perf_area_load_ns()`: `plat_now_ns()` of the last `perf_scene()`, 0 before the first. `perf_scene()` runs only with
-  `NX2SARIA_TRACE=perf` or the stutter map (`runtime/hle/romfs.c` `scene_note()`), so elsewhere it stays 0.
 - `perf_scene_name()`: an area's name alone, in every session, for a lost device's fatal line.
 - `PerfSizes` and the "mem: sizes" lines (`runtime/diag/perf.c` `sizes_log()`): the entries and bytes of the caches,
   pools and tables no other line gives, every 600 presents and with each memory snapshot. Each subsystem's `*_sizes`
@@ -3225,12 +3226,14 @@ hold the passes back:
   `FRZ_BACKOFF_MAX_NS`. The doubling starts over once `quiet_ns` pass without a slow freeze (`quiet_ns` 0: at the first
   fast freeze, the rule of 0.10.1, under which a slow freeze came every 250 ms for seconds after a load, fast ones
   between them).
-- While the texture pool makes an area's textures, and for `load_hold_ns` after that or after an area's load, no pass
-  runs (`load_hold_ns` 0: no such hold).
+- While the texture pool makes an area's textures, and for `load_hold_ns` after that, no pass runs (`load_hold_ns` 0:
+  no such hold). An area's load itself does not hold them: that hold read a stamp only the perf trace or the stutter
+  map set, so a traced session froze memory differently from a player's, and a bench A/B with the stamp on every load
+  (2026-12-04, G141) found nothing to gain: no slow freeze without it, the same frame times, 272 MB more working set.
 
 `FrzHold`: `hold_until`, the backoff holds the passes until then; `backoff`, the last hold's length, 0 for none since
-the doubling started over; `last_slow`, when the last slow freeze ended, 0 for none yet; `load_until`, an area load
-holds the passes until then.
+the doubling started over; `last_slow`, when the last slow freeze ended, 0 for none yet; `load_until`, the texture
+pool's last load holds the passes until then.
 
 ### `frz_freeze_done()`
 
@@ -3238,8 +3241,8 @@ A freeze ended at `t1` after taking `took` ns.
 
 ### `frz_load_hold()`
 
-Whether an area load holds the passes at `now`: `loading`, the texture pool is making an area's textures; `area_at`,
-when the last area load began (0: none).
+Whether the texture pool's load holds the passes at `now`: `loading`, it is making an area's textures; the hold lasts
+`load_hold_ns` after it ends.
 
 ### `frz_may_run()`
 

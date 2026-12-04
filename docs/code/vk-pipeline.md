@@ -93,6 +93,8 @@ Set up on first use, under `P.lock`.
 - `int fold`: the play file's content was merged into `P.cache`: saving `P.cache` removes the play file.
 - `int base_at_exit`: the start found no `pipeline-cache.bin`: the save at exit writes it (`cache_load()`).
 - `volatile uint64_t play_made`: pipelines this run compiled into play.
+- `volatile uint64_t cache_taken`: pipelines this run took from the cache files with the try that does not compile
+  (`pipe_create_in()`, `vk_pipeline_create_foreign()`); with `play_made`, what `play_counts_log()` reports.
 - `int pv_last`: `provokingVertexLast` enabled: NVN's default is the last vertex.
 - `VkShaderStageFlags sg32_stages`: stages that accept `requiredSubgroupSize` = 32 (0: not available).
 - `int reconverge`: modules with subgroup ops get MaximallyReconvergesKHR (`spirv_reconverge()`).
@@ -585,7 +587,8 @@ optimiser (`noopt_flag_for()`): a fragment library shared with vertex pipelines 
   a layout prepared when the layout is made instead of parsing write structs every draw. `NX2SARIA_DESC_TEMPLATE=0`
   keeps the write structs.
 
-`NX2SARIA_VK_DYN_VERTEX=0`/1 forces dynamic vertex input off or on. Default off on two drivers:
+`NX2SARIA_VK_DYN_VERTEX=0`/1 forces dynamic vertex input off or on (`runtime/vk/vk_dyn_vertex.h`
+`dyn_vertex_wanted()`). Default off on three drivers:
 
 - Intel's frozen Windows driver for its older integrated GPUs (UHD 630, Ice Lake: Vulkan 1.3.215 and older), which draws
   nothing with it.
@@ -599,7 +602,27 @@ optimiser (`noopt_flag_for()`): a fragment library shared with vertex pipelines 
   used the whole boot budget (`PREWARM_PIPE_MS`, 20 s) at every boot; with the vertex layout in the pipeline its third
   boot built 4,273 pipelines in 0.9 s. The price is more pipelines, one per vertex layout (787 records against 692 for
   that boot); records written with dynamic vertex input still prebuild, each for the layout of the draw that recorded
-  it. The RDNA 1 and 2 branch (`vk_caps.amd_sc`) is not measured and keeps dynamic vertex input.
+  it.
+- AMD's Windows driver for RDNA 1 and 2 (`vk_caps.amd_sc` with a 32-64 lane range: RX 5000 and RX 6000), with the
+  same failure.
+  - An RX 6700 on 0.12.1, three starts with dynamic vertex input:
+    - the play file was read whole and taken whole by the driver (1.2 MB read, 1.2 MB held);
+    - no shader was translated again, so the SPIR-V was the earlier start's;
+    - none of the recorded pipelines came from the file: 0 of 890, then 0 of 1,177, at about 490 ms each, 24 to
+      32 s of prewarm on 16 threads;
+    - its compute pipelines, which have no vertex input, came back in about 0 ms;
+    - after those starts the play file held 1.3 MB for about 1,200 graphics and 4,000 compute pipelines.
+  - In 30 days of telemetry (2026-12), every one of the 37 Windows machines with an RDNA 1 or 2 card built its recorded
+    pipelines again at every start, 20 to 60 ms each.
+  - GCN cards (RX 400, RX 500, Vega: 64 lanes only) share that driver branch and keep dynamic vertex input: on the
+    same driver version they took their pipelines from the file in 0.2 to 0.6 ms. Turning it off there would only cost
+    them a rebuild and one pipeline per vertex layout.
+  - With the layout in the pipeline, the same RX 6700 on 0.29.0-rc.9 (driver 26.10.1, 2,948 recorded pipelines):
+    - two starts with it dynamic took 0 of 2,948 from the file, at about 560 ms each, 89 s of prewarm;
+    - the first start without it built them all once, at 103 s of prewarm (13.6 s more, once);
+    - the next two took 2,948 of 2,948 from the file at 1.07 ms each, 0.3 s of prewarm;
+    - the boot's pipelines did not grow in number, 2,948 with either setting, since each record prebuilds for the
+      layout of the draw that recorded it.
 
 `NX2SARIA_VK_DYN_A2C=0`/1 forces dynamic alpha to coverage off or on. Default off on AMD's Windows driver branch for
 RDNA 2 and older (`vk_caps.amd_sc`), which applies alpha to coverage while the dynamic state says off: on an RX 590
@@ -937,6 +960,17 @@ The output:
 (`spirv_pool_rebind()`) and marked, and written to `<out>` when marked, for spirv-val. Prints the counts; 0 failures
 unless a file cannot be read or written.
 
+### `module_keep()`
+
+Under the validation layer, a module the layer reported on while `make_module()` created it is written to
+`validation-modules/<hash>.spv` beside the log (beside `pipeline-cache.bin` when the log is not a file, as when the
+error output is redirected to one), for `spirv-dis`, up to `MODULES_KEPT` (64) a run, with a line that names
+the file. The hash is FNV-1a of the words given to `vkCreateShaderModule()`, after every rewrite. It is the one the
+layer's messages carry, as "[shader module <hash>, <n> words]" (`runtime/vk/vk_device.c` `vk_validation_subject()`).
+The layer's messages about a module name no hash of their own. On the bench (layer 1.4.363) two errors of
+`VUID-VkShaderModuleCreateInfo-pCode-08737` (an `OpSelect` with a scalar condition and a vector result) could not be
+traced to a shader without it.
+
 ### `make_module()`
 
 The shader module of a translation, after the rewrites, in this order: `spirv_fixup()`, `spirv_pool_rebind()` and, with
@@ -967,6 +1001,13 @@ Where a shader's translation came from (`gfx_shader_origin`), for the log.
 
 The shaders of the pipeline this thread builds, for the crash notes (`runtime/platform/platform.h`
 `plat_crash_context()`): the first 8 bytes of each cache key, as `runtime/gfx/gfx_shader.c` names its cache files.
+
+### `pipe_name()`
+
+Under the validation layer, a pipeline just made (`pipe_create_in()`, the library links) is named by what
+`crash_note()` recorded for it on this thread (`crash_buf`, without "building "), through `runtime/vk/vk_device.c`
+`vk_debug_name()`. The mesh emulation's compute pipelines (`emu_compute()`) and the upscaler libraries' pipelines
+(`foreign_one()`) get fixed names.
 
 ### `binding_span()`
 
@@ -1127,6 +1168,13 @@ can be compared for a module or a state that changes between them.
 ### `fb_chain()`
 
 Chains `fb` into a create info's `pNext` (`next`: its current `pNext`). Returns what the create info's `pNext` becomes.
+
+### `play_counts_log()`
+
+With a play cache, one line after the boot prewarm and one at exit (`vk_pipeline_save_exit()`): the pipelines this run
+took from the cache files without compiling (`P.cache_taken`) and those it compiled into the play file
+(`P.play_made`), with the share taken. A start whose taken share stays near 0 while its files were read whole is a
+driver that does not give its pipelines back: the case of dynamic vertex input on AMD's drivers above.
 
 ### `fb_log()`
 
@@ -3093,7 +3141,8 @@ The save at shutdown (`vk_pipeline_shutdown()`), after `--probe-prewarm` and aft
 ### `vk_pipeline_save_exit()`
 
 The save as the process ends (window closed, the game's exit, a timed run's end): new builds wait while it waits up to
-`SAVE_WAIT_MS` for the running ones to finish (`cache_saving_at_exit`).
+`SAVE_WAIT_MS` for the running ones to finish (`cache_saving_at_exit`). The run's taken and compiled counts are logged
+first (`play_counts_log()`).
 
 - The boot's journal is closed first (`journal_close()`): an orderly end during the whole warm is not a driver crash.
 - The process ends without joining the library warm's workers: a warm still under way keeps how far it came. They stop
@@ -3130,7 +3179,9 @@ the disk each) ran on the present thread, and the render thread waited for it to
 ### `vk_pipeline_shutdown()`
 
 Stops the background builders (`lb_stop()`), drains the workers (`workers_drain()`: jobs point at layouts and Pipe
-entries freed here), saves, and destroys the pipelines, stage libraries, layouts and caches. The caches go under
+entries freed here), saves, and destroys the pipelines, stage libraries, the mesh emulation's entries (`emu_ents`),
+layouts and caches. The emulation's entries were left before: their compute pipelines outlived the device, and an
+entry keyed by a layout pointer could be found again after a new init. The caches go under
 `save_lock`: not while the autosave thread copies one.
 
 ### Self-test
@@ -3538,6 +3589,18 @@ refused a folder; `stopped`, `NVC_MAX_ENTRIES` or `NVC_MAX_DEPTH` came first.
 - `nvc_commas()`: 12345 as "12,345".
 - `nvc_size_text()`: the words after "library warm: " in the game's log: the folder and what it holds, in GB as the
   launcher's log counts (a gibibyte), and what the count missed.
+
+## `runtime/vk/vk_dyn_vertex.h`
+
+### `dyn_vertex_wanted()`
+
+Whether pipelines take their vertex layout as dynamic state (`VK_EXT_vertex_input_dynamic_state`), given
+`vk_dyn_vertex` (`NX2SARIA_VK_DYN_VERTEX`; unset or empty: the default), the device's vendor and Vulkan version, and
+`vk_caps.amd_llpc` and whether the device is RDNA 1 or 2 on AMD's other Windows driver (`dyn_vertex_rdna12()`:
+`vk_caps.amd_sc` with subgroup size control over a range that holds 32; GCN runs 64 lanes only). Off by default on
+Intel's Windows driver for its older integrated GPUs, AMD's LLPC driver and RDNA 1 and 2; on for GCN. `why` is the
+reason for the start line (`vk_pipeline: dynamic vertex input off (...)`). The cases are under
+"`NX2SARIA_VK_DYN_VERTEX`" above; `tests/dyn_vertex_check.py` checks them.
 
 ## `runtime/vk/vk_mesh_path.h`
 

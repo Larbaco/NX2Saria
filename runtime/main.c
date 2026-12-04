@@ -552,10 +552,22 @@ static void check_memory(void) {
           "MapPhysicalMemory beyond the pool is not LimitReached");
     mem_query(RT_HOSTFN_BASE + 0x40, &q);
     CHECK(q.state == 0x10 && q.base == RT_HOSTFN_BASE, "QueryMemory on the host-function window");
-    mem_query(g->alias.base + g->alias.size + 0x1000, &q);
+    uint64_t gap = g->alias.base + g->alias.size + 0x1000;
+    mem_query(gap, &q);
     CHECK(q.state == 3 && q.base == g->alias.base + g->alias.size, "QueryMemory on host memory");
+    CHECK(mem_readable(heap, 8) && !mem_readable(gap, 8), "mem_readable on the heap and on a gap");
+    int held = mem_read_hold(gap, 8);
+    if (held) mem_read_release();
+    CHECK(!held, "mem_read_hold holds a gap");
+    CHECK(mem_read_hold(heap, 8), "mem_read_hold refuses the heap");
+    mem_read_release();
+    mem_read_hold_map();
+    int heap_held = mem_readable_held(heap, 8), gap_held = mem_readable_held(gap, 8);
+    mem_read_release();
+    CHECK(heap_held && !gap_held, "mem_readable_held on the heap and on a gap");
     CHECK(mem_set_heap_size(0, &heap) == 0, "SetHeapSize 0");
-    printf("memory: heap, physical memory, stack move, QueryMemory, GetInfo: %s\n", failures > before ? "FAIL" : "ok");
+    printf("memory: heap, physical memory, stack move, QueryMemory, GetInfo, readability: %s\n",
+           failures > before ? "FAIL" : "ok");
 }
 
 static int selftest(void) {
@@ -839,6 +851,8 @@ static int main_run(int argc, char **argv) {
             rt_log("console: QuickEdit off; closing the console ends the game as its window does");
         mem_start_note(0);
         stderr_log_start();
+        char ts_note[320];
+        if (plat_thread_stack_note(ts_note, sizeof ts_note, 0)) rt_log("platform: %s", ts_note);
         session_summary_start();
         hang_watch_start();
         cfg.boot = cfg.seconds > 0;

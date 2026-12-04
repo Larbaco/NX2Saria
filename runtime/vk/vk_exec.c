@@ -105,7 +105,7 @@ static void replay_counts_flush(void) {
     memset(&replay_counts, 0, sizeof replay_counts);
 }
 static _Thread_local int rw_behind;
-enum { PW_NEXT, PW_OP, PW_HOOKS, PW_TURN, PW_TEX, PW_SPLIT, PW_END, PW_DONE, PW_N };
+enum { PW_NEXT, PW_OP, PW_HOOKS, PW_TURN, PW_TEX, PW_SPLIT, PW_END, PW_UPSCALER, PW_DONE, PW_N };
 static void group_wait(int why, int help);
 static void group_drain(VkExec *ex, int why);
 static _Thread_local const op_hdr *rw_op;
@@ -1690,7 +1690,7 @@ typedef struct {
 } RwWorker;
 
 static const char *const pw_name[PW_N] = {"next group", "op", "pass hooks", "turn", "texture entry", "split",
-                                          "submission end", "done before"};
+                                          "submission end", "upscaler", "done before"};
 
 static struct {
     int n;
@@ -1853,10 +1853,13 @@ static void rw_init(void) {
     if (RW.small > 0)
         rt_log("vk: a group of %d draws or more goes whole to one replay worker (NX2SARIA_REPLAY_SMALL)", RW.small);
     else RW.small = 0;
-    if (RW.pipe)
+    if (RW.pipe) {
         rt_log("vk: groups of %d draws or more are recorded by %d replay worker%s while the submitting thread goes on "
                "past them, %d at once at most (NX2SARIA_REPLAY_WORKERS, NX2SARIA_REPLAY_PIPE)", 2 * CHUNK_DRAWS, RW.n,
                RW.n > 1 ? "s" : "", RW.pipe);
+        rt_log("vk: the upscaler waits for the replay workers to finish the draws before it, so it reads what those "
+               "draws collected (the per-object motion list, the upscaler's inputs) whole");
+    }
     else if (RW.n)
         rt_log("vk: groups of %d draws or more are recorded by %d replay worker%s and the submitting thread "
                "(NX2SARIA_REPLAY_WORKERS)", 2 * CHUNK_DRAWS, RW.n, RW.n > 1 ? "s" : "");
@@ -2064,6 +2067,33 @@ static void group_wait(int why, int help) {
     uint64_t t1 = kern_now_ns();
     if (done) RW.pw_n[PW_DONE]++;
     else RW.pw_n[why]++, RW.pw_ns[why] += t1 - t0;
+}
+
+static struct {
+    uint64_t calls, waits, ns, max_ns;
+} UW;
+
+void vk_exec_upscaler_wait(void) {
+    if (!vk_exec_behind()) return;
+    UW.calls++;
+    if (__atomic_load_n(&Q.done, __ATOMIC_ACQUIRE) >= Q.out) {
+        group_wait(PW_UPSCALER, 1);
+        return;
+    }
+    uint64_t t0 = kern_now_ns();
+    group_wait(PW_UPSCALER, 1);
+    uint64_t ns = kern_now_ns() - t0;
+    if (!UW.waits++)
+        rt_log("vk: the upscaler waited %.2f ms for the replay workers to finish the draws before it (NX2SARIA_REPLAY_PIPE); "
+               "the count is at the end", ns / 1e6);
+    UW.ns += ns;
+    if (ns > UW.max_ns) UW.max_ns = ns;
+}
+
+void vk_exec_upscaler_wait_exit_log(void) {
+    if (!UW.calls) return;
+    rt_log("vk: the upscaler came ahead of the replay workers %llu times and waited for them %llu times, %.1f ms in all, "
+           "%.2f ms at most", (unsigned long long)UW.calls, (unsigned long long)UW.waits, UW.ns / 1e6, UW.max_ns / 1e6);
 }
 
 static void group_put(VkExec *ex, Group *g) {

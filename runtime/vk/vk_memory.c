@@ -25,6 +25,7 @@
 #include "vk_lost_mem.h"
 #include "vk_span_budget.h"
 #include "vk_span_cap.h"
+#include "vk_small_vram.h"
 #include "wb_lazy_choice.h"
 #include "wb_merge_spv.h"
 #include "wb_diffcopy_spv.h"
@@ -1004,7 +1005,14 @@ void vk_mem_snapshot(uint64_t frame) {
     if (rt_trace & RT_TRACE_PERF) vram_log(frame);
 }
 
+static void small_vram_log(const char *when);
+
 void vk_mem_census(uint64_t frame) {
+    if (frame && frame % 18000 == 0) {
+        char when[40];
+        snprintf(when, sizeof when, "frame %llu", (unsigned long long)frame);
+        small_vram_log(when);
+    }
     mirror_frame = frame;
     __atomic_store_n(&span_frame, frame, __ATOMIC_RELAXED);
     if (dmabuf_on && frame % 60 == 0) span_gc(frame, 0);
@@ -1144,6 +1152,42 @@ int vk_mem_vram(uint64_t *used, uint64_t *budget, int *exact) {
     uint64_t cap = budget_cap();
     if (ok && cap && *budget > cap) *budget = cap;
     return ok;
+}
+
+static struct {
+    volatile int decided;
+    int mirrors, k_mirrors;
+    uint64_t budget_mb;
+    volatile int64_t kept_out, kept_out_bytes;
+} SV;
+static PlatMutex sv_lock = PLAT_MUTEX_INIT;
+
+int vk_mem_small_vram(void) {
+    if (!__atomic_load_n(&SV.decided, __ATOMIC_ACQUIRE)) {
+        uint64_t used = 0, budget = 0;
+        int exact = 0;
+        if (!vk_mem_vram(&used, &budget, &exact) || !budget) return 0;
+        plat_mutex_lock(&sv_lock);
+        if (!SV.decided) {
+            SV.budget_mb = budget >> 20;
+            SV.k_mirrors = svr_knob(cfg_env("NX2SARIA_SMALL_VRAM_MIRRORS"));
+            SV.mirrors = svr_on(SV.k_mirrors, SV.budget_mb);
+            rt_log("mem: small VRAM rule: the budget is %llu MiB (on at %d MiB or less): mirrors %s "
+                   "(NX2SARIA_SMALL_VRAM_MIRRORS=%s)",
+                   (unsigned long long)SV.budget_mb, SVR_BUDGET_MB,
+                   SV.mirrors ? "stay within the budget" : "may go over it by up to half the budget",
+                   svr_knob_name(SV.k_mirrors));
+            __atomic_store_n(&SV.decided, 1, __ATOMIC_RELEASE);
+        }
+        plat_mutex_unlock(&sv_lock);
+    }
+    return SV.mirrors;
+}
+
+static void small_vram_log(const char *when) {
+    if (!SV.decided || !SV.mirrors) return;
+    rt_log("mem: small VRAM rule %s: %lld mirrors (%.0f MiB) kept out that would have gone over the budget", when,
+           (long long)SV.kept_out, SV.kept_out_bytes / 1048576.0);
 }
 
 int vk_mem_vram_live(uint64_t *used, uint64_t *budget) {
@@ -2682,7 +2726,8 @@ static void mirror_create(PoolRec *r) {
         }
         if (used + n + budget / 8 > budget) {
             uint64_t over = used + n + budget / 8 - budget;
-            if (evict && (uint64_t)m_live_bytes + n <= budget / MIRROR_SHARE) {
+            int rule = vk_mem_small_vram();
+            if (evict && svr_mirror_over_ok(rule, (uint64_t)m_live_bytes, n, budget, MIRROR_SHARE)) {
                 vk_texture_want_room(over);
                 plat_inc64(&m_over_n);
                 plat_add64(&m_over_bytes, (int64_t)n);
@@ -2696,6 +2741,8 @@ static void mirror_create(PoolRec *r) {
                 snprintf(why, sizeof why, "its %.1f MiB mirror does not fit the VRAM budget (%.0f of %.0f MiB in use)",
                          n / 1048576.0, used / 1048576.0, budget / 1048576.0);
                 refuse(r, MR_BUDGET, why);
+                if (evict && rule && !r->asked_room && (uint64_t)m_live_bytes + n <= budget / MIRROR_SHARE)
+                    plat_inc64(&SV.kept_out), plat_add64(&SV.kept_out_bytes, (int64_t)n);
                 if (evict && !r->asked_room) {
                     vk_texture_want_room(over);
                     r->retry_sub = msub + RETRY_SOON ? msub + RETRY_SOON : 1;
@@ -3103,6 +3150,7 @@ static int comp_pipe(VkCtx *c, const uint32_t *code, size_t size, int nb, uint32
                                                 .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main"},
                                       .layout = *layout};
     VkResult res = vkCreateComputePipelines(c->device, VK_NULL_HANDLE, 1, &ci, NULL, pipe);
+    vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)*pipe, "vk_memory: a write-back pass");
     vkDestroyShaderModule(c->device, m, NULL);
     return res == VK_SUCCESS;
 }
@@ -3136,6 +3184,7 @@ static int merge_init(VkCtx *c) {
                                                 .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main"},
                                       .layout = WM.layout};
     VkResult res = vkCreateComputePipelines(c->device, VK_NULL_HANDLE, 1, &ci, NULL, &WM.pipe);
+    vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)WM.pipe, "vk_memory: the write-back merge");
     vkDestroyShaderModule(c->device, m, NULL);
     if (res != VK_SUCCESS) goto fail;
     if (!(WM.dok = diff_init(c))) rt_log("mem: the write-back by difference could not be created: large ranges stay copies");
@@ -3969,6 +4018,7 @@ static uint64_t freeze_budget_ns = ~0ull;
 static uint64_t frz_quiet_ns, frz_load_hold_ns;
 static FrzHold frz;
 static uint64_t frz_held_passes, frz_slow, frz_load_held;
+static uint64_t frz_passes, frz_done, frz_longest_ns, frz_held_loading;
 
 static void freeze_pass(void) {
     if (freeze_budget_ns == ~0ull) {
@@ -3979,10 +4029,12 @@ static void freeze_pass(void) {
         frz_load_hold_ns = h > 0 && freeze_budget_ns ? (uint64_t)h * 1000000 : 0;
     }
     uint64_t start = qpc();
-    if (freeze_budget_ns && !frz_may_run(&frz, start, frz_load_hold_ns, vk_exec_pool_loading(), perf_area_load_ns())) {
+    frz_passes++;
+    int loading = vk_exec_pool_loading();
+    if (freeze_budget_ns && !frz_may_run(&frz, start, frz_load_hold_ns, loading)) {
         if (nfcand) {
             frz_held_passes++;
-            if (start >= frz.hold_until) frz_load_held++;
+            if (start >= frz.hold_until) frz_load_held++, frz_held_loading += loading != 0;
         }
         return;
     }
@@ -3995,8 +4047,9 @@ static void freeze_pass(void) {
         int ok = mem_freeze(a);
         uint64_t t1 = qpc();
         slow_mem_call("freeze", a, 1ull << REG_SHIFT, 0, t1 - t0);
-        if (ok) query_stamp(a, a + (1ull << REG_SHIFT), gen_next());
+        if (ok) query_stamp(a, a + (1ull << REG_SHIFT), gen_next()), frz_done++;
         else n_frz_refused++;
+        if (t1 - t0 > frz_longest_ns) frz_longest_ns = t1 - t0;
         if (!freeze_budget_ns) continue;
         frz_freeze_done(&frz, t1, t1 - t0, frz_quiet_ns);
         if (t1 - t0 >= FRZ_SLOW_NS) {
@@ -4004,7 +4057,8 @@ static void freeze_pass(void) {
             static uint32_t logged;
             if (++logged <= 40)
                 rt_log("mem: freezing an idle region took %.1f ms: no freezes for %.0f ms (%llu slow freezes so far, %llu "
-                       "passes held, %llu of them by area loads, %d regions waiting)", (t1 - t0) / 1e6, frz.backoff / 1e6,
+                       "passes held, %llu of them by the texture pool's loads, %d regions waiting)", (t1 - t0) / 1e6,
+                       frz.backoff / 1e6,
                        (unsigned long long)frz_slow, (unsigned long long)frz_held_passes,
                        (unsigned long long)frz_load_held, nfcand);
             break;
@@ -5647,6 +5701,7 @@ static void growth_take(uint64_t frame, const uint64_t v[G_N]) {
 }
 
 void vk_mem_exit_log(void) {
+    small_vram_log("at exit");
     plat_mutex_lock(&grow_lock);
     if (gbook.play) rank_log_locked("at exit, after", plat_now_ns());
     plat_mutex_unlock(&grow_lock);
@@ -5660,6 +5715,16 @@ void vk_mem_exit_log(void) {
                (unsigned long long)(lz_bytes >> 20), (unsigned long long)lz_in, (unsigned long long)(lz_in_bytes >> 20),
                (unsigned long long)lz_fail, (unsigned long long)lazy_mb);
     vk_mem_gtt_log("at exit");
+    double proc, used, limit;
+    float ram_used, ram_total, ws;
+    plat_commit_info(&proc, &used, &limit);
+    plat_mem_info(&ram_used, &ram_total, &ws);
+    rt_log("mem: freezes at exit: %llu calls, %llu regions frozen, %llu slow (2 ms or more; the longest %.1f ms), %llu "
+           "calls with regions waiting held by the texture pool's loads (%llu while it loaded, %llu in the %.0f ms after); "
+           "process commit %.0f MB, working set %.0f MB", (unsigned long long)frz_passes, (unsigned long long)frz_done,
+           (unsigned long long)frz_slow, frz_longest_ns / 1e6, (unsigned long long)frz_load_held,
+           (unsigned long long)frz_held_loading, (unsigned long long)(frz_load_held - frz_held_loading),
+           frz_load_hold_ns / 1e6, proc, (double)ws);
 }
 
 void vk_mem_unbacked_log(const char *when) {

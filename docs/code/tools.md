@@ -2287,7 +2287,7 @@ take and a reserve for the rest of the PC, holds its estimated peak. The estimat
 builds (`build-cache/obj/compile-memory.json`, written as the compiles end), or a model of the source's size before
 that; `--mem-limit`, `--mem-reserve`, `--min-jobs` and `--no-mem-gate` set the gate. The lifted code is built for this
 PC's x86-64 level (`cpu_level()`), with MSYS2 CLANG64's clang when it sits beside the UCRT64 folder and reports the
-same version (`fast_clang()`: the same objects, about a fifth faster).
+same version and every DLL it loads is there (`fast_clang()`: the same objects, about a fifth faster).
 
 **Profile-guided build** ([building.md](../building.md), "Profile-guided build"). A kit with `data/pgo-v111.profdata`
 and its record (`tools/pgo.py` `merge`; in a source checkout `build/pgo/`) compiles the lifted code at `-O2` with that
@@ -2524,7 +2524,9 @@ player's paths. One of its definitions is written on Windows only; on Linux `run
 ### `pe_imports()`
 
 The DLL names a PE file imports (its import directory), lower case. The import directory is PE32+ data directory 1,
-at +120 of the optional header.
+at +120 of the optional header. The file is mapped, not read: only the headers and the import section are paged in,
+so a walk through CLANG64's `libLLVM-23.dll` (160 MB) and `libclang-cpp.dll` (66 MB) costs a few pages each.
+`ValueError` for a file that is not a PE file.
 
 ### `copy_if_changed()`
 
@@ -2817,16 +2819,59 @@ to `runtime/fma.c`'s software fma, and a level the differential tests do not cov
   features of `CPU_V2` and `CPU_V3`). Only a level every listed feature proves is returned, so the lifted code never
   uses an instruction this processor lacks.
 
+### `no_error_dialogs()`
+
+On Windows, the process's error mode with `SEM_FAILCRITICALERRORS`, `SEM_NOGPFAULTERRORBOX` and
+`SEM_NOOPENFILEERRORBOX` added, for the time of the block; the earlier mode comes back after it. A child process
+inherits the mode, so a compiler that lacks a DLL ends with STATUS_DLL_NOT_FOUND instead of showing the system's
+"The code execution cannot proceed" dialog, which held the build until the player closed it. Elsewhere it does
+nothing.
+
+### `exit_cause()`
+
+A process's exit code for a log line: a Windows status (above 0xFFFF, signed or not) in hex, with what `EXIT_CAUSES`
+says it means; elsewhere a negative code is the signal that ended it.
+
 ### `clang_ident()`
 
-(version, target) a clang reports, or `None` when it does not run.
+((version, target), '') a clang reports, or (None, the reason): it did not start, it gave no answer within
+`CLANG_PROBE_S` (60 s), its exit code (`exit_cause()`) or an answer without a version. It runs under
+`no_error_dialogs()`.
+
+### `system_dll()`
+
+Whether Windows supplies a DLL: an API set (`api-ms-win-`, `ext-ms-`), else one in the system folder; without a
+system folder (a release made elsewhere), one of `WINDOWS_DLLS`, the Windows DLLs MSYS2's programs import.
+
+### `missing_dlls()`
+
+{DLL: the file that loads it} for each DLL an executable loads, directly or through the DLLs beside it, that neither
+its own folder nor Windows (`system_dll()`) holds. Empty when it can start.
+
+### `windows_system_folder()`
+
+`%SystemRoot%\System32` on Windows, `None` elsewhere.
+
+### `fast_choice()`
+
+`(fast, '')` when the CLANG64 clang `fast` can compile the lifted code in place of UCRT64's `clang`, else
+`(None, the reason)`. It is refused without being run when `missing_dlls()` names a DLL, then when it does not answer
+(`clang_ident()`) or reports another version or target than UCRT64's. A file that is not a PE file skips the DLL
+check (the tests' stand-in compilers).
 
 ### `fast_clang()`
 
 MSYS2's CLANG64 clang beside the UCRT64 one (`msys64/clang64`, which the launcher installs): the same LLVM release
 built with profile-guided optimisation, about a fifth faster on the lifted code. With UCRT64's headers (`--sysroot`)
-it writes the same objects as UCRT64's clang, byte for byte but the COFF timestamp; it is used only when it reports
-the same version and target. `None` otherwise.
+it writes the same objects as UCRT64's clang, byte for byte but the COFF timestamp; `fast_choice()` decides whether
+it is used. `(fast or None, the reason)`; the reason is empty elsewhere than on Windows. The build logs either
+`the lifted code compiles with <path>` or `CLANG64's clang is not used, the lifted code compiles with UCRT64's:
+<reason>`.
+
+- From 0.28.0 to 0.29.0-rc.9 the lock's CLANG64 packages lacked `libc++.dll` ([launcher.md](launcher.md#launchertoolchainpy)).
+  The probe ran that `clang.exe`, Windows showed its missing-DLL dialog and the build stood still until the player
+  closed it: a player's launcher log has 41 s between two lines of the compile step, and the player closed the
+  launcher, which cancelled the update. Nothing in the log said why.
 
 ### The profile-guided build
 
@@ -3656,6 +3701,13 @@ profile is placed (`tools/pgo.py` `place()`) before the prebuilt runtime is buil
 The compiler argv prefix and the windres argv prefix for x86_64 Windows: MSYS2's own clang on Windows, else the
 host's clang against the same MSYS2 packages as a sysroot.
 
+### `check_fast_clang()`
+
+With CLANG64's clang in the lock, after `native_compiler()` has installed it: on Windows, `tools/make_game.py`
+`fast_choice()` must accept it (it starts and reports UCRT64's version); elsewhere, `missing_dlls()` must name no DLL.
+Otherwise the release stops with the reason. A lock of 0.28.0 to 0.29.0-rc.9 shipped without `libc++.dll`, and
+only the players' first builds showed it.
+
 ### `build_runtime_lib()`
 
 `app/<version>/lib/libnx2navirt.a`: the runtime compiled once here with the release's MSYS2 clang, so players compile
@@ -3721,6 +3773,13 @@ In the assembly, capability 1 is Shader, the memory model `0, 1` is Logical GLSL
 Fragment and execution mode 7 is OriginUpperLeft. `Asm.loc_word` is the index of the patched Location literal in the
 final words, which the header gives the runtime as `MVOBJ_FS_LOCATION_WORD`. The two runs of three multiply and add
 instructions are x, `(nx * 0.5 + 0.5) * sx`, and y, `(0.5 - ny * 0.5) * sy`.
+
+The `?:` is an `OpSelect` of two vec4s, so its condition is a bool vector made from the comparison
+(`OpCompositeConstruct` of four): the module is SPIR-V 1.0, and a scalar condition for a vector select is allowed only
+from 1.4. With the scalar condition, the validation layer (1.4.363) refused every variant the game used
+(`VUID-VkShaderModuleCreateInfo-pCode-08737`, "Expected vector sizes of Result Type and the condition to be equal",
+locations 13 and 15 in a session in Kokiri Forest), and the drivers took it as it was. `tests/mvobj_fs_check.py`
+passes the module through spirv-val.
 
 ## `tools/make_romfs_patches.py`
 

@@ -386,7 +386,11 @@
 # shader_compress_idle_s seconds (1 to 3600), and decompresses it when one is made again (about 0.06 ms for most
 # shaders): about 570 MiB less memory with 7,000 shaders in memory, the picture unchanged. 0 keeps every translation
 # as it is.
+# shader_compress_boot = 1 also compresses the translations at start, as they are read, and until the first frame of
+# play frees a translation's plain copy as soon as the last pipeline made of it is done: the start and the first area
+# load hold about 0.8 GiB less of the system's memory. 0 waits for the idle seconds there too.
 # shader_compress = 1
+# shader_compress_boot = 1
 # shader_compress_idle_s = 30
 # Vulkan graphics pipeline library, 0 or 1. Default: on, except with AMD's Windows driver for RX 6000 and older cards
 # (RX 400 to RX 6000), where the game ended at every enemy killed with it on. There it is off: a pipeline needed for
@@ -677,7 +681,7 @@
 # after an area load such a freeze can take 4-30 ms instead of microseconds, so after a slow one the freezes wait
 # (250 ms, doubled for each further slow one up to 2 s) and start the doubling over only after freeze_quiet_ms without
 # a slow one (0: after any fast freeze, as in 0.10.1). None is made while an area's textures load nor for
-# freeze_load_hold_ms after that or after an area loads (0: no such hold). The regions wait meanwhile; their checks
+# freeze_load_hold_ms after that (0: no such hold). The regions wait meanwhile; their checks
 # cost a few microseconds per MiB each submission until they are frozen.
 # freeze_quiet_ms = 5000
 # freeze_load_hold_ms = 3000

@@ -24,7 +24,8 @@ SKIP_SHARE = ('ucrt64/share/doc/', 'ucrt64/share/man/', 'ucrt64/share/info/', 'u
 FAST_REPO = 'https://repo.msys2.org/mingw/clang64/'
 FAST_MIRRORS = (FAST_REPO, 'https://mirror.msys2.org/mingw/clang64/')
 FAST_PREFIX = 'mingw-w64-clang-x86_64-'
-FAST_PACKAGES = ('clang', 'clang-libs', 'llvm-libs', 'libc++', 'libffi', 'zlib', 'zstd', 'libxml2', 'libiconv')
+FAST_ROOTS = ('clang',)
+FAST_NOT_FOLLOWED = ('compiler-rt', 'crt', 'headers', 'lld', 'llvm-tools', 'winpthreads')
 ZBIC = ('zbic', '1.0.1.post1')
 LOCK_FORMAT = 1
 
@@ -86,13 +87,13 @@ def _dep_name(dep):
     return re.split(r'[<>=:]', dep, maxsplit=1)[0].strip()
 
 
-def resolve(db, roots=ROOTS):
+def resolve(db, roots=ROOTS, prefix=PREFIX, not_followed=(), env=None):
     provides = {}
     for name, d in db.items():
         for p in d.get('PROVIDES', []):
             provides.setdefault(_dep_name(p), name)
-    order, seen = [], set()
-    todo = [r if r.startswith(PREFIX) else PREFIX + r for r in roots]
+    order, seen = [], {prefix + n for n in not_followed}
+    todo = [r if r.startswith(prefix) else prefix + r for r in roots]
     while todo:
         n = _dep_name(todo.pop(0))
         n = n if n in db else provides.get(n, n)
@@ -103,7 +104,7 @@ def resolve(db, roots=ROOTS):
         seen.add(n)
         order.append(n)
         todo += db[n].get('DEPENDS', [])
-    return [_pkg(db, n) for n in order]
+    return [_pkg(db, n, env) for n in order]
 
 
 def make_lock(repo=REPO, roots=ROOTS, version='dev', fast_repo=None):
@@ -113,7 +114,7 @@ def make_lock(repo=REPO, roots=ROOTS, version='dev', fast_repo=None):
             'zbic': {'name': ZBIC[0], 'version': ZBIC[1]}, 'made': time.strftime('%Y-%m-%d')}
     if fast_repo:
         fdb = parse_db(net.get_bytes(fast_repo + 'clang64.db', version=version))
-        fast = [_pkg(fdb, FAST_PREFIX + n, env='clang64') for n in FAST_PACKAGES]
+        fast = resolve(fdb, FAST_ROOTS, FAST_PREFIX, FAST_NOT_FOLLOWED, env='clang64')
         mine = next(p['version'] for p in pkgs if p['name'] == PREFIX + 'clang')
         if fast[0]['version'] == mine:
             lock['packages'] = pkgs + fast

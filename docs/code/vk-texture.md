@@ -3101,6 +3101,10 @@ The encoded blocks of a region: 16 bytes per 4x4 block for BC3 (bc 1), 8 for BC1
 ### `vk_astc_release()`
 
 - `if (c && S.buf && S.dev == c->device) vmaDestroyBuffer(c->vma, S.buf, S.alloc)`: the device is idle here.
+- The decoder and both encoders go: `G.pipe`, the BC3 encoder `G.bc_pipe` and the BC1 encoder `G.bc1_pipe`. The BC1 one
+  was left until 2026-12: the one `VkPipeline` the `--probe-meshfb` probes left undestroyed under the validation layer
+  (`VUID-vkDestroyDevice-device-05137`, found once pipelines carried debug names, `runtime/vk/vk_device.c`
+  `vk_debug_name()`).
 
 ## `runtime/vk/vk_color.c`
 

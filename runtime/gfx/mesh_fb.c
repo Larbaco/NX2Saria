@@ -375,13 +375,19 @@ static uint32_t *convert(const uint32_t *w, uint64_t words, const MeshFbInfo *m,
 
     uint32_t head[5] = {w[0], w[1], w[2], 0, 0};
     wb_put(&out, head, 5);
+    int has_shader = 0;
+    for (size_t i = 0; i < n; i++)
+        if (in[i].op == OpCapability && w[in[i].at + 1] == CapShader) has_shader = 1;
     for (size_t i = 0; i < n; i++) {
         const uint32_t *a = w + in[i].at + 1;
         uint32_t op = in[i].op, len = in[i].len;
         if (i == first_decl) wb_put(&out, c.deco.w, c.deco.n);
         if (i == first_fn) wb_put(&out, c.glob.w, c.glob.n);
         if (i >= e0 && i <= e1) continue;
-        if (op == OpCapability && a[0] == CapMeshShading) continue;
+        if (op == OpCapability && a[0] == CapMeshShading) {
+            if (!has_shader) wb_put(&out, (const uint32_t[]){2u << 16 | OpCapability, CapShader}, 2), has_shader = 1;
+            continue;
+        }
         if (op == OpExtension && len >= 6 && !memcmp(a, "SPV_EXT_mesh_shader", 20)) continue;
         if (op == OpExecutionMode && a[1] != ModeLocalSize) continue;
         if ((op == OpName || op == OpDecorate || op == OpDecorateId || op == OpDecorateString) && id_in(removed, n_removed, a[0])) continue;

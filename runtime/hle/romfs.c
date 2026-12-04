@@ -1229,7 +1229,7 @@ static void open_note(uint64_t i, const char *path) {
 
 static void scene_note(const char *p, int traced) {
     char name[96];
-    if (!area_name(p, name, sizeof name)) return;
+    if (perf_area_watch_live() || !area_name(p, name, sizeof name)) return;
     if (traced) perf_scene(name);
     else perf_scene_name(name);
 }

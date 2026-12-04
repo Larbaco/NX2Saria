@@ -126,12 +126,17 @@ void rt_exit_steps(unsigned what) {
     prof_write();
     session_summary_exit();
     vk_mem_exit_log();
+    gfx_shader_exit_log();
     heap_retry_exit_log();
     changebank_hold_exit_log();
     camera_clearance_exit_log();
     cheats_exit_log();
     pause_tab_exit_log();
     vk_exec_mfb_batch_exit_log();
+    vk_exec_upscaler_wait_exit_log();
+    vk_validation_counts_log();
+    char ts_note[320];
+    if (plat_thread_stack_note(ts_note, sizeof ts_note, 1)) rt_log("platform: %s", ts_note);
     logq_flush();
     vk_pipeline_save_exit();
     fs_save_flush();

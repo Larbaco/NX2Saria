@@ -94,7 +94,32 @@ static void single_checks(void) {
     spv_unpin(&t, &lk, 5001);
     CHECK(spv_pack_begin(&t, &lk, 5500, 1000) == SPV_PACK_NONE, "used at the encode: not dropped before its wait");
 
-    spv_store_free(&s), spv_store_free(&t), spv_packer_free(&pk);
+    SpvStore u;
+    uint32_t *p3 = malloc(words * 4);
+    memcpy(p3, orig, words * 4);
+    spv_store_fill(&u, p3, words, 0);
+    step = spv_pack_begin(&u, &lk, 0, 0);
+    CHECK(step == SPV_PACK_ENCODE, "the boot's pack needs no wait");
+    z = spv_pack_encode(&u, &pk, 1, &zn);
+    freed = spv_pack_end(&u, &lk, step, z, zn, 0, 0);
+    CHECK(freed == words * 4 && !u.plain && u.z == z, "the boot's pack keeps the frame alone");
+    w = spv_pin(&u, &lk, &ns);
+    w2 = spv_pin(&u, &lk, &ns);
+    CHECK(w && w2 == w && u.pins == 2, "two readers share one decode");
+    CHECK(spv_unpin_drop(&u, &lk, 6000) == 0 && u.plain == w && u.pins == 1, "a reader left: the plain copy stays");
+    CHECK(!memcmp(w, orig, words * 4), "the remaining reader's words are untouched");
+    CHECK(spv_unpin_drop(&u, &lk, 6001) == words * 4 && !u.plain && u.z == z && u.used_ms == 6001,
+          "the last reader's unpin drops the plain copy at once and stamps the use");
+    w = spv_pin(&u, &lk, &ns);
+    CHECK(w && !memcmp(w, orig, words * 4), "a later reader decodes again");
+    spv_unpin(&u, &lk, 6002);
+    SpvStore v;
+    uint32_t *p4 = malloc(words * 4);
+    memcpy(p4, orig, words * 4);
+    spv_store_fill(&v, p4, words, 0);
+    w = spv_pin(&v, &lk, &ns);
+    CHECK(spv_unpin_drop(&v, &lk, 7000) == 0 && v.plain == p4, "without a frame the plain copy is never dropped");
+    spv_store_free(&s), spv_store_free(&t), spv_store_free(&u), spv_store_free(&v), spv_packer_free(&pk);
     free(orig);
 }
 
@@ -103,7 +128,7 @@ static void single_checks(void) {
 static SpvStore st[STORES];
 static uint32_t *orig_of[STORES];
 static volatile int32_t stop;
-static volatile int64_t reads, decodes, mismatches;
+static volatile int64_t reads, decodes, mismatches, last_drops;
 static int64_t packed, dropped;
 
 static void reader(void *arg) {
@@ -117,7 +142,11 @@ static void reader(void *arg) {
         if (ns) plat_inc64(&decodes);
         if (r & 1) plat_yield();
         if (!w || w[0] != 0x07230203 || w[words - 1] != orig_of[i][words - 1]) plat_inc64(&mismatches);
-        spv_unpin(&st[i], &lk, plat_now_ms());
+        if (r & 2) {
+            if (spv_unpin_drop(&st[i], &lk, plat_now_ms())) plat_inc64(&last_drops);
+        } else {
+            spv_unpin(&st[i], &lk, plat_now_ms());
+        }
         plat_inc64(&reads);
     }
 }
@@ -147,16 +176,18 @@ static void stress(void) {
         memcpy(p, orig_of[i], words * 4);
         spv_store_fill(&st[i], p, words, 0);
     }
-    PlatThread *th[READERS + 1];
+    PlatThread *th[READERS + 2];
     for (int i = 0; i < READERS; i++) th[i] = plat_thread_new(reader, (void *)(uintptr_t)(i + 1), "spv reader");
     th[READERS] = plat_thread_new(packer, NULL, "spv packer");
+    th[READERS + 1] = plat_thread_new(packer, NULL, "spv packer 2");
     plat_sleep_ms(3000);
     __atomic_store_n(&stop, 1, __ATOMIC_RELEASE);
-    for (int i = 0; i <= READERS; i++) plat_thread_join(th[i]);
+    for (int i = 0; i <= READERS + 1; i++) plat_thread_join(th[i]);
     int pins = 0, frames = 0;
     for (int i = 0; i < STORES; i++) pins += st[i].pins != 0, frames += st[i].z != NULL;
-    printf("stress: %lld reads, %lld decodes, %lld frames made, %lld plain copies dropped, %d of %d stores with a frame\n",
-           (long long)reads, (long long)decodes, (long long)packed, (long long)dropped, frames, STORES);
+    printf("stress: %lld reads, %lld decodes, %lld frames made, %lld plain copies dropped by the packers and %lld at a "
+           "last reader, %d of %d stores with a frame\n", (long long)reads, (long long)decodes, (long long)packed,
+           (long long)dropped, (long long)last_drops, frames, STORES);
     CHECK(!mismatches, "%lld reads saw other words than the original", (long long)mismatches);
     CHECK(!pins, "%d stores still pinned after every reader ended", pins);
     CHECK(packed == STORES && frames == STORES, "every store got exactly one frame (%lld made)", (long long)packed);

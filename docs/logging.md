@@ -67,7 +67,8 @@ aggregated. The ways the runtime does it:
 - Once per session: a static flag beside the call. `vk_pipeline.c` and `vk_exec_xfer.c` each define a local
   `LOG_ONCE(...)` macro for it, `nvn_ext.c` an `ONCE(...)` with the `nvn: ` prefix; `host.h` has no shared one.
 - A count with a cap: `wide_bars.c` `screen_log` (its last line says that later ones are not logged),
-  `vk_texture.c` `log_limited` (16 lines), `vk_device.c` validation messages (500).
+  `vk_texture.c` `log_limited` (16 lines), `vk_device.c` validation messages (10 of each kind, 2,000 in all, then
+  one line of counts by kind at the end).
 - A sum over a period, written as one line every N frames or seconds: the `perf:` windows, `frametime:`, the
   `fsr3fg:` and `fg:` periodic lines, `log:` slow writes.
 - A summary at the end of the run: `frametime: exit`, the stutter map, `log: ... had a personal folder written short`.
@@ -266,7 +267,7 @@ Files are under `runtime/` unless stated otherwise; the first three by number of
 | `perf:` | Performance windows: waits, bound verdicts, counters | `vk_exec.c`, `vk_texture.c`, `vk_sync.c`, ... |
 | `perfmon:` | GPU monitoring through NVML | `perfmon.c` |
 | `pl:` | Shared fonts | `ov_system.c` |
-| `platform:` | Memory commit note from the platform layer | `vk_texture.c` |
+| `platform:` | Notes from the platform layer: memory commit, thread stacks | `vk_texture.c`, `main.c`, `gfx_present.c` |
 | `power:` | Power and timer settings | `main.c` |
 | `prepo:` | Play reports (kept local) | `ov_system.c` |
 | `probe:` | The lines the busy crash probes' threads log while the main thread fails (`--probe-crash-busy`) | `main.c` |
@@ -283,7 +284,7 @@ Files are under `runtime/` unless stated otherwise; the first three by number of
 | `RomFS overlay:` | RomFS overlays and their manifests | `romfs.c` |
 | `RomFS ready:` | RomFS ready, with counts and time | `romfs.c` |
 | `save share:` | Shared save export and import | `save_share.c` |
-| `scene:` | Scene loads, with frame and world time (`NX2SARIA_TRACE=perf`); once, the first area loaded, in sessions without the perf trace or the stutter map | `perf.c` |
+| `scene:` | Scene loads, with frame and world time (`NX2SARIA_TRACE=perf`); in sessions without the perf trace or the stutter map, each change of the game's current area (at most 200), or once the first placement read where the current area cannot be read | `perf.c` |
 | `sched:` | Scheduler periods (NX2SARIA_TRACE=sched) | `kernel.c` |
 | `segment:` | Performance segments | `perf.c` |
 | `selective motion:` | Selective motion vectors for frame generation | `vk_fg_pose.inc` |
@@ -308,6 +309,7 @@ Files are under `runtime/` unless stated otherwise; the first three by number of
 | `version:` | Product and game version, at start | `main.c` |
 | `vi:` | Display service: HDR status and metadata, refresh rate | `ov_gfx.c` |
 | `vk` | Vulkan validation layer messages, no colon | `vk_device.c` |
+| `vk validation:` | With the validation layer: the start line, a kind's last logged message, the counts by kind at the end | `vk_device.c` |
 | `vk:` | Vulkan back end: device, memory, textures, passes, presents | `vk_texture.c`, `vk_exec_draw.c`, `vk_device.c`, ... |
 | `vk caps:` | Vulkan capabilities the runtime chose | `vk_caps.c` |
 | `vk selftest:` | Vulkan self-test | `vk_device.c` |

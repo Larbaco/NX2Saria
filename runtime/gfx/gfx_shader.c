@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "carry_refuse.h"
 #include "cfg.h"
 #include "gfx.h"
 #include "host.h"
@@ -112,6 +113,9 @@ static struct {
     int64_t served_logged;
     volatile int64_t refused;
     int64_t refused_logged;
+    uint8_t bad[IDS_MAX][32];
+    uint8_t bad_eff[IDS_MAX][32];
+    int n_bad;
 } C;
 static PlatMutex ids_lock = PLAT_MUTEX_INIT;
 
@@ -329,6 +333,7 @@ void gfx_shader_set_host(int float64, uint32_t sbuf_align, const uint32_t subgro
     int n = host_text(t);
     host_mix(xlate_base, xlate_id);
     for (int i = 0; i < C.n_prev; i++) host_mix(C.prev[i], C.prev_eff[i]);
+    for (int i = 0; i < C.n_bad; i++) host_mix(C.bad[i], C.bad_eff[i]);
     __atomic_store_n(&C.ready, 1, __ATOMIC_RELEASE);
     if (n) rt_log("gfx_shader: host options %s: own shader cache keys", t + 5);
 }
@@ -368,9 +373,15 @@ static void ids_load(void) {
     char *f = (char *)read_file(p, &size);
     int n = ids_parse(f, ids);
     free(f);
-    for (int i = 0; i < n; i++)
-        if (memcmp(ids[i], xlate_base, 32)) memcpy(C.prev[C.n_prev++], ids[i], 32);
+    uint8_t extra[32];
+    const char *test = cfg_get("NX2SARIA_TEST_CARRY_REFUSE");
+    int has_extra = test && hex32(test, extra);
+    C.n_prev = carry_split((const uint8_t (*)[32])ids, n, xlate_base, has_extra ? extra : NULL, C.prev, C.bad, &C.n_bad);
     C.noted = id_zero(xlate_base) || (n && !memcmp(ids[0], xlate_base, 32));
+    for (int i = 0; i < C.n_bad; i++)
+        rt_log("gfx_shader: carry: the cache holds translations of translator %02x%02x%02x%02x, which is known to crash a "
+               "graphics driver: they are not served, and the background pass drops them", C.bad[i][0], C.bad[i][1],
+               C.bad[i][2], C.bad[i][3]);
     if (C.n_prev)
         rt_log("gfx_shader: carry: the cache holds translations of %d previous translators (newest %02x%02x%02x%02x); "
                "shaders the current one has not translated yet use theirs", C.n_prev, C.prev[0][0], C.prev[0][1],
@@ -1828,12 +1839,41 @@ static struct {
     volatile int64_t frames, frame_fail;
     volatile int64_t dec, dec_ns;
     volatile int64_t dec_draw, dec_draw_ns, dec_draw_max_ns;
+    int32_t boot;
+    volatile int64_t boot_made, boot_raw, boot_packed, boot_freed, boot_ns, drops, drop_bytes;
+    volatile int64_t play[3], play_ns[3], play_max_ns[3];
 } Z = {PLAT_ONCE_INIT, PLAT_MUTEX_INIT};
+
+static void play_max(int i, int64_t ns) {
+    int64_t m = __atomic_load_n(&Z.play_max_ns[i], __ATOMIC_RELAXED);
+    while (ns > m && !__atomic_compare_exchange_n(&Z.play_max_ns[i], &m, ns, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+}
+
+static int boot_tight(void) {
+    return __atomic_load_n(&Z.state, __ATOMIC_ACQUIRE) == 1 && Z.boot && frame_step_world_us() < 0;
+}
+
+static void boot_pack(GfxShader *g, SpvPacker *pk) {
+    if (!g || !boot_tight()) return;
+    uint64_t t0 = plat_now_ns();
+    int step = spv_pack_begin(&g->spv, &spv_lock, plat_now_ms(), 0);
+    if (step == SPV_PACK_NONE) return;
+    void *z = NULL;
+    uint32_t zn = 0;
+    if (step == SPV_PACK_ENCODE && (z = spv_pack_encode(&g->spv, pk, ZPASS_LEVEL, &zn)))
+        plat_inc64(&Z.boot_made), plat_add64(&Z.boot_raw, (int64_t)g->spv.words * 4), plat_add64(&Z.boot_packed, zn);
+    uint64_t f = spv_pack_end(&g->spv, &spv_lock, step, z, zn, plat_now_ms(), 0);
+    plat_add64(&Z.boot_freed, (int64_t)f), plat_add64(&Z.boot_ns, (int64_t)(plat_now_ns() - t0));
+}
 
 static void zpass_count_decode(uint64_t ns) {
     if (!ns) return;
     plat_inc64(&Z.dec), plat_add64(&Z.dec_ns, (int64_t)ns);
     uint32_t tid = plat_thread_id();
+    if (frame_step_world_us() >= 0) {
+        int i = tid == prof_render_tid ? 0 : tid == prof_replay_tid ? 1 : 2;
+        plat_inc64(&Z.play[i]), plat_add64(&Z.play_ns[i], (int64_t)ns), play_max(i, (int64_t)ns);
+    }
     if (tid != prof_render_tid && tid != prof_replay_tid) return;
     plat_inc64(&Z.dec_draw), plat_add64(&Z.dec_draw_ns, (int64_t)ns);
     int64_t m = __atomic_load_n(&Z.dec_draw_max_ns, __ATOMIC_RELAXED);
@@ -1856,9 +1896,16 @@ static uint64_t zpass_idle_ms(void) {
 static void zpass_main(void *arg) {
     (void)arg;
     SpvPacker pk = {0};
-    int logged = 0;
+    int logged = 0, boot_logged = !Z.boot;
     for (;;) {
         plat_sleep_ms(ZPASS_PERIOD_MS);
+        if (!boot_logged && frame_step_world_us() >= 0) {
+            boot_logged = 1;
+            rt_log("gfx_shader: SPIR-V at rest at the boot: until the first game frame, %lld plain copies went at their "
+                   "last reader (%.1f MiB) and %lld decodes were made (%.0f ms), %lld of them on the drawing threads "
+                   "(%.1f ms, the longest %.2f ms)", (long long)Z.drops, Z.drop_bytes / 1048576.0, (long long)Z.dec,
+                   Z.dec_ns / 1e6, (long long)Z.dec_draw, Z.dec_draw_ns / 1e6, Z.dec_draw_max_ns / 1e6);
+        }
         uint64_t idle_ms = zpass_idle_ms(), t0 = plat_now_ns(), raw = 0, packed = 0, freed = 0;
         uint32_t made = 0, dropped = 0;
         plat_mutex_lock(&Z.pass);
@@ -1900,6 +1947,15 @@ static void zpass_main(void *arg) {
     }
 }
 
+void gfx_shader_exit_log(void) {
+    if (__atomic_load_n(&Z.state, __ATOMIC_ACQUIRE) != 1) return;
+    rt_log("gfx_shader: SPIR-V decodes in play (from the first game frame): %lld on the render thread (%.1f ms, the longest "
+           "%.2f ms), %lld on the replay thread (%.1f ms, the longest %.2f ms), %lld on the pipeline workers and other "
+           "threads (%.1f ms, the longest %.2f ms) (NX2SARIA_SHADER_COMPRESS_BOOT=%d)", (long long)Z.play[0],
+           Z.play_ns[0] / 1e6, Z.play_max_ns[0] / 1e6, (long long)Z.play[1], Z.play_ns[1] / 1e6, Z.play_max_ns[1] / 1e6,
+           (long long)Z.play[2], Z.play_ns[2] / 1e6, Z.play_max_ns[2] / 1e6, Z.boot);
+}
+
 static void zpass_start(void *arg) {
     (void)arg;
     if (!cfg_bool("NX2SARIA_SHADER_COMPRESS")) {
@@ -1909,6 +1965,7 @@ static void zpass_start(void *arg) {
     }
     int idle = cfg_int("NX2SARIA_SHADER_COMPRESS_IDLE_S");
     Z.idle_s = idle < 1 ? 1 : (uint32_t)idle;
+    Z.boot = cfg_bool("NX2SARIA_SHADER_COMPRESS_BOOT");
     if (!plat_thread_spawn(zpass_main, NULL, "shader compress", 0)) {
         __atomic_store_n(&Z.state, -1, __ATOMIC_RELEASE);
         rt_log("gfx_shader: SPIR-V at rest: cannot start its thread; every shader keeps its SPIR-V plain");
@@ -2634,11 +2691,13 @@ void gfx_shader_prewarm_progress(int64_t *done, int64_t *total, int64_t *transla
 
 static void warm_worker(void *arg) {
     Warm *w = arg;
+    SpvPacker pk = {0};
     for (;;) {
         size_t i = (size_t)plat_inc64(&w->next) - 1;
-        if (i >= w->n_named + w->n_other) return;
+        if (i >= w->n_named + w->n_other) break;
         if (i < w->n_named) {
             if (!(w->out[i] = gfx_shader_load_input(w->named[i], 1))) plat_inc32(&w->missing);
+            else boot_pack((GfxShader *)w->out[i], &pk);
         } else {
             const uint8_t *iid = w->other[i - w->n_named];
             uint8_t key[32];
@@ -2648,10 +2707,11 @@ static void warm_worker(void *arg) {
             snprintf(p, PATH_CAP + 80, "%s/%s.spv", cache_dir, hex);
             if (pack_find(PACK_SPV, key) || file_exists(p)) plat_inc32(&w->other_cached);
             else if (carry_has_iid(iid)) plat_inc32(&w->other_carried);
-            else gfx_shader_load_input(iid, 1);
+            else boot_pack((GfxShader *)gfx_shader_load_input(iid, 1), &pk);
         }
         plat_inc64(&w->done);
     }
+    spv_packer_free(&pk);
 }
 
 static int iid_cmp(const void *x, const void *y) { return memcmp(x, y, 32); }
@@ -2701,6 +2761,7 @@ void gfx_shader_prewarm(const uint8_t (*iids)[32], size_t n, const GfxShader **o
     memset(out, 0, n * sizeof *out);
     if (!cache_dir[0]) return;
     uint64_t xl0 = (uint64_t)n_xlated, fail0 = (uint64_t)n_failures;
+    int64_t made0 = Z.boot_made, raw0 = Z.boot_raw, packed0 = Z.boot_packed, freed0 = Z.boot_freed, ns0 = Z.boot_ns;
     uint8_t (*sorted)[32] = n ? malloc(n * 32) : NULL;
     if (sorted) memcpy(sorted, iids, n * 32), qsort(sorted, n, 32, iid_cmp);
     Warm w = {.named = iids, .n_named = n, .out = out};
@@ -2737,6 +2798,16 @@ void gfx_shader_prewarm(const uint8_t (*iids)[32], size_t n, const GfxShader **o
            (unsigned long long)((uint64_t)n_xlated - xl0), (unsigned long long)((uint64_t)n_failures - fail0), procs, k,
            (double)plat_now_ms() - t0);
     free(w.other);
+    int64_t made = Z.boot_made - made0, freed = Z.boot_freed - freed0;
+    if (made || freed)
+        rt_log("gfx_shader: SPIR-V at rest at the boot (NX2SARIA_SHADER_COMPRESS_BOOT=1): the prewarm compressed %lld "
+               "shaders, %.1f MiB to %.1f MiB, and freed %.1f MiB of plain SPIR-V, in %.0f ms of its threads; until the "
+               "first game frame a shader's plain copy goes when its last reader lets go", (long long)made,
+               (Z.boot_raw - raw0) / 1048576.0, (Z.boot_packed - packed0) / 1048576.0, freed / 1048576.0,
+               (Z.boot_ns - ns0) / 1e6);
+    else if (__atomic_load_n(&Z.state, __ATOMIC_ACQUIRE) == 1)
+        rt_log("gfx_shader: SPIR-V at rest at the boot: %s", Z.boot ? "nothing to compress" : "off "
+               "(NX2SARIA_SHADER_COMPRESS_BOOT=0): the prewarm keeps the SPIR-V plain until it is idle");
     __atomic_store_n(&pw_ms, (int64_t)((double)plat_now_ms() - t0), __ATOMIC_RELEASE);
 }
 const uint32_t *gfx_shader_spirv_pin(const GfxShader *cs, uint64_t *words) {
@@ -2749,7 +2820,15 @@ const uint32_t *gfx_shader_spirv_pin(const GfxShader *cs, uint64_t *words) {
     return w;
 }
 
-void gfx_shader_spirv_unpin(const GfxShader *s) { spv_unpin(&((GfxShader *)s)->spv, &spv_lock, plat_now_ms()); }
+void gfx_shader_spirv_unpin(const GfxShader *s) {
+    GfxShader *g = (GfxShader *)s;
+    if (!boot_tight()) {
+        spv_unpin(&g->spv, &spv_lock, plat_now_ms());
+        return;
+    }
+    uint64_t f = spv_unpin_drop(&g->spv, &spv_lock, plat_now_ms());
+    if (f) plat_inc64(&Z.drops), plat_add64(&Z.drop_bytes, (int64_t)f);
+}
 
 uint64_t gfx_shader_words(const GfxShader *s) { return s->spv.words; }
 
@@ -3546,6 +3625,50 @@ static int carry_repack(Drops *d) {
     return ok;
 }
 
+typedef struct {
+    Drops *d;
+    const uint8_t *eff;
+    Set64 done;
+} BadDrop;
+
+static int bad_present(void *ctx, const uint8_t key[32]) {
+    (void)ctx;
+    return entry_present(key);
+}
+
+static void bad_drop(void *ctx, const uint8_t key[32], const uint8_t iid[32]) {
+    BadDrop *b = ctx;
+    drop_file(b->d, PACK_SPV, key), drop_file(b->d, PACK_RES, key);
+    carry_wait();
+    Inputs in;
+    Req r;
+    plat_thread_priority(PLAT_PRIO_NORMAL);
+    int ok = in_load(iid, &in);
+    if (ok && !req_init(&r, in.stage, in.control, in.code, in.length, in.c1, &in.a)) free(in.buf), ok = 0;
+    plat_thread_priority(PLAT_PRIO_LOWEST);
+    if (!ok) return;
+    if (set_add(&b->done, hash8(r.code_hash))) {
+        uint8_t name[32];
+        use_name_id(b->eff, r.code_hash, name);
+        drop_file(b->d, PACK_USE, name);
+    }
+    free(in.buf);
+}
+
+static int carry_drop_bad(const uint8_t (*iids)[32], size_t n, Drops *d, uint8_t (*gone)[32]) {
+    int n_gone = 0;
+    for (int j = 0; j < C.n_bad; j++) {
+        BadDrop b = {.d = d, .eff = C.bad_eff[j]};
+        CarryRefuseOps o = {.ctx = &b, .key_of = key_of_input_id, .present = bad_present, .drop = bad_drop};
+        size_t left0 = d->left, found = carry_refuse_scan(C.bad_eff[j], iids, n, &o);
+        free(b.done.v);
+        rt_log("gfx_shader: carry: refused the translations of translator %02x%02x%02x%02x (known to crash a graphics "
+               "driver): %zu entries", C.bad[j][0], C.bad[j][1], C.bad[j][2], C.bad[j][3], found);
+        if (d->left == left0) memcpy(gone[n_gone++], C.bad[j], 32);
+    }
+    return n_gone;
+}
+
 static void carry_main(void *arg) {
     (void)arg;
     plat_thread_priority(PLAT_PRIO_LOWEST);
@@ -3555,6 +3678,9 @@ static void carry_main(void *arg) {
     plat_file_delete(tmp);
     uint8_t (*ids)[32] = NULL;
     size_t n = other_inputs(NULL, 0, &ids), m = 0, per[IDS_MAX] = {0};
+    Drops d = {0};
+    uint8_t bad_gone[IDS_MAX][32];
+    int n_bad_gone = carry_drop_bad((const uint8_t (*)[32])ids, n, &d, bad_gone);
     CarryItem *it = calloc(n + 1, sizeof *it);
     for (size_t i = 0; it && i < n; i++) {
         uint8_t has = 0;
@@ -3568,14 +3694,16 @@ static void carry_main(void *arg) {
     free(ids);
     if (!it) {
         rt_log("gfx_shader: carry: out of memory; no background pass");
+        free(d.v);
         return;
     }
     char list[IDS_MAX * 32] = "";
     for (int j = 0, k = 0; j < C.n_prev && k < (int)sizeof list; j++)
         k += snprintf(list + k, sizeof list - (size_t)k, "%s%02x%02x%02x%02x: %zu", j ? ", " : "", C.prev[j][0],
                       C.prev[j][1], C.prev[j][2], C.prev[j][3], per[j]);
-    rt_log("gfx_shader: carry: background pass started: %zu of %zu stored inputs have a previous translator's "
-           "translation (%s); they are translated again at idle priority for the next start", m, n, list);
+    if (C.n_prev)
+        rt_log("gfx_shader: carry: background pass started: %zu of %zu stored inputs have a previous translator's "
+               "translation (%s); they are translated again at idle priority for the next start", m, n, list);
     size_t had = 0, xlated = 0, failed = 0, skipped = 0;
     int unavailable = 0;
     for (size_t i = 0; i < m && unavailable < 3; i++) {
@@ -3619,11 +3747,11 @@ static void carry_main(void *arg) {
         }
     }
     child_stop(&carry_svc);
-    rt_log("gfx_shader: carry: background pass finished in %.0f s: %zu stored inputs, %zu translated again, %zu had the "
+    if (C.n_prev)
+        rt_log("gfx_shader: carry: background pass finished in %.0f s: %zu stored inputs, %zu translated again, %zu had the "
            "current translator's already, %zu failed (their previous translations stay in use), %zu skipped or not "
            "reached; %lld shaders served from a previous translator so far", ((double)plat_now_ms() - t0) / 1000, m,
            xlated, had, failed, m - xlated - had - failed, (long long)C.served);
-    Drops d = {0};
     uint8_t gone[IDS_MAX][32];
     int n_gone = 0;
     for (int j = 0; j < C.n_prev; j++)
@@ -3632,6 +3760,7 @@ static void carry_main(void *arg) {
     int repacked = d.n && carry_repack(&d);
     plat_mutex_lock(&ids_lock);
     for (int j = 0; j < n_gone && C.n_dropped < IDS_MAX; j++) memcpy(C.dropped[C.n_dropped++], gone[j], 32);
+    for (int j = 0; j < n_bad_gone && C.n_dropped < IDS_MAX; j++) memcpy(C.dropped[C.n_dropped++], bad_gone[j], 32);
     plat_mutex_unlock(&ids_lock);
     if (had || xlated) plat_xchg32(&C.noted, 1);
     ids_write();
@@ -3644,7 +3773,8 @@ static void carry_main(void *arg) {
 void gfx_shader_carry_start(void) {
     static volatile int32_t started;
     paths();
-    if (!carry_on() || !cache_dir[0] || plat_xchg32(&started, 1)) return;
+    int bad = C.n_bad && __atomic_load_n(&C.ready, __ATOMIC_ACQUIRE) && !__atomic_load_n(&C.suspended, __ATOMIC_ACQUIRE);
+    if (!(carry_on() || bad) || !cache_dir[0] || plat_xchg32(&started, 1)) return;
     mkdir_p(cache_dir);
     int lk = carry_lock();
     if (lk != 1) {
