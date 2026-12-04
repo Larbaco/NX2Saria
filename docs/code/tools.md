@@ -3774,6 +3774,13 @@ Fragment and execution mode 7 is OriginUpperLeft. `Asm.loc_word` is the index of
 final words, which the header gives the runtime as `MVOBJ_FS_LOCATION_WORD`. The two runs of three multiply and add
 instructions are x, `(nx * 0.5 + 0.5) * sx`, and y, `(0.5 - ny * 0.5) * sy`.
 
+The `?:` is an `OpSelect` of two vec4s, so its condition is a bool vector made from the comparison
+(`OpCompositeConstruct` of four): the module is SPIR-V 1.0, and a scalar condition for a vector select is allowed only
+from 1.4. With the scalar condition, the validation layer (1.4.363) refused every variant the game used
+(`VUID-VkShaderModuleCreateInfo-pCode-08737`, "Expected vector sizes of Result Type and the condition to be equal",
+locations 13 and 15 in a session in Kokiri Forest), and the drivers took it as it was. `tests/mvobj_fs_check.py`
+passes the module through spirv-val.
+
 ## `tools/make_romfs_patches.py`
 
 Builds the 60 fps RomFS overlay for 1.1.0, 1.2.1 or 1.4.3 (`runtime/hle/romfs.c`, `NX2SARIA_ROMFS_PATCHES`). Its first

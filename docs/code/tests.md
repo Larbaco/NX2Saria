@@ -3833,6 +3833,12 @@ engines. The samples are the selected 60 Hz video's millisecond-rounded PTS at d
 repeated pictures and skipped pictures must follow PTS, never the redraw count; the last ones hold a picture and then
 start a new movie.
 
+## `tests/mvobj_fs_check.py`
+
+Runs `tools/make_mvobj_fs.py` in memory and puts input locations 0, 13, 15 and 31 in its Location word, as
+`runtime/vk/vk_exec_draw.c` does. Each module must pass spirv-val (Vulkan 1.1, as `tools/build_shaders.py` targets the
+runtime's shaders). Before the vector condition, every location failed it on the `OpSelect`. Needs spirv-val.
+
 ## `tests/nvidia_cache_check.py`
 
 Builds and runs `tests/nvidia_cache_check.c` on `runtime/vk/nvidia_cache.h`: what the game puts into the environment
