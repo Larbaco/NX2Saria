@@ -2774,6 +2774,28 @@ code in (`tools/make_game.py`, `tools/mod_files.py`).
   the layout gives main, the first module of its order, and follows it when it changes.
 - The mods' code is in the lift key and not the shaders key; files of the game's data make no build.
 
+`ModArchiveTest`: the unpack of a mod's archive (`launcher/mod_archive.py`) against archives made to break it, and
+Remove a Mod (`launcher/mods.py` `remove()`). A refused archive leaves nothing in the mods folder or beside it, writes
+nothing outside, and its reason is in the log.
+
+- A zip with `../../outside.txt` or an absolute name; one with a symbolic link or a pipe (its Unix mode in
+  `external_attr`).
+- A decompression bomb: 80 MiB of zeros packed under 1 MiB, refused by the ratio before a byte is written; and an
+  archive past `MAX_TOTAL` (lowered for the test).
+- One entry more than `MAX_ENTRIES` (lowered to 100) is refused, as many as it is not.
+- A name 40 folders deep, one of 300 bytes, and two that differ only in capitals (refused for Windows, not for Linux).
+- Programs (`Setup.EXE`, `run.sh`, a `.dll`) are left out of an added mod and of one Play unpacks, with their line.
+- The `tar` path with a stand-in `tar` (a shell script, so not on Windows) that prints a list and writes files: a link
+  in the list (symbolic, or a hard link's `link to`) refuses it before the unpack; a link the unpack writes anyway, or
+  more bytes than the list said, refuses it after; a list it cannot read refuses it. Programs are deleted and the
+  execute bits dropped.
+- A real 7z through libarchive, when the system has it and the `7z` command (else skipped): programs left out, a 7z
+  that stores a symbolic link (`-snl`) refused, the entry limit, and a damaged 7z (which libarchive reads as empty)
+  refused.
+- Remove: the folder goes, its names leave `mods_disabled` and `mods_order`, the archive of the same name stays and is
+  not unpacked again by Play; a mod of an emulator's `<title>/<mod>/` layout is found and removed; an empty name, `..`,
+  a path, a missing mod and the staging folder's name are refused.
+
 ## `tests/layout_tools_check.py`
 
 Checks `tools/layout_dump.py` and `tools/layout_preview.py` on a layout archive the test makes itself. No game files;

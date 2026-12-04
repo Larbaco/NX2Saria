@@ -564,19 +564,37 @@ folder's `mods` folder (`runtime/patches/mods.c`; `mods_dir` in nx2saria.ini nam
 folder, either at its top or in the Atmosphere layout (`atmosphere/contents/0400486024DEC000/romfs` and the others
 `tools/mod_files.py` lists).
 
-A mod goes in as it came. Play first puts the folder in order (`mods.prepare`): an archive (`.zip`, and `.7z` or
-`.rar` through Windows' own `tar`, which reads them on Windows 10 and 11) is unpacked into a folder of its name unless
-that folder is there already, and the archive stays; a mod folder whose files sit one or more folders down (an archive
+A mod goes in as it came. Play first puts the folder in order (`mods.prepare`): an archive (`.zip`, `.7z` or `.rar`;
+`launcher/mod_archive.py`) is unpacked into a folder of its name unless that folder is there already, and the archive
+stays; a mod folder whose files sit one or more folders down (an archive
 that held the mod's own folder) gets them moved up; a `romfs`, `romfslite`, `exefs` or `cheats` folder put straight into
 the mods folder becomes a mod of its own, *Unnamed mod*. An archive that would write outside its folder is refused.
 So is, on Windows, one that holds a file Windows cannot keep under its name (`mods.windows_name_problem`): a device's
 name such as `CON.pchtxt`, a name ending in a dot or a space, or one with a colon or another character Windows does
 not allow. Unpacked anyway such a file is lost, renamed or a hidden stream, and the game misses it without a word; the
 refusal names the file.
-Nothing is deleted. Add a Mod and Add a Mod Folder do the same for an archive or folder the player picks, which is
+
+An archive is content from the internet, so its unpack trusts nothing in it. Before a file is written, its list is
+checked, and any of these refuses the whole archive with the reason in the log and on the Mods screen:
+- a link or a special file (a device, a pipe);
+- more than 20,000 files and folders;
+- more than 8 GB unpacked, or more than 50 times its own size past 64 MB (a decompression bomb);
+- a name more than 32 folders deep or longer than 255 bytes;
+- on Windows, two names that differ only in capitals.
+The files written are counted against that list, and an archive that holds more than its list says is refused too.
+Programs and scripts for a PC in an archive (`.exe`, `.dll`, `.so`, `.bat`, `.ps1`, `.sh`, `.py`, shortcuts) are left
+out of the mod's folder, with a line that names them: the game runs no program a mod brings, and mods made for other
+ports bring them. `.7z` and `.rar` are read with libarchive when the launcher finds it (beside its Python, else on the
+system), and else with the system's `tar` (Windows 10 and 11 have one; on Linux it is `bsdtar`).
+
+Nothing is deleted by Play. Add a Mod and Add a Mod Folder do the same for an archive or folder the player picks, which is
 unpacked or copied into the mods folder under a free name; Open Mods Folder opens it. The picked mod is put together
 in a folder beside the mods folder (`.adding-mod`) and moves in with one rename once it is complete, so a copy that
 stops halfway (a full disk, the launcher closed) leaves no half mod for the game to load (`mods.add`).
+
+Remove a Mod deletes a mod the player chooses, after a confirmation, while the game is not running (`mods.remove`). Its
+folder goes, and its name leaves `mods_disabled` and `mods_order`. An archive of the same name in the mods folder
+stays, and is noted in `mods/.unpacked` so that Play does not unpack it again.
 
 Each mod has an On/Off row; its description says what it changes (how many game files, code patches, cheats), which
 other mod changes the same files and which of the two wins, and why the game leaves it off when it does: a code module

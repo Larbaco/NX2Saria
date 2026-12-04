@@ -38,7 +38,8 @@ if os.name != 'nt':
     FRAME_MS = 33
 SPARKS = 22
 DEPTH = {'first_run': 0, 'home': 0, 'job': 1, 'saves': 1, 'settings': 1, 'customize': 1, 'uninstall': 2,
-         'color': 2, 'mods': 1, 'mod_order': 2, 'udmabuf': 2, 'reports': 2, 'consent': 1, 'sent_view': 3,
+         'color': 2, 'mods': 1, 'mod_order': 2, 'mod_remove': 2, 'mod_remove_ask': 3, 'udmabuf': 2, 'reports': 2,
+         'consent': 1, 'sent_view': 3,
          'comment': 3, 'crash_offer': 1}
 MODS_PAGE = 7
 ORDER_PAGE = 10
@@ -590,7 +591,8 @@ class App:
         if self.offer_guarded():
             return
         if self.screen in ('settings', 'uninstall', 'saves', 'customize', 'job', 'color', 'mods', 'mod_order',
-                           'udmabuf', 'reports', 'consent', 'sent_view', 'comment', 'crash_offer'):
+                           'mod_remove', 'mod_remove_ask', 'udmabuf', 'reports', 'consent', 'sent_view', 'comment',
+                           'crash_offer'):
             self.sounds.play('back')
         if self.screen == 'crash_offer':
             self.offer_end('closed')
@@ -616,6 +618,10 @@ class App:
             self.show('home', self.home_row('Mods'))
         elif self.screen == 'mod_order':
             self.show('mods', self.mods_back_focus())
+        elif self.screen == 'mod_remove':
+            self.show('mods', self.mods_back_focus('Remove a Mod'))
+        elif self.screen == 'mod_remove_ask':
+            self.show('mod_remove', self.mod_remove_focus())
         elif self.screen == 'customize':
             self.show('home', self.home_row('Customize Launcher'))
         elif self.screen == 'job' and self.job and self.job.result is None:
@@ -1663,7 +1669,7 @@ class App:
                 desc=msg + ('Open the mods folder: one folder for each mod. A mod you downloaded goes in as it came, '
                             'an archive (.zip, .7z or .rar) or a folder; Play unpacks archives into folders of their '
                             'own and moves a mod\'s files to where the game looks for them.',
-                            'To remove a mod, delete its folder and its archive, or switch it off here.')),
+                            'To remove a mod, select Remove a Mod, or switch it off here.')),
             Row('value', 'Add a Mod', 'Choose a File', 'arrow', on=lambda: self.add_mod(folder=False),
                 desc=msg + ('Choose a mod you downloaded, a .zip, .7z or .rar file: it is unpacked into the mods '
                             'folder, ready for the game\'s next start.',)),
@@ -1689,6 +1695,9 @@ class App:
             rows.append(Row('value', 'Load Order', '', 'arrow', on=lambda: self.show('mod_order'),
                             desc=('Where two mods change the same file, the one higher in the load order wins. Set '
                                   'the order here.',)))
+        if found:
+            rows.append(Row('value', 'Remove a Mod', '', 'arrow', on=lambda: self.show('mod_remove'),
+                            desc=('Delete a mod from the mods folder: choose it, then confirm.',)))
         rows.append(Row('action', 'Back', on=lambda: self.show('home', self.home_row('Mods')), height=40,
                         desc=('Back to the main menu.',)))
         return rows
@@ -1803,8 +1812,71 @@ class App:
                         desc=('Back to the mods.',)))
         return rows
 
-    def mods_back_focus(self):
-        return next((i for i, r in enumerate(self.rows_mods()) if r.label == 'Load Order'), None)
+    def mods_back_focus(self, label='Load Order'):
+        return next((i for i, r in enumerate(self.rows_mods()) if r.label == label), None)
+
+    def rows_mod_remove(self):
+        gd = self.settings.get('game_dir')
+        found = self.mod_list(gd, details=False)
+        pages = self.mods_page_count(len(found), ORDER_PAGE)
+        self.mods_page = max(0, min(pages - 1, self.mods_page))
+        msg = [self.mods_message] if self.mods_message else []
+        rows = []
+        first = self.mods_page * ORDER_PAGE
+        for m in found[first:first + ORDER_PAGE]:
+            rows.append(Row('value', fit(self.f['label'], m.name, self.X(LABEL_W - 30)), 'Remove', 'arrow',
+                            on=lambda m=m: self.mod_remove_ask(m.name),
+                            desc=lambda m=m: {'title': m.name, 'text': msg + [
+                                'Remove deletes this mod\'s folder from the mods folder, after you confirm.'
+                                + ('' if m.enabled else ' It is off now.')]}))
+        if pages > 1:
+            rows.append(Row('enum', 'More Mods', get=lambda: f'Page {self.mods_page + 1} of {pages}',
+                            left=lambda: self.mods_turn(-1, 'mod_remove'),
+                            right=lambda: self.mods_turn(1, 'mod_remove'),
+                            desc=(f'{len(found)} mods, {ORDER_PAGE} to a page: left and right turn the pages.',)))
+        rows.append(Row('action', 'Back', on=lambda: self.show('mods', self.mods_back_focus('Remove a Mod')),
+                        height=40, desc=('Back to the mods.',)))
+        return rows
+
+    def mod_remove_focus(self):
+        names = [m.name for m in self.mod_list(self.settings.get('game_dir'), details=False)]
+        at = names.index(self.mod_removing) if getattr(self, 'mod_removing', None) in names else 0
+        self.mods_page = at // ORDER_PAGE
+        return at % ORDER_PAGE
+
+    def mod_remove_ask(self, name):
+        self.mod_removing, self.mods_message = name, ''
+        self.show('mod_remove_ask')
+
+    def rows_mod_remove_ask(self):
+        name = getattr(self, 'mod_removing', '')
+        return [
+            Row('value', fit(self.f['label'], name, self.X(LABEL_W - 30)), '', on=lambda: None,
+                desc=lambda: {'title': name, 'text': [
+                    'Remove deletes this mod\'s folder and everything in it. An archive of it in the mods folder '
+                    'stays there, and Play does not unpack it again. Its line in the load order and its on or off '
+                    'setting go too.']}),
+            Row('divider'),
+            Row('pair', actions=[('Remove', self.do_mod_remove),
+                                 ('Cancel', lambda: self.show('mod_remove', self.mod_remove_focus()))],
+                desc=(f'Remove {name} from the mods folder?',)),
+        ]
+
+    def do_mod_remove(self):
+        gd = self.settings.get('game_dir')
+        name = getattr(self, 'mod_removing', '')
+        if self.game_busy(gd):
+            self.mods_message = 'Quit the game first: it reads the mods when it starts.'
+        else:
+            try:
+                kept = mods.remove(gd, name, log=self.ctx.log)
+            except (mods.ModError, OSError) as e:
+                self.mods_message = f'{name} was not removed: {e}.'
+                self.ctx.log(f'mods: {name} was not removed: {e}')
+            else:
+                self.mods_message = f'Removed {name}.' + (f' Its archive {", ".join(kept)} stays in the mods folder.'
+                                                         if kept else '')
+        self.show('mod_remove', self.mod_remove_focus())
 
     def order_move(self, name, d):
         gd = self.settings.get('game_dir')
