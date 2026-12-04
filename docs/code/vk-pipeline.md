@@ -617,7 +617,12 @@ optimiser (`noopt_flag_for()`): a fragment library shared with vertex pipelines 
   - GCN cards (RX 400, RX 500, Vega: 64 lanes only) share that driver branch and keep dynamic vertex input: on the
     same driver version they took their pipelines from the file in 0.2 to 0.6 ms. Turning it off there would only cost
     them a rebuild and one pipeline per vertex layout.
-  - The first start after the change builds every pipeline again, one per vertex layout.
+  - With the layout in the pipeline, the same RX 6700 on 0.29.0-rc.9 (driver 26.10.1, 2,948 recorded pipelines):
+    - two starts with it dynamic took 0 of 2,948 from the file, at about 560 ms each, 89 s of prewarm;
+    - the first start without it built them all once, at 103 s of prewarm (13.6 s more, once);
+    - the next two took 2,948 of 2,948 from the file at 1.07 ms each, 0.3 s of prewarm;
+    - the boot's pipelines did not grow in number, 2,948 with either setting, since each record prebuilds for the
+      layout of the draw that recorded it.
 
 `NX2SARIA_VK_DYN_A2C=0`/1 forces dynamic alpha to coverage off or on. Default off on AMD's Windows driver branch for
 RDNA 2 and older (`vk_caps.amd_sc`), which applies alpha to coverage while the dynamic state says off: on an RX 590
