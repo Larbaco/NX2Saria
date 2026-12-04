@@ -143,7 +143,7 @@ Files are under `runtime/`; the first three by number of lines, `...` when there
 | `amiibo crypto selftest:` | amiibo key self-test | `amiibo_crypto.c` |
 | `amiibo crypto selftest failed:` | amiibo key self-test failure | `amiibo_crypto.c` |
 | `aoc:` | Add-on content service (none) | `ov_system.c` |
-| `applet:` | Applet message queue; a library applet the game asks for that is not emulated (its id, mode and the result it gets) | `ipc.c` |
+| `applet:` | Applet message queue; a library applet or an applet's accessor the game asks for that is not emulated (the object, the command, the applet's id and mode, and the result it gets) | `ipc.c` |
 | `applet proxy:` | Applet proxy IPC commands (NX2SARIA_TRACE=ipc) | `ipc.c` |
 | `appletOE:` | appletOE IPC commands (NX2SARIA_TRACE=ipc) | `ipc.c` |
 | `aud:u:` | Audio output service IPC commands (NX2SARIA_TRACE=ipc) | `ipc.c` |
