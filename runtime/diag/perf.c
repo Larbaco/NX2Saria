@@ -15,6 +15,8 @@
 #include "prof.h"
 #include "session_summary.h"
 #include "stutter_map.h"
+#include "area_name.h"
+#include "debug_tools.h"
 #include "platform/platform.h"
 
 volatile uint32_t prof_render_tid, prof_main_tid, prof_replay_tid, prof_worker_tid[16];
@@ -342,9 +344,31 @@ void perf_scene_name(const char *name) {
     plat_mutex_lock(&seg_lock);
     snprintf(scene_now, sizeof scene_now, "%s", name ? name : "");
     plat_mutex_unlock(&seg_lock);
-    if (name && *name && !plat_xchg32(&told, 1))
-        rt_log("scene: %s is the first area loaded; from here a lost device's fatal line names the last area loaded "
-               "(each load's own line needs NX2SARIA_TRACE=perf)", name);
+    if (name && *name && !perf_area_watch_live() && !plat_xchg32(&told, 1))
+        rt_log("scene: %s is the first area loaded; the game's current area cannot be read, so a lost device's fatal "
+               "line names the last area whose placement was read (each load's own line needs NX2SARIA_TRACE=perf)",
+               name);
+}
+
+static volatile int32_t watch_live;
+static uint32_t area_changes;
+
+int perf_area_watch_live(void) { return __atomic_load_n(&watch_live, __ATOMIC_ACQUIRE); }
+
+void perf_area_watch(void) {
+    static uint32_t tick;
+    static AreaWatch w;
+    char a[64];
+    if (++tick % 6 || !dbg_area(a)) return;
+    if (!area_watch_step(&w, a)) return;
+    __atomic_store_n(&watch_live, 1, __ATOMIC_RELEASE);
+    area_changes++;
+    if ((rt_trace & RT_TRACE_PERF) || stutter_map_on) perf_scene(a);
+    else perf_scene_name(a);
+    if (!(rt_trace & RT_TRACE_PERF) && area_changes <= 200)
+        rt_log("scene: now in %s (area change %u, the game's current area%s)%s", a, area_changes,
+               area_changes == 1 ? "; a lost device's fatal line names the area it happened in" : "",
+               area_changes == 200 ? "; further changes are not logged" : "");
 }
 
 void perf_scene(const char *name) {

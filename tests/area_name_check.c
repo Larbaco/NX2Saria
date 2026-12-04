@@ -26,6 +26,24 @@ int main(void) {
     area_name("Banc/HyruleField/HyruleField_Child_Static.bcett.byml.zs", small, sizeof small);
     if (strlen(small) != sizeof small - 1) printf("FAIL: a short buffer is not cut: \"%s\"\n", small), fails++;
     else printf("ok: a short buffer is cut to \"%s\"\n", small);
+    AreaWatch w = {0};
+    struct { const char *read; int changed; const char *now; } steps[] = {
+        {"HyruleField_Child", 0, ""}, {"HyruleField_Child", 1, "HyruleField_Child"},
+        {"HyruleField_Child", 0, "HyruleField_Child"}, {"Market_Child", 0, "HyruleField_Child"},
+        {"Market_Child", 1, "Market_Child"}, {"Hyrule\x01Field", 0, "Market_Child"}, {"", 0, "Market_Child"},
+        {"HyruleField_Child", 0, "Market_Child"}, {"Market_Child", 0, "Market_Child"},
+        {"HyruleField_Child", 0, "Market_Child"}, {"HyruleField_Child", 1, "HyruleField_Child"},
+    };
+    for (size_t i = 0; i < sizeof steps / sizeof *steps; i++) {
+        int got = area_watch_step(&w, steps[i].read);
+        if (got != steps[i].changed || strcmp(w.now, steps[i].now)) {
+            printf("FAIL: watch step %zu (%s): changed %d now \"%s\", wanted %d \"%s\"\n", i, steps[i].read, got, w.now,
+                   steps[i].changed, steps[i].now);
+            fails++;
+        }
+    }
+    printf("ok: the watch takes a new area on its second read in a row, ignores bad text and a one-read blip, and "
+           "names a return to an area already visited\n");
     if (fails) return printf("area_name_check: %d checks failed\n", fails), 1;
     printf("area_name_check: all checks passed\n");
     return 0;

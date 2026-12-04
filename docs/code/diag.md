@@ -1198,10 +1198,23 @@ not readable now" when `seg_lock` is held, so that the report of a lost device n
 
 ### `perf_scene_name()`
 
-The area's name alone, from `runtime/hle/romfs.c` `scene_note()` in a session without `NX2SARIA_TRACE=perf` or the
-stutter map: `scene_now` for `perf_scene_now()`, no stamp (`area_load_ns` stays 0, as the memory freezes' area hold
-expects) and no `scene:` line per load. One line at the first area says that from then a lost device's fatal line names
-the area.
+The area's name alone, from `perf_area_watch()` or the reserve (`runtime/hle/romfs.c` `scene_note()`) in a session
+without `NX2SARIA_TRACE=perf` or the stutter map: `scene_now` for `perf_scene_now()`, no stamp (`area_load_ns` stays 0,
+as the memory freezes' area hold expects). Where the game's current area cannot be read, one line at the first
+placement read says that a lost device's fatal line names the last placement read; where it can, the watch's own
+`scene: now in` lines say it.
+
+### `perf_area_watch()`, `perf_area_watch_live()`
+
+Every sixth present (`runtime/vk/vk_backend.c` `vk_be_present()`), the game's current area
+(`runtime/diag/debug_tools.c` `dbg_area()`, the game data's `Sequence_CurrentBanc`, which the tracker reads too). It
+changes on every area load, a return to an area already visited included, where the placement file the reserve reads
+(`runtime/hle/romfs.c` `scene_note()`) is read on the first visit only. A new area counts once it reads the same twice in
+a row (`runtime/hle/area_name.h` `area_watch_step()`: the present thread reads text the game's threads write) and is
+made of letters, digits and underscores. Then it goes where the placement's did: `perf_scene()` with the perf trace or the
+stutter map (its stamp, the stutter map's area, and its `scene:` line with the perf trace), `perf_scene_name()`
+otherwise; without the perf trace a `scene: now in <area>` line marks each change (at most 200). `perf_area_watch_live()`: whether it has read an area, after which the placement read does
+nothing. Only the present thread calls it.
 
 ### `perf_segment()`, `perf_scene()`
 
