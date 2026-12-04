@@ -549,6 +549,8 @@ int vk_mem_vram_live(uint64_t *used, uint64_t *budget);
 int vk_mem_small_vram(void);
 void vk_debug_name(VkObjectType type, uint64_t handle, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 void vk_validation_counts_log(void);
+void vk_validation_subject(const char *what);
+int vk_validation_subject_end(void);
 void vk_texture_shutdown(void);
 void vk_texture_new_submit(void);
 uint32_t vk_texture_epoch(void);

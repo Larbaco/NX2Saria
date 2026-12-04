@@ -2614,6 +2614,23 @@ static int spirv_mark_list_test(const char *list) {
     return bad;
 }
 
+#define MODULES_KEPT 64
+
+static void module_keep(uint64_t h, const uint32_t *w, uint64_t words) {
+    static volatile int32_t kept;
+    const char *log = rt_log_path();
+    const char *sep = log ? plat_last_sep(log) : NULL;
+    if (!sep || plat_inc32(&kept) > MODULES_KEPT) return;
+    char dir[PLAT_PATH_MAX], path[PLAT_PATH_MAX + 40];
+    snprintf(dir, sizeof dir, "%.*s/validation-modules", (int)(sep - log), log);
+    plat_file_mkdir_p(dir);
+    snprintf(path, sizeof path, "%s/%016llx.spv", dir, (unsigned long long)h);
+    int ok = plat_file_write(path, w, (size_t)words * 4);
+    rt_log("vk validation: shader module %016llx (%llu words) %s %s, for spirv-dis (up to %d a run)",
+           (unsigned long long)h, (unsigned long long)words, ok ? "written to" : "could not be written to", path,
+           MODULES_KEPT);
+}
+
 static VkShaderModule make_module(const uint32_t *w, uint64_t words, int early_ok) {
     const uint32_t *orig_w = w;
     uint64_t orig_words = words, fixed_n = 0;
@@ -2687,7 +2704,16 @@ static VkShaderModule make_module(const uint32_t *w, uint64_t words, int early_o
     if (P.feedback >= 2) mm_hash = fnv(FNV0, w, (size_t)words * 4);
     VkShaderModuleCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = (size_t)words * 4, .pCode = w};
     VkShaderModule m = VK_NULL_HANDLE;
+    char subject[80];
+    uint64_t vh = 0;
+    if (vk_ctx()->validation) {
+        vh = fnv(FNV0, w, (size_t)words * 4);
+        snprintf(subject, sizeof subject, "shader module %016llx, %llu words", (unsigned long long)vh,
+                 (unsigned long long)words);
+        vk_validation_subject(subject);
+    }
     VkResult r = vkCreateShaderModule(P.device, &ci, NULL, &m);
+    if (vh && vk_validation_subject_end()) module_keep(vh, w, words);
     free(fixed);
     return r == VK_SUCCESS ? m : VK_NULL_HANDLE;
 }
