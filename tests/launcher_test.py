@@ -7398,9 +7398,17 @@ class ModArchiveTest(Tmp):
             self.ma.unpack(arc, self.tmp / 'odd', windows=False, tool=self.fake_tar([('a', 'garbage')], 'true'))
         self.assertIn('its list could not be read', str(r.exception))
 
+    def built_libarchive(self):
+        built = ROOT / 'build' / 'libarchive' / ('libarchive.dll' if os.name == 'nt' else 'libarchive.so.13')
+        if built.is_file():
+            import ctypes
+            mock.patch.object(self.ma, '_lib', self.ma._bind(ctypes.CDLL(str(built)))).start()
+            self.addCleanup(mock.patch.stopall)
+        return self.ma.libarchive()
+
     def test_7z_goes_through_libarchive_with_the_same_checks(self):
         seven = shutil.which('7z') or shutil.which('7za')
-        if not self.ma.libarchive() or not seven or os.name == 'nt':
+        if not self.built_libarchive() or not seven or os.name == 'nt':
             self.skipTest('needs libarchive and 7z')
         tree = self.tmp / 'tree'
         (tree / 'Seven' / 'romfs').mkdir(parents=True)
@@ -7425,6 +7433,26 @@ class ModArchiveTest(Tmp):
         (self.src / 'Broken.7z').write_bytes(b"7z\xbc\xaf'\x1c" + bytes(30))
         with self.assertRaises(self.mods.ModError):
             self.mods.add(self.game, self.src / 'Broken.7z')
+
+    def test_rar_4_and_5_go_through_libarchive(self):
+        tests = ROOT / 'build' / 'libarchive-work' / 'libarchive-3.8.1' / 'libarchive' / 'test'
+        if not self.built_libarchive() or not tests.is_dir():
+            self.skipTest('needs tools/build_libarchive.py run, for its library and the test archives of its source')
+        import binascii
+
+        def uu(name):
+            out = bytearray()
+            for line in (tests / f'{name}.uu').read_text().splitlines():
+                if line and not line.startswith('begin') and line not in ('end', '`'):
+                    out += binascii.a2b_uu(line)
+            dest = self.src / name
+            dest.write_bytes(bytes(out))
+            return dest
+        got = self.ma.unpack(uu('test_read_format_rar5_solid.rar'), self.tmp / 'rar5', windows=False)
+        self.assertEqual((got.files, got.size), (7, 25776))
+        with self.assertRaises(self.ma.ArchiveError) as r:
+            self.ma.unpack(uu('test_read_format_rar.rar'), self.tmp / 'rar4', windows=False)
+        self.assertIn('a link (testlink)', str(r.exception))
 
     def test_remove_deletes_the_folder_and_its_lines(self):
         for n in ('Alpha', 'Beta', 'Gamma'):

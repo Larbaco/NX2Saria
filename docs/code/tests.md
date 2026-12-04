@@ -356,6 +356,14 @@ The compiler comes from `tests/diff/common.py` when its packages are there, else
 
 Names and legacy paths for the portable and the Linux desktop packaging, without building or running the game.
 
+## `tests/build_libarchive_check.py`
+
+`tools/build_libarchive.py` hands CMake no backslash: the options `libarchive_options()` makes from a Windows prefix
+(`D:\a\NX2Saria\...`) hold forward slashes only, and `cm()` writes a Windows path so. Where cmake, ninja, mingw's gcc and
+the libarchive source of an earlier build (`build/libarchive-work`) are there, libarchive is configured for Windows
+twice: with a backslash path it must fail with "Invalid character escape", as the Windows release build did, and with
+the path from `libarchive_options()` it must pass. Elsewhere that part is skipped, and the line says so.
+
 ## `tests/build_game_gate_test.py`
 
 `tools/build_game.py` through the memory gate. No game files, no game build.
@@ -2789,9 +2797,12 @@ nothing outside, and its reason is in the log.
   in the list (symbolic, or a hard link's `link to`) refuses it before the unpack; a link the unpack writes anyway, or
   more bytes than the list said, refuses it after; a list it cannot read refuses it. Programs are deleted and the
   execute bits dropped.
-- A real 7z through libarchive, when the system has it and the `7z` command (else skipped): programs left out, a 7z
-  that stores a symbolic link (`-snl`) refused, the entry limit, and a damaged 7z (which libarchive reads as empty)
-  refused.
+- A real 7z through libarchive (the one `tools/build_libarchive.py` built into `build/libarchive`, else the system's)
+  and the `7z` command, else skipped: programs left out, a 7z that stores a symbolic link (`-snl`) refused, the entry
+  limit, and a damaged 7z (which libarchive reads as empty) refused.
+- RAR 5 and RAR 4 through that build, with two test archives of libarchive's own source (uuencoded, read from
+  `build/libarchive-work`, so skipped without a build): the solid RAR 5 unpacks its 7 files, the RAR 4 one holds a
+  symbolic link and is refused. The tests workflow builds libarchive first.
 - Remove: the folder goes, its names leave `mods_disabled` and `mods_order`, the archive of the same name stays and is
   not unpacked again by Play; a mod of an emulator's `<title>/<mod>/` layout is found and removed; an empty name, `..`,
   a path, a missing mod and the staging folder's name are refused.
