@@ -960,6 +960,17 @@ The output:
 (`spirv_pool_rebind()`) and marked, and written to `<out>` when marked, for spirv-val. Prints the counts; 0 failures
 unless a file cannot be read or written.
 
+### `module_keep()`
+
+Under the validation layer, a module the layer reported on while `make_module()` created it is written to
+`validation-modules/<hash>.spv` beside the log (beside `pipeline-cache.bin` when the log is not a file, as when the
+error output is redirected to one), for `spirv-dis`, up to `MODULES_KEPT` (64) a run, with a line that names
+the file. The hash is FNV-1a of the words given to `vkCreateShaderModule()`, after every rewrite. It is the one the
+layer's messages carry, as "[shader module <hash>, <n> words]" (`runtime/vk/vk_device.c` `vk_validation_subject()`).
+The layer's messages about a module name no hash of their own. On the bench (layer 1.4.363) two errors of
+`VUID-VkShaderModuleCreateInfo-pCode-08737` (an `OpSelect` with a scalar condition and a vector result) could not be
+traced to a shader without it.
+
 ### `make_module()`
 
 The shader module of a translation, after the rewrites, in this order: `spirv_fixup()`, `spirv_pool_rebind()` and, with

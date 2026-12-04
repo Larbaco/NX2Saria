@@ -1594,6 +1594,9 @@ line at the start says so.
     `vk_tonemap.c`, `vk_contact.c`, `vk_hdr.c`, `vk_fsr.c`, `vk_dlaa.c`, `vk_aa.c`, `vk_color.c`, `vk_mesh_fb.c`,
     `vk_memory.c` and `vk_exec_draw.c`.
   - It is there to say which pipeline the probes leave undestroyed.
+- **`vk_validation_subject()`, `vk_validation_subject_end()`:** a call can name what it is about on its own thread.
+  The messages the layer reports during it get "[<subject>]" at their end, and the end says whether any came. Used by
+  `runtime/vk/vk_pipeline.c` `make_module()`: the shader-module messages name no module.
 
 ### `missing_required()`
 

@@ -54,6 +54,15 @@ static ValCount val_count;
 static PlatMutex val_lock = PLAT_MUTEX_INIT;
 static volatile int32_t val_counts_said;
 static PFN_vkSetDebugUtilsObjectNameEXT val_name_fn;
+static __thread const char *val_subject;
+static __thread int val_subject_hit;
+
+void vk_validation_subject(const char *what) { val_subject = what, val_subject_hit = 0; }
+int vk_validation_subject_end(void) {
+    int hit = val_subject_hit;
+    val_subject = NULL, val_subject_hit = 0;
+    return hit;
+}
 
 static VKAPI_ATTR VkBool32 VKAPI_CALL debug_cb(VkDebugUtilsMessageSeverityFlagBitsEXT sev, VkDebugUtilsMessageTypeFlagsEXT type,
                                                const VkDebugUtilsMessengerCallbackDataEXT *d, void *user) {
@@ -64,8 +73,10 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL debug_cb(VkDebugUtilsMessageSeverityFlagBi
     uint32_t n = val_count_add(&val_count, d->messageIdNumber, d->pMessageIdName, err);
     plat_mutex_unlock(&val_lock);
     static volatile int32_t logged;
+    if (val_subject) val_subject_hit = 1;
     if (val_count_keep(n) && plat_inc32(&logged) <= VAL_LOGGED_MAX) {
-        rt_log("vk validation %s: %s", err ? "error" : "warning", d->pMessage);
+        if (val_subject) rt_log("vk validation %s: %s [%s]", err ? "error" : "warning", d->pMessage, val_subject);
+        else rt_log("vk validation %s: %s", err ? "error" : "warning", d->pMessage);
         if (n == VAL_PER_KIND)
             rt_log("vk validation: %s reached %d messages; the next ones are only counted, in the line at the end",
                    d->pMessageIdName ? d->pMessageIdName : "a message without an id", VAL_PER_KIND);
