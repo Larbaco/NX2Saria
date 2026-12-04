@@ -1549,8 +1549,8 @@ No GPU, no game files, any Python.
   after the last slow one, with a quiet time of 5 s, starts over.
 - With quiet 0 a fast freeze starts the doubling over (the rule of 0.10.1).
 - The backoff holds the passes until `hold_until`.
-- An area load holds the passes while the texture pool loads, and the hold lasts after it ends; an area's load
-  (`perf_scene`) 1 s ago holds, one 4 s ago does not (a hold of 3 s). A hold of 0 never holds for loads.
+- The texture pool's load holds the passes while it loads, and the hold lasts after it ends (3 s); long after it they
+  run, nothing else holding them. A hold of 0 never holds for loads.
 
 ## `tests/fs_file_use_check.py`
 

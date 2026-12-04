@@ -35,20 +35,19 @@ int main(void) {
     {
         FrzHold h = {0};
         frz_freeze_done(&h, 1 * S, 5 * MS, 5 * S);
-        CHECK(!frz_may_run(&h, 1 * S + 100 * MS, 3 * S, 0, 0), "held by the backoff");
-        CHECK(frz_may_run(&h, 1 * S + 250 * MS, 3 * S, 0, 0), "runs after the backoff");
+        CHECK(!frz_may_run(&h, 1 * S + 100 * MS, 3 * S, 0), "held by the backoff");
+        CHECK(frz_may_run(&h, 1 * S + 250 * MS, 3 * S, 0), "runs after the backoff");
     }
     {
         FrzHold h = {0};
-        CHECK(frz_may_run(&h, 100 * S, 3 * S, 0, 0), "no load: runs");
-        CHECK(!frz_may_run(&h, 100 * S, 3 * S, 1, 0), "the pool loads: held");
-        CHECK(!frz_may_run(&h, 101 * S, 3 * S, 1, 0), "still loading: held");
-        CHECK(!frz_may_run(&h, 103 * S, 3 * S, 0, 0), "2 s after the load ended: held");
-        CHECK(frz_may_run(&h, 104 * S + 1, 3 * S, 0, 0), "3 s after: runs");
-        CHECK(!frz_may_run(&h, 200 * S, 3 * S, 0, 199 * S), "area loaded 1 s ago: held");
-        CHECK(frz_may_run(&h, 204 * S, 3 * S, 0, 200 * S), "area loaded 4 s ago: runs");
+        CHECK(frz_may_run(&h, 100 * S, 3 * S, 0), "no load: runs");
+        CHECK(!frz_may_run(&h, 100 * S, 3 * S, 1), "the pool loads: held");
+        CHECK(!frz_may_run(&h, 101 * S, 3 * S, 1), "still loading: held");
+        CHECK(!frz_may_run(&h, 103 * S, 3 * S, 0), "2 s after the load ended: held");
+        CHECK(frz_may_run(&h, 104 * S + 1, 3 * S, 0), "3 s after: runs");
+        CHECK(frz_may_run(&h, 200 * S, 3 * S, 0), "long after the load: runs, with no other kind of load to hold it");
         FrzHold z = {0};
-        CHECK(frz_may_run(&z, 300 * S, 0, 1, 299 * S), "load hold 0: runs while loading");
+        CHECK(frz_may_run(&z, 300 * S, 0, 1), "load hold 0: runs while loading");
     }
     if (fails) return 1;
     printf("freeze_hold_check: all checks passed\n");

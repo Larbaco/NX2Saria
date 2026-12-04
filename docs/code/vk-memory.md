@@ -1755,10 +1755,14 @@ row, and 4-10 ms freezes made frames of 25-52 ms cross the stutter line. 0: as b
 over.
 
 And no pass runs while the texture pool makes an area's textures (`vk_exec_pool_loading`: the frames are held, and a
-freeze in the load's frame took 32.4 ms) nor for `NX2SARIA_FREEZE_LOAD_HOLD_MS` (default 3000; 0: off) after that or
-after an area's load (`perf_area_load_ns`, set only with `NX2SARIA_TRACE=perf` or the stutter map, so in other
-sessions only the texture pool's load holds), when the loaders write and the driver imports the new memory. The regions
-that go idle meanwhile stay queued and are frozen after it; until then their write-watch queries go on, a few
+freeze in the load's frame took 32.4 ms) nor for `NX2SARIA_FREEZE_LOAD_HOLD_MS` (default 3000; 0: off) after that, when
+the loaders write and the driver imports the new memory. An area's own load holds nothing: before 0.30.0-rc.2 it did,
+but only with `NX2SARIA_TRACE=perf` or the stutter map, which set its stamp, so a traced bench run froze memory
+differently from a player's; a bench A/B of that hold on every load (2026-12-04, G141) found no slow freeze to remove
+without it, the same frame times, and 272 MB more working set with it. `vk_mem_exit_log()` gives the freezes at exit, in
+every session: the calls, the regions frozen, the slow freezes and the longest, the calls with regions waiting that the
+texture pool's loads held (while it loaded, and in the hold after), and the process's commit and working set. The
+regions that go idle meanwhile stay queued and are frozen after it; until then their write-watch queries go on, a few
 microseconds per MiB per submission for those seconds. `runtime/freeze_hold.h` has the rules.
 
 - `freeze_budget_ns`: ~0: not read yet.
