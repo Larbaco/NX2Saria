@@ -139,7 +139,7 @@ jobs:
         # dialog holding the build, and fast_choice() refuses it by name before running it; the release's UCRT64 clang
         # passes the same check.
         run: |
-          CC=$($PY -c 'import sys; from pathlib import Path; sys.path.insert(0, "."); from launcher.paths import Layout; print(Layout(root=Path("toolchain/launcher-msys").resolve()).msys / "bin" / "clang.exe")')
+          CC=$($PY -c 'import sys; from pathlib import Path; sys.path.insert(0, "."); from launcher.paths import Layout; print(Layout(root=Path("toolchain/launcher-msys").resolve()).msys / "bin" / "clang.exe")' | tr -d '\r')
           $PY tests/fast_clang_check.py --cc "$CC"
       - name: Button art in the release
         # The launcher's build draws the Xbox, PlayStation, Steam Deck and keyboard prompts from app/<version>/prompt-art

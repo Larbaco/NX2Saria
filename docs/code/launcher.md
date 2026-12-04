@@ -2398,14 +2398,15 @@ wheel for its own Python from PyPI and unpacks it into `pydeps/`, as `pip instal
 - The CLANG64 packages are clang's dependencies as the database names them (`resolve()` from `FAST_ROOTS`), except
   those `FAST_NOT_FOLLOWED` names: the linker, the LLVM tools, the CLANG64 C runtime and headers, compiler-rt and
   winpthreads, which compile and link CLANG64's own programs and hold no DLL `clang.exe` loads; with them the download
-  would be about 39 MB larger (MSYS2's packages of December 2026). They come from repo.msys2.org (`FAST_REPO`), with
+  would be about 38 MB larger (MSYS2's packages of December 2026). They come from repo.msys2.org (`FAST_REPO`), with
   mirror.msys2.org as the second of `FAST_MIRRORS`.
 - A fixed list of packages broke once: from 0.28.0 to 0.29.0-rc.9 the lock held `libc++` 23.1.6-2, which MSYS2 had
   cut down to the import library and headers, with `libc++.dll` moved to `libc++-runtime`. The DLL never reached the
   players, the CLANG64 `clang.exe` could not start, and Windows held the first build of each update on a system error
   dialog until the player closed it (`tools/make_game.py` `fast_clang()` then fell back to UCRT64's clang). A release
   now checks that every DLL the CLANG64 clang loads is in the lock's packages (`tools/make_launcher.py`
-  `check_fast_clang()`), and a build never runs a CLANG64 clang that lacks one.
+  `check_fast_clang()`), and a build does not run a CLANG64 clang that lacks one (`tools/make_game.py`
+  `fast_choice()`; a DLL file it cannot read skips that check, and the probe then runs with no error dialogs).
 
 ### `zstd_missing()`
 
