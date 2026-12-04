@@ -58,6 +58,7 @@ typedef struct {
     int compress;
 } GfxShaderRam;
 void gfx_shader_ram(GfxShaderRam *r);
+void gfx_shader_exit_log(void);
 void gfx_shader_set_host(int float64, uint32_t sbuf_align, const uint32_t subgroup[3], uint32_t gather_bits, int zero_locals,
                          int bda);
 const uint8_t *gfx_shader_key(const GfxShader *s);

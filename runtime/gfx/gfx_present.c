@@ -126,6 +126,7 @@ void rt_exit_steps(unsigned what) {
     prof_write();
     session_summary_exit();
     vk_mem_exit_log();
+    gfx_shader_exit_log();
     heap_retry_exit_log();
     changebank_hold_exit_log();
     camera_clearance_exit_log();

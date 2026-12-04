@@ -935,6 +935,33 @@ numbered from 32768 up are wrong, where without it every draw of the shader woul
 left out, for the whole session. It enters the memory cache, so the lookups' memory step serves it from then on. NULL
 when none has one. `carry_has_iid()`: whether the cache holds a previous translator's entry of input `iid`.
 
+### `boot_tight()`, `boot_pack()`, `gfx_shader_spirv_unpin()`
+
+The boot (`NX2SARIA_SHADER_COMPRESS_BOOT`, default 1, with SPIR-V at rest on): from the start until the world clock starts
+(`runtime/pacing/frame_rate.c` `frame_step_world_us()`, the first frame with the player in an area). On a bench boot of
+2026-12-03 the prewarm raised the process's commit by 1,157 MB of plain SPIR-V, and the first pass of `zpass_main()`
+compressed it (1,121.7 MiB to 296.5 MiB) only after the arrival in the area, 37.6 s after the start: the boot's
+prebuild and the first area load keep pinning shaders, so none was idle for its seconds. On Windows the game's heap
+(6.9 GB) and its first physical maps are committed in that window, where 35% of the physical-map commit fatals of
+0.27.0 came.
+
+- `boot_pack()`: a `warm_worker()` packs each shader it read or translated, with no wait (its own `SpvPacker`), so the
+  prewarm leaves frames alone. The prewarm's line says how many (this call's, as the prewarm can run twice), the bytes
+  before and after, and the time on its threads. A shader first loaded elsewhere before the world clock starts (at a
+  draw) has no frame until the background pass makes one, and its copy is not dropped early.
+- `gfx_shader_spirv_unpin()`: while the boot is tight, the last reader's unpin drops the plain copy at once
+  (`runtime/gfx/spv_store.h` `spv_unpin_drop()`). The boot's pipelines read most of these shaders again, and without it
+  each read would leave its decoded copy until the shader was idle. A shader read by several pipelines in a row is
+  decoded each time: about 60 us for a mean module.
+- `gfx_shader_exit_log()`: at exit (`runtime/gfx/gfx_present.c` `rt_exit_steps()`), the decodes made from the first
+  game frame on (`zpass_count_decode()` counts them once the world clock runs), by thread: the render thread, the replay
+  thread, and the pipeline workers with the other threads, each with its time and the longest. A shader compressed at
+  the boot and first read in play is decoded where that read happens, so a pipeline the drawing thread builds in play
+  shows here. One line; nothing per decode.
+- `zpass_main()` logs once, within a pass (2 s) of the world clock's start, how many plain copies went at their last
+  reader and how many decodes were made until then, those on the drawing threads apart with the longest: the cost of
+  the early drops.
+
 ### `zpass_main()` `zpass_idle_ms()` `zpass_kick()` `spv_held()`
 
 SPIR-V at rest (`NX2SARIA_SHADER_COMPRESS`, default 1). The memory cache keeps every shader for the life of the
@@ -1369,15 +1396,16 @@ The steps:
 6. `prof_write`: "frametime: exit" and the stutter map; `plat_exit` runs no atexit handlers.
 7. `session_summary_exit`: `logs/session-summary.json`, from the session's frame times `prof_write` closed.
 8. `vk_mem_exit_log`: the memory report's ranking of the session.
-9. `heap_retry_exit_log`: the model heaps' retries of the session.
-10. `changebank_hold_exit_log`: the neighbouring map preloads held.
-11. `camera_clearance_exit_log`: what the camera's clearance loaded.
-12. `cheats_exit_log`.
-13. `pause_tab_exit_log`: the pause menu's settings tab's session (`runtime/ui/pause_tab.c`), with it on.
-14. `vk_exec_mfb_batch_exit_log`: the mesh fallback batch's totals (`runtime/vk/vk_exec_draw.c`), with it on.
-15. `logq_flush`: the lines so far on the disk before the slow part; the queue stays on.
-16. `vk_pipeline_save_exit`.
-17. `fs_save_flush`, last: a Commit started since `fs_save_wait` finishes, and one after this is refused.
+9. `gfx_shader_exit_log`: the SPIR-V decodes made in play, by thread.
+10. `heap_retry_exit_log`: the model heaps' retries of the session.
+11. `changebank_hold_exit_log`: the neighbouring map preloads held.
+12. `camera_clearance_exit_log`: what the camera's clearance loaded.
+13. `cheats_exit_log`.
+14. `pause_tab_exit_log`: the pause menu's settings tab's session (`runtime/ui/pause_tab.c`), with it on.
+15. `vk_exec_mfb_batch_exit_log`: the mesh fallback batch's totals (`runtime/vk/vk_exec_draw.c`), with it on.
+16. `logq_flush`: the lines so far on the disk before the slow part; the queue stays on.
+17. `vk_pipeline_save_exit`.
+18. `fs_save_flush`, last: a Commit started since `fs_save_wait` finishes, and one after this is refused.
 
 ### `gfx_window_closed()`
 
@@ -2825,8 +2853,18 @@ Lock rules, which make a reader never see a buffer swapped or freed under it:
   copy it holds cannot be freed before its unpin;
 - `z` is set once, by the packer, before any plain copy is dropped, and stays until `spv_store_free()`: a reader that
   found `plain` NULL under the lock decodes `z` outside it;
-- one packer per owner at a time (the owner's own lock around its passes): `spv_pack_begin()` and `spv_pack_end()` of
-  one store pair up, and nothing else drops plain copies.
+- two encoders never work on one store: `spv_pack_begin()` returns an encode only with `pins` at 0 and `z` unset, and
+  pins the store for it until `spv_pack_end()`, so another packer (the owner's background pass, or
+  `runtime/gfx/gfx_shader.c` `boot_pack()` on the prewarm's threads) sees it pinned or framed. `spv_pack_begin()` and
+  `spv_pack_end()` of one call pair up; `z` is installed once, only while unset;
+- a plain copy is dropped under the lock with `pins` at 0 and `z` set, by `spv_pack_end()` or by `spv_unpin_drop()`.
+  With no idle wait, `spv_pack_end()` takes the time after the encode: a reader that came and went during the encode
+  stamped a later use, and an earlier time would keep the copy.
+
+`spv_unpin_drop()`: an unpin that also frees the plain copy when it was the last reader and the frame exists (a store
+without one keeps it), for
+`runtime/gfx/gfx_shader.c` `gfx_shader_spirv_unpin()` while the boot is tight. The same rule as the packer's drop: under
+the lock, only with `pins` at 0, so a reader that pins after it decodes the frame again.
 
 Two readers that find the frame alone both decode it; the first one to come back installs its copy and the other frees
 its own. The frame is checked by decoding it before the plain copy may go (`spv_pack_encode()`), so a store never holds
