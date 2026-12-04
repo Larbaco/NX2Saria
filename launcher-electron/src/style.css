@@ -61,6 +61,7 @@ label{color:var(--text)}
 .home-option{margin:0 0 10px}
 input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 input[type=color]{width:44px;height:32px;padding:0;border:1px solid var(--line);border-radius:6px;background:transparent}
+input[type=text]{min-height:40px;padding:6px 10px;font:inherit;color:var(--text);background:#00000038;border:1px solid var(--line);border-radius:8px;min-width:0}
 select{min-height:40px;padding:6px 10px;font:inherit;color:var(--text);background:#00000038;border:1px solid var(--line);border-radius:8px;max-width:100%}
 select option{color:#17231a;background:#f5efdf}
 button{font:inherit;font-weight:600;cursor:pointer;color:var(--text);background:color-mix(in srgb,var(--text) 6%,transparent);border:1px solid color-mix(in srgb,var(--accent) 55%,transparent);border-radius:8px;padding:8px 16px;min-height:40px;overflow-wrap:anywhere}
@@ -78,15 +79,39 @@ button.primary:enabled:hover{background:color-mix(in srgb,var(--accent) 86%,#fff
 .install-action{grid-column:-2/-1;align-self:end;display:flex;flex-direction:column;align-items:flex-end;gap:6px;margin-bottom:14px}
 .install-action p{margin:0}
 .install-row fieldset.card{margin-bottom:14px}
-#mods-control .view-body{display:flex;flex-direction:column}
-#mods-panel{display:flex;flex-direction:column;min-height:0;flex:1 1 auto}
+#mods-control .view-body{display:flex;flex-direction:column;padding-bottom:0}
+#mods-panel{display:flex;flex-direction:column;min-height:0;flex:1 1 auto;margin-bottom:10px}
 #mods-list{flex:1 1 auto;min-height:96px;margin:0 0 8px;padding:0 0 0 24px;overflow:auto;color:var(--muted)}
-#mods-list li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:6px 8px;margin:0 0 8px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+#mods-list li{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:center;gap:6px 8px;margin:0 0 8px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
 #mods-list li label{display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere}
 #mods-list li button{min-height:40px;padding:4px 10px;font-size:13px}
 #mods-list li p{grid-column:1/-1;margin:0;font-size:12.5px}
 #mods-pagination{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 12px;padding-top:4px}
 #mods-pagination button{min-height:40px;padding:4px 12px}
+#gb-panel{display:flex;flex-direction:column;flex:none}
+#gb-panel>*{flex:none}
+.gb-search{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0 0 10px}
+.gb-search label{flex:1 0 100%;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.gb-search input{flex:1 1 260px}
+#gb-name{overflow-wrap:anywhere}
+.gb-columns:has(#gb-variants[hidden]){grid-template-columns:minmax(0,1fr)}
+.card-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;margin:0 0 10px}
+.card .card-head h3{margin:0}
+.gb-actions{position:sticky;bottom:0;margin:10px -18px 0;padding:10px 18px 12px;background:var(--bar);border-top:1px solid var(--line);border-radius:0 0 12px 12px}
+#gb-result{padding-bottom:0}
+#gb-file-info{margin-bottom:10px}
+#gb-variants{margin:0 0 10px;padding:8px 12px;border:1px solid var(--line);border-radius:10px}
+#gb-variants legend{font:400 15px Georgia,serif}
+#gb-variant-list{display:flex;flex-direction:column;gap:2px;max-height:min(30vh,200px);overflow:auto}
+#gb-variant-list label{min-height:40px;overflow-wrap:anywhere}
+#gb-variant-list .small{color:var(--muted)}
+#gb-message{margin:0 0 10px;color:var(--text)}
+#gb-message:empty{display:none}
+#gb-warning-dialog[open]{display:flex;flex-direction:column;overflow:hidden}
+#gb-warning-text{min-height:0;overflow:auto;margin-bottom:8px}
+#gb-warning-dialog>h2{flex:none;margin-top:0}
+#gb-warning-dialog .dialog-actions{flex:none;display:flex;flex-wrap:wrap;gap:8px}
+#gb-warning-text p{color:var(--text)}
 #steam-panel p{color:var(--text)}
 #steam-panel .small{color:var(--muted)}
 #action-bar{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 16px;min-height:76px;padding:10px clamp(12px,3vw,28px);border-top:1px solid var(--line);background:var(--bar)}
@@ -99,13 +124,13 @@ button.primary:enabled:hover{background:color-mix(in srgb,var(--accent) 86%,#fff
 #play{min-height:52px;min-width:120px;padding:0 32px;font-size:17px;flex:none}
 #play::before{content:"▶" / "";margin-right:10px}
 #rebuild[data-rebuild-required]:enabled{background-color:#e5aa93;color:#231a17}
-:is(#reports-dialog,#uninstall-dialog){max-width:min(92vw,680px);max-height:88vh;overflow:auto;color:var(--text);background:var(--shell-panel,#17251d);border:1px solid #a6b79a77;border-radius:10px;padding:24px}
-:is(#reports-dialog,#uninstall-dialog)::backdrop{background:#0c160fb8}
+:is(#reports-dialog,#uninstall-dialog,#mod-remove-dialog,#gb-warning-dialog){max-width:min(92vw,680px);max-height:88vh;overflow:auto;color:var(--text);background:var(--shell-panel,#17251d);border:1px solid #a6b79a77;border-radius:10px;padding:24px}
+:is(#reports-dialog,#uninstall-dialog,#mod-remove-dialog,#gb-warning-dialog)::backdrop{background:#0c160fb8}
 #reports-preview-text,#reports-comment-text{background:#101913;border:1px solid #a6b79a77;color:inherit;border-radius:6px;padding:12px}
 #reports-preview-text{max-height:44vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 #reports-comment-text{width:100%;font:inherit;resize:vertical}
-:is(#reports-dialog,#uninstall-dialog) button{margin-block:4px}
-:is(#reports-dialog,#uninstall-dialog) p{overflow-wrap:anywhere}
+:is(#reports-dialog,#uninstall-dialog,#mod-remove-dialog,#gb-warning-dialog) button{margin-block:4px}
+:is(#reports-dialog,#uninstall-dialog,#mod-remove-dialog,#gb-warning-dialog) p{overflow-wrap:anywhere}
 :root[data-animations="on"] button{transition:background-color 140ms ease,color 140ms ease,transform 140ms ease}
 :root[data-animations="on"] button:enabled:active{transform:scale(.97)}
 @keyframes view-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}

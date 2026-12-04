@@ -3105,7 +3105,9 @@ a fixed height with hidden overflow, and the body is a grid of header, workspace
     and the folder and dump rows sit in two columns above the preferences and Begin Installation.
   - Saves (`#saves-control`): export on one side, import on the other, one column when narrow.
   - Mods (`#mods-control`): the toolbar and the priority note, `#mods-list` taking the remaining height with its own
-    scroll, `#mods-pagination` under it.
+    scroll, `#mods-pagination` under it. Each row ends with a Remover button, and the toolbar's Adicionar do GameBanana
+    replaces the list with `#gb-panel` (see "Electron Mods: removal and GameBanana"). `#mods-control .view-body` has no
+    bottom padding so the panel's sticky Instalar row sits on the edge of the region.
   - Steam (`#steam-control`): status, requirement, the add button and the result.
   - Personalizar (`#appearance-control`): theme and custom colors on one side, picture, dimming, animations and sounds on
     the other.
@@ -3146,7 +3148,9 @@ bar. The controller uses the standard mapping.
 - **LB and RB.** `cycleRail()`: buttons 4 and 5 go to the previous or next visible, enabled rail item, wrapping, counting
   from the item with `aria-current` even when that item is disabled, never to the current item, and activate it as A
   does, so focus enters the new view. Start (button 9) focuses `#play` when it is enabled.
-- **Back.** `returnFromLauncherPanel()`: an active dialog takes its cancel route first. Otherwise Escape and B find the
+- **Back.** `returnFromLauncherPanel()`: an active dialog takes its cancel route first. Then an enabled
+  `[data-subpanel-back]` button in the visible view (the Voltar of `#gb-panel`) is clicked, which returns from the
+  sub-panel to the view's list without leaving the view. Otherwise Escape and B find the
   open view's rail button (`#views button[aria-expanded="true"]`, which a failed open also holds) wherever focus is, focus it and click it, which
   returns to Home and plays the back cue once. The same click is used when the key or controller invokes the button that
   opened the view.
@@ -3324,6 +3328,87 @@ The Electron main process validates the response fields and accepts files and fo
 its native picker. The renderer reads a fresh ordered page after each successful change.
 Code waiting to be built goes through the same Play job and receipt as Tk. The two launcher
 logs record the action and result. Python errors are shortened before being sent to the window.
+
+### Electron Mods: removal and GameBanana
+
+`launcher/worker.py` `remove_mod()` runs `mods.remove()` after the same game-running check as `change_mod()` (an owned
+session or an external game answers `game_running`). `ModError` is `refused` and `OSError` `failed`, both with a
+bounded detail; a removal returns the refreshed page (`mods_view()`, page 0 unless the request names one) and
+`kept`, the archives `mods.remove()` leaves in the mods folder.
+
+`launcher/worker_gamebanana.py` `Bench` holds what the GameBanana requests share: one `gamebanana.Client` (the
+generic User-Agent of `Context.version`), the last four looked-up pages by mod id and the layouts read per file id.
+The window refers to them by id only: `Bench.find()` refuses a mod or file that was not looked up, and
+`Bench.install_check()` recomputes everything the window shows (a gone page, an unread or empty layout, the chosen
+roots, `mod_install.archive_suffix()`) and the warning reasons: `code` when a chosen root has
+`mod_layout.has_code()`, `unchecked` when `gamebanana.checked_ok()` is false. Without `confirmed: true` the answer is
+`needs_confirmation`, so the dialog of the window is not the only guard.
+
+`gb_lookup` and `gb_file` do their network work on a thread (`Bench.run()`) and the answer is sent when the main loop
+takes the `gb_done` item, so the worker keeps answering `cancel_job`, parent exit and disconnects meanwhile; a second
+one while one runs is `gamebanana_busy`. All four requests are `mods_unavailable` while a job runs, the lock is not
+held, recovery blocks or the game folder is missing. `gb_install` starts `jobs.ModInstallJob` as job action
+`mod_install`; progress and cancel are those of the other jobs. Its `job_ended` carries `action`, `targets`, `code`,
+`detail` (a failure) and the refreshed first page, and the end skips what the Play and rebuild jobs do (clearing the
+failed mods, dropping the build cache).
+
+`NX2SARIA_GAMEBANANA_URL` points the client at a local server (`http://127.0.0.1:<port>/apiv11/`). It is honoured
+only for a loopback host over http or https (`worker_gamebanana.override()`), and it also becomes the only host
+downloads may come from. `net.request()` accepts plain http for loopback, so a test needs no certificate
+(`tests/launcher_worker_test.py` `gamebanana_session()`).
+
+### Electron Mods: removal and GameBanana in the window
+
+The window only presents what the worker answers; GameBanana parsing, layout classification, archive checks and the
+install stay in Python. `launcher-electron/src/gamebanana-protocol.ts` validates every answer like
+`launcher-electron/src/mods-protocol.ts` does: `parseGbLookup()`, `parseGbFile()`, `parseGbInstall()`,
+`parseModRemove()` and `parseModInstallEnd()` bound every string and list, and the page's unchecked flags are booleans
+the window only displays. Nothing of a page reaches the window beyond those fields.
+
+- **Main process** (`launcher-electron/src/main.ts`). `gamebananaWorker()` is `gameWorker()` plus the `gamebanana`
+  capability, so an older runtime without it refuses and the window hides the controls (`mods-list` adds
+  `gamebanana` to the page it returns). The handlers `mod-remove`, `gb-lookup`, `gb-file` and `gb-install` check the
+  sender, the types and the lengths. `gb-lookup` and `gb-file` use a 120 s timeout because the network work lives in the
+  worker; a timeout of the default 15 s would end the worker. `gbLookedUp` keeps the mod id, its file ids and the root
+  paths of each layout the worker returned, and `gb-install` refuses a mod, a file or a chosen root the worker did not
+  show: the worker repeats that check against its own cache. While the install runs `modInstall` and `playing` are
+  true, so Play, Rebuild and the other mod actions refuse as they do during a rebuild; `job_started` and `job_progress`
+  carry `task: 'mod_install'`; `finishModInstall()` reads the `job_ended` frame (`action`, `targets`, `code`,
+  `detail`), inspects again and sends `mod-install-ended` with the new state. A worker that disconnects mid-install ends it
+  as failed. The refreshed page the worker sends in that frame is ignored: the window lists again.
+- **Removal.** `launcher-electron/src/renderer.ts` `openModRemove()` opens `#mod-remove-dialog` with Cancelar focused;
+  Escape, B and Cancelar share `closeModRemove()`. Remover calls `mod-remove` with the name and the current page, shows
+  the new page and says `Removido: <name>.`, adding the archive the worker kept (`mods.remove()` leaves
+  `<name>.zip` in the mods folder and Play does not unpack it again). A refusal shows the worker's detail.
+- **Panel.** `openGb()` shows `#gb-panel` in place of `#mods-panel` (`updateControls()` decides which is hidden from
+  `gbOpen`), moves focus to `#gb-ref` and `closeGb()` (Voltar, Escape, B) returns to the list and focuses the toolbar
+  button. `gbLookup()` sends the field (Enter or Buscar) and shows the worker's error after a fixed prefix; `renderGb()`
+  draws the mod card (name, author, version and update date, the page link as text, the gone, adult and
+  elsewhere notes), the file `<select>` only with more than one file, the file lines (size, version, check result, what
+  it holds, variants and left-out programs) and a checkbox per variant when the layout has more than one root.
+  The default choice is the first root. `gbSwitchFile()` asks `gb-file` only for a file whose layout is not known yet.
+  `what` of a root is the worker's English text, shown as it comes. Instalar is disabled with nothing chosen, with no
+  root, for a gone mod, while a job runs or while the game runs (`updateGbControls()`). The panel scrolls with
+  its region and keeps the Instalar row (`.gb-actions`, `position: sticky`) at the bottom edge.
+- **Warning before installing.** `gbStartInstall()` is not reached from Instalar when a warning applies:
+  `showGbWarning()` opens `#gb-warning-dialog` first with the reasons the window computed (a chosen root with
+  `has_code`, or a file whose `checked_ok` is false), the code lines it brings and the author and link; Cancelar is
+  focused, Escape and B cancel, and only Instalar mesmo assim calls `gb-install` with `confirmed: true`. The worker
+  recomputes the reasons and answers `needs_confirmation` when the window and it disagree, which opens the same
+  dialog. A mod with code installs switched on.
+- **Progress and end.** The action bar shows `Instalando o mod do GameBanana…`, the progress percentage and
+  `#cancel-job` relabelled `Cancelar instalação do mod` (`window.launcher.onJobStatus`). At the end
+  (`window.launcher.onModInstallEnded`) the action bar says `Mod instalado`, `Instalação do mod cancelada` or
+  `Não foi possível instalar o mod`; the list reloads and `#mods-result` names the mods added, saying when a code mod is
+  on and that the game is built again at the next Play. A cancel or a failure stays in the panel with the message in
+  `#gb-message`.
+
+The log lines in `launcher-electron.log` are `mods remove result=<removed|refused|failed|game_running>`,
+`mods gamebanana lookup result=<ok|error|worker_failed>`, `mods gamebanana file result=<ok|error|worker_failed>`,
+`mods gamebanana install result=<started|refused|needs_confirmation|game_running> confirmed=<yes|no>` and
+`mods gamebanana install ended outcome=<complete|failed|cancelled> targets=<n> code=<yes|no>`; they never carry a mod
+name, author or link. `launcher-electron/ui-tests/gamebanana-synthetic.cjs` runs a real worker against a loopback server
+(`NX2SARIA_GAMEBANANA_URL`); see tests.md.
 
 ### The Saves screen
 

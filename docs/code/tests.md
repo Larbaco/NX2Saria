@@ -6450,6 +6450,30 @@ the test releases it. The native restart test checks that the worker records one
 lock, emits no intermediate end and reports the second copy's exit code under the original Play session.
 Linux compiles only this stand-in. Windows accepts the compiled fixture through `NX2_TEST_RESTART_GAME`.
 
+`gamebanana_session()` starts a worker against a loopback server that serves mod pages, file lists and zip archives
+(`NX2SARIA_GAMEBANANA_URL`) and a stand-in for the running game. The GameBanana tests check a refused link and a missing
+mod, a two-variant lookup and install (each variant a mod of its own, on), the refusals (not looked up, no or wrong
+choice, not an archive, game running), the code and unchecked files that answer `needs_confirmation` until
+`confirmed` is true, a slow download cancelled with nothing left in the mods folder while the other requests answer
+`mods_unavailable`, removal (invalid, refused, game running, removed with the archive it kept) and the log lines of
+all of them.
+
+`launcher-electron/ui-tests/gamebanana-synthetic.cjs` starts a loopback HTTP server with mod pages (a two-file mod with
+three variants, one holding a code patch and a program; a second file GameBanana's check flagged; a slow download; a
+mod with nothing the game reads), zip archives and file lists, and opens the Electron window with a real worker pointed
+at it (`NX2SARIA_GAMEBANANA_URL`). It removes a mod (Escape and Cancelar keep it, Remover deletes the folder and says so
+in `#mods-result`), opens the Add panel (focus in `#gb-ref`, Escape and Voltar return to the list), reads a refused link
+and a mod with nothing to add (Instalar disabled), looks up the three-variant mod (default choice, no variant chosen
+disables Instalar, the document does not scroll), checks that the code warning opens before any download and that
+Cancelar and Escape leave the mods folder untouched, installs the code variant switched on, installs two variants
+without a warning as two mods, switches to the flagged file and checks its warning before installing, and cancels the
+slow download from `#cancel-job` (status, label and disabled Play and Rebuild while it runs; nothing is added). It
+requires the `electron: mods remove`, `mods gamebanana lookup`, `file`, `install result=started` and `install ended`
+lines and that no mod name, author or link is in the log. With `NX2SARIA_UI_SHOTS` it saves the Add panel with the
+looked-up mod, the code warning, the unchecked warning and the removal confirmation at 1040x720 and at 720x500 with zoom
+1.4 (`webContents.capturePage()`). `launcher-electron/tests/gamebanana-protocol.test.cjs` checks the validators of the
+worker's GameBanana and removal answers (bounds, flags, a layout of another file, repeated or unknown warning reasons).
+
 `launcher-electron/ui-tests/linux-portable-synthetic.cjs` opens the extracted Electron binary
 with a published app and runtime in a temporary installation. It exercises export, import and backup of a scratch save, adds a folder mod,
 checks Play and the crash-log marker, and recovers an invalid job marker. It then

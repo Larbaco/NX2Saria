@@ -43,11 +43,30 @@
 <header class="view-head"><p class="eyebrow"><span data-message>SEU JOGO</span></p><h2><span data-message>Mods</span></h2></header>
 <div class="view-body">
 <div id="mods-panel" hidden>
-<div class="toolbar"><button id="open-mods-dir"><span data-message>Abrir pasta dos mods</span></button> <button id="add-mod-archive"><span data-message>Adicionar arquivo de mod</span></button> <button id="add-mod-folder"><span data-message>Adicionar pasta de mod</span></button></div>
+<div class="toolbar"><button id="open-mods-dir"><span data-message>Abrir pasta dos mods</span></button> <button id="add-mod-archive"><span data-message>Adicionar arquivo de mod</span></button> <button id="add-mod-folder"><span data-message>Adicionar pasta de mod</span></button> <button id="add-mod-gamebanana"><span data-message>Adicionar do GameBanana</span></button></div>
 <p class="small"><span data-message>Em caso de conflito, o mod mais acima na ordem tem prioridade.</span></p>
 <p id="mods-empty" hidden><span data-message>Nenhum mod instalado.</span></p>
 <ol id="mods-list"></ol>
 <div id="mods-pagination" hidden><button id="previous-mod-page"><span data-message>Página anterior</span></button> <span id="mods-page-number"></span> <button id="next-mod-page"><span data-message>Próxima página</span></button></div>
+</div>
+<div id="gb-panel" hidden>
+<div class="card">
+<div class="card-head"><h3><span data-message>Adicionar do GameBanana</span></h3><button id="gb-back" data-subpanel-back><span data-message>Voltar para os mods</span></button></div>
+<p class="small"><span data-message>Cole o link da página do mod ou o número dele.</span></p>
+<div class="gb-search"><label for="gb-ref"><span data-message>Link ou número do mod</span></label><input id="gb-ref" type="text" maxlength="512" autocomplete="off" spellcheck="false"><button id="gb-search" class="primary"><span data-message>Buscar</span></button></div>
+<p id="gb-message" role="status"></p>
+</div>
+<div id="gb-result" class="card" hidden>
+<h3 id="gb-name"></h3>
+<p id="gb-author" class="small"></p>
+<p id="gb-notes" class="small"></p>
+<div class="columns gb-columns">
+<div><p id="gb-file-row"><label><span data-message>Arquivo</span> <select id="gb-file"></select></label></p>
+<p id="gb-file-info" class="small"></p></div>
+<fieldset id="gb-variants" hidden><legend><span data-message>Variantes</span></legend><div id="gb-variant-list"></div></fieldset>
+</div>
+<div class="gb-actions"><button id="gb-install" class="primary"><span data-message>Instalar</span></button></div>
+</div>
 </div>
 <p id="mods-result" role="status"></p>
 </div>
@@ -98,6 +117,16 @@
 <p id="uninstall-result" role="status"></p>
 <button id="uninstall-cancel" autofocus><span data-message>Cancelar</span></button>
 <button id="uninstall-confirm"><span data-message>Desinstalar</span></button>
+</dialog><dialog id="mod-remove-dialog" aria-labelledby="mod-remove-heading" aria-describedby="mod-remove-description">
+<h2 id="mod-remove-heading"></h2>
+<p id="mod-remove-description"><span data-message>Isto apaga a pasta deste mod e tudo o que há nela, e tira o mod da ordem de carregamento. Um arquivo dele na pasta dos mods continua lá, e Jogar não o descompacta de novo.</span></p>
+<button id="mod-remove-cancel" autofocus><span data-message>Cancelar</span></button>
+<button id="mod-remove-confirm"><span data-message>Remover</span></button>
+</dialog><dialog id="gb-warning-dialog" aria-labelledby="gb-warning-heading" aria-describedby="gb-warning-text">
+<h2 id="gb-warning-heading"><span data-message>Antes de instalar</span></h2>
+<div id="gb-warning-text"></div>
+<div class="dialog-actions"><button id="gb-warning-cancel" autofocus><span data-message>Cancelar</span></button>
+<button id="gb-warning-confirm"><span data-message>Instalar mesmo assim</span></button></div>
 </dialog><dialog id="reports-dialog" aria-labelledby="reports-heading"><h2 id="reports-heading"><span data-message>Relatórios de sessão</span></h2>
 <div id="reports-consent-view" hidden><p id="reports-question-timer"></p><p><span data-message>Após jogar, o launcher pode enviar um resumo de como o jogo rodou. Ele inclui as versões, o sistema, o processador, a placa de vídeo e o driver, a memória, as principais opções gráficas, os patches ativos, o número de mods, a taxa de quadros, o tempo de preparação dos shaders e como a sessão terminou, com a linha de erro quando houver.</span></p><p><span data-message>O relatório não inclui nome, conta, pastas, saves ou identificador de instalação. O servidor não guarda seu IP. Você pode mudar a escolha em Configurações.</span></p><button id="reports-accept"><span data-message>Enviar</span></button> <button id="reports-decline"><span data-message>Não enviar</span></button> <button id="reports-question-preview"><span data-message>Ver o que é enviado</span></button></div>
 <div id="reports-options-view" hidden><p><label><input type="checkbox" id="reports-enabled"> <span data-message>Enviar relatórios de sessão</span></label></p><p><span data-message>Quando os relatórios estão desligados, cada nova versão pergunta uma vez. O servidor apaga os relatórios depois de 180 dias.</span></p><p id="reports-crash-option" hidden><label><input type="checkbox" id="reports-crash-enabled"> <span data-message>Perguntar depois de um erro no jogo</span></label></p><p id="reports-closed" hidden><span data-message>O servidor deixou de receber relatórios desta versão.</span></p><button id="reports-options-preview"><span data-message>Ver o que é enviado</span></button> <button id="reports-comment"><span data-message>Escrever comentário</span></button> <button id="reports-options-close"><span data-message>Fechar</span></button></div>

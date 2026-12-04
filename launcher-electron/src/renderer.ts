@@ -9,8 +9,16 @@ type ModRow = {
   patches: number; cheats: boolean; other_version: number; problem: string;
   overlaps: { name: string; files: number; wins: boolean }[];
 };
-type ModPage = { page: number; pages: number; count: number; items: ModRow[] };
+type ModPage = { page: number; pages: number; count: number; items: ModRow[]; gamebanana?: boolean };
 type ModAction = { status: string; name?: string; problem?: string; detail?: string; page?: number };
+type GbFile = { id: number; name: string; size: number; version: string; added: number | null; description: string; checked_ok: boolean; checked: [string | null, string | null] };
+type GbPage = { id: number; name: string; author: string; version: string; updated: number | null; url: string; gone: boolean; rated: boolean; elsewhere: boolean; files: GbFile[] };
+type GbRoot = { path: string; name: string; what: string; has_code: boolean };
+type GbLayout = { file_id: number; roots: GbRoot[]; programs: number };
+type GbLookup = { status: 'ok'; page: GbPage; file_index: number; layout: GbLayout | null } | { status: 'error'; message: string };
+type GbInstall = { status: 'started' } | { status: 'needs_confirmation'; reasons: ('code' | 'unchecked')[] } | { status: 'refused'; reason: string; detail?: string };
+type ModRemove = { status: 'removed'; name: string; kept: string[]; page: ModPage | null } | { status: 'refused' | 'failed' | 'game_running'; name: string; detail?: string };
+type ModInstallEnd = { outcome: 'complete' | 'failed' | 'cancelled'; targets: string[]; code: boolean; detail?: string; state: Result | null };
 type SteamView = { status: string; running: boolean; linux: boolean };
 type InstalledKey = 'channel' | 'auto_check' | 'auto_install' | 'keep_cache' | 'warn_low_commit';
 type UdmabufAction = 'apply' | 'remove';
@@ -22,7 +30,7 @@ type BuildAction = 'install' | 'rebuild';
 type RecoveryAction = 'wait' | 'stop' | 'confirm';
 type BuildFeedback = { action: BuildAction; outcome: string; state: Result | null };
 type InstallDestination = { folder: string; available: number; required: number; completeImage: boolean; pathTooLong: boolean };
-interface Window { launcher: { viewOpened(name: string, source: string): void; languageInfo(): Promise<LanguageView>; languagePreference(value: string): Promise<LanguageView | null>; controllerUsed(): void; discoverInstallation(): Promise<Result | null>; selectInstallation(): Promise<Result | null>; installDestination(pick: boolean): Promise<InstallDestination | null>; installDump(pick: boolean): Promise<string | null>; searchInstallDump(): Promise<{ status: 'searching' | 'complete'; file: string | null }>; install(): Promise<string>; rebuild(): Promise<string>; recoverBuild(action: RecoveryAction): Promise<string>; onRecoveryChanged(callback: (state: Result | null) => void): void; onBuildEnded(callback: (result: BuildFeedback) => void): void; setFirstRunPreference(key: keyof FirstRunPreferences, value: string | boolean): Promise<string | boolean>; setHideWhilePlaying(value: boolean): Promise<boolean>; play(): Promise<{ started?: boolean; building?: boolean; error?: string; messageId?: number; state?: Result | null }>; cancelJob(): Promise<unknown>; onJobStatus(callback: (result: { status: string; task?: BuildAction | 'mods'; fraction?: number }) => void): void; onGameWindowReady(callback: () => void): void; savesInfo(): Promise<SaveOptions>; chooseSaveExport(): Promise<string | null>; setSaveReport(value: boolean): Promise<boolean>; exportSave(): Promise<SaveExport>; importSave(source: 'archive' | 'folder'): Promise<SaveImport | null>; openSavesDir(): Promise<void>; modsList(page: number): Promise<ModPage>; modAdd(kind: 'archive' | 'folder'): Promise<ModAction | null>; modEnabled(name: string, value: boolean): Promise<ModAction>; modMove(name: string, direction: -1 | 1): Promise<ModAction>; openModsDir(): Promise<ModAction>; appearanceInfo(): Promise<AppearanceState | null>; appearancePreference(key: string, value: string | number | boolean): Promise<AppearanceState | null>; appearanceImage(): Promise<string | null>; appearanceAssets(): Promise<{ title: string | null; select: string | null; back: string | null } | null>; appearanceBackground(choose: boolean): Promise<{ status: string; appearance: AppearanceState | null } | null>; steamInfo(): Promise<SteamView>; steamAdd(): Promise<{ status: string; detail?: string; view: SteamView }>; settingsInfo(): Promise<InstalledSettings>; settingsDiscord(value: boolean): Promise<boolean>; settingsUdmabuf(action: UdmabufAction): Promise<{ status: string; action: UdmabufAction | null }>; uninstall(removeGame: boolean): Promise<string>; uninstallCancelled(): void; settingsPreference(key: InstalledKey, value: string | boolean): Promise<string | boolean>; settingsDump(): Promise<{ status: string; name?: string } | null>; settingsOpen(target: 'game' | 'logs'): Promise<void>; reportsHome(after: string): Promise<ReportsState | null>; reportsStatus(): Promise<ReportsState | null>; reportsTouch(): Promise<ReportsState | null>; reportsAnswer(answer: string): Promise<ReportsState | null>; reportsConsent(value: boolean): Promise<ReportsState | null>; reportsPreview(): Promise<{ text: string; example: boolean } | null>; reportsComment(text: string, attach: boolean): Promise<{ status: string; reason?: string }>; reportsCrashOpen(): Promise<CrashOffer | null>; reportsCrashPreview(): Promise<{ text: string; example: boolean } | null>; reportsCrashPreference(value: boolean): Promise<ReportsState | null>; reportsCrashAnswer(answer: string): Promise<{ status: string; reason?: string }>; checkUpdates(automatic?: AutomaticUpdateCheck): Promise<string>; onUpdateChecked(callback: (update: UpdateView) => void): void; onPlayEnded(callback: (result: PlayFeedback) => void): void; playMessageShown(id: number, kind: string): void } }
+interface Window { launcher: { viewOpened(name: string, source: string): void; languageInfo(): Promise<LanguageView>; languagePreference(value: string): Promise<LanguageView | null>; controllerUsed(): void; discoverInstallation(): Promise<Result | null>; selectInstallation(): Promise<Result | null>; installDestination(pick: boolean): Promise<InstallDestination | null>; installDump(pick: boolean): Promise<string | null>; searchInstallDump(): Promise<{ status: 'searching' | 'complete'; file: string | null }>; install(): Promise<string>; rebuild(): Promise<string>; recoverBuild(action: RecoveryAction): Promise<string>; onRecoveryChanged(callback: (state: Result | null) => void): void; onBuildEnded(callback: (result: BuildFeedback) => void): void; setFirstRunPreference(key: keyof FirstRunPreferences, value: string | boolean): Promise<string | boolean>; setHideWhilePlaying(value: boolean): Promise<boolean>; play(): Promise<{ started?: boolean; building?: boolean; error?: string; messageId?: number; state?: Result | null }>; cancelJob(): Promise<unknown>; onJobStatus(callback: (result: { status: string; task?: BuildAction | 'mods' | 'mod_install'; fraction?: number }) => void): void; onGameWindowReady(callback: () => void): void; savesInfo(): Promise<SaveOptions>; chooseSaveExport(): Promise<string | null>; setSaveReport(value: boolean): Promise<boolean>; exportSave(): Promise<SaveExport>; importSave(source: 'archive' | 'folder'): Promise<SaveImport | null>; openSavesDir(): Promise<void>; modsList(page: number): Promise<ModPage>; modAdd(kind: 'archive' | 'folder'): Promise<ModAction | null>; modEnabled(name: string, value: boolean): Promise<ModAction>; modMove(name: string, direction: -1 | 1): Promise<ModAction>; openModsDir(): Promise<ModAction>; modRemove(name: string, page: number): Promise<ModRemove>; gbLookup(text: string): Promise<GbLookup>; gbFile(modId: number, fileId: number): Promise<{ status: 'ok'; layout: GbLayout } | { status: 'error'; message: string }>; gbInstall(modId: number, fileId: number, chosen: string[], confirmed: boolean): Promise<GbInstall>; onModInstallEnded(callback: (result: ModInstallEnd) => void): void; appearanceInfo(): Promise<AppearanceState | null>; appearancePreference(key: string, value: string | number | boolean): Promise<AppearanceState | null>; appearanceImage(): Promise<string | null>; appearanceAssets(): Promise<{ title: string | null; select: string | null; back: string | null } | null>; appearanceBackground(choose: boolean): Promise<{ status: string; appearance: AppearanceState | null } | null>; steamInfo(): Promise<SteamView>; steamAdd(): Promise<{ status: string; detail?: string; view: SteamView }>; settingsInfo(): Promise<InstalledSettings>; settingsDiscord(value: boolean): Promise<boolean>; settingsUdmabuf(action: UdmabufAction): Promise<{ status: string; action: UdmabufAction | null }>; uninstall(removeGame: boolean): Promise<string>; uninstallCancelled(): void; settingsPreference(key: InstalledKey, value: string | boolean): Promise<string | boolean>; settingsDump(): Promise<{ status: string; name?: string } | null>; settingsOpen(target: 'game' | 'logs'): Promise<void>; reportsHome(after: string): Promise<ReportsState | null>; reportsStatus(): Promise<ReportsState | null>; reportsTouch(): Promise<ReportsState | null>; reportsAnswer(answer: string): Promise<ReportsState | null>; reportsConsent(value: boolean): Promise<ReportsState | null>; reportsPreview(): Promise<{ text: string; example: boolean } | null>; reportsComment(text: string, attach: boolean): Promise<{ status: string; reason?: string }>; reportsCrashOpen(): Promise<CrashOffer | null>; reportsCrashPreview(): Promise<{ text: string; example: boolean } | null>; reportsCrashPreference(value: boolean): Promise<ReportsState | null>; reportsCrashAnswer(answer: string): Promise<{ status: string; reason?: string }>; checkUpdates(automatic?: AutomaticUpdateCheck): Promise<string>; onUpdateChecked(callback: (update: UpdateView) => void): void; onPlayEnded(callback: (result: PlayFeedback) => void): void; playMessageShown(id: number, kind: string): void } }
 const statusElement = document.querySelector<HTMLElement>('#status')!;
 const detail = document.querySelector<HTMLElement>('#detail')!;
 const button = document.querySelector<HTMLButtonElement>('#select')!;
@@ -53,6 +61,30 @@ const modsEmpty = document.querySelector<HTMLElement>('#mods-empty')!;
 const openModsDir = document.querySelector<HTMLButtonElement>('#open-mods-dir')!;
 const addModFolder = document.querySelector<HTMLButtonElement>('#add-mod-folder')!;
 const addModArchive = document.querySelector<HTMLButtonElement>('#add-mod-archive')!;
+const addModGamebanana = document.querySelector<HTMLButtonElement>('#add-mod-gamebanana')!;
+const gbPanel = document.querySelector<HTMLElement>('#gb-panel')!;
+const gbBack = document.querySelector<HTMLButtonElement>('#gb-back')!;
+const gbRef = document.querySelector<HTMLInputElement>('#gb-ref')!;
+const gbSearch = document.querySelector<HTMLButtonElement>('#gb-search')!;
+const gbMessage = document.querySelector<HTMLElement>('#gb-message')!;
+const gbResult = document.querySelector<HTMLElement>('#gb-result')!;
+const gbName = document.querySelector<HTMLElement>('#gb-name')!;
+const gbAuthor = document.querySelector<HTMLElement>('#gb-author')!;
+const gbNotes = document.querySelector<HTMLElement>('#gb-notes')!;
+const gbFileRow = document.querySelector<HTMLElement>('#gb-file-row')!;
+const gbFile = document.querySelector<HTMLSelectElement>('#gb-file')!;
+const gbFileInfo = document.querySelector<HTMLElement>('#gb-file-info')!;
+const gbVariants = document.querySelector<HTMLFieldSetElement>('#gb-variants')!;
+const gbVariantList = document.querySelector<HTMLElement>('#gb-variant-list')!;
+const gbInstall = document.querySelector<HTMLButtonElement>('#gb-install')!;
+const modRemoveDialog = document.querySelector<HTMLDialogElement>('#mod-remove-dialog')!;
+const modRemoveHeading = document.querySelector<HTMLElement>('#mod-remove-heading')!;
+const modRemoveCancel = document.querySelector<HTMLButtonElement>('#mod-remove-cancel')!;
+const modRemoveConfirm = document.querySelector<HTMLButtonElement>('#mod-remove-confirm')!;
+const gbWarningDialog = document.querySelector<HTMLDialogElement>('#gb-warning-dialog')!;
+const gbWarningText = document.querySelector<HTMLElement>('#gb-warning-text')!;
+const gbWarningCancel = document.querySelector<HTMLButtonElement>('#gb-warning-cancel')!;
+const gbWarningConfirm = document.querySelector<HTMLButtonElement>('#gb-warning-confirm')!;
 const modsPagination = document.querySelector<HTMLElement>('#mods-pagination')!;
 const previousModPage = document.querySelector<HTMLButtonElement>('#previous-mod-page')!;
 const nextModPage = document.querySelector<HTMLButtonElement>('#next-mod-page')!;
@@ -136,6 +168,10 @@ let savesBusy = false;
 let saveOptions: SaveOptions | null = null;
 let modPage: ModPage | null = null;
 let modsBusy = false;
+let gbOpen = false;
+let gb: { page: GbPage; fileIndex: number; layouts: Map<number, GbLayout>; chosen: Set<string> } | null = null;
+let removingMod: string | null = null;
+let gamebananaSupported = false;
 let steamView: SteamView | null = null;
 let steamBusy = false;
 let launcherSettings: InstalledSettings | null = null;
@@ -168,7 +204,7 @@ let viewToken = 0;
 function closeViews(keep: ViewName = 'home') {
   viewToken++;
   if (keep !== 'saves') { saveOptions = null; saveResult.textContent = ''; }
-  if (keep !== 'mods') { modPage = null; modsResult.textContent = ''; }
+  if (keep !== 'mods') { modPage = null; modsResult.textContent = ''; gbOpen = false; gb = null; gbMessage.textContent = ''; }
   if (keep !== 'steam') { steamView = null; steamResult.textContent = ''; }
   if (keep !== 'appearance') appearanceOpen = false;
   if (keep !== 'settings') { launcherSettings = null; settingsResult.textContent = ''; }
@@ -253,9 +289,12 @@ function updateControls() {
     importSaveButton.textContent = saveOptions.waiting ? tr("Importar save da pasta") : tr("Importar save");
   }
   modsButton.hidden = !ready;
-  modsPanel.hidden = !modPage;
+  modsPanel.hidden = !modPage || gbOpen;
+  gbPanel.hidden = !modPage || !gbOpen;
   const modsDisabled = savesDisabled || !ready;
-  modsButton.disabled = openModsDir.disabled = addModFolder.disabled = addModArchive.disabled = modsDisabled;
+  modsButton.disabled = openModsDir.disabled = addModFolder.disabled = addModArchive.disabled = addModGamebanana.disabled = modsDisabled;
+  addModGamebanana.hidden = !gamebananaSupported;
+  updateGbControls(modsDisabled);
   previousModPage.disabled = modsDisabled || !modPage || modPage.page === 0;
   nextModPage.disabled = modsDisabled || !modPage || modPage.page + 1 === modPage.pages;
   const orderDisabled = modsDisabled || playing || installation?.game_running === true;
@@ -653,7 +692,8 @@ openSavesDir.onclick = () => {
 };
 
 function renderMods(page: ModPage) {
-  modPage = page;
+  if (page.gamebanana !== undefined) gamebananaSupported = page.gamebanana;
+  modPage = { page: page.page, pages: page.pages, count: page.count, items: page.items };
   modsEmpty.hidden = page.count !== 0;
   modsPagination.hidden = page.pages < 2;
   modsPageNumber.textContent = tr("Página {value1} de {value2}", { value1: page.page + 1, value2: page.pages });
@@ -685,6 +725,13 @@ function renderMods(page: ModPage) {
       move.onclick = () => { void runModAction(() => window.launcher.modMove(mod.name, direction)); };
       row.append(' ', move);
     }
+    const remove = document.createElement('button');
+    remove.hidden = !gamebananaSupported;
+    remove.textContent = tr("Remover");
+    remove.className = 'mod-remove';
+    remove.setAttribute('aria-label', tr("Remover {value1}", { value1: mod.name }));
+    remove.onclick = () => openModRemove(mod.name);
+    row.append(' ', remove);
     const details = [
       tr("{value1} arquivo(s), {value2} patch(es){value3}.", { value1: mod.files, value2: mod.patches, value3: mod.cheats ? tr(", códigos de trapaça") : '' }),
       mod.other_version ? tr("{value1} patch(es) de outra versão.", { value1: mod.other_version }) : '',
@@ -734,12 +781,360 @@ async function runModAction(action: () => Promise<ModAction | null>) {
   finally { modsBusy = false; updateControls(); }
 }
 
+function openModRemove(name: string) {
+  removingMod = name;
+  modRemoveHeading.textContent = tr("Remover {value1}?", { value1: name });
+  modRemoveCancel.disabled = modRemoveConfirm.disabled = false;
+  modRemoveDialog.showModal();
+}
+
+function closeModRemove() {
+  if (modRemoveCancel.disabled) return;
+  removingMod = null;
+  modRemoveDialog.close();
+  focusFirstInView(modsControl);
+}
+modRemoveCancel.onclick = closeModRemove;
+modRemoveDialog.oncancel = event => {
+  event.preventDefault();
+  closeModRemove();
+};
+modRemoveConfirm.onclick = async () => {
+  const name = removingMod;
+  if (!name) return;
+  const token = viewToken;
+  modRemoveCancel.disabled = modRemoveConfirm.disabled = true;
+  modsBusy = true;
+  updateControls();
+  let message = tr("Não foi possível remover {value1}. Confira o log do launcher.", { value1: name });
+  try {
+    const result = await window.launcher.modRemove(name, modPage?.page ?? 0);
+    if (result.status === 'removed') {
+      const listed = result.page ?? await window.launcher.modsList(0);
+      if (token === viewToken) renderMods(listed);
+      message = tr("Removido: {value1}.", { value1: name }) +
+        (result.kept.length ? ' ' + tr("O arquivo {value1} continua na pasta dos mods.", { value1: result.kept.join(', ') }) : '');
+    } else if (result.status === 'game_running') {
+      message = tr("Feche o jogo antes de remover um mod.");
+    } else if (result.detail) {
+      message = tr("Não foi possível remover {value1}. {value2}", { value1: name, value2: result.detail });
+    }
+  } catch {}
+  modRemoveCancel.disabled = modRemoveConfirm.disabled = false;
+  removingMod = null;
+  modRemoveDialog.close();
+  modsBusy = false;
+  if (token === viewToken) modsResult.textContent = message;
+  updateControls();
+  focusFirstInView(modsControl);
+};
+
 modsButton.onclick = event => toggleView('mods', event, () => loadMods(0));
 previousModPage.onclick = () => { if (modPage) void loadMods(modPage.page - 1); };
 nextModPage.onclick = () => { if (modPage) void loadMods(modPage.page + 1); };
 openModsDir.onclick = () => { void runModAction(() => window.launcher.openModsDir()); };
 addModFolder.onclick = () => { void runModAction(() => window.launcher.modAdd('folder')); };
 addModArchive.onclick = () => { void runModAction(() => window.launcher.modAdd('archive')); };
+
+function gbDate(seconds: number | null) {
+  return seconds === null ? '' : new Date(seconds * 1000).toISOString().slice(0, 10);
+}
+
+function gbCurrent() {
+  return gb?.page.files[gb.fileIndex] ?? null;
+}
+
+function gbLayout() {
+  const file = gbCurrent();
+  return file && gb ? gb.layouts.get(file.id) ?? null : null;
+}
+
+function gbCodeRoots() {
+  return (gbLayout()?.roots ?? []).filter(root => gb?.chosen.has(root.path) && root.has_code);
+}
+
+function gbCheckText(file: GbFile) {
+  return tr("A verificação do próprio GameBanana para este arquivo não passou ({value1}, {value2}).",
+    { value1: file.checked[0] ?? tr("não feita"), value2: file.checked[1] ?? tr("não feita") });
+}
+
+function gbReady() {
+  const file = gbCurrent();
+  const layout = gbLayout();
+  return Boolean(gb && file && layout && layout.roots.length && gb.chosen.size && !gb.page.gone);
+}
+
+function updateGbControls(modsDisabled: boolean) {
+  const idle = !modsDisabled && !playing;
+  gbBack.disabled = modsDisabled || playing;
+  gbRef.disabled = gbSearch.disabled = modsDisabled || playing;
+  gbFile.disabled = !idle;
+  for (const box of gbVariantList.querySelectorAll<HTMLInputElement>('input')) box.disabled = !idle;
+  gbInstall.disabled = !idle || installation?.game_running === true || !gbReady();
+}
+
+function renderGb() {
+  gbResult.hidden = !gb;
+  if (!gb) return;
+  const { page } = gb;
+  const file = gbCurrent();
+  const layout = gbLayout();
+  gbName.textContent = page.name;
+  const by = page.author ? tr("Por {value1}", { value1: page.author }) : tr("Por um autor sem nome");
+  gbAuthor.textContent = by + (page.version ? tr(", versão {value1}", { value1: page.version }) : '') +
+    (page.updated ? tr(", atualizado em {value1}", { value1: gbDate(page.updated) }) : '') + '. ' + page.url;
+  const notes = [page.gone ? tr("O GameBanana não oferece mais este mod.") : '',
+    page.rated ? tr("O GameBanana marca este mod como conteúdo adulto.") : '',
+    !page.files.length ? (page.elsewhere ? tr("Ele não tem arquivo no GameBanana: os arquivos estão em outro site, indicado na página dele.") : tr("Ele não tem arquivo no GameBanana."))
+      : page.elsewhere ? tr("Alguns arquivos estão em outro site, indicado na página do mod: esses o launcher não consegue adicionar.") : ''];
+  gbNotes.textContent = notes.filter(Boolean).join(' ');
+  gbFileRow.hidden = page.files.length < 2;
+  gbFile.replaceChildren(...page.files.map((entry, index) => {
+    const option = document.createElement('option');
+    option.value = String(index);
+    option.textContent = (entry.description || entry.version || entry.name).slice(0, 60);
+    return option;
+  }));
+  gbFile.value = String(gb.fileIndex);
+  const lines: string[] = [];
+  if (file) {
+    lines.push(tr("{value1}, {value2} MB", { value1: file.name, value2: (file.size / 1e6).toFixed(1) }) +
+      (file.version ? tr(", versão {value1}", { value1: file.version }) : '') +
+      (file.added ? tr(", adicionado em {value1}", { value1: gbDate(file.added) }) : '') + '.');
+    if (!file.checked_ok) lines.push(gbCheckText(file));
+    if (!layout) lines.push(tr("O que ele contém ainda está sendo lido."));
+    else if (!layout.roots.length) lines.push(tr("Ele não contém nada que o jogo leia (um programa de outra plataforma, um instalador, um save ou código-fonte): não dá para adicioná-lo."));
+    else if (layout.roots.length === 1) lines.push(tr("Ele contém {value1}.", { value1: layout.roots[0].what }));
+    else lines.push(tr("Ele contém {value1} variantes: escolha abaixo as que quer adicionar. Cada uma vira um mod próprio, que você liga e ordena como qualquer outro.", { value1: layout.roots.length }));
+    if (layout?.programs) lines.push(tr("{value1} arquivo(s) de programa ficam de fora: o jogo não executa nenhum.", { value1: layout.programs }));
+  }
+  gbFileInfo.textContent = lines.join(' ');
+  const roots = layout?.roots ?? [];
+  gbVariants.hidden = roots.length < 2;
+  gbVariantList.replaceChildren(...(roots.length < 2 ? [] : roots.map(root => {
+    const label = document.createElement('label');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = gb!.chosen.has(root.path);
+    box.onchange = () => {
+      if (box.checked) gb?.chosen.add(root.path);
+      else gb?.chosen.delete(root.path);
+      updateControls();
+    };
+    const detail = document.createElement('span');
+    detail.className = 'small';
+    detail.textContent = root.what + (root.has_code ? ' — ' + tr("contém código") : '');
+    label.append(box, ' ', root.name || page.name, ' ', detail);
+    return label;
+  })));
+  updateControls();
+}
+
+function gbDefaultChoice() {
+  const layout = gbLayout();
+  if (gb) gb.chosen = new Set(layout?.roots.length ? [layout.roots[0].path] : []);
+}
+
+function openGb() {
+  gbOpen = true;
+  gbMessage.textContent = '';
+  modsResult.textContent = '';
+  updateControls();
+  gbRef.focus({ preventScroll: true });
+}
+
+function closeGb() {
+  if (gbBack.disabled) return;
+  gbOpen = false;
+  gbMessage.textContent = '';
+  updateControls();
+  focusLauncherControl(addModGamebanana);
+}
+
+async function gbAsk(work: () => Promise<void>, progress: string) {
+  const token = viewToken;
+  modsBusy = true;
+  gbMessage.textContent = progress;
+  updateControls();
+  try { await work(); }
+  catch { if (token === viewToken) gbMessage.textContent = tr("Não foi possível falar com o GameBanana. Confira o log do launcher."); }
+  finally {
+    modsBusy = false;
+    updateControls();
+    if (token === viewToken && gbOpen && document.activeElement === document.body && !gbSearch.disabled) gbSearch.focus({ preventScroll: true });
+  }
+}
+
+function gbLookup() {
+  const text = gbRef.value.trim();
+  if (!text) {
+    gbMessage.textContent = tr("Cole o link ou o número do mod.");
+    return;
+  }
+  const token = viewToken;
+  void gbAsk(async () => {
+    const result = await window.launcher.gbLookup(text);
+    if (token !== viewToken) return;
+    if (result.status === 'error') {
+      gb = null;
+      gbMessage.textContent = tr("Não foi possível consultar o GameBanana: {value1}", { value1: result.message });
+      renderGb();
+      return;
+    }
+    const layouts = new Map<number, GbLayout>();
+    if (result.layout) layouts.set(result.layout.file_id, result.layout);
+    gb = { page: result.page, fileIndex: result.file_index, layouts, chosen: new Set() };
+    gbDefaultChoice();
+    gbMessage.textContent = '';
+    renderGb();
+  }, tr("Consultando o GameBanana…"));
+}
+
+function gbSwitchFile(index: number) {
+  const current = gb;
+  const file = current?.page.files[index];
+  if (!current || !file) return;
+  current.fileIndex = index;
+  if (current.layouts.has(file.id)) {
+    gbDefaultChoice();
+    renderGb();
+    return;
+  }
+  const token = viewToken;
+  renderGb();
+  void gbAsk(async () => {
+    const result = await window.launcher.gbFile(current.page.id, file.id);
+    if (token !== viewToken || gb !== current) return;
+    if (result.status === 'error') {
+      gbMessage.textContent = tr("Não foi possível ler o arquivo: {value1}", { value1: result.message });
+      return;
+    }
+    current.layouts.set(file.id, result.layout);
+    gbMessage.textContent = '';
+    if (current.page.files[current.fileIndex] === file) gbDefaultChoice();
+    renderGb();
+  }, tr("Lendo o que o arquivo contém…"));
+}
+
+const gbRefusals: Record<string, string> = {
+  not_looked_up: 'Busque o mod de novo antes de instalar.',
+  gone: 'O GameBanana não oferece mais este mod.',
+  not_read: 'O que o arquivo contém ainda não foi lido.',
+  nothing_to_add: 'Esse arquivo não contém nada que o jogo leia.',
+  no_choice: 'Escolha pelo menos uma variante.',
+  game_running: 'Feche o jogo antes de instalar um mod.',
+};
+
+async function gbStartInstall(confirmed: boolean) {
+  const current = gb;
+  const file = gbCurrent();
+  if (!current || !file) return;
+  playing = true;
+  gbMessage.textContent = '';
+  updateControls();
+  statusElement.textContent = tr("Instalando o mod do GameBanana…");
+  detail.textContent = tr("Preparando o download.");
+  let result: GbInstall = { status: 'refused', reason: 'unavailable' };
+  try { result = await window.launcher.gbInstall(current.page.id, file.id, [...current.chosen], confirmed); } catch {}
+  if (result.status === 'started') return;
+  playing = false;
+  if (installation?.status === 'ready') showResult(installation);
+  updateControls();
+  if (result.status === 'needs_confirmation') {
+    showGbWarning(result.reasons);
+    return;
+  }
+  gbMessage.textContent = result.detail || tr(gbRefusals[result.reason] || "Não foi possível iniciar a instalação do mod. Confira o log do launcher.");
+}
+
+function showGbWarning(reasons: ('code' | 'unchecked')[]) {
+  const current = gb;
+  const file = gbCurrent();
+  if (!current || !file) return;
+  const lines: string[] = [];
+  if (reasons.includes('code')) {
+    lines.push(tr("Este mod muda o código do jogo: ele roda dentro do jogo, com o mesmo acesso ao seu PC que o jogo tem. Adicione só de um autor em quem você confia. Ele será instalado ligado, e o jogo é compilado de novo com ele no próximo Jogar, o que leva alguns minutos."));
+    const roots = gbCodeRoots();
+    if (roots.length) lines.push(tr("Ele traz: {value1}.", { value1: roots.map(root => `${root.name || current.page.name}: ${root.what}`).join('; ') }));
+  }
+  if (reasons.includes('unchecked')) lines.push(gbCheckText(file));
+  lines.push((current.page.author ? tr("Por {value1}", { value1: current.page.author }) : tr("Por um autor sem nome")) + ': ' + current.page.url);
+  gbWarningText.replaceChildren(...lines.map(line => {
+    const paragraph = document.createElement('p');
+    paragraph.textContent = line;
+    return paragraph;
+  }));
+  gbWarningDialog.showModal();
+}
+
+function closeGbWarning() {
+  gbWarningDialog.close();
+  focusLauncherControl(gbInstall.disabled ? gbSearch : gbInstall);
+}
+gbWarningCancel.onclick = closeGbWarning;
+gbWarningDialog.oncancel = event => {
+  event.preventDefault();
+  closeGbWarning();
+};
+gbWarningConfirm.onclick = () => {
+  gbWarningDialog.close();
+  void gbStartInstall(true);
+};
+
+addModGamebanana.onclick = openGb;
+gbBack.onclick = closeGb;
+gbSearch.onclick = gbLookup;
+gbRef.onkeydown = event => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    gbLookup();
+  }
+};
+gbFile.onchange = () => gbSwitchFile(Number(gbFile.value));
+gbInstall.onclick = () => {
+  const file = gbCurrent();
+  if (!gb || !file || !gbReady()) return;
+  const reasons: ('code' | 'unchecked')[] = [];
+  if (gbCodeRoots().length) reasons.push('code');
+  if (!file.checked_ok) reasons.push('unchecked');
+  if (reasons.length) showGbWarning(reasons);
+  else void gbStartInstall(false);
+};
+
+window.launcher.onModInstallEnded(async result => {
+  playing = false;
+  cancelJob.hidden = true;
+  installation = result.state ?? installation;
+  const token = viewToken;
+  const names = result.targets.join(', ');
+  let message: string;
+  let status: string;
+  if (result.outcome === 'complete') {
+    status = tr("Mod instalado");
+    message = tr("Mod adicionado: {value1}.", { value1: names }) +
+      (result.code ? ' ' + tr("Ele contém código e está ligado: o jogo é compilado de novo no próximo Jogar.") : '');
+  } else if (result.outcome === 'cancelled') {
+    status = tr("Instalação do mod cancelada");
+    message = tr("A instalação do mod foi cancelada. Nada foi adicionado.");
+  } else {
+    status = tr("Não foi possível instalar o mod");
+    message = result.detail || tr("Não foi possível instalar o mod. Confira o log do launcher.");
+  }
+  if (installation?.status === 'ready') showResult(installation);
+  statusElement.textContent = status;
+  if (installation?.status !== 'ready' || !installation.rebuild_required) detail.textContent = message;
+  updateControls();
+  if (token !== viewToken || !modPage) return;
+  if (result.outcome === 'complete') gbOpen = false;
+  gbMessage.textContent = result.outcome === 'complete' ? '' : message;
+  modsBusy = true;
+  updateControls();
+  try { renderMods(await window.launcher.modsList(modPage.page)); } catch {}
+  modsBusy = false;
+  if (token === viewToken) modsResult.textContent = result.outcome === 'complete' ? message : '';
+  updateControls();
+  if (result.outcome === 'complete') focusLauncherControl(addModGamebanana);
+});
 
 async function runSteamAction(action: () => Promise<void>, progress: string) {
   steamBusy = true;
@@ -1113,9 +1508,12 @@ window.launcher.onJobStatus(result => {
   cancelJob.hidden = result.status !== 'running';
   cancelJob.disabled = false;
   if (result.status === 'running') {
-    statusElement.textContent = result.task && result.task !== 'mods'
+    const installing = result.task === 'mod_install';
+    cancelJob.querySelector('span')!.textContent = installing ? tr("Cancelar instalação do mod") : tr("Cancelar compilação");
+    statusElement.textContent = installing ? tr("Instalando o mod do GameBanana…") : result.task === 'install' || result.task === 'rebuild'
       ? tr(buildLabels[result.task].active) : tr("Preparando os mods para jogar…");
-    detail.textContent = typeof result.fraction === 'number' ? tr("Progresso: {value1}%.", { value1: Math.round(result.fraction * 100) }) : tr("Aguarde a compilação ou cancele.");
+    detail.textContent = typeof result.fraction === 'number' ? tr("Progresso: {value1}%.", { value1: Math.round(result.fraction * 100) })
+      : installing ? tr("Aguarde o download ou cancele.") : tr("Aguarde a compilação ou cancele.");
   } else if (result.status === 'resuming') {
     showOpeningGame();
   }

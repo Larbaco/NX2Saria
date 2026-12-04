@@ -854,6 +854,297 @@ class WorkerTest(unittest.TestCase):
         self.assertIn('worker: mods move result=ok', log)
         self.assertIn('worker: play status=rebuild', log)
 
+    def gamebanana_session(self):
+        import hashlib
+        import io
+        import zipfile
+        from launcher.platform import game_executable
+
+        base = Path(self.tmp.name)
+        game = base / 'game'
+        (game / 'build-cache').mkdir(parents=True)
+        (game / 'exefs').mkdir()
+        (game / 'exefs' / 'main').write_bytes(b'NSO0' + bytes(0x44))
+        (game / 'build-cache' / 'state.json').write_text(
+            json.dumps({'version': 2, 'kit': '0.0.1', 'steps': {'compile': {}, 'exefs': {}, 'romfs': {}}}))
+        game_executable(game).write_text('not a real executable')
+        (self.root / 'data' / 'launcher.json').write_text(
+            json.dumps({'game_dir': str(game), 'warn_low_commit': False, 'telemetry': 'off'}))
+        routes = {}
+        slow = threading.Event()
+
+        def archive(fid, members):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, 'w') as z:
+                for name, data in members:
+                    z.writestr(name, data)
+            data = buf.getvalue()
+            routes[f'/files/f{fid}.zip'] = (200, {}, data)
+            routes[f'/dl/{fid}'] = (302, {'Location': f'/files/f{fid}.zip'}, b'')
+            routes[f'/apiv11/File/{fid}/RawFileList'] = (200, {}, '\n'.join(n for n, _d in members).encode())
+            return data
+
+        def entry(fid, data, **over):
+            item = {'_idRow': fid, '_sFile': f'f{fid}.zip', '_nFilesize': len(data),
+                    '_sMd5Checksum': hashlib.md5(data).hexdigest(), '_tsDateAdded': 1790000000, '_sVersion': '1.0',
+                    '_sDescription': f'option {fid}', '_sAnalysisResult': 'ok', '_sAvResult': 'clean'}
+            item.update(over)
+            return item
+
+        def page(mid, files, **over):
+            body = {'_idRow': mid, '_sName': 'Blue Tunic', '_aGame': {'_idRow': 26242, '_sName': 'Game'},
+                    '_aSubmitter': {'_sName': 'Someone'}, '_sVersion': '1.0', '_tsDateUpdated': 1790000000,
+                    '_sProfileUrl': f'https://gamebanana.com/mods/{mid}', '_aFiles': files}
+            body.update(over)
+            routes[f'/apiv11/Mod/{mid}/ProfilePage'] = (200, {'Content-Type': 'application/json'},
+                                                        json.dumps(body).encode())
+
+        plain = archive(11, [('Blue/romfs/a.bin', 'a')])
+        page(1001, [entry(11, plain)])
+        two = archive(21, [('A/romfs/a.bin', 'a'), ('B/romfs/b.bin', 'b'), ('tool.exe', 'x')])
+        page(1002, [entry(21, two)])
+        code = archive(31, [('Code/romfs/a.bin', 'a'), ('Code/cheats/0000000000000000.txt', '[Cheat]\n')])
+        page(1003, [entry(31, code), entry(32, plain, _sFile='f32.zip')], _sName='Coded')
+        routes['/apiv11/File/32/RawFileList'] = (200, {}, b'Blue/romfs/a.bin')
+        unchecked = archive(41, [('Blue/romfs/a.bin', 'a')])
+        page(1004, [entry(41, unchecked, _sAnalysisResult='pending')], _sName='Unchecked')
+        page(1006, [entry(61, plain, _sFile='f61.tar')], _sName='Rar')
+        routes['/apiv11/File/61/RawFileList'] = (200, {}, b'Blue/romfs/a.bin')
+        big = io.BytesIO()
+        with zipfile.ZipFile(big, 'w') as z:
+            z.writestr('Slow/romfs/a.bin', bytes(300000))
+        slow_data = big.getvalue()
+        routes['/apiv11/File/51/RawFileList'] = (200, {}, b'Slow/romfs/a.bin')
+        routes['/dl/51'] = (302, {'Location': '/files/slow.zip'}, b'')
+        page(1005, [entry(51, slow_data)], _sName='Slow')
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                if self.path == '/files/slow.zip':
+                    self.send_response(200)
+                    self.send_header('Content-Length', str(len(slow_data)))
+                    self.end_headers()
+                    try:
+                        for index in range(0, len(slow_data), 2000):
+                            self.wfile.write(slow_data[index:index + 2000])
+                            self.wfile.flush()
+                            if slow.wait(0.05):
+                                break
+                    except OSError:
+                        pass
+                    return
+                found = routes.get(self.path)
+                if not found:
+                    self.send_error(404)
+                    return
+                self.send_response(found[0])
+                for key, value in found[1].items():
+                    self.send_header(key, value)
+                self.send_header('Content-Length', str(len(found[2])))
+                self.end_headers()
+                self.wfile.write(found[2])
+
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        active = base / 'game-active'
+        script = ("import runpy,sys\n"
+                  "from pathlib import Path\n"
+                  "from unittest import mock\n"
+                  "from launcher import gamebanana,saves,winsys\n"
+                  "gamebanana.GAP_SECONDS=0\n"
+                  "root,active=map(Path,sys.argv[1:])\n"
+                  "sys.argv=['launcher.worker','--root',str(root)]\n"
+                  "with (mock.patch.object(saves,'game_running',side_effect=lambda _: active.exists()), "
+                  "mock.patch.object(winsys,'keep_awake')):\n"
+                  " runpy.run_module('launcher.worker',run_name='__main__')\n")
+        env = dict(os.environ, NX2SARIA_GAMEBANANA_URL=f'http://127.0.0.1:{server.server_port}/apiv11')
+        worker = subprocess.Popen([sys.executable, '-c', script, str(self.root), str(active)], cwd=ROOT, env=env,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(self.stop_worker, worker)
+        frames = queue.Queue()
+
+        def collect():
+            for line in worker.stdout:
+                frames.put(json.loads(line))
+
+        threading.Thread(target=collect, daemon=True).start()
+        events = []
+
+        def take(timeout=15):
+            return frames.get(timeout=timeout)
+
+        counter = [0]
+
+        def request(method, **fields):
+            counter[0] += 1
+            worker.stdin.write(json.dumps({'id': counter[0], 'method': method, **fields}) + '\n')
+            worker.stdin.flush()
+            while True:
+                frame = take()
+                if 'event' in frame:
+                    events.append(frame)
+                    continue
+                self.assertEqual(frame['id'], counter[0])
+                return frame.get('result', frame)
+
+        def ended():
+            while True:
+                for index, frame in enumerate(events):
+                    if frame['event'] == 'job_ended':
+                        return events.pop(index)
+                events.append(take(30))
+
+        return worker, request, ended, events, game, active, slow
+
+    def test_gamebanana_lookup_variants_and_install(self):
+        worker, request, ended, events, game, active, slow = self.gamebanana_session()
+        hello = request('hello', protocol=1)
+        self.assertIn('gamebanana', hello['capabilities'])
+        bad = request('gb_lookup', text='https://example.com/mods/1')
+        self.assertEqual(bad['status'], 'error')
+        self.assertIn('no GameBanana link', bad['message'])
+        self.assertEqual(request('gb_lookup', text=5)['error']['code'], 'invalid_reference')
+        gone = request('gb_lookup', text='999999')
+        self.assertEqual(gone['status'], 'error')
+        self.assertIn('no such mod', gone['message'])
+        two = request('gb_lookup', text='https://gamebanana.com/mods/1002')
+        self.assertEqual(two['status'], 'ok')
+        self.assertEqual(two['file_index'], 0)
+        self.assertEqual((two['page']['id'], two['page']['name'], two['page']['author'], two['page']['url']),
+                         (1002, 'Blue Tunic', 'Someone', 'https://gamebanana.com/mods/1002'))
+        info = two['page']['files'][0]
+        self.assertEqual((info['id'], info['name'], info['checked_ok'], info['checked'], info['added']),
+                         (21, 'f21.zip', True, ['ok', 'clean'], 1790000000))
+        self.assertEqual([(r['path'], r['has_code']) for r in two['layout']['roots']], [('A', False), ('B', False)])
+        self.assertEqual((two['layout']['file_id'], two['layout']['programs']), (21, 1))
+        self.assertEqual(request('gb_file', mod_id=1002, file_id=21)['layout'], two['layout'])
+        self.assertEqual(request('gb_file', mod_id=1002, file_id=99)['error']['code'], 'invalid_file')
+        for chosen, reason in (([], 'no_choice'), (['C'], 'no_choice'), (['A', 'A'], 'no_choice')):
+            self.assertEqual(request('gb_install', mod_id=1002, file_id=21, chosen=chosen, confirmed=False),
+                             {'status': 'refused', 'reason': reason})
+        self.assertEqual(request('gb_install', mod_id=7, file_id=21, chosen=['A'], confirmed=False)['reason'],
+                         'not_looked_up')
+        active.touch()
+        self.assertEqual(request('gb_install', mod_id=1002, file_id=21, chosen=['A'], confirmed=False),
+                         {'status': 'refused', 'reason': 'game_running'})
+        active.unlink()
+        self.assertEqual(request('gb_install', mod_id=1002, file_id=21, chosen=['A', 'B'], confirmed=False),
+                         {'status': 'started'})
+        done = ended()
+        self.assertEqual((done['action'], done['outcome'], done['code']), ('mod_install', 'complete', False))
+        self.assertEqual(done['targets'], ['Blue Tunic - A', 'Blue Tunic - B'])
+        self.assertEqual([m['name'] for m in done['page']['items']], ['Blue Tunic - A', 'Blue Tunic - B'])
+        self.assertTrue(all(m['enabled'] for m in done['page']['items']))
+        self.assertTrue(any(e['event'] == 'job_started' for e in events))
+        rar = request('gb_lookup', text='1006')
+        self.assertEqual(request('gb_install', mod_id=1006, file_id=61, chosen=['Blue'],
+                                 confirmed=False)['reason'], 'not_archive')
+        self.assertEqual(rar['status'], 'ok')
+        worker.stdin.close()
+        self.assertEqual(worker.wait(timeout=15), 0)
+        log = (self.root / 'data' / 'logs' / 'launcher.log').read_text()
+        self.assertIn('mods: gamebanana: test server in use (http://127.0.0.1:', log)
+        self.assertIn('mods: gamebanana: mod 1002 looked up: 1 file(s)', log)
+        self.assertIn('mods: gamebanana: install mod=1002 file=21 variants=2 code=no checked=yes confirmed=no', log)
+        self.assertIn('mods: gamebanana: install mod=1002 result=complete targets=2 code=no', log)
+        self.assertIn('mods: gamebanana: install refused: the game is running', log)
+
+    def test_gamebanana_code_and_unchecked_files_need_confirmation(self):
+        worker, request, ended, events, game, active, slow = self.gamebanana_session()
+        request('hello', protocol=1)
+        found = request('gb_lookup', text='nx2saria:https://gamebanana.com/mmdl/32,Mod,1003')
+        self.assertEqual((found['file_index'], found['layout']['file_id']), (1, 32))
+        first = request('gb_file', mod_id=1003, file_id=31)
+        self.assertEqual(first['layout']['roots'][0]['has_code'], True)
+        self.assertEqual(request('gb_install', mod_id=1003, file_id=31, chosen=['Code'], confirmed=False),
+                         {'status': 'needs_confirmation', 'reasons': ['code']})
+        self.assertEqual(request('mods_list', page=0)['items'], [])
+        self.assertEqual(request('gb_install', mod_id=1003, file_id=31, chosen=['Code'], confirmed='yes')['status'],
+                         'needs_confirmation')
+        self.assertEqual(request('gb_install', mod_id=1003, file_id=31, chosen=['Code'], confirmed=True),
+                         {'status': 'started'})
+        done = ended()
+        self.assertEqual((done['outcome'], done['code'], done['targets']), ('complete', True, ['Coded']))
+        self.assertTrue(done['page']['items'][0]['enabled'])
+        request('gb_lookup', text='1004')
+        self.assertEqual(request('gb_install', mod_id=1004, file_id=41, chosen=['Blue'], confirmed=False),
+                         {'status': 'needs_confirmation', 'reasons': ['unchecked']})
+        self.assertEqual(request('gb_install', mod_id=1004, file_id=41, chosen=['Blue'], confirmed=True)['status'],
+                         'started')
+        self.assertEqual(ended()['targets'], ['Unchecked'])
+        worker.stdin.close()
+        self.assertEqual(worker.wait(timeout=15), 0)
+        log = (self.root / 'data' / 'logs' / 'launcher.log').read_text()
+        self.assertIn('mods: gamebanana: install mod=1003 needs confirmation: code', log)
+        self.assertIn('mods: gamebanana: install mod=1003 file=31 variants=1 code=yes checked=yes confirmed=yes', log)
+        self.assertIn('mods: gamebanana: install mod=1003 result=complete targets=1 code=yes', log)
+        self.assertIn('mods: gamebanana: install mod=1004 file=41 variants=1 code=no checked=no confirmed=yes', log)
+
+    def test_gamebanana_install_cancel_and_busy_refusals(self):
+        worker, request, ended, events, game, active, slow = self.gamebanana_session()
+        request('hello', protocol=1)
+        self.assertEqual(request('gb_lookup', text='1005')['status'], 'ok')
+        self.assertEqual(request('gb_install', mod_id=1005, file_id=51, chosen=['Slow'], confirmed=False),
+                         {'status': 'started'})
+        self.assertEqual(request('gb_lookup', text='1001')['error']['code'], 'mods_unavailable')
+        self.assertEqual(request('mod_remove', name='x')['error']['code'], 'mods_unavailable')
+        self.assertEqual(request('cancel_job')['status'], 'cancelling')
+        done = ended()
+        self.assertEqual((done['action'], done['outcome'], done['targets']), ('mod_install', 'cancelled', []))
+        slow.set()
+        self.assertEqual(request('mods_list', page=0)['count'], 0)
+        mods_folder = game / 'mods'
+        self.assertEqual([p.name for p in mods_folder.iterdir()] if mods_folder.exists() else [], [])
+        worker.stdin.close()
+        self.assertEqual(worker.wait(timeout=15), 0)
+        log = (self.root / 'data' / 'logs' / 'launcher.log').read_text()
+        self.assertIn('mods: gamebanana: install mod=1005 result=cancelled targets=0 code=no', log)
+
+    def test_mod_remove_reports_refusals_and_what_it_kept(self):
+        worker, request, ended, events, game, active, slow = self.gamebanana_session()
+        request('hello', protocol=1)
+        request('gb_lookup', text='1001')
+        request('gb_install', mod_id=1001, file_id=11, chosen=['Blue'], confirmed=False)
+        self.assertEqual(ended()['targets'], ['Blue Tunic'])
+        self.assertEqual(request('mod_remove', name='')['error']['code'], 'invalid_mod')
+        self.assertEqual(request('mod_remove', name='Blue Tunic', page=-1)['error']['code'], 'invalid_mod')
+        refused = request('mod_remove', name='Nothing Here')
+        self.assertEqual((refused['status'], refused['name']), ('refused', 'Nothing Here'))
+        self.assertIn('not in the mods folder', refused['detail'])
+        refused = request('mod_remove', name='../game')
+        self.assertEqual(refused['status'], 'refused')
+        active.touch()
+        self.assertEqual(request('mod_remove', name='Blue Tunic'), {'status': 'game_running', 'name': 'Blue Tunic'})
+        self.assertTrue((game / 'mods' / 'Blue Tunic').is_dir())
+        active.unlink()
+        (game / 'mods' / 'Blue Tunic.zip').write_bytes(b'PK\x05\x06' + bytes(18))
+        removed = request('mod_remove', name='Blue Tunic')
+        self.assertEqual((removed['status'], removed['name']), ('removed', 'Blue Tunic'))
+        self.assertEqual(removed['kept'], ['Blue Tunic.zip'])
+        self.assertEqual((removed['page']['count'], removed['page']['items']), (0, []))
+        self.assertFalse((game / 'mods' / 'Blue Tunic').exists())
+        worker.stdin.close()
+        self.assertEqual(worker.wait(timeout=15), 0)
+        log = (self.root / 'data' / 'logs' / 'launcher.log').read_text()
+        self.assertIn('mods: removed Blue Tunic', log)
+        self.assertIn('worker: mods remove result=removed', log)
+        self.assertIn('worker: mods remove result=refused', log)
+        self.assertIn('worker: mods remove result=game_running', log)
+
+    def test_gamebanana_test_server_is_loopback_only(self):
+        from launcher import worker_gamebanana
+        for value, expected in (('', None), ('https://gamebanana.com/apiv11/', None),
+                                ('ftp://127.0.0.1/x', None), ('http://example.com:8000/apiv11/', None)):
+            with patch.dict(os.environ, {worker_gamebanana.API_ENV: value}):
+                self.assertIsNone(worker_gamebanana.override())
+        with patch.dict(os.environ, {worker_gamebanana.API_ENV: 'http://127.0.0.1:8000/apiv11'}):
+            self.assertEqual(worker_gamebanana.override(), ('http://127.0.0.1:8000/apiv11/', frozenset(['127.0.0.1'])))
+
     def test_reports_question_reuses_tk_answers_and_keeps_preview_exact(self):
         import base64
         from launcher import telemetry, versions

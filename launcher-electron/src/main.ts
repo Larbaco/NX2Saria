@@ -6,6 +6,7 @@ import { messageTables } from './messages';
 import { parseAppearance, validAppearancePreference } from './appearance-protocol';
 import { parseInstalledSettings, validSetting } from './installed-settings';
 import { parseModAction, parseModsPage } from './mods-protocol';
+import { parseGbFile, parseGbInstall, parseGbLookup, parseModInstallEnd, parseModRemove, type GbLayout } from './gamebanana-protocol';
 import { parseCrashOffer, parseReportsView, readReportPreview, readWorkerBytes } from './reports-protocol';
 import { parseInspection, type Inspection } from './inspection';
 import { openWorker, WorkerRequestError, type WorkerClient } from './worker-client';
@@ -37,6 +38,8 @@ app.whenReady().then(() => {
   let playing = false;
   let uninstalling = false;
   let buildAction: BuildAction | null = null;
+  let modInstall = false;
+  let gbLookedUp: { owner: WorkerClient; modId: number; fileIds: Set<number>; roots: Map<number, Set<string>> } | null = null;
   let gameSpawned = false;
   let hidden = false;
   let shown = window.isVisible();
@@ -106,6 +109,21 @@ app.whenReady().then(() => {
     playing = false;
     if (!window.isDestroyed()) window.webContents.send('build-ended', { action, outcome, state: settingsView(state) });
   }
+  async function finishModInstall(active: WorkerClient, frame: Record<string, unknown>) {
+    if (!modInstall) return;
+    let ended: ReturnType<typeof parseModInstallEnd> = { outcome: frame.outcome === 'cancelled' ? 'cancelled' : 'failed', targets: [], code: false };
+    try { ended = parseModInstallEnd(frame); } catch {}
+    if (worker === active) {
+      let refreshed: Inspection | null = null;
+      try { refreshed = parseInspection(await active.request('inspect')); } catch {}
+      if (worker !== active) return;
+      state = refreshed;
+    }
+    log?.write('mods', `gamebanana install ended outcome=${ended.outcome} targets=${ended.targets.length} code=${ended.code ? 'yes' : 'no'}`);
+    modInstall = false;
+    playing = false;
+    if (!window.isDestroyed()) window.webContents.send('mod-install-ended', { ...ended, state: settingsView(state) });
+  }
   function firstRunAvailable(selected: Inspection | null) {
     return selected?.status === 'not_configured' || selected?.status === 'not_ready';
   }
@@ -174,6 +192,11 @@ app.whenReady().then(() => {
           void finishBuild(active, 'worker_disconnected');
           return;
         }
+        if (modInstall) {
+          state = null;
+          void finishModInstall(active, { outcome: 'failed' });
+          return;
+        }
         playing = false;
         restoreWindow();
         log?.write('play', 'worker_disconnected');
@@ -190,12 +213,16 @@ app.whenReady().then(() => {
           log?.write('recovery', `state=${state?.recovery?.state ?? 'none'}`);
           if (!window.isDestroyed()) window.webContents.send('recovery-changed', settingsView(state));
         } else if (frame.event === 'job_started') {
-          if (!window.isDestroyed()) window.webContents.send('job-status', { status: 'running', task: buildAction ?? 'mods' });
+          if (!window.isDestroyed()) window.webContents.send('job-status', { status: 'running', task: buildAction ?? (modInstall ? 'mod_install' : 'mods') });
         } else if (frame.event === 'job_progress') {
-          if (!window.isDestroyed()) window.webContents.send('job-status', { status: 'running', task: buildAction ?? 'mods', fraction: frame.fraction });
+          if (!window.isDestroyed()) window.webContents.send('job-status', { status: 'running', task: buildAction ?? (modInstall ? 'mod_install' : 'mods'), fraction: frame.fraction });
         } else if (frame.event === 'job_ended') {
           if (buildAction) {
             await finishBuild(active, frame.outcome);
+            return;
+          }
+          if (modInstall) {
+            await finishModInstall(active, frame);
             return;
           }
           log?.write('play', `job_ended outcome=${frame.outcome}`);
@@ -515,7 +542,7 @@ app.whenReady().then(() => {
     if (!Number.isSafeInteger(page) || page < 0) throw new Error('Invalid page');
     const result = parseModsPage(await active.request('mods_list', { page }));
     if (worker !== active) throw new Error('Mods unavailable');
-    return result;
+    return { ...result, gamebanana: active.handshake.capabilities.includes('gamebanana') };
   });
   ipcMain.handle('mod-add', async (event, kind) => {
     const active = gameWorker(event, 'mods');
@@ -543,6 +570,88 @@ app.whenReady().then(() => {
     return modAction(gameWorker(event, 'mods'), 'mod_move', { name, direction });
   });
   ipcMain.handle('open-mods-dir', event => modAction(gameWorker(event, 'mods'), 'open_mods_dir', {}));
+  function gamebananaWorker(event: Electron.IpcMainInvokeEvent) {
+    const active = gameWorker(event, 'mods');
+    if (!active.handshake.capabilities.includes('gamebanana')) throw new Error('GameBanana unavailable');
+    return active;
+  }
+  ipcMain.handle('mod-remove', async (event, name, page) => {
+    const active = gamebananaWorker(event);
+    if (typeof name !== 'string' || !name || name.length > 255 || name.includes('\0') || !Number.isSafeInteger(page) || page < 0) {
+      throw new Error('Invalid mod name');
+    }
+    if (playing || state?.game_running) {
+      log?.write('mods', 'remove result=game_running');
+      return { status: 'game_running', name };
+    }
+    const result = parseModRemove(await active.request('mod_remove', { name, page }));
+    if (worker !== active) throw new Error('Mods unavailable');
+    log?.write('mods', `remove result=${result.status}`);
+    return result;
+  });
+  function gbLayoutKnown(active: WorkerClient, modId: number, layout: GbLayout | null) {
+    if (!gbLookedUp || gbLookedUp.owner !== active || gbLookedUp.modId !== modId || !layout) return;
+    gbLookedUp.roots.set(layout.file_id, new Set(layout.roots.map(root => root.path)));
+  }
+  ipcMain.handle('gb-lookup', async (event, text) => {
+    const active = gamebananaWorker(event);
+    if (typeof text !== 'string' || text.length > 512 || text.includes('\0') || !text.trim()) throw new Error('Invalid GameBanana reference');
+    let result;
+    try { result = parseGbLookup(await active.request('gb_lookup', { text: text.trim() }, 120000)); }
+    catch (error) {
+      log?.write('mods', 'gamebanana lookup result=worker_failed');
+      throw error;
+    }
+    if (worker !== active) throw new Error('Mods unavailable');
+    if (result.status === 'ok') {
+      gbLookedUp = { owner: active, modId: result.page.id, fileIds: new Set(result.page.files.map(file => file.id)), roots: new Map() };
+      gbLayoutKnown(active, result.page.id, result.layout);
+    }
+    log?.write('mods', `gamebanana lookup result=${result.status}`);
+    return result;
+  });
+  ipcMain.handle('gb-file', async (event, modId, fileId) => {
+    const active = gamebananaWorker(event);
+    if (!Number.isSafeInteger(modId) || !Number.isSafeInteger(fileId) || gbLookedUp?.owner !== active ||
+        gbLookedUp.modId !== modId || !gbLookedUp.fileIds.has(fileId)) throw new Error('Invalid GameBanana file');
+    let result;
+    try { result = parseGbFile(await active.request('gb_file', { mod_id: modId, file_id: fileId }, 120000)); }
+    catch (error) {
+      log?.write('mods', 'gamebanana file result=worker_failed');
+      throw error;
+    }
+    if (worker !== active) throw new Error('Mods unavailable');
+    if (result.status === 'ok') {
+      if (result.layout.file_id !== fileId) throw new Error('Invalid GameBanana layout');
+      gbLayoutKnown(active, modId, result.layout);
+    }
+    log?.write('mods', `gamebanana file result=${result.status}`);
+    return result;
+  });
+  ipcMain.handle('gb-install', async (event, modId, fileId, chosen, confirmed) => {
+    const active = gamebananaWorker(event);
+    const known = gbLookedUp?.owner === active && gbLookedUp.modId === modId ? gbLookedUp.roots.get(fileId) : undefined;
+    if (!Number.isSafeInteger(modId) || !Number.isSafeInteger(fileId) || !known || typeof confirmed !== 'boolean' ||
+        !Array.isArray(chosen) || !chosen.length || chosen.length > known.size ||
+        !chosen.every(item => typeof item === 'string' && known.has(item)) || new Set(chosen).size !== chosen.length) {
+      throw new Error('Invalid GameBanana install');
+    }
+    const tag = `confirmed=${confirmed ? 'yes' : 'no'}`;
+    if (playing || state?.game_running) {
+      log?.write('mods', `gamebanana install result=game_running ${tag}`);
+      return { status: 'refused', reason: 'game_running' };
+    }
+    modInstall = true;
+    playing = true;
+    let result: ReturnType<typeof parseGbInstall> = { status: 'refused', reason: 'unavailable' };
+    try { result = parseGbInstall(await active.request('gb_install', { mod_id: modId, file_id: fileId, chosen, confirmed }, null)); } catch {}
+    if (result.status !== 'started' && modInstall) {
+      modInstall = false;
+      playing = false;
+    }
+    log?.write('mods', `gamebanana install result=${result.status} ${tag}`);
+    return result;
+  });
   ipcMain.handle('language-info', async event => {
     if (event.sender !== window.webContents) throw new Error('Language unavailable');
     const active = worker;

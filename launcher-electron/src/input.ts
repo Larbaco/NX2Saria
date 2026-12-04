@@ -148,6 +148,11 @@ function returnFromLauncherPanel(source: 'key' | 'pad') {
     dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
     return true;
   }
+  const back = visibleView()?.querySelector<HTMLButtonElement>('[data-subpanel-back]');
+  if (back && !back.disabled && back.getClientRects().length > 0) {
+    clickFrom(back, source);
+    return true;
+  }
   const expanded = document.querySelector<HTMLButtonElement>('#views button[aria-expanded="true"]');
   if (!expanded || expanded.disabled) return false;
   focusLauncherControl(expanded);
