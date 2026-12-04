@@ -47,6 +47,11 @@ release notes say so. The [README](../README.md#status-and-known-issues) has the
 
 ## Shaders and pipelines
 
+- **On Windows with AMD's older driver (2.0.279: RX 470, 570, 580, Vega), a PC that ran 0.29.0-rc.5 or rc.6 can crash at
+  every start in 0.29.0**, with `amdvlk64.dll` in the crash line, while the game prepares its shaders. The shader cache
+  still holds translations those two test builds made, and 0.29.0 uses them until it has translated those shaders again.
+  Set `shader_carry = 0` in `nx2saria.ini`, or delete the `shader-cache` folder in the game folder: the next start
+  translates the shaders again. From 0.30.0-rc.3 on, the game drops those translations by itself.
 - **On Windows with a Radeon RX 5000 or RX 6000, every start builds all the pipelines again** (about 90 s on an
   RX 6700, every time). AMD's driver for those cards compiles a pipeline with dynamic vertex input again at each start.
   `vk_dyn_vertex = 0` in `nx2saria.ini` keeps the pipelines in the cache: after one slower start, the next ones took
