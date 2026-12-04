@@ -1109,9 +1109,19 @@ starts, and `add()` does the same for an archive or a folder the player picks:
   folder's contents (an archive unpacked into a folder of its own name, holding the mod's folder).
 - A `romfs`, `romfslite`, `exefs` or `cheats` folder put straight into the mods folder becomes a mod of its own (the
   Atmosphere layouts, `atmosphere/`, `contents/` and the title's folder, already are one as they are).
+- A folder named after the title id inside a mod folder, down to `TITLE_DEPTH` (4) folders, that holds no part itself
+  but folders that are mods (an emulator's `<title>/<mod>/` layout inside an archive's folder,
+  `<archive>/0400486024DEC000/<mod>/exefs`) gives each of those folders a mod of its own, under the folder's name
+  (`lift_title_mods()`); the folders left empty go. The game reads `<title>/<mod>/` only at the top of the mods
+  folder (`runtime/patches/mods.c`), so before this such an archive was one mod with nothing the game reads.
 
 Nothing is deleted: files only move inside the mods folder, and a mod that holds several folders with mod files (a
-download with options to pick from) stays as it is, with a note.
+download with options to pick from) stays as it is, with a note. An archive whose folder a title id's mods were moved
+out of is listed in `<mods>/.unpacked` (`UNPACKED`: its name, size and time of change), so that Play does not unpack it
+again into a second copy once its own folder is gone.
+
+A mod that still holds nothing the game reads says where its parts are when they lie deeper than the game looks
+(`deep_part()`, down to `DEEP_DEPTH` (6) folders; `Mod.deep`).
 
 Mods that change the game's code (code cheats, ExeFS patches) need the game built with them (the lift step of
 `tools/make_game.py`). `code_waiting()` names the enabled ones whose files the last build did not take in
@@ -1125,6 +1135,11 @@ The import of `mod_files` from `tools/` comes after the path is set, hence its `
 - `STAND_INS` ("Damaged file stand-ins") is the launcher's own mod (`tools/romfs_check.py`), shown as such.
 - `WINDOWS_DEVICES` are the names Windows keeps for devices, with or without an extension and in any case: a file
   called so is the device.
+- `TITLE_DEPTH`, `DEEP_DEPTH`, `UNPACKED`: see above. `title_mods()` lists each such title id folder with its mod
+  folders (a part folder is not searched); `_prune()` removes the folders a move left empty, from the title id's
+  folder up to the mod folder; `_moved_note()` is the line of a move; `_unpacked()`, `_archive_key()` and
+  `_note_unpacked()` read and add to the list. `add()` moves each mod of a title id folder in on its own and returns
+  the first.
 - `STAGING` (`.adding-mod`) is beside the mods folder: where `add()` puts a mod together before it moves in.
   `STAGING_STALE` (24 hours, in seconds) is the age after which a staging folder is one a stopped launcher left.
 

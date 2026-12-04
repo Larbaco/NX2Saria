@@ -385,6 +385,45 @@ static int exefs_check(ModInfo *m, const char *path) {
     return w.unsupported || at.unsupported;
 }
 
+#define DEEP_DEPTH 6
+#define DEEP_SUBS 32
+
+typedef struct {
+    char part[16];
+    char subs[DEEP_SUBS][256];
+    int nsubs;
+} DeepWalk;
+
+static int deep_cb(const char *name, int kind, uint64_t size, void *ctx) {
+    (void)size;
+    DeepWalk *w = ctx;
+    if (kind != PLAT_FS_DIR) return 1;
+    static const char *const parts[] = {"romfs", "romfslite", "exefs", "cheats"};
+    for (size_t i = 0; i < sizeof parts / sizeof *parts; i++)
+        if (!strcasecmp(name, parts[i])) {
+            snprintf(w->part, sizeof w->part, "%s", name);
+            return 0;
+        }
+    if (w->nsubs < DEEP_SUBS && strlen(name) < sizeof w->subs[0]) snprintf(w->subs[w->nsubs++], sizeof w->subs[0], "%s", name);
+    return 1;
+}
+
+static int deep_part(const char *path, char *rel, size_t cap, int depth) {
+    DeepWalk *w = calloc(1, sizeof *w);
+    if (!w) return 0;
+    plat_fs_list(path, deep_cb, w);
+    int ok = 0;
+    if (w->part[0]) ok = snprintf(rel, cap, "%s", w->part) < (int)cap;
+    for (int i = 0; i < w->nsubs && !ok && depth > 1; i++) {
+        char sub[2100], below[600];
+        if (snprintf(sub, sizeof sub, "%s/%s", path, w->subs[i]) >= (int)sizeof sub) continue;
+        if (deep_part(sub, below, sizeof below, depth - 1))
+            ok = snprintf(rel, cap, "%s/%s", w->subs[i], below) < (int)cap;
+    }
+    free(w);
+    return ok;
+}
+
 typedef struct { const char *disabled, *base; } ScanCtx;
 static char lichii[2100];
 
@@ -444,6 +483,14 @@ static int scan_cb(const char *name, int kind, uint64_t size, void *ctx) {
                : m->nsets || m->nplugins || m->kind & (MOD_ROMFS | MOD_CHEATS) ? MOD_OK
                : m->kind & MOD_EXEFS                                 ? MOD_EXEFS_OTHER
                                                                      : MOD_EMPTY;
+    if (m->problem == MOD_EMPTY && !m->note[0]) {
+        char rel[200];
+        if (deep_part(path, rel, sizeof rel, DEEP_DEPTH))
+            snprintf(m->note, sizeof m->note, "its files are in %s, deeper than the game looks for them; the "
+                     "launcher's Play moves the mods of a title id folder up", rel);
+        else
+            snprintf(m->note, sizeof m->note, "it holds no romfs, romfslite, exefs or cheats folder");
+    }
     if (m->kind & MOD_MAIN && !m->note[0])
         snprintf(m->note, sizeof m->note, "its exefs/main would replace the game's own code, which is lifted ahead of time");
     m->enabled = m->start_enabled = !listed(disabled, m->name);

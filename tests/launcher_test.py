@@ -7009,6 +7009,64 @@ class ModsTest(Tmp):
         self.assertIn('options', found['Options'].problem)
         self.assertEqual(found['Zipped'].files, ['actor/a.bfres'])
 
+    def test_a_title_id_folder_inside_an_archive_gives_its_mods(self):
+        title = '0400486024DEC000'
+        with zipfile.ZipFile(self.folder / 'Direct.zip', 'w') as z:
+            z.writestr('romfs/UI/a.txt', 'a')
+        with zipfile.ZipFile(self.folder / 'armory_v11_.zip', 'w') as z:
+            z.writestr(f'{title}/Armory/exefs/subsdk4', 'p')
+            z.writestr(f'{title}/Armory/exefs/E0F3CCFAF50065AE4EA01EB5AEB13B1A.ips', 'PATCHEOF')
+            z.writestr(f'{title}/Armory/romfs/UI/Tex/b.txt', 'b')
+        with zipfile.ZipFile(self.folder / 'Two in one.zip', 'w') as z:
+            z.writestr(f'Two in one/{title}/First/romfs/c.txt', 'c')
+            z.writestr(f'Two in one/{title}/Second/cheats/E0F3CCFAF50065AE.txt', '[x]')
+        self.file(f'{title}/Emulator/romfs/d.txt')
+        done = self.mods.prepare(self.game)
+        self.assertEqual(self.tree(), [
+            '.unpacked', f'{title}/Emulator/romfs/d.txt', 'Armory/exefs/E0F3CCFAF50065AE4EA01EB5AEB13B1A.ips',
+            'Armory/exefs/subsdk4', 'Armory/romfs/UI/Tex/b.txt', 'Direct.zip', 'Direct/romfs/UI/a.txt',
+            'First/romfs/c.txt', 'Second/cheats/E0F3CCFAF50065AE.txt', 'Two in one.zip', 'armory_v11_.zip'])
+        line = next(ln for ln in done if ln.startswith('armory_v11_.zip'))
+        self.assertIn(f'Armory moved out of armory_v11_/{title}', line)
+        self.assertIn('First, Second moved out of', next(ln for ln in done if ln.startswith('Two in one.zip')))
+        self.assertEqual(self.mods.prepare(self.game), [])
+        self.assertEqual(len(self.tree()), 11)
+        found = {m.name: m for m in self.mods.scan(self.game)}
+        self.assertEqual(sorted(found), ['Armory', 'Direct', 'Emulator', 'First', 'Second'])
+        self.assertEqual(found['Armory'].files, ['ui/tex/b.txt'])
+        self.assertEqual(found['Armory'].plugins, 1)
+        self.assertEqual(found['Emulator'].problem, '')
+
+    def test_an_archive_unpacked_before_has_its_title_folder_moved_up_once(self):
+        title = '0400486024DEC000'
+        with zipfile.ZipFile(self.folder / 'armory.zip', 'w') as z:
+            z.writestr(f'{title}/Armory/romfs/b.txt', 'b')
+        self.file(f'armory/{title}/Armory/romfs/b.txt', 'b')
+        self.file(f'armory/{title}/Armory Extra/exefs/E0F3CCFAF50065AE.ips', 'PATCHEOF')
+        done = self.mods.prepare(self.game)
+        self.assertEqual(done, [f'armory: Armory, Armory Extra moved out of armory/{title} (a title id folder, as an '
+                                'emulator lays mods out) into mod folders of their own.'])
+        self.assertEqual(self.mods.prepare(self.game), [])
+        self.assertEqual(self.tree(), ['.unpacked', 'Armory Extra/exefs/E0F3CCFAF50065AE.ips', 'Armory/romfs/b.txt',
+                                       'armory.zip'])
+
+    def test_a_mod_with_its_files_too_deep_says_where_they_are(self):
+        self.file('Deep/one/two/three/romfs/a.txt')
+        self.file('Nothing/readme.txt')
+        found = {m.name: m for m in self.mods.scan(self.game)}
+        self.assertIn('one/two/three/romfs', found['Deep'].problem)
+        self.assertIn('nothing the game reads', found['Nothing'].problem)
+
+    def test_an_added_archive_with_a_title_id_folder_adds_each_mod(self):
+        title = '0400486024DEC000'
+        src = self.tmp / 'Downloads'
+        src.mkdir()
+        with zipfile.ZipFile(src / 'pack.zip', 'w') as z:
+            z.writestr(f'{title}/One/romfs/a.txt', 'a')
+            z.writestr(f'{title}/Two/romfs/b.txt', 'b')
+        self.assertEqual(self.mods.add(self.game, src / 'pack.zip').name, 'One')
+        self.assertEqual(self.tree(), ['One/romfs/a.txt', 'Two/romfs/b.txt'])
+
     def test_what_the_game_cannot_use_is_named(self):
         self.file('Plugin/exefs/subsdk9')
         self.file('Refused/exefs/subsdk8')
