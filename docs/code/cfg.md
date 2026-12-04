@@ -160,6 +160,7 @@ The lazy write-back (`memory.c` "Lazy write-back") is on where it has run: its f
 - `DYN_RES`, `DYN_RES_TARGET`, `DYN_RES_STEP`: dynamic resolution (`dynres.c`): the scene follows the GPU time toward DYN_RES_TARGET milliseconds (under 1: 90 % of the frame limit's frame time), holding each step DYN_RES_STEP 60 Hz frames of the clock (1 s at least, whatever is set); without DLSS or FSR it steps the scene share down to DYN_RES_MIN at the lowest. DYN_RES and DYN_RES_MIN have menu rows (`ui/menu.cpp` row_dyn_res)
 - `RECORDER_CORE`, `RECORDER_PRIO`, `READABLE_FAST`, `REPLAY_TIME`, `REPLAY_PHASES`, `LOCK_TIME`, `POOL_CREATE_BUDGET`, `POOL_CREATE_MS`, `POOL_FINI_IDLE`, `FREEZE_BUDGET_US`, `POOL_LOAD_BACKLOG`: the recording thread: a core of its own (auto: with 12 or more logical processors) and the highest priority (`vk_exec.c` rec_claim)
 - `FREEZE_QUIET_MS`, `FREEZE_LOAD_HOLD_MS`, `POOL_LOAD_MS`: `vk_memory.c` freeze_pass: the backoff's quiet time and the hold around area loads
+- `FREEZE_AREA_HOLD`: `perf.c` perf_scene_name: an area's load is stamped for that hold in every session (1), or only with the perf trace or the stutter map (0)
 - `SUBMIT_BATCH`: held submissions handed to the queue together (`vk_sync.c`, submit batching)
 - `SUBMIT_THREAD`: `vk_device.c` mesa_submit_thread: Mesa's submit thread (RADV)
 - `SUBMIT_THREAD`: `vk_device.c` mesa_submit_thread: Mesa's submit thread (RADV)

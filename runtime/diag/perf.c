@@ -339,8 +339,16 @@ void perf_scene_now(char *out, size_t cap) {
     plat_mutex_unlock(&seg_lock);
 }
 
+static volatile int32_t areas_loaded;
+
+uint32_t perf_areas_loaded(void) { return (uint32_t)__atomic_load_n(&areas_loaded, __ATOMIC_RELAXED); }
+
 void perf_scene_name(const char *name) {
     static volatile int32_t told;
+    static int hold = -1;
+    if (hold < 0) hold = cfg_bool("NX2SARIA_FREEZE_AREA_HOLD");
+    if (hold) __atomic_store_n(&area_load_ns, plat_now_ns(), __ATOMIC_RELAXED);
+    plat_inc32(&areas_loaded);
     plat_mutex_lock(&seg_lock);
     snprintf(scene_now, sizeof scene_now, "%s", name ? name : "");
     plat_mutex_unlock(&seg_lock);
@@ -373,6 +381,7 @@ void perf_area_watch(void) {
 
 void perf_scene(const char *name) {
     __atomic_store_n(&area_load_ns, plat_now_ns(), __ATOMIC_RELAXED);
+    plat_inc32(&areas_loaded);
     plat_mutex_lock(&seg_lock);
     snprintf(scene_now, sizeof scene_now, "%s", name ? name : "");
     plat_mutex_unlock(&seg_lock);

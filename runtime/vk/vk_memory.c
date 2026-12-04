@@ -3969,6 +3969,7 @@ static uint64_t freeze_budget_ns = ~0ull;
 static uint64_t frz_quiet_ns, frz_load_hold_ns;
 static FrzHold frz;
 static uint64_t frz_held_passes, frz_slow, frz_load_held;
+static uint64_t frz_passes, frz_done, frz_longest_ns, frz_held_loading;
 
 static void freeze_pass(void) {
     if (freeze_budget_ns == ~0ull) {
@@ -3977,12 +3978,19 @@ static void freeze_pass(void) {
         long long q = cfg_int("NX2SARIA_FREEZE_QUIET_MS"), h = cfg_int("NX2SARIA_FREEZE_LOAD_HOLD_MS");
         frz_quiet_ns = q > 0 ? (uint64_t)q * 1000000 : 0;
         frz_load_hold_ns = h > 0 && freeze_budget_ns ? (uint64_t)h * 1000000 : 0;
+        int area = cfg_bool("NX2SARIA_FREEZE_AREA_HOLD");
+        rt_log("mem: freezes wait %.0f ms after a load of the texture pool%s (NX2SARIA_FREEZE_AREA_HOLD=%d)",
+               frz_load_hold_ns / 1e6, area ? " and after an area's load in every session"
+                                            : ", and after an area's load only with NX2SARIA_TRACE=perf or the stutter map",
+               area);
     }
     uint64_t start = qpc();
-    if (freeze_budget_ns && !frz_may_run(&frz, start, frz_load_hold_ns, vk_exec_pool_loading(), perf_area_load_ns())) {
+    frz_passes++;
+    int loading = vk_exec_pool_loading();
+    if (freeze_budget_ns && !frz_may_run(&frz, start, frz_load_hold_ns, loading, perf_area_load_ns())) {
         if (nfcand) {
             frz_held_passes++;
-            if (start >= frz.hold_until) frz_load_held++;
+            if (start >= frz.hold_until) frz_load_held++, frz_held_loading += loading != 0;
         }
         return;
     }
@@ -3995,8 +4003,9 @@ static void freeze_pass(void) {
         int ok = mem_freeze(a);
         uint64_t t1 = qpc();
         slow_mem_call("freeze", a, 1ull << REG_SHIFT, 0, t1 - t0);
-        if (ok) query_stamp(a, a + (1ull << REG_SHIFT), gen_next());
+        if (ok) query_stamp(a, a + (1ull << REG_SHIFT), gen_next()), frz_done++;
         else n_frz_refused++;
+        if (t1 - t0 > frz_longest_ns) frz_longest_ns = t1 - t0;
         if (!freeze_budget_ns) continue;
         frz_freeze_done(&frz, t1, t1 - t0, frz_quiet_ns);
         if (t1 - t0 >= FRZ_SLOW_NS) {
@@ -5660,6 +5669,18 @@ void vk_mem_exit_log(void) {
                (unsigned long long)(lz_bytes >> 20), (unsigned long long)lz_in, (unsigned long long)(lz_in_bytes >> 20),
                (unsigned long long)lz_fail, (unsigned long long)lazy_mb);
     vk_mem_gtt_log("at exit");
+    double proc, used, limit;
+    float ram_used, ram_total, ws;
+    plat_commit_info(&proc, &used, &limit);
+    plat_mem_info(&ram_used, &ram_total, &ws);
+    rt_log("mem: freezes at exit: %llu calls, %llu regions frozen, %llu slow (2 ms or more; the longest %.1f ms), %llu "
+           "calls with regions waiting held by a load (%llu while the texture pool loaded, %llu after a load: the pool's "
+           "tail or an area's), %u area changes (NX2SARIA_FREEZE_AREA_HOLD=%d); process commit %.0f MB, working set "
+           "%.0f MB", (unsigned long long)frz_passes,
+           (unsigned long long)frz_done, (unsigned long long)frz_slow, frz_longest_ns / 1e6,
+           (unsigned long long)frz_load_held, (unsigned long long)frz_held_loading,
+           (unsigned long long)(frz_load_held - frz_held_loading), perf_areas_loaded(),
+           cfg_bool("NX2SARIA_FREEZE_AREA_HOLD"), proc, (double)ws);
 }
 
 void vk_mem_unbacked_log(const char *when) {

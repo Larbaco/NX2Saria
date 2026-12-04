@@ -1104,11 +1104,12 @@ Builds and runs `tests/area_name_check.c`, `runtime/hle/area_name.h` alone: an a
 `.zs`, gives its name; a dynamic placement, a longer suffix, a file outside `Banc/` and a bare `Banc/` give none; a short
 buffer is cut. Then statically: `runtime/hle/romfs.c` `romfs_open()` notes every file whatever the trace,
 `scene_note()` names the area with `perf_scene_name()` and keeps `perf_scene()` for the traced sessions,
-`runtime/diag/perf.c` `perf_scene_name()` sets the name and leaves the load stamp alone, and
-`runtime/vk/vk_device.c` reads the name for a lost device's line. The watch of the game's current area
-(`area_watch_step()`): a new area counts on its second read in a row, text with other characters and a one-read blip do
-not, and a return to an area already visited is named; statically, every present calls `perf_area_watch()`, which reads
-`dbg_area()`, names the area traced or not, and makes the placement read a reserve. No game files, any Python.
+`runtime/diag/perf.c` `perf_scene_name()` sets the name, says so once and stamps the load only with
+`NX2SARIA_FREEZE_AREA_HOLD`, and `runtime/vk/vk_device.c` reads the name for a lost device's line. The watch of the
+game's current area (`area_watch_step()`): a new area counts on its second read in a row, text with other characters
+and a one-read blip do not, and a return to an area already visited is named; statically, every present calls
+`perf_area_watch()`, which reads `dbg_area()`, names the area traced or not, and makes the placement read a reserve. No
+game files, any Python.
 
 ## `tests/exit_order_check.py`
 

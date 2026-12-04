@@ -44,6 +44,7 @@ void perf_scene(const char *name);
 void perf_scene_name(const char *name);
 void perf_area_watch(void);
 int perf_area_watch_live(void);
+uint32_t perf_areas_loaded(void);
 void perf_scene_now(char *out, size_t cap);
 uint64_t perf_area_load_ns(void);
 typedef struct { char line[1800]; int n; uint64_t frame; const char *group; } PerfSizes;

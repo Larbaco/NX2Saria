@@ -42,8 +42,9 @@ def main():
          'if (traced) perf_scene(name);' in note),
         ('perf_scene_name() sets the name a lost device reads', 'snprintf(scene_now, sizeof scene_now' in named),
         ('perf_scene_name() says once that the naming is on', 'plat_xchg32(&told, 1)' in named),
-        ("perf_scene_name() leaves the area's load stamp alone, which the memory freezes' hold reads",
-         'area_load_ns' not in named),
+        ("perf_scene_name() stamps the area's load, which the memory freezes' hold reads, only with "
+         "NX2SARIA_FREEZE_AREA_HOLD", named.count('area_load_ns') == 1
+         and 'if (hold) __atomic_store_n(&area_load_ns' in named and 'cfg_bool("NX2SARIA_FREEZE_AREA_HOLD")' in named),
         ("a lost device's fatal line reads the name", 'perf_scene_now(scene, sizeof scene)' in device),
         ("every present asks for the game's current area", 'perf_area_watch();' in body(backend, 'static void vk_be_present(')),
         ('the watch reads the current area and steps it', 'dbg_area(a)' in watch and 'area_watch_step(&w, a)' in watch),
