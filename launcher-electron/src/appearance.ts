@@ -91,16 +91,15 @@ function playAppearanceEffect(cue: 'select' | 'back') {
 document.addEventListener('click', event => {
   if (!(event.target instanceof Element)) return;
   const control = event.target.closest('button, input, select');
-  if (control) playAppearanceEffect(returningFromLauncherPanel || /(?:-back|-close|-cancel)$/.test(control.id) ? 'back' : 'select');
+  if (control && control.id !== 'home-button') playAppearanceEffect(returningFromLauncherPanel || /(?:-back|-close|-cancel)$/.test(control.id) ? 'back' : 'select');
 }, true);
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !event.repeat && !event.defaultPrevented) playAppearanceEffect('back');
 });
 
 function updateAppearanceControls(disabled: boolean) {
-  appearanceControl.hidden = !appearanceState;
+  appearanceButton.hidden = !appearanceState;
   appearancePanel.hidden = !appearanceOpen;
-  appearanceButton.setAttribute('aria-expanded', String(appearanceOpen));
   appearanceButton.disabled = disabled || appearanceBusy;
   const readOnly = disabled || appearanceBusy || !appearanceState?.writable;
   appearanceTheme.disabled = appearanceAnimations.disabled = appearanceSounds.disabled = readOnly;
@@ -178,7 +177,10 @@ async function changeAppearanceImage(choose: boolean) {
 
 appearancePictureChoose.onclick = () => { void changeAppearanceImage(true); };
 appearancePictureClear.onclick = () => { void changeAppearanceImage(false); };
-appearanceButton.onclick = () => { appearanceOpen = !appearanceOpen; updateControls(); };
+appearanceButton.onclick = event => toggleView('appearance', event, async () => {
+  appearanceOpen = true;
+  updateControls();
+});
 appearanceTheme.onchange = () => { void writeAppearance('theme', appearanceTheme.value); };
 appearanceDim.onchange = () => { void writeAppearance('background_dim', Number(appearanceDim.value)); };
 appearanceAnimations.onchange = () => { void writeAppearance('animations', appearanceAnimations.checked); };

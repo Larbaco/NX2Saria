@@ -22,7 +22,7 @@ type BuildAction = 'install' | 'rebuild';
 type RecoveryAction = 'wait' | 'stop' | 'confirm';
 type BuildFeedback = { action: BuildAction; outcome: string; state: Result | null };
 type InstallDestination = { folder: string; available: number; required: number; completeImage: boolean; pathTooLong: boolean };
-interface Window { launcher: { languageInfo(): Promise<LanguageView>; languagePreference(value: string): Promise<LanguageView | null>; controllerUsed(): void; discoverInstallation(): Promise<Result | null>; selectInstallation(): Promise<Result | null>; installDestination(pick: boolean): Promise<InstallDestination | null>; installDump(pick: boolean): Promise<string | null>; searchInstallDump(): Promise<{ status: 'searching' | 'complete'; file: string | null }>; install(): Promise<string>; rebuild(): Promise<string>; recoverBuild(action: RecoveryAction): Promise<string>; onRecoveryChanged(callback: (state: Result | null) => void): void; onBuildEnded(callback: (result: BuildFeedback) => void): void; setFirstRunPreference(key: keyof FirstRunPreferences, value: string | boolean): Promise<string | boolean>; setHideWhilePlaying(value: boolean): Promise<boolean>; play(): Promise<{ started?: boolean; building?: boolean; error?: string; messageId?: number; state?: Result | null }>; cancelJob(): Promise<unknown>; onJobStatus(callback: (result: { status: string; task?: BuildAction | 'mods'; fraction?: number }) => void): void; onGameWindowReady(callback: () => void): void; savesInfo(): Promise<SaveOptions>; chooseSaveExport(): Promise<string | null>; setSaveReport(value: boolean): Promise<boolean>; exportSave(): Promise<SaveExport>; importSave(source: 'archive' | 'folder'): Promise<SaveImport | null>; openSavesDir(): Promise<void>; modsList(page: number): Promise<ModPage>; modAdd(kind: 'archive' | 'folder'): Promise<ModAction | null>; modEnabled(name: string, value: boolean): Promise<ModAction>; modMove(name: string, direction: -1 | 1): Promise<ModAction>; openModsDir(): Promise<ModAction>; appearanceInfo(): Promise<AppearanceState | null>; appearancePreference(key: string, value: string | number | boolean): Promise<AppearanceState | null>; appearanceImage(): Promise<string | null>; appearanceAssets(): Promise<{ title: string | null; select: string | null; back: string | null } | null>; appearanceBackground(choose: boolean): Promise<{ status: string; appearance: AppearanceState | null } | null>; steamInfo(): Promise<SteamView>; steamAdd(): Promise<{ status: string; detail?: string; view: SteamView }>; settingsInfo(): Promise<InstalledSettings>; settingsDiscord(value: boolean): Promise<boolean>; settingsUdmabuf(action: UdmabufAction): Promise<{ status: string; action: UdmabufAction | null }>; uninstall(removeGame: boolean): Promise<string>; uninstallCancelled(): void; settingsPreference(key: InstalledKey, value: string | boolean): Promise<string | boolean>; settingsDump(): Promise<{ status: string; name?: string } | null>; settingsOpen(target: 'game' | 'logs'): Promise<void>; reportsHome(after: string): Promise<ReportsState | null>; reportsStatus(): Promise<ReportsState | null>; reportsTouch(): Promise<ReportsState | null>; reportsAnswer(answer: string): Promise<ReportsState | null>; reportsConsent(value: boolean): Promise<ReportsState | null>; reportsPreview(): Promise<{ text: string; example: boolean } | null>; reportsComment(text: string, attach: boolean): Promise<{ status: string; reason?: string }>; reportsCrashOpen(): Promise<CrashOffer | null>; reportsCrashPreview(): Promise<{ text: string; example: boolean } | null>; reportsCrashPreference(value: boolean): Promise<ReportsState | null>; reportsCrashAnswer(answer: string): Promise<{ status: string; reason?: string }>; checkUpdates(automatic?: AutomaticUpdateCheck): Promise<string>; onUpdateChecked(callback: (update: UpdateView) => void): void; onPlayEnded(callback: (result: PlayFeedback) => void): void; playMessageShown(id: number, kind: string): void } }
+interface Window { launcher: { viewOpened(name: string, source: string): void; languageInfo(): Promise<LanguageView>; languagePreference(value: string): Promise<LanguageView | null>; controllerUsed(): void; discoverInstallation(): Promise<Result | null>; selectInstallation(): Promise<Result | null>; installDestination(pick: boolean): Promise<InstallDestination | null>; installDump(pick: boolean): Promise<string | null>; searchInstallDump(): Promise<{ status: 'searching' | 'complete'; file: string | null }>; install(): Promise<string>; rebuild(): Promise<string>; recoverBuild(action: RecoveryAction): Promise<string>; onRecoveryChanged(callback: (state: Result | null) => void): void; onBuildEnded(callback: (result: BuildFeedback) => void): void; setFirstRunPreference(key: keyof FirstRunPreferences, value: string | boolean): Promise<string | boolean>; setHideWhilePlaying(value: boolean): Promise<boolean>; play(): Promise<{ started?: boolean; building?: boolean; error?: string; messageId?: number; state?: Result | null }>; cancelJob(): Promise<unknown>; onJobStatus(callback: (result: { status: string; task?: BuildAction | 'mods'; fraction?: number }) => void): void; onGameWindowReady(callback: () => void): void; savesInfo(): Promise<SaveOptions>; chooseSaveExport(): Promise<string | null>; setSaveReport(value: boolean): Promise<boolean>; exportSave(): Promise<SaveExport>; importSave(source: 'archive' | 'folder'): Promise<SaveImport | null>; openSavesDir(): Promise<void>; modsList(page: number): Promise<ModPage>; modAdd(kind: 'archive' | 'folder'): Promise<ModAction | null>; modEnabled(name: string, value: boolean): Promise<ModAction>; modMove(name: string, direction: -1 | 1): Promise<ModAction>; openModsDir(): Promise<ModAction>; appearanceInfo(): Promise<AppearanceState | null>; appearancePreference(key: string, value: string | number | boolean): Promise<AppearanceState | null>; appearanceImage(): Promise<string | null>; appearanceAssets(): Promise<{ title: string | null; select: string | null; back: string | null } | null>; appearanceBackground(choose: boolean): Promise<{ status: string; appearance: AppearanceState | null } | null>; steamInfo(): Promise<SteamView>; steamAdd(): Promise<{ status: string; detail?: string; view: SteamView }>; settingsInfo(): Promise<InstalledSettings>; settingsDiscord(value: boolean): Promise<boolean>; settingsUdmabuf(action: UdmabufAction): Promise<{ status: string; action: UdmabufAction | null }>; uninstall(removeGame: boolean): Promise<string>; uninstallCancelled(): void; settingsPreference(key: InstalledKey, value: string | boolean): Promise<string | boolean>; settingsDump(): Promise<{ status: string; name?: string } | null>; settingsOpen(target: 'game' | 'logs'): Promise<void>; reportsHome(after: string): Promise<ReportsState | null>; reportsStatus(): Promise<ReportsState | null>; reportsTouch(): Promise<ReportsState | null>; reportsAnswer(answer: string): Promise<ReportsState | null>; reportsConsent(value: boolean): Promise<ReportsState | null>; reportsPreview(): Promise<{ text: string; example: boolean } | null>; reportsComment(text: string, attach: boolean): Promise<{ status: string; reason?: string }>; reportsCrashOpen(): Promise<CrashOffer | null>; reportsCrashPreview(): Promise<{ text: string; example: boolean } | null>; reportsCrashPreference(value: boolean): Promise<ReportsState | null>; reportsCrashAnswer(answer: string): Promise<{ status: string; reason?: string }>; checkUpdates(automatic?: AutomaticUpdateCheck): Promise<string>; onUpdateChecked(callback: (update: UpdateView) => void): void; onPlayEnded(callback: (result: PlayFeedback) => void): void; playMessageShown(id: number, kind: string): void } }
 const statusElement = document.querySelector<HTMLElement>('#status')!;
 const detail = document.querySelector<HTMLElement>('#detail')!;
 const button = document.querySelector<HTMLButtonElement>('#select')!;
@@ -30,6 +30,9 @@ const rebuildButton = document.querySelector<HTMLButtonElement>('#rebuild')!;
 const playButton = document.querySelector<HTMLButtonElement>('#play')!;
 const cancelJob = document.querySelector<HTMLButtonElement>('#cancel-job')!;
 const hideWhilePlaying = document.querySelector<HTMLInputElement>('#hide-while-playing')!;
+const railNav = document.querySelector<HTMLElement>('#views')!;
+const homeButton = document.querySelector<HTMLButtonElement>('#home-button')!;
+const viewHome = document.querySelector<HTMLElement>('#view-home')!;
 const savesControl = document.querySelector<HTMLElement>('#saves-control')!;
 const savesButton = document.querySelector<HTMLButtonElement>('#saves-button')!;
 const savesPanel = document.querySelector<HTMLElement>('#saves-panel')!;
@@ -147,18 +150,101 @@ let recoveryAction: 'wait' | 'stop' | null = null;
 let askingRecovery = false;
 let proposedFolder: InstallDestination | null = null;
 let proposedDump: string | null = null;
+let pendingView: ViewName | null = null;
+
+type ViewName = 'home' | 'saves' | 'mods' | 'steam' | 'appearance' | 'settings';
+
+function currentView(): ViewName {
+  if (saveOptions) return 'saves';
+  if (modPage) return 'mods';
+  if (steamView) return 'steam';
+  if (appearanceOpen) return 'appearance';
+  if (launcherSettings) return 'settings';
+  return pendingView ?? 'home';
+}
+
+let viewToken = 0;
+
+function closeViews(keep: ViewName = 'home') {
+  viewToken++;
+  if (keep !== 'saves') { saveOptions = null; saveResult.textContent = ''; }
+  if (keep !== 'mods') { modPage = null; modsResult.textContent = ''; }
+  if (keep !== 'steam') { steamView = null; steamResult.textContent = ''; }
+  if (keep !== 'appearance') appearanceOpen = false;
+  if (keep !== 'settings') { launcherSettings = null; settingsResult.textContent = ''; }
+  pendingView = keep === 'home' ? null : keep;
+}
+
+function announceView(name: ViewName, event: MouseEvent) {
+  window.launcher.viewOpened(name, inputSource(event));
+}
+
+const viewElements: Record<ViewName, HTMLElement> = { home: viewHome, saves: savesControl, mods: modsControl,
+  steam: steamControl, appearance: appearanceControl, settings: settingsControl };
+const railItems: Record<ViewName, HTMLButtonElement> = { home: homeButton, saves: savesButton, mods: modsButton,
+  steam: steamButton, appearance: appearanceButton, settings: settingsButton };
+
+function focusOpenedView(keyboard: boolean, name: ViewName) {
+  if (!keyboard || currentView() !== name) return;
+  if (!focusFirstInView(viewElements[name]) && !railItems[name].disabled) focusLauncherControl(railItems[name]);
+}
+
+function toggleView(name: ViewName, event: MouseEvent, load: (token: number) => Promise<void>) {
+  const keyboard = event.detail === 0;
+  if (currentView() === name) {
+    closeViews();
+    updateControls();
+    announceView('home', event);
+    return;
+  }
+  closeViews(name);
+  announceView(name, event);
+  void load(viewToken).then(() => focusOpenedView(keyboard, name));
+}
+
+new MutationObserver(() => { detail.title = detail.textContent ?? ''; })
+  .observe(detail, { childList: true, characterData: true, subtree: true });
+detail.title = detail.textContent ?? '';
+
+function labelRail() {
+  railNav.setAttribute('aria-label', tr('Navegação principal'));
+  for (const item of railNav.querySelectorAll<HTMLButtonElement>('button')) {
+    item.title = item.querySelector('.rail-label')?.textContent ?? '';
+  }
+}
 
 function updateControls() {
+  const focused = document.activeElement;
+  const ready = installation?.status === 'ready';
+  let view = currentView();
+  if (view === 'appearance' ? !appearanceState : view !== 'home' && !ready) {
+    closeViews();
+    view = 'home';
+  }
+  viewHome.hidden = view !== 'home';
+  savesControl.hidden = view !== 'saves';
+  modsControl.hidden = view !== 'mods';
+  steamControl.hidden = view !== 'steam';
+  appearanceControl.hidden = view !== 'appearance';
+  settingsControl.hidden = view !== 'settings';
+  const rail: [ViewName, HTMLButtonElement][] = [['home', homeButton], ['saves', savesButton], ['mods', modsButton],
+    ['steam', steamButton], ['appearance', appearanceButton], ['settings', settingsButton]];
+  for (const [name, item] of rail) {
+    if (name === view) item.setAttribute('aria-current', 'page');
+    else item.removeAttribute('aria-current');
+    if (name !== 'home') item.setAttribute('aria-expanded', String(name === view));
+  }
+  labelRail();
+  document.documentElement.dataset.state = firstRun.hidden ? (ready ? 'ready' : 'idle') : 'first-run';
   const busy = selecting || playing || savingPreference || choosingSource || savesBusy || modsBusy || steamBusy || appearanceBusy || settingsBusy;
   button.disabled = busy || askingRecovery || savesBusy;
-  savesControl.hidden = installation?.status !== 'ready';
+  savesButton.hidden = !ready;
   const savesDisabled = selecting || savingPreference || choosingSource || askingRecovery || savesBusy || modsBusy || steamBusy || appearanceBusy || settingsBusy ||
     (playing && !gameWindowReady) || installation?.job_marker_present === true;
   savesButton.disabled = chooseSaveExport.disabled = includeSaveReport.disabled = exportSaveButton.disabled = savesDisabled;
   openSavesDir.disabled = savesDisabled;
   importSaveButton.disabled = importSaveFolder.disabled = savesDisabled || playing || installation?.game_running === true;
   savesPanel.hidden = !saveOptions;
-  savesButton.setAttribute('aria-expanded', String(!savesPanel.hidden));
   reportSettingsButton.disabled = busy || installation?.job_marker_present === true;
   if (saveOptions) {
     saveDestination.textContent = saveOptions.destination;
@@ -166,10 +252,9 @@ function updateControls() {
     pendingSaveImport.hidden = !saveOptions.pending;
     importSaveButton.textContent = saveOptions.waiting ? tr("Importar save da pasta") : tr("Importar save");
   }
-  modsControl.hidden = installation?.status !== 'ready';
+  modsButton.hidden = !ready;
   modsPanel.hidden = !modPage;
-  modsButton.setAttribute('aria-expanded', String(!modsPanel.hidden));
-  const modsDisabled = savesDisabled || modsControl.hidden;
+  const modsDisabled = savesDisabled || !ready;
   modsButton.disabled = openModsDir.disabled = addModFolder.disabled = addModArchive.disabled = modsDisabled;
   previousModPage.disabled = modsDisabled || !modPage || modPage.page === 0;
   nextModPage.disabled = modsDisabled || !modPage || modPage.page + 1 === modPage.pages;
@@ -177,10 +262,9 @@ function updateControls() {
   for (const control of modsList.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button')) {
     control.disabled = orderDisabled || control.hasAttribute('data-at-boundary');
   }
-  steamControl.hidden = installation?.status !== 'ready';
+  steamButton.hidden = !ready;
   steamPanel.hidden = !steamView;
-  steamButton.setAttribute('aria-expanded', String(!steamPanel.hidden));
-  steamButton.disabled = savesDisabled || steamControl.hidden;
+  steamButton.disabled = savesDisabled || !ready;
   steamAdd.disabled = steamButton.disabled || (steamView?.status !== 'available' && steamView?.status !== 'added');
   steamAdd.textContent = steamView?.status === 'added' ? tr("Atualizar atalho da Steam") : tr("Adicionar à Steam");
   if (steamView) {
@@ -191,9 +275,8 @@ function updateControls() {
   }
   updateAppearanceControls(selecting || savingPreference || choosingSource || savesBusy || modsBusy || steamBusy ||
     settingsBusy || (playing && !gameWindowReady) || installation?.job_marker_present === true);
-  settingsControl.hidden = installation?.status !== 'ready';
+  settingsButton.hidden = !ready;
   settingsPanel.hidden = !launcherSettings;
-  settingsButton.setAttribute('aria-expanded', String(!settingsPanel.hidden));
   const settingsOpeningDisabled = selecting || settingsBusy || savingPreference || choosingSource || savesBusy || modsBusy || steamBusy || appearanceBusy;
   settingsButton.disabled = settingsOpeningDisabled;
   settingsOpenLogs.disabled = settingsOpeningDisabled;
@@ -261,6 +344,9 @@ function updateControls() {
     firstRunChannel.value = preferences?.channel ?? 'stable';
     firstRunAutoCheck.checked = preferences?.auto_check === true;
     firstRunDesktop.checked = preferences?.desktop_shortcut === true;
+  }
+  if (focused instanceof HTMLElement && focused !== document.body && !activeDialog() && focused.getClientRects().length === 0) {
+    focusLauncherControl(homeButton);
   }
 }
 
@@ -374,15 +460,8 @@ async function loadSelection(action: () => Promise<Result | null>, keepUpdate = 
   selecting = true;
   installation = null;
   playFailed = false;
-  saveOptions = null;
-  saveResult.textContent = '';
-  modPage = null;
+  closeViews();
   modsList.replaceChildren();
-  modsResult.textContent = '';
-  steamView = null;
-  steamResult.textContent = '';
-  launcherSettings = null;
-  settingsResult.textContent = '';
   resetReportScreen();
   resetAppearance();
   checkingUpdates = false;
@@ -510,15 +589,11 @@ async function runSaveAction(action: () => Promise<void>, error: string) {
   finally { savesBusy = false; updateControls(); }
 }
 
-savesButton.onclick = () => {
-  if (saveOptions) {
-    saveOptions = null;
-    saveResult.textContent = '';
-    updateControls();
-    return;
-  }
-  void runSaveAction(async () => { saveOptions = await window.launcher.savesInfo(); }, tr("Não foi possível abrir os saves."));
-};
+savesButton.onclick = event => toggleView('saves', event, token =>
+  runSaveAction(async () => {
+    const options = await window.launcher.savesInfo();
+    if (token === viewToken) saveOptions = options;
+  }, tr("Não foi possível abrir os saves.")));
 chooseSaveExport.onclick = () => {
   const options = saveOptions;
   if (!options) return;
@@ -557,7 +632,8 @@ function importSave(source: 'archive' | 'folder') {
       const imported = result.slot ? tr("no slot {value1}", { value1: result.slot.slice(-2) }) : tr("({value1} arquivo(s))", { value1: result.files });
       const backup = result.backup ? tr(" O save anterior está em {value1}, na pasta dos saves.", { value1: result.backup }) : '';
       saveResult.textContent = tr("Save importado {value1}.{value2}", { value1: imported, value2: backup });
-      saveOptions = await window.launcher.savesInfo();
+      const refreshed = await window.launcher.savesInfo();
+      if (saveOptions) saveOptions = refreshed;
     } else if (result.status === 'game_running') {
       saveResult.textContent = tr("Feche o jogo antes de importar um save.");
     } else if (result.detail) {
@@ -625,15 +701,20 @@ function renderMods(page: ModPage) {
 }
 
 async function loadMods(page: number) {
+  const token = viewToken;
   modsBusy = true;
   modsResult.textContent = '';
   updateControls();
-  try { renderMods(await window.launcher.modsList(page)); }
+  try {
+    const listed = await window.launcher.modsList(page);
+    if (token === viewToken) renderMods(listed);
+  }
   catch { modsResult.textContent = tr("Não foi possível listar os mods."); }
   finally { modsBusy = false; updateControls(); }
 }
 
 async function runModAction(action: () => Promise<ModAction | null>) {
+  const token = viewToken;
   modsBusy = true;
   modsResult.textContent = '';
   updateControls();
@@ -641,7 +722,8 @@ async function runModAction(action: () => Promise<ModAction | null>) {
     const result = await action();
     if (!result) return;
     if (result.status === 'ok') {
-      renderMods(await window.launcher.modsList(result.page ?? modPage?.page ?? 0));
+      const listed = await window.launcher.modsList(result.page ?? modPage?.page ?? 0);
+      if (token === viewToken) renderMods(listed);
       if (result.name) modsResult.textContent = tr("Mod adicionado: {value1}.{value2}", { value1: result.name, value2: result.problem ? ' ' + result.problem : '' });
     } else if (result.status === 'game_running') {
       modsResult.textContent = tr("Feche o jogo antes de alterar a ordem ou ativar um mod.");
@@ -652,12 +734,7 @@ async function runModAction(action: () => Promise<ModAction | null>) {
   finally { modsBusy = false; updateControls(); }
 }
 
-modsButton.onclick = () => {
-  if (!modPage) { void loadMods(0); return; }
-  modPage = null;
-  modsResult.textContent = '';
-  updateControls();
-};
+modsButton.onclick = event => toggleView('mods', event, () => loadMods(0));
 previousModPage.onclick = () => { if (modPage) void loadMods(modPage.page - 1); };
 nextModPage.onclick = () => { if (modPage) void loadMods(modPage.page + 1); };
 openModsDir.onclick = () => { void runModAction(() => window.launcher.openModsDir()); };
@@ -672,22 +749,17 @@ async function runSteamAction(action: () => Promise<void>, progress: string) {
   catch { steamResult.textContent = tr("Não foi possível concluir. Confira o log do launcher."); }
   finally { steamBusy = false; updateControls(); }
 }
-steamButton.onclick = () => {
-  if (steamView) {
-    steamView = null;
+steamButton.onclick = event => toggleView('steam', event, token =>
+  runSteamAction(async () => {
+    const view = await window.launcher.steamInfo();
+    if (token !== viewToken) return;
+    steamView = view;
     steamResult.textContent = '';
-    updateControls();
-    return;
-  }
-  void runSteamAction(async () => {
-    steamView = await window.launcher.steamInfo();
-    steamResult.textContent = '';
-  }, tr("Verificando a Steam…"));
-};
+  }, tr("Verificando a Steam…")));
 steamAdd.onclick = () => {
   void runSteamAction(async () => {
     const result = await window.launcher.steamAdd();
-    steamView = result.view;
+    if (steamView) steamView = result.view;
     steamResult.textContent = result.status === 'ok'
       ? tr("Atalho salvo na Steam.") : result.detail || tr(steamLabels[result.status] || steamLabels.unavailable);
   }, tr("Salvando o atalho na Steam…"));
@@ -701,15 +773,26 @@ async function runSettingsAction(action: () => Promise<void>, failure: string) {
   finally { settingsBusy = false; updateControls(); }
 }
 
-settingsButton.onclick = () => {
-  if (launcherSettings) {
-    launcherSettings = null;
-    settingsResult.textContent = '';
+settingsButton.onclick = event => toggleView('settings', event, token =>
+  runSettingsAction(async () => {
+    const options = await window.launcher.settingsInfo();
+    if (token === viewToken) launcherSettings = options;
+  }, tr("Não foi possível abrir as configurações.")));
+
+homeButton.onclick = event => {
+  const open = currentView();
+  if (open === 'home') return;
+  const keyboard = event.detail === 0;
+  const item = railItems[open];
+  if (item.disabled) {
+    closeViews();
     updateControls();
-    return;
+    announceView('home', event);
+  } else {
+    returningFromLauncherPanel = true;
+    try { clickFrom(item, inputSource(event)); } finally { returningFromLauncherPanel = false; }
   }
-  void runSettingsAction(async () => { launcherSettings = await window.launcher.settingsInfo(); },
-    tr("Não foi possível abrir as configurações."));
+  if (keyboard) focusFirstInView(viewHome);
 };
 
 function updateUninstallChoice() {

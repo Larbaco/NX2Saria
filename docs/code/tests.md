@@ -6414,9 +6414,43 @@ and the generated backup folder. A Node check verifies that a save transaction c
 after the ordinary request timeout.
 
 The input window test uses native keyboard events and a standard synthetic
-controller. It checks focus order and restoration, selection changes, return,
-unfocused input suppression, scroll, and overflow at the minimum window size
-and at 140% zoom. Hardware Game Mode is a separate check.
+controller. It checks focus order, selection changes and unfocused input
+suppression. Pad A on the rail item for Personalizar opens that view and lands
+focus on its first control (`#appearance-theme`); B and Escape return to the rail
+item of the open view. LB and RB (buttons 4 and 5) move through the rail items,
+wrap around and open the next view as pad A would; right moves from the rail to the
+first control of the visible view and left goes back to the active rail item;
+Start (button 9) focuses `#play`. In the Mods toolbar left moves to the neighbouring button and crosses to the rail only
+from the first one; LB skips a disabled active item. At 720x500 with zoom 1.4 the rail is a strip: left and right move
+along it and wrap, down enters Home and up from its first control returns to the strip. At 720x500 with zoom 1.4 it opens Configurações
+by keyboard, requires its `.view-body` to overflow, scrolls that region with the
+right stick and requires `window.scrollY` to stay 0 and the document not to
+overflow either way. It also requires the `electron: window layout=views` line and
+the `electron: view open=` lines with their `input=pad` and `input=key` sources.
+Hardware Game Mode is a separate check.
+
+`launcher-electron/ui-tests/layout-synthetic.cjs` runs three launches. The ready one has eight mods, so Mods shows a full
+page and its pagination. It visits Home, Saves, Mods, Steam, Personalizar and Configurações through the rail at 1040x720
+and 1280x800 (zoom 1) and at 720x500 with zoom 1 and 1.4. The first-run one has no game folder and shows Home at 1040x720,
+1280x800 and 720x500 with zoom 1.4. The Russian one visits every view at 720x500 with zoom 1.2. In every combination the
+document must not scroll or overflow sideways, `#play` and `#status` must lie inside the viewport, exactly one view
+must be visible with `aria-current="page"` on its rail item only, and the view region must not overflow sideways. At
+1040x720 and 1280x800 the `.view-body` must also not overflow vertically, `#begin-install` must be on screen in first
+run, and `#select`, the selects and the mod and pagination buttons must be at least 40 px high. At the two 720x500 sizes
+with the ready installation the five rail buttons must keep the exact names Saves, Mods, Steam, Personalizar and
+Configurações, and the labels must be clipped exactly when the width is 860 px or less. Resizing waits for the window's
+content size and animations end with `getAnimations()`, not with sleeps. The test needs numpy in the worker Python for the
+appearance view (`NX2SARIA_PYTHON`). When `NX2SARIA_UI_SHOTS` names a directory it saves one PNG per launch, size and
+view there (`webContents.capturePage()` when the zoom is not 1). It requires the `electron: window layout=views` and
+`electron: view open=` lines in `launcher-electron.log`.
+
+`launcher-electron/ui-tests/views-synthetic.cjs` checks the view state. Clicking a rail item and `#home-button` in one
+tick, for Saves, Mods, Steam and Configurações, must leave Home visible once the load ends. Opening Mods closes Saves.
+With the `saves-info` handler removed, Saves opens showing its error, focus falls back to its rail item, and Escape and a
+second click both return Home with the error cleared. Setting `installation` to null while Configurações is open returns
+Home, hides the item and moves focus to `#home-button`. With `emulateMedia` set to reduced motion, the view animation is
+`none`, and `view-in` otherwise. Forty-four view changes in one session write exactly 40 `electron: view open=` lines
+and one `electron: view limit=40 more not logged` after the 40th.
 
 The CLI contention fixtures use independent processes and the real
 installation lock. When the worker holds it, each mutating CLI command

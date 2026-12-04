@@ -2895,16 +2895,99 @@ Add to Steam: the game in the Steam library, started from there without the laun
 exception of the work is caught and logged with its traceback: a Steam folder in a state nobody expected must say so
 instead of ending the launcher.
 
+### Electron window layout
+
+`launcher-electron/src/index.html` is an application shell, not a page. The document never scrolls: `html` and `body` have
+a fixed height with hidden overflow, and the body is a grid of header, workspace and action bar. The theme variables
+(`--shell-*`, `--shell-picture-opacity`) and `#shell-background` behave as before.
+
+- **Header.** The brand, the installation picker (`#select`) and the development tag. It stays in every view, and
+  `#select` stays clickable while a view is open.
+- **Rail.** `<nav id="views">` holds one button per view, in this order: `#home-button`, `#saves-button`,
+  `#mods-button`, `#steam-button`, `#appearance-button`, `#settings-button`. The last five are the old toggle buttons,
+  moved into the rail with their ids, accessible names, click handlers and `aria-expanded`. The active item carries
+  `aria-current="page"`, which is Home when no view is open. An item is hidden exactly when its old control was hidden
+  (the installation is not ready; Customize also follows the appearance state) and disabled exactly when the old toggle
+  was disabled, by the same `updateControls()` logic. `#home-button` is never disabled. Clicking it closes the open
+  view through the open view's toggle path, so the back cue plays, and does nothing on Home; when the open view's item is
+  disabled (its data is still loading) it closes the view directly. Each item has a decorative
+  `aria-hidden` icon glyph. Below an effective width of 860 px the rail is icon-only: the labels are clipped, not
+  removed, so the accessible names stay "Saves", "Mods", "Steam", "Personalizar" and "Configurações", and each button
+  has a `title`. Below 600 px it becomes a horizontal strip above the view so six 44 px targets fit at the minimum size,
+  and the development tag in the header is hidden.
+- **Action bar.** `<footer id="action-bar">` is in every view: `#status` (`role="status"`) and `#detail` on the left,
+  `#cancel-job`, `#rebuild` and `#play` on the right. `#detail` keeps its exact text, shows two lines at most and has the
+  full text as its `title`. `#rebuild[data-rebuild-required]` keeps its emphasis. The status wraps or is cut before Play
+  shrinks.
+- **Views.** One `section.view` per rail item, and only the current one is not hidden. The old control sections became
+  the views and kept their ids and inner ids, because the tests scope by them. Opening a view first closes the open one,
+  clearing its state and result text as its own close does, without a second cue.
+  `launcher-electron/src/renderer.ts` `currentView()` names the visible view from the state the old toggles already held
+  (`saveOptions`, `modPage`, `steamView`, `appearanceOpen`, `launcherSettings`) and falls back to `pendingView`, the view
+  being opened whose data has not arrived or failed. `closeViews()` clears every other view, sets `pendingView` and
+  increments `viewToken`. `toggleView()` is the one opener: it closes the view if it is current, otherwise calls
+  `closeViews()`, tells the main process with `announceView()` and runs the loader with the token. Every loader keeps its
+  result only while `viewToken` is unchanged, so Home clicked during a load is not undone when the load ends. A failed
+  open keeps its view showing the error, marks the rail item `aria-expanded` and lets Escape, B and the item itself
+  return Home; `focusOpenedView()` falls back to the rail item when the view has no control. The Customize opener in
+  `launcher-electron/src/appearance.ts` goes through `toggleView()` too. When the open view's item
+  becomes unavailable (installation no longer ready), `updateControls()` closes it, and focus left in a view that
+  closed or in a control that disappeared moves to `#home-button`.
+  - Home (`#view-home`): the introduction, `#hide-while-playing`, `#setting-error`, `#recovery-controls`,
+    `#reports-notice` and an updates card, the old `#update-control`, with the check button, `#update-result` and
+    `#update-notes`, a bounded scrollable `pre`. During first run `#first-run` is in Home, the introduction compacts,
+    and the folder and dump rows sit in two columns above the preferences and Begin Installation.
+  - Saves (`#saves-control`): export on one side, import on the other, one column when narrow.
+  - Mods (`#mods-control`): the toolbar and the priority note, `#mods-list` taking the remaining height with its own
+    scroll, `#mods-pagination` under it.
+  - Steam (`#steam-control`): status, requirement, the add button and the result.
+  - Personalizar (`#appearance-control`): theme and custom colors on one side, picture, dimming, animations and sounds on
+    the other.
+  - Configurações (`#settings-control`): the settings fields on one side, folders and maintenance on the other.
+- **Motion.** The view fade-in is declared only under `prefers-reduced-motion: no-preference` and `data-animations="on"`.
+- **Scrolling.** Only lists, notes and logs scroll, each inside itself. The view's content region (`.view-body` inside the
+  visible `.view`) has `overflow: auto` only as the last resort at tiny effective sizes. The smallest supported size is
+  a 720x500 window at 140% zoom, about 514x357 CSS px: there the document still does not scroll in either direction and
+  the view region does. At 1040x720 and 1280x800 no view needs the fallback.
+- **Updates.** The 60 s automatic update check (`launcher-electron/src/renderer.ts`) still runs only when no panel is
+  open, which now means Home is visible. `loadSelection()` returns to Home.
+
+The log: `launcher-electron/src/main.ts` `logLayout()` writes `electron: window layout=views` once per log, when the
+window has loaded and the log exists. Each view change reaches the main process through `viewOpened()` (preload) and the
+`view-opened` handler, which checks the sender and allow-lists the view name and the input kind, and writes
+`electron: view open=<home|saves|mods|steam|appearance|settings> input=<mouse|key|pad>`: 40 lines per session, then one
+`electron: view limit=40 more not logged`; a line counts toward the 40 only when it is written. The checks are in
+`launcher-electron/ui-tests/layout-synthetic.cjs` (ready installation with a full page of mods, first run, and Russian at
+720x500 and zoom 1.2, every view: no document scroll, `#play` and `#status` inside the viewport, no view overflow at the
+larger sizes, the rail names), `launcher-electron/ui-tests/views-synthetic.cjs` (open and close races, a failed open, an
+installation that stops being ready, reduced motion, the 40-line cap) and `launcher-electron/ui-tests/input-synthetic.cjs`.
+The log lines are described in [logging.md](../logging.md).
+
 ### Keyboard and controller in the Electron window
 
-Chromium retains the native keyboard sequence. The controller uses the standard
-mapping. Its directions move among visible, enabled controls in the active
-screen; left and right change a selected dropdown, and the right stick scrolls.
-A activates the focused control. B returns from its panel or takes the active
-dialog's cancel route. Losing focus pauses controller input until it returns to
-neutral. The renderer logs first use without including a hardware identifier. Returning
-from a panel plays the back cue once, including when the key or controller invokes
-the same button that opens it.
+Chromium retains the native keyboard sequence. Tab order is the flat DOM order: header, rail, the open view, action
+bar. The controller uses the standard mapping.
+
+- **Focus on open.** A view opened by keyboard Enter or Space, or by controller A (the click has `detail === 0`),
+  moves focus to the view's first enabled visible control once its data has loaded. A mouse click leaves focus on the
+  rail item.
+- **Directions.** `launcher-electron/src/input.ts` `moveLauncherFocus()` moves among visible, enabled controls: up and
+  down follow the DOM order. With the vertical rail, right from a rail item goes to the first control of the visible
+  view, and left from a control with no other control to its left in the same row (`hasControlBeside()`) goes to the
+  active rail item (`aria-current`); in a toolbar or a row of buttons left moves to the neighbour. With the horizontal
+  strip (width 600 px or less) left and right move along the strip and wrap, down enters the view, and up from a control
+  with none above it returns to the active item. Left and right on a selected dropdown change its value instead.
+- **LB and RB.** `cycleRail()`: buttons 4 and 5 go to the previous or next visible, enabled rail item, wrapping, counting
+  from the item with `aria-current` even when that item is disabled, never to the current item, and activate it as A
+  does, so focus enters the new view. Start (button 9) focuses `#play` when it is enabled.
+- **Back.** `returnFromLauncherPanel()`: an active dialog takes its cancel route first. Otherwise Escape and B find the
+  open view's rail button (`#views button[aria-expanded="true"]`, which a failed open also holds) wherever focus is, focus it and click it, which
+  returns to Home and plays the back cue once. The same click is used when the key or controller invokes the button that
+  opened the view.
+- **Right stick.** `scrollLauncher()` scrolls the focused element if it scrolls, else its nearest scrollable ancestor,
+  else the visible view's content region. It never scrolls the window.
+- Losing focus pauses controller input until it returns to neutral. The renderer logs first use without including a
+  hardware identifier.
 
 ### Electron uninstall
 
@@ -2941,7 +3024,7 @@ path refuse the launch. The worker reinspects after a rebuild.
 
 `launcher-electron/src/main.ts` `selectRoot()` releases the old worker and
 clears its state only after confirming a new root. The renderer keeps its
-existing installation and panels while the native picker is open. Cancel
+existing installation and the open view while the native picker is open. Cancel
 writes a selection outcome to the existing log and keeps the worker and lock.
 `launcher-electron/src/discovery.ts` checks an explicit absolute root before
 either search. `discoverRoot()` checks the normal paths before the Windows

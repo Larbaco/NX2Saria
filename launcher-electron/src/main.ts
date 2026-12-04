@@ -47,6 +47,21 @@ app.whenReady().then(() => {
   let questionOwner: WorkerClient | null = null;
   let crashOwner: WorkerClient | null = null;
   let closingReport = false;
+  let viewLines = 0;
+  let windowLoaded = false;
+  let layoutLoggedFor: DevelopmentLog | null = null;
+  const viewNames = ['home', 'saves', 'mods', 'steam', 'appearance', 'settings'];
+  const viewSources = ['mouse', 'key', 'pad'];
+  const viewLineLimit = 40;
+  function logLayout() {
+    if (!log || !windowLoaded || layoutLoggedFor === log) return;
+    layoutLoggedFor = log;
+    log.write('window', 'layout=views');
+  }
+  window.webContents.once('did-finish-load', () => {
+    windowLoaded = true;
+    logLayout();
+  });
   window.once('show', () => {
     if (!shown) log?.write('window', 'shown');
     shown = true;
@@ -59,6 +74,7 @@ app.whenReady().then(() => {
     if (!log && findDefaultRoot([root])) {
       log = createDevelopmentLog(root, process.platform, build, startedAt);
       if (shown) log?.write('window', 'shown');
+      logLayout();
     }
   }
   function restoreWindow() {
@@ -960,6 +976,17 @@ app.whenReady().then(() => {
   });
   ipcMain.on('controller-used', event => {
     if (event.sender === window.webContents && window.isFocused()) log?.write('input', 'controller=standard');
+  });
+  ipcMain.on('view-opened', (event, name, source) => {
+    if (event.sender !== window.webContents || !viewNames.includes(name) || !viewSources.includes(source)) return;
+    if (!log) return;
+    if (viewLines < viewLineLimit) {
+      viewLines++;
+      log.write('view', `open=${name} input=${source}`);
+    } else if (viewLines === viewLineLimit) {
+      viewLines++;
+      log.write('view', `limit=${viewLineLimit} more not logged`);
+    }
   });
   ipcMain.on('play-message-shown', (event, id, kind) => {
     if (event.sender !== window.webContents || pendingPlayMessage === null || id !== pendingPlayMessage ||

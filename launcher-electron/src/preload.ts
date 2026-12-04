@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('launcher', {
   languageInfo: () => ipcRenderer.invoke('language-info'),
   languagePreference: (value: string) => ipcRenderer.invoke('language-preference', value),
   controllerUsed: () => ipcRenderer.send('controller-used'),
+  viewOpened: (name: string, source: string) => ipcRenderer.send('view-opened', name, source),
   appearanceInfo: () => ipcRenderer.invoke('appearance-info'),
   appearancePreference: (key: string, value: string | number | boolean) => ipcRenderer.invoke('appearance-preference', key, value),
   appearanceAssets: () => ipcRenderer.invoke('appearance-assets'),

@@ -53,8 +53,8 @@ async function main() {
     };
     await press(0);
     await page.locator('#appearance-panel').waitFor();
-    await press(13);
     await page.waitForFunction(() => document.activeElement.id === 'appearance-theme');
+    assert.equal(await page.locator('#appearance-button').getAttribute('aria-current'), 'page');
     await press(15);
     await page.waitForFunction(() => document.querySelector('#appearance-theme').value === 'volcano');
     await page.waitForFunction(() => !document.querySelector('#appearance-button').disabled);
@@ -75,18 +75,81 @@ async function main() {
     await page.locator('#appearance-panel').waitFor();
     await page.keyboard.press('Escape');
     await page.locator('#appearance-panel').waitFor({ state: 'hidden' });
-    await page.evaluate(() => {
-      window.scrollTo(0, 0);
-      window.testPad.axes[3] = 0.9;
-    });
-    await page.waitForFunction(() => window.scrollY > 0, undefined, { timeout: 5000 });
-    await page.evaluate(() => { window.testPad.axes[3] = 0; });
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+    const current = () => page.evaluate(() => document.querySelector('#views [aria-current="page"]')?.id);
+    const shoulder = async (index, expected) => {
+      await press(index);
+      await page.waitForFunction(id => document.querySelector('#views [aria-current="page"]')?.id === id, expected);
+    };
+    assert.equal(await current(), 'home-button');
+    await shoulder(5, 'saves-button');
+    await page.locator('#saves-panel').waitFor();
+    await page.waitForFunction(() => document.activeElement.id === 'choose-save-export');
+    await press(14);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'saves-button');
+    await press(15);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'choose-save-export');
+    await shoulder(5, 'mods-button');
+    await page.waitForFunction(() => document.activeElement.id === 'open-mods-dir');
+    await press(15);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'add-mod-archive');
+    await press(14);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'open-mods-dir', 'left stays in the toolbar row');
+    await press(14);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'mods-button', 'left from the first control crosses to the rail');
+    await shoulder(4, 'saves-button');
+    await shoulder(4, 'home-button');
+    await shoulder(4, 'settings-button');
+    await page.locator('#settings-panel').waitFor();
+    await page.evaluate(() => { document.querySelector('#settings-button').disabled = true; });
+    await press(4);
+    await page.waitForFunction(() => ['appearance-button', 'steam-button'].includes(document.querySelector('#views [aria-current="page"]')?.id));
+    await page.evaluate(() => { document.querySelector('#settings-button').disabled = true; });
+    await shoulder(5, 'home-button');
+    await page.locator('#settings-panel').waitFor({ state: 'hidden' });
+    await press(9);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'play');
+
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1.4));
     await page.waitForFunction(() => window.innerWidth < 600);
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+    await page.locator('#settings-button').focus();
+    await page.keyboard.press('Enter');
+    await page.locator('#settings-panel').waitFor();
+    await page.waitForFunction(() => document.activeElement.closest('#settings-control'));
+    const region = '.view:not([hidden]) .view-body';
+    assert.equal(await page.evaluate(region => {
+      const body = document.querySelector(region);
+      return body.scrollHeight > body.clientHeight;
+    }, region), true);
+    await page.evaluate(region => {
+      document.querySelector(region).scrollTop = 0;
+      window.testPad.axes[3] = 0.9;
+    }, region);
+    await page.waitForFunction(region => document.querySelector(region).scrollTop > 0, region, { timeout: 5000 });
+    await page.evaluate(() => { window.testPad.axes[3] = 0; });
+    assert.deepEqual(await page.evaluate(() => ({ scrollY: window.scrollY,
+      fits: document.documentElement.scrollHeight <= window.innerHeight,
+      narrow: document.documentElement.scrollWidth <= window.innerWidth })), { scrollY: 0, fits: true, narrow: true });
+    await page.keyboard.press('Escape');
+    await page.locator('#settings-panel').waitFor({ state: 'hidden' });
+    await page.evaluate(() => document.querySelector('#home-button').focus());
+    await press(15);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'saves-button', 'right moves along the strip');
+    await press(14);
+    await press(14);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'settings-button', 'the strip wraps');
+    await press(15);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'home-button');
+    await press(13);
+    assert.equal(await page.evaluate(() => Boolean(document.activeElement.closest('#view-home'))), true, 'down leaves the strip for the view');
+    await press(12);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'home-button', 'up from the first row returns to the strip');
     const log = await fs.readFile(path.join(root, 'data', 'logs', 'launcher-electron.log'), 'utf8');
     assert.match(log, /electron: input controller=standard/);
+    assert.match(log, /electron: window layout=views/);
+    assert.match(log, /electron: view open=appearance input=pad/);
+    assert.match(log, /electron: view open=saves input=pad/);
+    assert.match(log, /electron: view open=settings input=key/);
+    assert.match(log, /electron: view open=home input=key/);
   } finally {
     if (app) await app.close().catch(() => {});
     await fs.rm(base, { recursive: true, force: true, maxRetries: 3 });
