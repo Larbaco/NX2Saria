@@ -18,6 +18,9 @@ ARCHIVES = ('.zip', '.7z', '.rar')
 LOOSE_PARTS = ('romfs', 'romfslite', 'exefs', 'cheats')
 MOD_TOP = {'romfs', 'romfslite', 'exefs', 'cheats', 'atmosphere', 'contents', mod_files.TITLE.lower()}
 UNWRAP_DEPTH = 4
+TITLE_DEPTH = 4
+DEEP_DEPTH = 6
+UNPACKED = '.unpacked'
 UNNAMED = 'Unnamed mod'
 STAND_INS = 'Damaged file stand-ins'
 TITLE_ID = re.compile(r'^[0-9A-Fa-f]{16}$')
@@ -94,6 +97,7 @@ class Mod:
         self.plugin_refused = ''
         self.other_game = ''
         self.several = []
+        self.deep = ''
         self.unsupported = ''
         self.waiting = False
 
@@ -123,6 +127,9 @@ class Mod:
                         'the one you want into the mods folder.')
             if self.other_version:
                 return 'Its code patches are for another version of the game, not 1.1.1.'
+            if self.deep:
+                return (f'Its files are in {self.deep}, deeper than the game looks: move that folder\'s parent into '
+                        'the mods folder, or press Play, which moves the files of a title id folder up.')
             atmosphere = ('\\' if os.name == 'nt' else '/').join(('atmosphere', 'contents', mod_files.TITLE, 'romfs'))
             return ('It holds nothing the game reads: a mod\'s files go into a romfs, exefs or cheats folder (or '
                     f'{atmosphere}).')
@@ -218,6 +225,8 @@ def _details(m, main_id, exefs_status, plugins_status=None):
                 m.other_game = others[0].upper()
     if not (m.romfs or m.exefs or m.cheats or _is_mod_top(m.path)):
         m.several = [d.name for d in _mod_folders_below(m.path)]
+    if not (m.romfs or m.exefs or m.cheats) and not m.several:
+        m.deep = deep_part(m.path)
 
 
 def _mod_folders_below(folder, depth=2):
@@ -232,6 +241,97 @@ def _mod_folders_below(folder, depth=2):
         elif depth > 1:
             out += _mod_folders_below(d, depth - 1)
     return out
+
+
+def deep_part(folder, depth=DEEP_DEPTH):
+    try:
+        subs = sorted((d for d in folder.iterdir() if d.is_dir()), key=lambda d: d.name.lower())
+    except OSError:
+        return ''
+    for d in subs:
+        if d.name.lower() in LOOSE_PARTS:
+            return d.name
+    for d in subs if depth > 1 else ():
+        below = deep_part(d, depth - 1)
+        if below:
+            return f'{d.name}/{below}'
+    return ''
+
+
+def _holds_parts(folder):
+    return any(mod_files.part(folder, n) for n in mod_files.PARTS)
+
+
+def title_mods(folder, depth=TITLE_DEPTH):
+    out = []
+    try:
+        subs = sorted((d for d in folder.iterdir() if d.is_dir()), key=lambda d: d.name.lower())
+    except OSError:
+        return out
+    for d in subs:
+        if d.name.lower() in LOOSE_PARTS:
+            continue
+        if d.name.upper() == mod_files.TITLE and not any((d / n).is_dir() for n in mod_files.PARTS):
+            inner = sorted((m for m in d.iterdir() if m.is_dir() and _holds_parts(m)), key=lambda m: m.name.lower())
+            if inner:
+                out.append((d, inner))
+        elif depth > 1:
+            out += title_mods(d, depth - 1)
+    return out
+
+
+def _prune(folder, stop):
+    for d in [folder, *folder.parents]:
+        if d == stop.parent or not d.is_dir():
+            break
+        try:
+            d.rmdir()
+        except OSError:
+            break
+
+
+def lift_title_mods(folder, mod):
+    moved = []
+    for t, inner in title_mods(mod):
+        where = t.relative_to(mod.parent).as_posix()
+        for m in inner:
+            target = _unique(folder, m.name)
+            shutil.move(str(m), str(target))
+            moved.append((target.name, where))
+        _prune(t, mod)
+    return moved
+
+
+def _moved_note(name, moved):
+    places = sorted({w for _n, w in moved})
+    names = ', '.join(n for n, _w in moved)
+    return (f'{name}: {names} moved out of {", ".join(places)} (a title id folder, as an emulator lays mods out) into '
+            f'mod folder{"s" if len(moved) > 1 else ""} of {"their" if len(moved) > 1 else "its"} own.')
+
+
+def _unpacked(folder):
+    try:
+        lines = (folder / UNPACKED).read_text(encoding='utf-8').splitlines()
+    except (OSError, UnicodeDecodeError):
+        return set()
+    return {ln for ln in lines if ln and not ln.startswith('#')}
+
+
+def _archive_key(a):
+    st = a.stat()
+    return f'{a.name}\t{st.st_size}\t{st.st_mtime_ns}'
+
+
+def _note_unpacked(folder, a):
+    p = folder / UNPACKED
+    try:
+        new = not p.exists()
+        with open(p, 'a', encoding='utf-8') as f:
+            if new:
+                f.write('# Archives Play unpacked whose folder it moved or emptied: they are not unpacked again\n')
+            f.write(_archive_key(a) + '\n')
+    except OSError:
+        pass
 
 
 def _is_mod_top(folder):
@@ -421,9 +521,15 @@ def prepare(game_dir, log=None):
         if log:
             log(f'mods: {text}')
 
+    seen = _unpacked(folder)
     for a in sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in ARCHIVES):
         name = a.stem.strip().rstrip('.')
         target = folder / name
+        try:
+            if _archive_key(a) in seen:
+                continue
+        except OSError:
+            continue
         why = windows_name_problem(name) if os.name == 'nt' and name else ''
         if why:
             note(f'{a.name} was not unpacked: no folder can be called {name} ({why}); rename the archive')
@@ -434,6 +540,15 @@ def prepare(game_dir, log=None):
             unpack(a, target)
         except (ModError, OSError) as e:
             note(f'{a.name} was not unpacked: {e}')
+            continue
+        try:
+            moved = lift_title_mods(folder, target)
+        except OSError as e:
+            moved = []
+            note(f'{target.name}: its files could not be moved out of their title id folder ({e}).')
+        if moved:
+            _note_unpacked(folder, a)
+            note(f'{a.name} unpacked. ' + _moved_note(target.name, moved))
             continue
         unwrap(target)
         note(f'{a.name} unpacked into {target.name}.')
@@ -446,7 +561,19 @@ def prepare(game_dir, log=None):
         note(f'{", ".join(p.name for p in loose)} moved into a mod folder of its own, {target.name}: rename it as you '
              'like.')
     for d in mod_files.mod_folders(folder):
-        if d.name.lower() in MOD_TOP or d.is_symlink() or getattr(d, 'is_junction', lambda: False)():
+        if d.name.lower() in MOD_TOP or d.parent != folder or d.is_symlink() or getattr(d, 'is_junction', lambda: False)():
+            continue
+        try:
+            moved = lift_title_mods(folder, d)
+        except OSError as e:
+            note(f'{d.name}: its files could not be moved out of their title id folder ({e}).')
+            continue
+        if moved:
+            if not d.exists():
+                for z in folder.iterdir():
+                    if z.is_file() and z.suffix.lower() in ARCHIVES and z.stem.strip().rstrip('.') == d.name:
+                        _note_unpacked(folder, z)
+            note(_moved_note(d.name, moved))
             continue
         try:
             if unwrap(d):
@@ -515,11 +642,15 @@ def add(game_dir, src, log=None):
             shutil.copytree(src, made / src.name.lower() if src.name.lower() in LOOSE_PARTS else made / src.name)
         else:
             shutil.copytree(src, made)
-        unwrap(made)
-        target = _move_in(made, folder, name)
+        inner = [m for _t, ms in title_mods(made) for m in ms]
+        if inner:
+            targets = [_move_in(m, folder, m.name) for m in inner]
+        else:
+            unwrap(made)
+            targets = [_move_in(made, folder, name)]
     finally:
         shutil.rmtree(stage, ignore_errors=True)
     if log:
-        log(f'mods: added {src} as {target.name}')
-    return target
+        log(f'mods: added {src} as {", ".join(t.name for t in targets)}')
+    return targets[0]
 
