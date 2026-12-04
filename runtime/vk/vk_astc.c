@@ -294,7 +294,7 @@ static VkResult bc_pipeline(VkCtx *c, int bc1, VkPipeline *out) {
                                                 .pSpecializationInfo = &si},
                                       .layout = G.layout};
     r = vkCreateComputePipelines(c->device, VK_NULL_HANDLE, 1, &ci, NULL, out);
-    vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)*out, "vk_astc: a specialised ASTC decoder");
+    vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)*out, "vk_astc: the %s encoder", bc1 ? "BC1" : "BC3");
     vkDestroyShaderModule(c->device, m, NULL);
     if (r != VK_SUCCESS) *out = VK_NULL_HANDLE;
     return r;
@@ -727,6 +727,7 @@ void vk_astc_release(void) {
     if (c && G.dev == c->device) {
         if (G.pipe) vkDestroyPipeline(c->device, G.pipe, NULL);
         if (G.bc_pipe) vkDestroyPipeline(c->device, G.bc_pipe, NULL);
+        if (G.bc1_pipe) vkDestroyPipeline(c->device, G.bc1_pipe, NULL);
         if (G.layout) vkDestroyPipelineLayout(c->device, G.layout, NULL);
         if (G.dsl) vkDestroyDescriptorSetLayout(c->device, G.dsl, NULL);
         if (G.tab) vmaDestroyBuffer(c->vma, G.tab, G.tab_alloc);
