@@ -953,6 +953,11 @@ prebuild and the first area load keep pinning shaders, so none was idle for its 
   (`runtime/gfx/spv_store.h` `spv_unpin_drop()`). The boot's pipelines read most of these shaders again, and without it
   each read would leave its decoded copy until the shader was idle. A shader read by several pipelines in a row is
   decoded each time: about 60 us for a mean module.
+- `gfx_shader_exit_log()`: at exit (`runtime/gfx/gfx_present.c` `rt_exit_steps()`), the decodes made from the first
+  game frame on (`zpass_count_decode()` counts them once the world clock runs), by thread: the render thread, the replay
+  thread, and the pipeline workers with the other threads, each with its time and the longest. A shader compressed at
+  the boot and first read in play is decoded where that read happens, so a pipeline the drawing thread builds in play
+  shows here. One line; nothing per decode.
 - `zpass_main()` logs once, within a pass (2 s) of the world clock's start, how many plain copies went at their last
   reader and how many decodes were made until then, those on the drawing threads apart with the longest: the cost of
   the early drops.
@@ -1391,15 +1396,16 @@ The steps:
 6. `prof_write`: "frametime: exit" and the stutter map; `plat_exit` runs no atexit handlers.
 7. `session_summary_exit`: `logs/session-summary.json`, from the session's frame times `prof_write` closed.
 8. `vk_mem_exit_log`: the memory report's ranking of the session.
-9. `heap_retry_exit_log`: the model heaps' retries of the session.
-10. `changebank_hold_exit_log`: the neighbouring map preloads held.
-11. `camera_clearance_exit_log`: what the camera's clearance loaded.
-12. `cheats_exit_log`.
-13. `pause_tab_exit_log`: the pause menu's settings tab's session (`runtime/ui/pause_tab.c`), with it on.
-14. `vk_exec_mfb_batch_exit_log`: the mesh fallback batch's totals (`runtime/vk/vk_exec_draw.c`), with it on.
-15. `logq_flush`: the lines so far on the disk before the slow part; the queue stays on.
-16. `vk_pipeline_save_exit`.
-17. `fs_save_flush`, last: a Commit started since `fs_save_wait` finishes, and one after this is refused.
+9. `gfx_shader_exit_log`: the SPIR-V decodes made in play, by thread.
+10. `heap_retry_exit_log`: the model heaps' retries of the session.
+11. `changebank_hold_exit_log`: the neighbouring map preloads held.
+12. `camera_clearance_exit_log`: what the camera's clearance loaded.
+13. `cheats_exit_log`.
+14. `pause_tab_exit_log`: the pause menu's settings tab's session (`runtime/ui/pause_tab.c`), with it on.
+15. `vk_exec_mfb_batch_exit_log`: the mesh fallback batch's totals (`runtime/vk/vk_exec_draw.c`), with it on.
+16. `logq_flush`: the lines so far on the disk before the slow part; the queue stays on.
+17. `vk_pipeline_save_exit`.
+18. `fs_save_flush`, last: a Commit started since `fs_save_wait` finishes, and one after this is refused.
 
 ### `gfx_window_closed()`
 

@@ -1830,7 +1830,13 @@ static struct {
     volatile int64_t dec_draw, dec_draw_ns, dec_draw_max_ns;
     int32_t boot;
     volatile int64_t boot_made, boot_raw, boot_packed, boot_freed, boot_ns, drops, drop_bytes;
+    volatile int64_t play[3], play_ns[3], play_max_ns[3];
 } Z = {PLAT_ONCE_INIT, PLAT_MUTEX_INIT};
+
+static void play_max(int i, int64_t ns) {
+    int64_t m = __atomic_load_n(&Z.play_max_ns[i], __ATOMIC_RELAXED);
+    while (ns > m && !__atomic_compare_exchange_n(&Z.play_max_ns[i], &m, ns, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+}
 
 static int boot_tight(void) {
     return __atomic_load_n(&Z.state, __ATOMIC_ACQUIRE) == 1 && Z.boot && frame_step_world_us() < 0;
@@ -1853,6 +1859,10 @@ static void zpass_count_decode(uint64_t ns) {
     if (!ns) return;
     plat_inc64(&Z.dec), plat_add64(&Z.dec_ns, (int64_t)ns);
     uint32_t tid = plat_thread_id();
+    if (frame_step_world_us() >= 0) {
+        int i = tid == prof_render_tid ? 0 : tid == prof_replay_tid ? 1 : 2;
+        plat_inc64(&Z.play[i]), plat_add64(&Z.play_ns[i], (int64_t)ns), play_max(i, (int64_t)ns);
+    }
     if (tid != prof_render_tid && tid != prof_replay_tid) return;
     plat_inc64(&Z.dec_draw), plat_add64(&Z.dec_draw_ns, (int64_t)ns);
     int64_t m = __atomic_load_n(&Z.dec_draw_max_ns, __ATOMIC_RELAXED);
@@ -1924,6 +1934,15 @@ static void zpass_main(void *arg) {
                    (double)(plat_now_ns() - t0) / 1e6);
         }
     }
+}
+
+void gfx_shader_exit_log(void) {
+    if (__atomic_load_n(&Z.state, __ATOMIC_ACQUIRE) != 1) return;
+    rt_log("gfx_shader: SPIR-V decodes in play (from the first game frame): %lld on the render thread (%.1f ms, the longest "
+           "%.2f ms), %lld on the replay thread (%.1f ms, the longest %.2f ms), %lld on the pipeline workers and other "
+           "threads (%.1f ms, the longest %.2f ms) (NX2SARIA_SHADER_COMPRESS_BOOT=%d)", (long long)Z.play[0],
+           Z.play_ns[0] / 1e6, Z.play_max_ns[0] / 1e6, (long long)Z.play[1], Z.play_ns[1] / 1e6, Z.play_max_ns[1] / 1e6,
+           (long long)Z.play[2], Z.play_ns[2] / 1e6, Z.play_max_ns[2] / 1e6, Z.boot);
 }
 
 static void zpass_start(void *arg) {
