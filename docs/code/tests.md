@@ -3596,6 +3596,14 @@ builds and runs it. No game files.
   layout's name, and the step toward a clicked tab. A walk to a clicked tab stops when the page goes the other way
   (the player's own L or R), not on its own steps.
 
+## `tests/mesh_cs_shader_check.py`
+
+Builds the probe's own mesh and task programs (`runtime/shaders/meshfb_probe_m.mesh`, `meshfb_probe_t.task`) with
+glslc as `tools/build_shaders.py` does. They declare MeshShading and not Shader. Then it runs `runtime/gfx/mesh_fb.c`
+`meshfb_mesh_cs()` and `meshfb_task_cs()` on them. The compute modules must declare Shader, drop MeshShading and pass
+spirv-val (Vulkan 1.2). Before the fix they failed it on the memory model ("requires one of these capabilities:
+Shader"). Needs clang, glslc and spirv-val; no GPU, no game files.
+
 ## `tests/mesh_fb_hold_check.py`
 
 Builds and runs `tests/mesh_fb_hold_check.c` on `runtime/gfx/mesh_fb_hold.h`, the table behind the mesh fallback's
