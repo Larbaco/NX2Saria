@@ -7113,15 +7113,16 @@ class ModsTest(Tmp):
         for name in ('console.txt', 'COM10.txt', 'a.b.c', '.hidden', 'nul_tex.bntx.zs', 'Actor', 'my mod (2)',
                      'Ünïcödé'):
             self.assertEqual(problem(name), '', name)
-        safe = self.mods._safe_members
+        from launcher import mod_archive
+        safe = mod_archive.check_names
         safe(['romfs/Actor/a.bfres', 'romfs/Actor/', 'readme.txt'], windows=True)
         for bad in ('exefs/CON.pchtxt', 'romfs/nul/a.txt', 'romfs/Actor/foo.', 'romfs/Actor /a.txt',
                     'romfs/file.txt:stream', 'romfs\\AUX.bin'):
-            with self.assertRaises(self.mods.ModError) as refused:
+            with self.assertRaises(mod_archive.ArchiveError) as refused:
                 safe(['romfs/ok.txt', bad], windows=True)
             self.assertIn(f'({bad})', str(refused.exception))
             safe(['romfs/ok.txt', bad], windows=False)
-        with self.assertRaises(self.mods.ModError):
+        with self.assertRaises(mod_archive.ArchiveError):
             safe(['../outside.txt'], windows=False)
         with zipfile.ZipFile(self.folder / 'Device.zip', 'w') as z:
             z.writestr('exefs/CON.pchtxt', '@stop\n')
@@ -7268,6 +7269,190 @@ class ModsTest(Tmp):
             self.assertNotEqual(with_patch['compile'], plain['compile'])
             self.assertEqual(with_patch['shaders'], plain['shaders'])
             self.assertEqual(list(make_game.mod_code(self.game)), ['Patch/exefs/E0F3CCFAF50065AE.ips'])
+
+
+class ModArchiveTest(Tmp):
+    def setUp(self):
+        super().setUp()
+        from launcher import mod_archive, mods
+        self.ma, self.mods = mod_archive, mods
+        self.game = self.tmp / 'game'
+        made_up_game(self.game)
+        self.folder = self.game / 'mods'
+        self.folder.mkdir()
+        self.src = self.tmp / 'src'
+        self.src.mkdir()
+        self.lines = []
+
+    def zip(self, name, members):
+        path = self.src / name
+        with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as z:
+            for m in members:
+                if isinstance(m, zipfile.ZipInfo):
+                    z.writestr(m, 'target')
+                else:
+                    z.writestr(m[0], m[1])
+        return path
+
+    def refused(self, archive, words):
+        with self.assertRaises(self.mods.ModError) as r:
+            self.mods.add(self.game, archive, log=self.lines.append)
+        self.assertIn(words, str(r.exception))
+        self.assertEqual(list(self.folder.iterdir()), [])
+        self.assertTrue(any('was not added: ' in ln and words in ln for ln in self.lines), self.lines)
+        self.assertFalse((self.tmp / 'outside.txt').exists())
+        self.assertFalse(list(self.game.glob('.adding-mod*')))
+
+    def test_a_zip_with_a_file_outside_its_folder_is_refused(self):
+        self.refused(self.zip('Slip.zip', [('romfs/a.txt', 'a'), ('../../outside.txt', 'x')]),
+                     'a file outside its own folder (../../outside.txt)')
+        self.refused(self.zip('Abs.zip', [('romfs/a.txt', 'a'), ('/tmp/outside.txt', 'x')]),
+                     'a file outside its own folder (/tmp/outside.txt)')
+
+    def test_a_zip_with_a_link_is_refused(self):
+        link = zipfile.ZipInfo('romfs/link')
+        link.create_system = 3
+        link.external_attr = (stat.S_IFLNK | 0o777) << 16
+        self.refused(self.zip('Link.zip', [('romfs/a.txt', 'a'), link]), 'a link (romfs/link)')
+        fifo = zipfile.ZipInfo('romfs/pipe')
+        fifo.create_system = 3
+        fifo.external_attr = (stat.S_IFIFO | 0o644) << 16
+        self.refused(self.zip('Fifo.zip', [fifo]), 'a special file (romfs/pipe)')
+
+    def test_a_decompression_bomb_is_refused_before_anything_is_written(self):
+        bomb = self.zip('Bomb.zip', [('romfs/zeros.bin', bytes(80 << 20))])
+        self.assertLess(bomb.stat().st_size, 1 << 20)
+        self.refused(bomb, 'more than 50 times its size')
+        with mock.patch.object(self.ma, 'MAX_TOTAL', 1 << 20):
+            self.refused(self.zip('Big.zip', [('romfs/a.bin', os.urandom(2 << 20))]), 'more than the 0.0 GB a mod')
+
+    def test_an_archive_with_too_many_entries_is_refused(self):
+        with mock.patch.object(self.ma, 'MAX_ENTRIES', 100):
+            self.refused(self.zip('Many.zip', [(f'romfs/{k}.txt', 'x') for k in range(101)]),
+                         'it holds 101 files and folders, more than the 100')
+            self.mods.add(self.game, self.zip('Fine.zip', [(f'romfs/{k}.txt', 'x') for k in range(100)]))
+
+    def test_names_too_deep_too_long_or_clashing_on_windows_are_refused(self):
+        self.refused(self.zip('Deep.zip', [('/'.join(['d'] * 40) + '/a.txt', 'x')]), 'folders deep, more than 32')
+        self.refused(self.zip('Long.zip', [('romfs/' + 'n' * 300, 'x')]), 'a name longer than 255 bytes')
+        with self.assertRaises(self.ma.ArchiveError) as r:
+            self.ma.check_names(['romfs/Actor/A.txt', 'romfs/actor/a.TXT'], windows=True)
+        self.assertIn('differ only in capitals', str(r.exception))
+        self.ma.check_names(['romfs/Actor/A.txt', 'romfs/actor/a.TXT'], windows=False)
+        self.ma.check_names(['romfs/', 'romfs/a.txt', 'romfs/a.txt'], windows=True)
+
+    def test_programs_in_an_archive_are_left_out(self):
+        target = self.mods.add(self.game, self.zip('Tools.zip', [
+            ('Tools/romfs/a.txt', 'a'), ('Tools/Setup.EXE', 'MZ'), ('Tools/run.sh', '#!/bin/sh'),
+            ('Tools/hsml/mod.dll', 'MZ'), ('Tools/README.md', 'r')]), log=self.lines.append)
+        self.assertEqual(sorted(p.relative_to(target).as_posix() for p in target.rglob('*') if p.is_file()),
+                         ['README.md', 'romfs/a.txt'])
+        self.assertTrue(any('3 program files in it left out (Setup.EXE, run.sh, mod.dll)' in ln for ln in self.lines),
+                        self.lines)
+        shutil.copy(self.src / 'Tools.zip', self.folder / 'Dropped.zip')
+        done = self.mods.prepare(self.game)
+        self.assertTrue(any('Dropped.zip: 3 program files in it left out' in d for d in done), done)
+        self.assertFalse(list((self.folder / 'Dropped').rglob('*.EXE')))
+
+    def fake_tar(self, listing, made):
+        if os.name == 'nt':
+            self.skipTest('the stand-in tar is a shell script')
+        names = '\n'.join(n for n, _l in listing)
+        lines = '\n'.join(ln for _n, ln in listing)
+        tool = self.tmp / 'tar'
+        tool.write_text('#!/bin/sh\n'
+                        f'case "$1" in -tf) printf \'%s\\n\' "{names}";; -tvf) printf \'%s\\n\' "{lines}";;\n'
+                        f'-xf) cd "$4" && {made};; esac\n')
+        tool.chmod(0o755)
+        return str(tool)
+
+    def test_the_tar_list_is_checked_before_and_the_folder_after(self):
+        arc = self.src / 'Mod.7z'
+        arc.write_bytes(b'7z' + bytes(100))
+        ok = [('romfs/', 'drwxr-xr-x  0 0      0           0 Dec  4 16:00 romfs/'),
+              ('romfs/a.txt', '-rw-r--r--  0 0      0           2 Dec  4  2025 romfs/a.txt'),
+              ('Setup.exe', '-rwxr-xr-x  0 0      0           2 Dec  4 16:00 Setup.exe')]
+        made = 'mkdir romfs && printf hi > romfs/a.txt && chmod 755 romfs/a.txt && printf MZ > Setup.exe'
+        got = self.ma.unpack(arc, self.tmp / 'ok', windows=False, tool=self.fake_tar(ok, made))
+        self.assertEqual((got.files, got.size, got.left_out), (1, 4, ['Setup.exe']))
+        self.assertEqual(sorted(p.name for p in (self.tmp / 'ok').rglob('*')), ['a.txt', 'romfs'])
+        self.assertEqual(stat.S_IMODE((self.tmp / 'ok' / 'romfs' / 'a.txt').stat().st_mode), 0o644)
+        link = ok + [('romfs/l', 'lrwxrwxrwx  0 0      0           0 Dec  4 16:00 romfs/l -> /etc/passwd')]
+        with self.assertRaises(self.ma.ArchiveError) as r:
+            self.ma.unpack(arc, self.tmp / 'listed', windows=False, tool=self.fake_tar(link, 'touch never'))
+        self.assertIn('a link (romfs/l)', str(r.exception))
+        self.assertFalse((self.tmp / 'listed').exists())
+        hard = ok + [('romfs/h', '-rw-r--r--  0 0      0           0 Dec  4 16:00 romfs/h link to romfs/a.txt')]
+        with self.assertRaises(self.ma.ArchiveError):
+            self.ma.unpack(arc, self.tmp / 'hard', windows=False, tool=self.fake_tar(hard, 'touch never'))
+        sneaky = made + ' && ln -s /etc/passwd romfs/l'
+        with self.assertRaises(self.ma.ArchiveError) as r:
+            self.ma.unpack(arc, self.tmp / 'walked', windows=False, tool=self.fake_tar(ok, sneaky))
+        self.assertIn('a link or a special file in its folder (romfs/l)', str(r.exception))
+        self.assertFalse((self.tmp / 'walked').exists())
+        more = made + ' && head -c 3000000 /dev/zero > romfs/big.bin'
+        with self.assertRaises(self.ma.ArchiveError) as r:
+            self.ma.unpack(arc, self.tmp / 'more', windows=False, tool=self.fake_tar(ok, more))
+        self.assertIn('more than its list says', str(r.exception))
+        with self.assertRaises(self.ma.ArchiveError) as r:
+            self.ma.unpack(arc, self.tmp / 'odd', windows=False, tool=self.fake_tar([('a', 'garbage')], 'true'))
+        self.assertIn('its list could not be read', str(r.exception))
+
+    def test_7z_goes_through_libarchive_with_the_same_checks(self):
+        seven = shutil.which('7z') or shutil.which('7za')
+        if not self.ma.libarchive() or not seven or os.name == 'nt':
+            self.skipTest('needs libarchive and 7z')
+        tree = self.tmp / 'tree'
+        (tree / 'Seven' / 'romfs').mkdir(parents=True)
+        (tree / 'Seven' / 'romfs' / 'a.txt').write_text('a')
+        (tree / 'Seven' / 'Setup.exe').write_text('MZ')
+        subprocess.run([seven, 'a', '-bd', str(self.src / 'Seven.7z'), 'Seven'], cwd=tree, check=True,
+                       capture_output=True)
+        target = self.mods.add(self.game, self.src / 'Seven.7z', log=self.lines.append)
+        self.assertEqual(sorted(p.relative_to(target).as_posix() for p in target.rglob('*') if p.is_file()),
+                         ['romfs/a.txt'])
+        self.assertTrue(any('1 program file in it left out (Setup.exe)' in ln for ln in self.lines), self.lines)
+        (tree / 'Seven' / 'romfs' / 'l').symlink_to('/etc/passwd')
+        subprocess.run([seven, 'a', '-bd', '-snl', str(self.src / 'Linked.7z'), 'Seven'], cwd=tree, check=True,
+                       capture_output=True)
+        with self.assertRaises(self.mods.ModError) as r:
+            self.mods.add(self.game, self.src / 'Linked.7z', log=self.lines.append)
+        self.assertIn('a link (Seven/romfs/l)', str(r.exception))
+        with mock.patch.object(self.ma, 'MAX_ENTRIES', 2):
+            with self.assertRaises(self.mods.ModError) as r:
+                self.mods.add(self.game, self.src / 'Seven.7z')
+        self.assertIn('more than the 2 a mod may have', str(r.exception))
+        (self.src / 'Broken.7z').write_bytes(b"7z\xbc\xaf'\x1c" + bytes(30))
+        with self.assertRaises(self.mods.ModError):
+            self.mods.add(self.game, self.src / 'Broken.7z')
+
+    def test_remove_deletes_the_folder_and_its_lines(self):
+        for n in ('Alpha', 'Beta', 'Gamma'):
+            (self.folder / n / 'romfs').mkdir(parents=True)
+            (self.folder / n / 'romfs' / 'a.txt').write_text(n)
+        gameini.put(self.game, 'mods', 'mods_disabled', 'Alpha|Gamma')
+        gameini.put(self.game, 'mods', 'mods_order', 'Gamma|Alpha|Beta')
+        shutil.copy(self.zip('Alpha.zip', [('romfs/a.txt', 'a')]), self.folder / 'Alpha.zip')
+        kept = self.mods.remove(self.game, 'Alpha', log=self.lines.append)
+        self.assertEqual(kept, ['Alpha.zip'])
+        self.assertFalse((self.folder / 'Alpha').exists())
+        self.assertEqual(gameini.get(self.game, 'MODS_DISABLED'), 'Gamma')
+        self.assertEqual(gameini.get(self.game, 'MODS_ORDER'), 'Gamma|Beta')
+        self.assertIn('mods: removed Alpha; its archive Alpha.zip stays in the mods folder and is not unpacked again',
+                      self.lines)
+        self.assertEqual(self.mods.prepare(self.game), [])
+        self.assertFalse((self.folder / 'Alpha').exists())
+        self.assertEqual([m.name for m in self.mods.scan(self.game, details=False)], ['Gamma', 'Beta'])
+        self.assertFalse(list(self.game.glob('.removing-mod*')) + list(self.folder.glob('.removing-mod*')))
+        inner = self.folder / '0400486024DEC000' / 'Emu' / 'romfs'
+        inner.mkdir(parents=True)
+        (inner / 'b.txt').write_text('b')
+        self.assertEqual(self.mods.remove(self.game, 'Emu'), [])
+        self.assertFalse(inner.parent.exists())
+        for bad in ('', '..', '../game', 'Nope', '.adding-mod'):
+            with self.assertRaises(self.mods.ModError):
+                self.mods.remove(self.game, bad)
+        self.assertTrue((self.folder / 'Beta').is_dir())
 
 
 if __name__ == '__main__':
