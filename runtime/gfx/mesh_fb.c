@@ -6,7 +6,7 @@
 #include <string.h>
 
 enum {
-    OpName = 5, OpExtension = 10, OpMemoryModel = 14, OpEntryPoint = 15, OpExecutionMode = 16, OpCapability = 17,
+    OpName = 5, OpMemberName = 6, OpExtension = 10, OpMemoryModel = 14, OpEntryPoint = 15, OpExecutionMode = 16, OpCapability = 17,
     OpTypeVoid = 19, OpTypeBool = 20, OpTypeInt = 21, OpTypeFloat = 22, OpTypeVector = 23, OpTypeArray = 28,
     OpTypeRuntimeArray = 29, OpTypeStruct = 30, OpTypePointer = 32, OpTypeFunction = 33, OpConstant = 43,
     OpConstantComposite = 44, OpConstantNull = 46, OpFunction = 54, OpFunctionEnd = 56, OpFunctionCall = 57,
@@ -375,16 +375,23 @@ static uint32_t *convert(const uint32_t *w, uint64_t words, const MeshFbInfo *m,
 
     uint32_t head[5] = {w[0], w[1], w[2], 0, 0};
     wb_put(&out, head, 5);
+    int has_shader = 0;
+    for (size_t i = 0; i < n; i++)
+        if (in[i].op == OpCapability && w[in[i].at + 1] == CapShader) has_shader = 1;
     for (size_t i = 0; i < n; i++) {
         const uint32_t *a = w + in[i].at + 1;
         uint32_t op = in[i].op, len = in[i].len;
         if (i == first_decl) wb_put(&out, c.deco.w, c.deco.n);
         if (i == first_fn) wb_put(&out, c.glob.w, c.glob.n);
         if (i >= e0 && i <= e1) continue;
-        if (op == OpCapability && a[0] == CapMeshShading) continue;
+        if (op == OpCapability && a[0] == CapMeshShading) {
+            if (!has_shader) wb_put(&out, (const uint32_t[]){2u << 16 | OpCapability, CapShader}, 2), has_shader = 1;
+            continue;
+        }
         if (op == OpExtension && len >= 6 && !memcmp(a, "SPV_EXT_mesh_shader", 20)) continue;
         if (op == OpExecutionMode && a[1] != ModeLocalSize) continue;
-        if ((op == OpName || op == OpDecorate || op == OpDecorateId || op == OpDecorateString) && id_in(removed, n_removed, a[0])) continue;
+        if (op == OpName || op == OpMemberName) continue;
+        if ((op == OpDecorate || op == OpDecorateId || op == OpDecorateString) && id_in(removed, n_removed, a[0])) continue;
         if ((op == OpTypePointer && id_in(removed, n_removed, a[0])) || (op == OpVariable && id_in(removed, n_removed, a[1]))) continue;
         if (op == OpEntryPoint) {
             uint32_t ep[4] = {(uint32_t)((n_gvars + 5) << 16) | OpEntryPoint, ModelGLCompute, entry, 0x6e69616d};

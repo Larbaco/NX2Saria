@@ -2389,6 +2389,13 @@ word count. `is_decl()` says an opcode is a type, constant or global variable de
 - Pass 2 writes the module again without the old entry function, the MeshShading capability and the
   SPV_EXT_mesh_shader extension. In the OpEntryPoint every global variable is its interface (SPIR-V 1.4); the name is
   "main" (0x6e69616d). In a mesh module, main and what it calls read the workgroup id from the private variable.
+- MeshShading implies Shader. A module that declares only MeshShading gets Shader in its place: the probe's own programs
+  (`runtime/shaders/meshfb_probe_*`, built by glslc) did not have it, and their compute modules broke the rule that the
+  memory model needs Shader (`VUID-VkShaderModuleCreateInfo-pCode-08737` under the validation layer, six in the
+  `--probe-meshfb` runs). The translator's modules declare Shader themselves.
+- Debug names (`OpName`, `OpMemberName`) are left out: some named what pass 2 removes (the old entry function and its
+  locals in glslc's modules), and a name of an id that no longer exists is an error spirv-val reports.
+  `tests/mesh_cs_shader_check.py` checks both on the probe's programs.
 
 ### `meshfb_vs()`
 
