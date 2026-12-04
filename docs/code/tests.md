@@ -6687,4 +6687,8 @@ characterized and unchanged.
 `launcher-electron/ui-tests/linux-portable-synthetic.cjs` launches an extracted Linux test package under Xvfb
 against an isolated installation containing a published Linux app and runtime. A synthetic code-71 game
 checks runtime selection and the crash-offer marker through the same path as the packaged worker. It also
-checks visibility, the renderer's error message and its path-free diagnostic record.
+checks visibility, the renderer's error message and its path-free diagnostic record. The test uses Chromium's
+sandbox, checks that the helper has no SUID bit and verifies that the renderer added a seccomp filter.
+It supplies an inherited report opt-in and expects the package guard to disable crash-log sending.
+A loopback feed verifies both channels, including an installed preview ahead of the stable release,
+and checks that only release lists and manifests were fetched.

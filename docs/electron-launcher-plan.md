@@ -118,6 +118,25 @@ lock and opened Home for that game and channel. The Windows GUI did not finish s
 under Wine. The native Windows window and the hosted CI runs for this head remain
 pending. The archive includes the tested launcher and its third-party notices.
 
+### Linux desktop private test for 0.30.0 Preview
+
+Use the same AppImage installation and its Python, game folder and settings. The unpacked
+Electron test folder runs as the user and records the build without requiring a SUID
+`chrome-sandbox`. Under Xvfb, exercise the packaged window with a scratch root and a
+published app and runtime. Confirm Chromium user-namespace and seccomp behavior,
+default AppImage discovery, hide and restore, save export, mod addition and update
+metadata from both channels. With the private reporting guard installed, even an inherited
+opt-in must leave the crash-log send button disabled. Package delivery leaves installing
+and applying upgrades to Tk.
+
+The Linux Mint 22.3 test ran the complete portable folder from NTFS under Xvfb
+against the checksum-verified app and CPython 3.14.9 from both rc.2 and rc.3.
+The renderer added a seccomp filter with `NoNewPrivs=1`, `chrome-sandbox` at mode
+0755 and no `--no-sandbox` flag. Both runs passed the stable and preview checks
+with local release metadata, plus Play, visibility, saves, mods and crash preview
+with sending disabled. The local worker, Node and Electron UI suites passed.
+Hosted Windows and Linux CI for this head awaits the review push.
+
 ### Rebuild after an interrupted app update
 
 Match the Tk home screen for a completed build made with a different kit.

@@ -1,30 +1,66 @@
-NX2Saria Electron — teste privado para Linux x86-64
+NX2Saria Electron — teste privado para Linux x64
 
-Extraia o .tar.gz numa pasta em que você possa executar programas.
-Na pasta extraída, abra NX2Saria-Electron-Teste ou execute
-./NX2Saria-Electron-Teste no terminal.
-O build usa o Python 3.14 e as ferramentas da instalação selecionada.
-A referência desta rodada é a versão 0.27.0-rc.3 (canal Prévia). Use
-o launcher instalado para atualizar e feche-o antes de abrir o
-Electron. Os dois usam o mesmo lock.
+Como abrir
 
-O que testar nesta rodada
+1. Use o launcher Tk da instalação AppImage para atualizar para a
+   Prévia 0.30.0-rc.2 ou rc.3. Feche o Tk e o jogo antes de abrir o
+   Electron. Os dois launchers usam a mesma trava.
+2. Mantenha os arquivos do pacote juntos. Abra NX2Saria-Electron-Teste
+   ou execute ./NX2Saria-Electron-Teste no terminal dessa pasta.
+   Neste PC o sandbox funciona com o usuário comum, sem sudo.
+3. O Electron procura a instalação AppImage existente. Se precisar
+   selecionar manualmente, escolha a raiz do launcher, que contém
+   app e data. O Electron usa o Python e as ferramentas dessa raiz.
 
-1. Em Steam, confira o estado e adicione ou atualize o atalho.
-   Confira se os outros atalhos continuam na biblioteca.
-   Feche a Steam nativa antes de adicionar o atalho e abra-a depois.
-2. Em Personalizar, troque o tema, ajuste uma cor personalizada
-   e use o botão para restaurá-la. Escolha uma imagem de fundo,
-   altere o escurecimento e remova a imagem.
-3. Confira animações e sons. Quando a instalação tiver a fonte e
-   os sons do próprio jogo, o launcher os carrega. Alterne o volume
-   e escolha Desligados para conferir a preferência.
+O que testar
 
-O launcher instalado aplica as atualizações. O envio de relatórios,
-comentários e logs permanece suspenso por padrão no modo privado.
+- Em Jogar, confira “Abrindo o jogo…”, a ocultação enquanto o jogo
+  está aberto e a volta da janela ao fechar o jogo. Repita com a
+  opção Ocultar o launcher ao jogar desligada.
+- Em Configurações, escolha Estável e use Buscar atualizações.
+  A referência desta rodada é 0.29.0. Como a instalação já está numa
+  Prévia mais nova, a tela pode dizer que está atualizada. Troque
+  para Prévia e confirme a consulta e as notas quando houver versão
+  mais nova. A busca manual pode pedir até um minuto de intervalo.
+  Restaure o canal que você quer usar no Tk. O Electron desta rodada
+  consulta versões e notas. O Tk continua aplicando as atualizações.
+- Em Saves, exporte para uma pasta separada e confira o ZIP.
+  Em Mods, use um mod descartável para experimentar adicionar,
+  habilitar, desabilitar e ordenar. Alguns mods pedem recompilação.
+- Confira a pasta do jogo, o dump registrado e as opções de
+  Configurações. Mude o idioma e confirme a preferência ao reabrir.
 
-Depois do teste, copie os logs. Na pasta padrão ficam em:
+O que o teste usa no disco
+
+- Lê a versão ativa, o Python, as ferramentas, as preferências e os
+  dados da instalação e do jogo. Usa a mesma trava do Tk e grava
+  os logs do launcher. O Chromium guarda o perfil de interface em
+  ~/.config/nx2saria-electron-test/ (ou sob XDG_CONFIG_HOME).
+- Uma consulta bem-sucedida grava last_check e, quando há uma
+  versão no canal, last_seen em data/launcher.json. Alterar uma
+  opção compartilhada grava nesse mesmo arquivo. O idioma do
+  Electron fica em data/electron-preferences.json. A aparência pode
+  gravar caches de imagens, fonte e sons em data.
+- Jogar usa as rotinas existentes para preparar mods, preferências
+  e caches. O jogo grava normalmente seus saves, logs e ajustes.
+  Exportar grava o ZIP no destino escolhido. Importar ou alterar
+  mods grava nos locais correspondentes. A importação de um save
+  substituído cria um backup. Recompilar altera o build do jogo.
+- O envio de relatórios, comentários e logs de queda está
+  desligado neste pacote. Resumos e avisos locais podem ficar para
+  o Tk, conforme as preferências da instalação.
+
+Onde ficam os logs
+
 - ~/.local/share/nx2saria/data/logs/launcher-electron.log
 - ~/.local/share/nx2saria/data/logs/launcher.log
-- Na pasta do jogo, logs/nx2saria.log. Com a pasta do jogo padrão:
-  ~/.local/share/nx2saria/game/logs/nx2saria.log.
+- Na pasta escolhida para o jogo, logs/nx2saria.log
+
+Como voltar ao Tk e remover o teste
+
+Feche o Electron e o jogo, e abra o launcher instalado pelo
+atalho de sempre. Para remover o Electron, apague apenas a pasta
+deste teste. Se quiser limpar os dados exclusivos da interface,
+remova o perfil ~/.config/nx2saria-electron-test/ e o arquivo
+data/electron-preferences.json da instalação. Preserve o
+launcher.json, o app, o runtime e a pasta do jogo.
