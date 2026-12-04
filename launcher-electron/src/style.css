@@ -123,7 +123,37 @@ button.primary:enabled:hover{background:color-mix(in srgb,var(--accent) 86%,#fff
 #status::before{content:"●" / "";margin-right:8px;font-size:.7em;vertical-align:.1em;color:var(--accent)}
 :root[data-state="ready"] #status::before{color:#9fd08b}
 #detail{margin:2px 0 0;font-size:13px;line-height:1.35;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
-.actions{display:flex;align-items:center;justify-content:flex-end;gap:10px}
+.actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:10px}
+.visually-hidden{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
+:root[data-job] .hero{display:none}
+:root[data-job] :is(.home-option,#update-control,#view-home .note){display:none}
+:root[data-job="running"] :is(#first-run,#setting-error,#reports-notice,#recovery-controls){display:none}
+:root[data-job="failed"][data-job-task="rebuild"] #rebuild{display:none}
+:root[data-job="failed"] #job-eta{display:none}
+#job-card h2{margin-bottom:6px}
+#job-outcome{color:#e5aa93;margin-bottom:4px}
+#job-hint{margin-bottom:10px}
+#job-error{font-size:12.5px;color:var(--muted);font-family:ui-monospace,monospace}
+#job-report-result:empty{display:none}
+.job-body{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:0 24px;align-items:start}
+#job-steps{list-style:none;margin:0;padding:0}
+#job-steps li{display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:baseline;gap:0 8px;padding:3px 0;color:var(--muted)}
+#job-steps li[data-state="done"]{color:var(--text)}
+#job-steps li[data-state="running"]{color:var(--text);font-weight:600}
+#job-steps li[data-state="failed"]{color:#e5aa93;font-weight:600}
+.step-mark{text-align:center}
+.step-title{overflow-wrap:anywhere}
+.step-percent{font-variant-numeric:tabular-nums}
+.step-detail{grid-column:2/-1;font-size:12.5px;font-weight:400;color:var(--muted);overflow-wrap:anywhere}
+.card .job-overall p.label{display:flex;justify-content:space-between;gap:8px;margin:0 0 4px}
+#job-percent{color:var(--text);font-variant-numeric:tabular-nums}
+#job-progress{height:12px;border:1px solid var(--line);border-radius:7px;background:#0000003a;overflow:hidden}
+#job-progress-fill{display:block;height:100%;width:0;background:var(--accent)}
+:root[data-job="failed"] #job-progress-fill{background:#e5aa93}
+#job-eta{margin:6px 0 0;min-height:1.2em}
+.job-overall{margin-bottom:12px}
+#job-log-label{margin:0 0 4px}
+#job-log{margin:0;padding:8px 10px;max-height:9.5em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;color:#f1d69e;background:#0000003a;border:1px solid var(--line);border-radius:8px;font:12.5px ui-monospace,monospace}
 #play{min-height:52px;min-width:120px;padding:0 32px;font-size:17px;flex:none}
 #play::before{content:"▶" / "";margin-right:10px}
 #rebuild[data-rebuild-required]:enabled{background-color:#e5aa93;color:#231a17}
@@ -154,7 +184,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible,pre:focus-visibl
   .rail-label{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
 }
 @media (max-width:700px){
-  .columns{grid-template-columns:minmax(0,1fr)}
+  .columns,.job-body{grid-template-columns:minmax(0,1fr)}
 }
 @media (max-width:600px){
   #app-header{min-height:44px}
@@ -166,7 +196,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible,pre:focus-visibl
   #action-bar{min-height:64px;padding:8px 12px;gap:6px 10px}
   #status{font-size:16px}
   #detail{-webkit-line-clamp:1}
-  #action-bar:has(#cancel-job:not([hidden])){grid-template-columns:minmax(0,1fr)}
+  #action-bar:has(:is(#cancel-job,#retry-job):not([hidden])){grid-template-columns:minmax(0,1fr)}
   #play{min-width:0;padding:0 22px}
   .actions{gap:6px}
   .actions button:not(#play){padding:6px 10px;font-size:13px;min-height:40px}
@@ -175,7 +205,12 @@ input:focus-visible,select:focus-visible,textarea:focus-visible,pre:focus-visibl
   .hero h1{font-size:26px;margin-bottom:4px}
   .card{padding:12px 14px;margin-bottom:10px}
 }
+@media (max-height:400px){
+  #job-hint{display:none}
+}
 @media (max-height:560px){
+  #job-log{max-height:6em}
+  #job-steps li{padding:1px 0}
   #app-header{min-height:44px}
   .view-head{padding-top:10px;padding-bottom:0}
   .view-head .eyebrow{display:none}

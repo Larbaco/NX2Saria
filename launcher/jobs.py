@@ -112,6 +112,13 @@ def mmss(seconds):
     return f'{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}' if s >= 3600 else f'{s // 60}:{s % 60:02d}'
 
 
+def report_text(job, version, kind, platform, shorten_text=shorten):
+    report = [f'NX2Saria {version} ({kind}), {platform}', f'Job: {job.kind}, step: {job.current().label if job.steps else "none"}',
+              f'Error: {job.error}', '', 'Last lines:']
+    report += job.last_lines(60)
+    return shorten_text('\n'.join(report))
+
+
 class Step:
     def __init__(self, sid, ver=''):
         label, desc = STEPS[sid]
@@ -204,6 +211,9 @@ class Job:
     def last_lines(self, n):
         with self._lock:
             return list(self.lines)[-n:]
+
+    def shown_lines(self, n=6):
+        return [ln for ln in self.last_lines(200) if ln.strip() and not ln.startswith('@@')][-n:]
 
     def begin(self, sid, detail=''):
         with self._lock:

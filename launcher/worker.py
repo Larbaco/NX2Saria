@@ -12,7 +12,7 @@ from concurrent.futures import Future
 from functools import partial
 from pathlib import Path
 
-from . import build, build_recovery, commit, feed, game_session, gamebanana, gamefiles, gameini, jobs, locks, mods, mods_job, paths, play, saves, steam, telemetry, updater, versions, winsys
+from . import build, build_recovery, commit, feed, game_session, gamebanana, gamefiles, gameini, jobs, locks, mods, mods_job, paths, play, saves, steam, telemetry, updater, versions, winsys, worker_job_view
 from .build import game_log_path, game_log_paths
 from .context import Context, shorten_always
 from .inspect_installation import inspect_installation
@@ -24,6 +24,7 @@ PROTOCOL = 1
 MAX_FRAME = 65536
 MAX_ACTION_LOGS = 10
 RECENT_CHECK = 600
+JOB_FRAME_PAUSE = 0.5
 MODS_PAGE_SIZE = 6
 SETTINGS_FLAGS = ('auto_check', 'auto_install', 'keep_cache')
 _input_buffer = bytearray()
@@ -829,7 +830,7 @@ def main(argv=None):
         ctx.log(f'worker: runtime={sys.executable} python={sys.version.split()[0]} app={layout.app}')
         ctx.rolled_back_notice = rolled_back_view(ctx)
         capabilities = ['inspect', 'play', 'install', 'rebuild', 'recovery', 'check_updates',
-                        'saves', 'mods', 'gamebanana', 'settings', 'reports', 'steam', 'language', 'uninstall']
+                        'saves', 'mods', 'gamebanana', 'settings', 'reports', 'steam', 'language', 'uninstall', 'job_report']
         try:
             from . import worker_appearance
         except (ImportError, OSError):
@@ -853,6 +854,8 @@ def main(argv=None):
         job = None
         job_revision = -1
         job_action = None
+        job_report = None
+        job_frame_at = 0.0
         failed_mods = []
         install_choices = {}
         dump_search = 'idle'
@@ -917,14 +920,15 @@ def main(argv=None):
                     sequence += 1
                     emit({'event': 'recovery_changed', 'sequence': sequence, 'session': 0,
                           'inspection': installation_view(ctx, recovery, counts)})
-            if job and job.finished is None and not job.cancelled() and job.steps and job.rev != job_revision and not disconnected:
+            if (job and job.finished is None and not job.cancelled() and job.steps and job.rev != job_revision
+                    and not disconnected and time.monotonic() - job_frame_at >= JOB_FRAME_PAUSE):
                 with job.locked():
                     job_revision = job.rev
-                    fraction = job.overall()
-                    step = job.current().id
+                    view = (worker_job_view.guarded(ctx, 'view', worker_job_view.job_view, job)
+                            or {'fraction': job.overall(), 'step': job.current().id})
+                job_frame_at = time.monotonic()
                 sequence += 1
-                emit({'event': 'job_progress', 'sequence': sequence, 'session': session,
-                      'fraction': fraction, 'step': step})
+                emit({'event': 'job_progress', 'sequence': sequence, 'session': session, **view})
             if job and job.finished is not None:
                 winsys.keep_awake(False, ctx.log)
                 ended = {}
@@ -956,13 +960,20 @@ def main(argv=None):
                 action_log(ctx, counts, 'job', f'result={job.result}')
                 result = job.result
                 job_game_dir = job.game_dir
+                final_view = worker_job_view.guarded(ctx, 'view', worker_job_view.job_view, job) if job.steps else None
+                job_report = None
+                if result == 'failed':
+                    job_report = worker_job_view.guarded(ctx, 'report', worker_job_view.report, ctx, job)
+                if job_report is not None:
+                    action_log(ctx, counts, 'job', f'report ready chars={len(job_report)} '
+                               f'lines={job_report.count(chr(10)) + 1} step={final_view["step"] if final_view else "none"}')
                 job = None
                 if disconnected and not run:
                     return shutdown_status
                 if not disconnected:
                     sequence += 1
                     emit({'event': 'job_ended', 'sequence': sequence, 'session': session, 'result': result,
-                          'outcome': outcome, **ended})
+                          'outcome': outcome, **ended, **({'view': final_view} if final_view else {})})
                     if _output_disconnected or input_closed.is_set():
                         return shutdown_status
                     if parent and parent.exited():
@@ -1080,6 +1091,14 @@ def main(argv=None):
                     continue
                 ctx.log(f'worker: {reason} idle')
                 return 0
+            if request.get('method') == 'job_report':
+                if job or job_report is None:
+                    action_log(ctx, counts, 'job', 'report unavailable')
+                    error(request['id'], 'no_job_report')
+                else:
+                    action_log(ctx, counts, 'job', f'report served chars={len(job_report)}')
+                    emit({'id': request['id'], 'result': {'text': job_report}})
+                continue
             if request.get('method') == 'cancel_job':
                 if not job:
                     error(request['id'], 'no_active_job')
@@ -1103,6 +1122,7 @@ def main(argv=None):
                         job = jobs.ModsRebuildJob(ctx, game_dir)
                         job_action = 'play'
                         job_revision = -1
+                        job_report = None
                         job.waiting = prepared.waiting
                         winsys.keep_awake(True, ctx.log)
                         job.start()
@@ -1231,6 +1251,7 @@ def main(argv=None):
                 job = selected_job
                 job_action = action
                 job_revision = -1
+                job_report = None
                 winsys.keep_awake(True, ctx.log)
                 job.start()
                 session += 1

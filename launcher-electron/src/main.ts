@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain } from 'electron';
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { startupArguments } from './command-line';
@@ -10,6 +10,7 @@ import { parseModAction, parseModsPage } from './mods-protocol';
 import { parseGbFile, parseGbInstall, parseGbLookup, parseModInstallEnd, parseModRemove, type GbLayout } from './gamebanana-protocol';
 import { parseCrashOffer, parseReportsView, readReportPreview, readWorkerBytes } from './reports-protocol';
 import { parseInspection, type Inspection } from './inspection';
+import { parseJobReport, type JobView } from './job-protocol';
 import { openWorker, WorkerRequestError, type WorkerClient } from './worker-client';
 import { parsePlayResult, parseUpdateCheck, type PlayResult } from './worker-protocol';
 import { defaultRoots, discoverRoot, explicitLauncherRoot, findDefaultRoot, registeredWindowsRoots, type DiscoverySource } from './discovery';
@@ -41,6 +42,7 @@ app.whenReady().then(() => {
   let buildAction: BuildAction | null = null;
   let modInstall = false;
   let gbLookedUp: { owner: WorkerClient; modId: number; fileIds: Set<number>; roots: Map<number, Set<string>> } | null = null;
+  let lastJob: { task: string; failed: boolean; shown: boolean } | null = null;
   let gameSpawned = false;
   let hidden = false;
   let shown = window.isVisible();
@@ -242,11 +244,25 @@ app.whenReady().then(() => {
           if (!window.isDestroyed()) window.webContents.send('recovery-changed', settingsView(state));
         } else if (frame.event === 'job_started') {
           modsJob = !buildAction;
-          if (!window.isDestroyed()) window.webContents.send('job-status', { status: 'running', task: buildAction ?? (modInstall ? 'mod_install' : 'mods') });
+          lastJob = { task: buildAction ?? (modInstall ? 'mod_install' : 'mods'), failed: false, shown: false };
+          if (!window.isDestroyed()) window.webContents.send('job-status', { status: 'running', task: lastJob.task });
         } else if (frame.event === 'job_progress') {
-          if (!window.isDestroyed()) window.webContents.send('job-status', { status: 'running', task: buildAction ?? (modInstall ? 'mod_install' : 'mods'), fraction: frame.fraction });
+          const view: JobView | undefined = frame.view;
+          if (view && lastJob && !lastJob.shown) {
+            lastJob.shown = true;
+            log?.write('job', `view shown task=${lastJob.task} steps=${view.steps.length}`);
+          }
+          if (!window.isDestroyed()) window.webContents.send('job-status', { status: 'running', task: buildAction ?? (modInstall ? 'mod_install' : 'mods'), fraction: frame.fraction, view });
         } else if (frame.event === 'job_ended') {
           modsJob = false;
+          const view: JobView | undefined = frame.view;
+          const task = lastJob?.task ?? buildAction ?? (modInstall ? 'mod_install' : 'mods');
+          lastJob = { task, failed: frame.result === 'failed', shown: true };
+          if (view) {
+            const done = view.steps.filter(step => step.state === 'done' || step.state === 'skipped').length;
+            log?.write('job', `view ended task=${task} result=${frame.result} done=${done} steps=${view.steps.length} last_step=${view.step}`);
+          }
+          if (!window.isDestroyed()) window.webContents.send('job-status', { status: frame.outcome === 'resume' ? 'resuming' : frame.outcome, task, view });
           if (buildAction) {
             await finishBuild(active, frame.outcome);
             return;
@@ -256,7 +272,6 @@ app.whenReady().then(() => {
             return;
           }
           log?.write('play', `job_ended outcome=${frame.outcome}`);
-          if (!window.isDestroyed()) window.webContents.send('job-status', { status: frame.outcome === 'resume' ? 'resuming' : frame.outcome });
           if (frame.outcome !== 'resume') {
             playing = false;
             try { state = parseInspection(await active.request('inspect')); } catch { state = null; }
@@ -1125,6 +1140,21 @@ app.whenReady().then(() => {
     if (event.sender !== window.webContents || !worker || !playing) return { error: 'unavailable' };
     try { await worker.request('cancel_job'); return { cancelling: true }; }
     catch { return { error: 'unavailable' }; }
+  });
+  ipcMain.handle('copy-job-report', async event => {
+    if (event.sender !== window.webContents || !worker || !lastJob?.failed) return { error: 'unavailable' };
+    const active = worker;
+    const action = lastJob.task;
+    try {
+      const text = parseJobReport(await active.request('job_report'));
+      if (worker !== active) throw new Error('Worker changed');
+      clipboard.writeText(text);
+      log?.write('job', `report copied action=${action}`);
+      return { copied: true };
+    } catch {
+      log?.write('job', `report failed action=${action}`);
+      return { error: 'unavailable' };
+    }
   });
   ipcMain.handle('set-hide-while-playing', async (event, value) => {
     if (event.sender !== window.webContents || typeof value !== 'boolean' || playing || !worker ||

@@ -3,6 +3,7 @@ import http.server
 import threading
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -2740,6 +2741,137 @@ class WorkerTest(unittest.TestCase):
         log = (self.root / 'data' / 'logs' / 'launcher.log').read_text()
         self.assertIn('worker: rebuild started', log)
         self.assertNotIn('worker: spawn started', log)
+
+    def test_job_frames_carry_steps_eta_and_a_clean_log_tail_and_the_report_is_served_after_a_failure(self):
+        from launcher.platform import game_executable
+
+        folder = Path(self.tmp.name) / 'game'
+        cache = folder / 'build-cache'
+        cache.mkdir(parents=True)
+        (cache / 'state.json').write_text('{"kit":"0.0.1","steps":{"compile":{}}}')
+        game_executable(folder).write_text('last finished version')
+        (self.root / 'data' / 'launcher.json').write_text(json.dumps({'game_dir': str(folder)}))
+        home = str(Path.home())
+        script = ("import runpy,sys,time\n"
+                  "from pathlib import Path\n"
+                  "from unittest import mock\n"
+                  "from launcher import build,jobs,winsys\n"
+                  "def rebuild(job):\n"
+                  " release=Path(job.game_dir).parent / 'release'\n"
+                  " job.begin('tools_update'); job.finish('tools_update','Ready')\n"
+                  " job.begin('lift'); job.progress('lift',0.5,'5 of 10 functions')\n"
+                  " for n in range(10): job.log(f'line {n}')\n"
+                  " job.log('   '); job.log('@@ internal marker')\n"
+                  " job.log('path '+str(Path.home()/'private'/'file.c')+'\\x1b[31m red\\x07')\n"
+                  " job.log('x'*500)\n"
+                  " end=time.monotonic()+30\n"
+                  " while not release.exists() and time.monotonic()<end: time.sleep(0.05)\n"
+                  " raise build.BuildError('stand-in stopped in '+str(Path.home()/'private'))\n"
+                  "sys.argv=['launcher.worker','--root',sys.argv[1]]\n"
+                  "with (mock.patch.object(jobs.RebuildJob,'run',rebuild), "
+                  "mock.patch.object(jobs.Job,'eta',lambda self: 90.0), mock.patch.object(winsys,'keep_awake')):\n"
+                  " runpy.run_module('launcher.worker',run_name='__main__')\n")
+        worker = subprocess.Popen([sys.executable, '-c', script, str(self.root)], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=ROOT)
+        self.addCleanup(self.stop_worker, worker)
+        frames = queue.Queue()
+        threading.Thread(target=lambda: [frames.put(json.loads(line)) for line in worker.stdout], daemon=True).start()
+
+        def request(request_id, method, **fields):
+            worker.stdin.write(json.dumps({'id': request_id, 'method': method, **fields}) + '\n')
+            worker.stdin.flush()
+            while True:
+                response = frames.get(timeout=10)
+                if response.get('id') == request_id:
+                    return response
+
+        hello = request(1, 'hello', protocol=1)
+        self.assertIn('job_report', hello['result']['capabilities'])
+        self.assertEqual(request(2, 'job_report')['error']['code'], 'no_job_report')
+        self.assertEqual(request(3, 'rebuild')['result']['status'], 'building')
+        frame = frames.get(timeout=10)
+        self.assertEqual(frame['event'], 'job_started')
+        frame = frames.get(timeout=10)
+        while not (frame['event'] == 'job_progress' and any(line.startswith('xxx') for line in frame.get('lines', []))):
+            self.assertEqual(frame['event'], 'job_progress')
+            frame = frames.get(timeout=10)
+        self.assertLess(len(json.dumps(frame)), 65536)
+        self.assertEqual(frame['step'], 'lift')
+        self.assertEqual(frame['kind'], 'rebuild')
+        self.assertEqual(frame['title'], 'Rebuilding')
+        self.assertTrue(0 < frame['fraction'] < 1)
+        self.assertEqual(frame['eta'], 90)
+        self.assertEqual(frame['steps'][0], {'id': 'tools_update', 'title': 'Update Build Tools', 'state': 'done',
+                                             'fraction': 1.0})
+        self.assertEqual(frame['steps'][1], {'id': 'lift', 'title': 'Translate the Code', 'state': 'running',
+                                             'fraction': 0.5, 'detail': '5 of 10 functions'})
+        self.assertEqual({step['state'] for step in frame['steps'][2:]}, {'waiting'})
+        self.assertLessEqual(len(frame['steps']), 24)
+        self.assertEqual(len(frame['lines']), 6)
+        self.assertEqual(frame['lines'][-1], 'x' * 200)
+        self.assertEqual(frame['lines'][:4], ['line 6', 'line 7', 'line 8', 'line 9'])
+        self.assertTrue(any(line.startswith('path ~/private/file.c') and line.endswith('red') for line in frame['lines']))
+        for line in frame['lines']:
+            self.assertLessEqual(len(line), 200)
+            self.assertTrue(line.strip() and not line.startswith('@@'))
+            self.assertTrue(all(ch.isprintable() for ch in line))
+            self.assertNotIn(home, line)
+        (Path(self.tmp.name) / 'release').touch()
+        event = frames.get(timeout=10)
+        while event['event'] == 'job_progress':
+            event = frames.get(timeout=10)
+        self.assertEqual((event['event'], event['result'], event['outcome']), ('job_ended', 'failed', 'failed'))
+        view = event['view']
+        self.assertEqual([step['state'] for step in view['steps'][:2]], ['done', 'failed'])
+        self.assertEqual(view['step'], 'lift')
+        self.assertEqual(view['error'], 'stand-in stopped in ~/private')
+        report = request(4, 'job_report')['result']['text']
+        self.assertTrue(report.startswith('NX2Saria '))
+        lines = report.split('\n')
+        self.assertIn('Job: rebuild, step: Translate the Code', lines)
+        self.assertIn('Error: stand-in stopped in ~/private', lines)
+        self.assertIn('Last lines:', lines)
+        self.assertNotIn(home, report)
+        self.assertLessEqual(len(report), 16000)
+        self.assertTrue(all(len(line) <= 400 for line in lines))
+        self.assertEqual(request(5, 'job_report')['result']['text'], report)
+        worker.stdin.close()
+        self.assertEqual(worker.wait(timeout=15), 0)
+        log = (self.root / 'data' / 'logs' / 'launcher.log').read_text()
+        self.assertRegex(log, r'worker: job report ready chars=\d+ lines=\d+ step=lift')
+        self.assertIn('worker: job report unavailable', log)
+        self.assertEqual(len(re.findall('worker: job report served', log)), 2)
+
+    def test_job_report_text_is_the_one_the_tk_window_copies_and_is_bounded_for_the_worker(self):
+        from types import SimpleNamespace
+        from launcher import jobs, worker_job_view
+
+        ctx = SimpleNamespace(log=lambda line: None, version='1.2.3', layout=SimpleNamespace(dev=False))
+        job = jobs.Job(ctx, ['check', 'exefs'])
+        job.begin('check')
+        job.error = 'boom'
+        job.log('first line')
+        job.log('second line')
+        self.assertEqual(jobs.report_text(job, '1.2.3', 'release', 'linux'),
+                         'NX2Saria 1.2.3 (release), linux\nJob: job, step: Inspect Your Game\nError: boom\n\n'
+                         'Last lines:\nfirst line\nsecond line')
+        self.assertEqual(jobs.report_text(job, '1.2.3', 'release', 'linux', shorten_text=str.upper),
+                         'NX2SARIA 1.2.3 (RELEASE), LINUX\nJOB: JOB, STEP: INSPECT YOUR GAME\nERROR: BOOM\n\n'
+                         'LAST LINES:\nFIRST LINE\nSECOND LINE')
+        job.error = 'e' * 5000
+        for n in range(80):
+            job.log(f'{n:03d} ' + 'y' * 900)
+        text = worker_job_view.report(ctx, job)
+        self.assertLessEqual(len(text), 16000)
+        self.assertTrue(all(len(line) <= 400 for line in text.split('\n')))
+        self.assertTrue(text.startswith('NX2Saria 1.2.3 (release), '))
+        view = worker_job_view.job_view(job)
+        self.assertEqual(len(view['lines']), 6)
+        self.assertEqual(len(view['error']), 200)
+        self.assertIsNone(view['eta'])
+        self.assertEqual([step['id'] for step in view['steps']], ['check', 'exefs'])
+        self.assertIn('Job: job, step: none\n', jobs.report_text(jobs.Job(ctx, []), '1.2.3', 'release', 'linux'))
+        self.assertIsNone(worker_job_view.guarded(ctx, 'view', lambda: 1 / 0))
 
     def test_build_supervisor_requires_acknowledgement_and_keeps_output_without_control(self):
         scratch = Path(self.tmp.name)

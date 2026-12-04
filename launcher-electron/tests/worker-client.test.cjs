@@ -136,3 +136,35 @@ test('waits for a save transaction beyond the ordinary request timeout', async (
     assert.deepEqual(await worker.request('import_save', {}, null), { status: 'ok' });
   } finally { await worker.close(); }
 });
+
+test('job frames carry a validated view, keep the older fields working and drop a worker that sends a bad view', async () => {
+  const { spawn } = require('node:child_process');
+  const { once } = require('node:events');
+  const { WorkerClient } = require('../dist/worker-client.js');
+  const view = { kind: 'rebuild', title: 'Rebuilding', step: 'lift', fraction: 0.2,
+    steps: [{ id: 'lift', title: 'Translate the Code', state: 'running', fraction: 0.4, detail: '4 of 10' }],
+    eta: null, lines: ['a line'], error: '' };
+  const run = async frames => {
+    const script = `setTimeout(() => { for (const f of ${JSON.stringify(frames)}) process.stdout.write(JSON.stringify(f)+'\\n'); }, 20); process.stdin.resume()`;
+    const worker = new WorkerClient(spawn(process.execPath, ['-e', script]));
+    const seen = [];
+    worker.on('event', frame => seen.push(frame));
+    await Promise.race([once(worker, 'disconnect').then(() => 'disconnect'), new Promise(resolve => setTimeout(() => resolve('timeout'), 400))]);
+    await worker.close();
+    return seen;
+  };
+  const good = await run([{ event: 'job_started', sequence: 1, session: 1 },
+    { event: 'job_progress', sequence: 2, session: 1, fraction: 0.1, step: 'lift' },
+    { event: 'job_progress', sequence: 3, session: 1, ...view },
+    { event: 'job_ended', sequence: 4, session: 1, result: 'failed', outcome: 'failed', view }]);
+  assert.deepEqual(good.map(frame => frame.event), ['job_started', 'job_progress', 'job_progress', 'job_ended']);
+  assert.equal(good[1].view, undefined);
+  assert.deepEqual(good[2].view, view);
+  assert.deepEqual(good[3].view, view);
+  const badProgress = await run([{ event: 'job_started', sequence: 1, session: 1 },
+    { event: 'job_progress', sequence: 2, session: 1, ...view, lines: Array(7).fill('x') }]);
+  assert.deepEqual(badProgress.map(frame => frame.event), ['job_started']);
+  const badEnd = await run([{ event: 'job_started', sequence: 1, session: 1 },
+    { event: 'job_ended', sequence: 2, session: 1, result: 'failed', outcome: 'failed', view: { ...view, eta: 0 } }]);
+  assert.deepEqual(badEnd.map(frame => frame.event), ['job_started']);
+});

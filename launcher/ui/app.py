@@ -16,7 +16,7 @@ from .. import (NAME, build, commit, crash_offer, feed, gamebanana, gameini, gam
                mod_install, mod_layout, mods, mods_job, saves, steam, telemetry, toolchain, versions, winsys,
                play as play_core)
 from ..build import FATAL_TAIL, game_log_path, last_fatal  # noqa: F401 (FATAL_TAIL: tests)
-from ..context import Context, shorten
+from ..context import Context
 from ..game_session import (ASKED_SIGNALS, EXIT_CODES, FATAL_CODES, FATAL_SHOWN, GameEnd, GameRun, LOG_CUT_LINE,
                             LOG_WHERE, OWN_EXIT_LINES, exit_code_text, game_end, log_has_own_exit, log_is_new, note_exit_in_log,
                             shown_fatal, shown_path)
@@ -2981,7 +2981,7 @@ class App:
     def job_desc(self):
         j = self.job
         cur = j.current()
-        lines = [ln for ln in j.last_lines(200) if ln.strip() and not ln.startswith('@@')][-6:]
+        lines = j.shown_lines()
         if j.result == 'failed':
             return {'title': 'The Build Stopped' if j.kind != 'update' or cur.id not in ('download', 'verify')
                     else 'The Update Stopped',
@@ -3039,11 +3039,9 @@ class App:
 
     def copy_report(self):
         j = self.job
-        report = [f'NX2Saria {self.layout.version} ({"checkout" if self.layout.dev else "release"}), {sys.platform}',
-                  f'Job: {j.kind}, step: {j.current().label}', f'Error: {j.error}', '', 'Last lines:']
-        report += j.last_lines(60)
+        report = jobs.report_text(j, self.layout.version, 'checkout' if self.layout.dev else 'release', sys.platform)
         self.root.clipboard_clear()
-        self.root.clipboard_append(shorten('\n'.join(report)))
+        self.root.clipboard_append(report)
         self.message = 'Report copied.'
         self.render()
 

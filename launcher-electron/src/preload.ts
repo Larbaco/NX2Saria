@@ -63,6 +63,7 @@ contextBridge.exposeInMainWorld('launcher', {
   onUpdateChecked: (callback: (result: unknown) => void) => ipcRenderer.on('update-checked', (_event, result) => callback(result)),
   play: () => ipcRenderer.invoke('play'),
   cancelJob: () => ipcRenderer.invoke('cancel-job'),
+  copyJobReport: () => ipcRenderer.invoke('copy-job-report'),
   onBuildEnded: (callback: (result: unknown) => void) => ipcRenderer.on('build-ended', (_event, result) => callback(result)),
   onJobStatus: (callback: (result: unknown) => void) => ipcRenderer.on('job-status', (_event, result) => callback(result)),
   onGameWindowReady: (callback: () => void) => ipcRenderer.on('game-window-ready', () => callback()),

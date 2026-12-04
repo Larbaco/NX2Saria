@@ -16,6 +16,26 @@
 <section id="game-end-notice" class="card notice-card" aria-labelledby="game-end-heading" hidden><h2 id="game-end-heading"><span data-message>Última sessão do jogo</span></h2><p id="game-end-message"></p></section>
 <section id="rolled-back-notice" class="card notice-card" aria-labelledby="rolled-back-heading" hidden><h2 id="rolled-back-heading"><span data-message>Versão anterior restaurada</span></h2><p id="rolled-back-message" role="status"></p></section>
 <section id="kernel-notice" class="card notice-card" aria-labelledby="kernel-heading" hidden><h2 id="kernel-heading"></h2><p id="kernel-message"></p></section>
+<section id="job-card" class="card" aria-labelledby="job-title" hidden>
+<h2 id="job-title"></h2>
+<p id="job-outcome" hidden></p>
+<p id="job-hint" class="small" hidden></p>
+<p id="job-error" class="path" hidden></p>
+<p id="job-report-result" role="status"></p>
+<div class="job-overall">
+<p class="label"><span id="job-overall-label" data-message>Progresso geral</span> <span id="job-percent"></span></p>
+<div id="job-progress" role="progressbar" aria-labelledby="job-title job-overall-label" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="job-progress-fill"></span></div>
+<p id="job-eta" class="small"></p>
+</div>
+<div class="job-body">
+<ol id="job-steps"></ol>
+<div class="job-side">
+<p id="job-log-label" class="label"><span data-message>Últimas linhas do log</span></p>
+<pre id="job-log" tabindex="0" aria-labelledby="job-log-label"></pre>
+</div>
+</div>
+<p id="job-announce" class="visually-hidden" role="status"></p>
+</section>
 <p class="home-option"><label><input type="checkbox" id="hide-while-playing" disabled> <span data-message>Ocultar o launcher ao jogar</span></label></p>
 <span id="setting-error" role="status"></span>
 <div id="recovery-controls" class="card" hidden><button id="wait-build"><span data-message>Aguardar</span></button> <button id="stop-build" hidden><span data-message>Parar compilação</span></button> <button id="confirm-recovery" hidden><span data-message>Recuperar instalação</span></button></div>
@@ -110,7 +130,7 @@
 </section>
 </main>
 </div>
-<footer id="action-bar"><div class="game-status"><p id="status" role="status"><span data-message>Nenhuma instalação selecionada</span></p><p id="detail"><span data-message>Selecione a pasta para verificar o estado.</span></p></div><div class="actions"><button id="cancel-job" hidden><span data-message>Cancelar compilação</span></button> <button id="rebuild" hidden disabled><span data-message>Recompilar o jogo</span></button> <button id="play" class="primary" disabled><span data-message>Jogar</span></button></div></footer>
+<footer id="action-bar"><div class="game-status"><p id="status" role="status"><span data-message>Nenhuma instalação selecionada</span></p><p id="detail"><span data-message>Selecione a pasta para verificar o estado.</span></p></div><div class="actions"><button id="cancel-job" hidden><span data-message>Cancelar compilação</span></button> <button id="retry-job" hidden><span data-message>Tentar novamente</span></button> <button id="copy-job-report" hidden><span data-message>Copiar relatório</span></button> <button id="rebuild" hidden disabled><span data-message>Recompilar o jogo</span></button> <button id="play" class="primary" disabled><span data-message>Jogar</span></button></div></footer>
 <dialog id="uninstall-dialog" aria-labelledby="uninstall-heading" aria-describedby="uninstall-description">
 <h2 id="uninstall-heading"><span data-message>Desinstalar NX2Saria</span></h2>
 <p id="uninstall-description"><span data-message>A desinstalação remove o launcher, as ferramentas de compilação e seus atalhos. O dump original é preservado.</span></p>
@@ -136,4 +156,4 @@
 <div id="reports-crash-view" hidden><p id="reports-crash-error"></p><p id="reports-crash-details"></p><button id="reports-crash-send"><span data-message>Enviar log</span></button> <button id="reports-crash-decline"><span data-message>Não enviar</span></button> <button id="reports-crash-preview"><span data-message>Ver o que é enviado</span></button> <button id="reports-crash-comment"><span data-message>Escrever comentário</span></button></div>
 <div id="reports-preview-view" hidden><p id="reports-preview-label"></p><pre id="reports-preview-text" tabindex="0"></pre><button id="reports-preview-back"><span data-message>Voltar</span></button></div>
 <div id="reports-comment-view" hidden><p><label for="reports-comment-text"><span data-message>Seu comentário</span></label></p><textarea id="reports-comment-text" rows="5"></textarea><p id="reports-comment-size"></p><p><label><input type="checkbox" id="reports-comment-attach"> <span data-message>Anexar últimas linhas do log</span></label></p><p><span data-message>Seu comentário só é enviado ao clicar em Enviar comentário. Ele inclui o resumo da última sessão se houver um e os relatórios estiverem ligados.</span></p><button id="reports-comment-send"><span data-message>Enviar comentário</span></button> <button id="reports-comment-back"><span data-message>Voltar</span></button></div>
-<p id="reports-sending-disabled" hidden><span data-message>O envio está desativado neste pacote de teste. O LEIA-ME explica como habilitá-lo.</span></p><p id="reports-message" role="status"></p></dialog><script src="localize.js"></script><script src="input.js"></script><script src="appearance.js"></script><script src="reports.js"></script><script src="updates-view.js"></script><script src="renderer.js"></script></body></html>
+<p id="reports-sending-disabled" hidden><span data-message>O envio está desativado neste pacote de teste. O LEIA-ME explica como habilitá-lo.</span></p><p id="reports-message" role="status"></p></dialog><script src="localize.js"></script><script src="input.js"></script><script src="appearance.js"></script><script src="reports.js"></script><script src="updates-view.js"></script><script src="job-view.js"></script><script src="renderer.js"></script></body></html>

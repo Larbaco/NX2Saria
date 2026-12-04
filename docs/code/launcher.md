@@ -948,6 +948,21 @@ folders short. The write to the launcher's log happens outside the lock, because
 The last `n` lines of the job's output, copied under the lock: the thread that reads the build's output appends while
 the window draws them, and a deque changed while it is read raises.
 
+### `Job.shown_lines()`
+
+The last `n` (6) lines of the job's output that are worth showing: blank lines and the `@@` lines the build prints for
+the launcher to read are left out. The Tk job screen's log (`launcher/ui/app.py` `App.job_desc()`) and the Electron
+job frames (`launcher/worker_job_view.py` `job_view()`) both take their lines from it.
+
+### `report_text()`
+
+The text Copy Report puts on the clipboard: the version and kind of install, the platform, the job's kind, the label of
+its current step (`none` for a job with no steps), the error and the last 60 lines, run through `shorten_text`. Tk (`launcher/ui/app.py`
+`App.copy_report()`) uses it with `shorten()`, which writes personal folders short only while the log setting is on. The
+worker (`launcher/worker_job_view.py` `report()`) passes `shorten_always()` and bounds the result, so the Electron
+window never builds the report and the text it copies is path-free whatever the setting. The format is shared so the
+two windows cannot drift.
+
 ### `Job.doing()`
 
 The job in a few words ("the rebuild of the game"), for the one a lock refuses because of it.
@@ -3159,6 +3174,53 @@ bar. The controller uses the standard mapping.
 - Losing focus pauses controller input until it returns to neutral. The renderer logs first use without including a
   hardware identifier.
 
+### Electron job view
+
+While a job runs, Home shows the job card (`#job-card`) in place of the introduction, the first-run block, the
+preferences and the updates card, which come back when the card goes. `launcher-electron/src/job-view.ts` draws it from
+the frames of `launcher/worker_job_view.py` `job_view()`; the renderer never builds a report or reads a path.
+
+- **Generic over actions.** `launcher-electron/src/job-protocol.ts` `parseJobView()` checks a frame (the size of the
+  step list, the limits of every string, the states, the fraction and the ETA) and
+  `launcher-electron/src/worker-client.ts` drops the worker on a frame that fails it. The card's title comes from the
+  action the main process names (`install`, `rebuild`, `mods` for the rebuild before Play), and any other action takes the
+  title of the frame; a step's label comes from its id (`jobStepLabels`, which also holds the ids of the mod, update and
+  verify steps) and falls back to the frame's English title. A new job kind needs only its steps in
+  `launcher/jobs.py` `STEPS` and `WEIGHTS`, and its translations if it is to read in the player's language.
+- **The card.** The title, the overall progress bar (`role="progressbar"`, `aria-valuenow` and `aria-valuetext` kept in
+  step with the percent, labelled by the title and "Progresso geral"), the ETA line, the step list and the log tail in a
+  bounded `pre` (`tabindex="0"`, scrolls inside itself, reachable by Tab and the controller). Each step has a marker
+  that does not depend on colour (`○` waiting, `▶` running, `✓` done, `✕` failed, `–` skipped) and, for a screen reader,
+  its state in words after the title; the running step has `aria-current="step"`, its percent and its detail. The ETA
+  reads like Tk's: `about N minutes left` from the whole minutes, at least one.
+- **Announcements.** `#job-announce` is a polite `role="status"` region. It is written when the running step changes
+  and when the overall progress crosses 25, 50 and 75 %, never per frame, and says that the task stopped on a failure.
+  The action bar's `#status` is written once, when the job starts.
+- **Action bar.** `#cancel-job` stays while the job runs. On a failure the card keeps the last steps, marks the
+  failed one and shows its error line, `#retry-job` ("Tentar novamente") and `#copy-job-report` ("Copiar relatório") join
+  the bar, and focus moves to `#retry-job` once it is enabled (when it was on the vanished Cancel or nowhere). Try Again
+  asks for the same action again, through the same code as the button that started it (`startBuild()` for install and
+  rebuild, `startPlay()` for the mods rebuild), so it is enabled exactly when that button would be. For a failed rebuild
+  the bar hides `#rebuild`, which would only repeat Try Again, so the buttons fit in one row at the smallest size.
+  The card goes when the next job starts (a retry resets it), when the job is cancelled or ends well, or when another
+  installation is selected.
+- **Copy Report.** `copyJobReport()` (preload) calls `copy-job-report`, which checks the sender and that the last job
+  failed, asks the worker for `job_report`, checks the text (`parseJobReport()`: a string, 32000 UTF-16 units at most, no
+  NUL) and puts it on the clipboard. The card and the bar's detail line then say that it was copied (and that game files
+  are never to be sent), or that it could not be.
+- **Layout.** The overall bar sits above the steps and the log so it stays in view when the card has to scroll; steps and
+  log are two columns above 700 px and one below. At 720x500 and 140% zoom the document still does not scroll and the
+  card's own region does.
+
+The log: `electron: job view shown task=<install|rebuild|mods> steps=<n>` once per job, at its first frame with steps;
+`electron: job view ended task=<x> result=<ok|failed|cancelled> done=<n> steps=<n> last_step=<id>` when it ends;
+`electron: job report copied action=<x>` or `electron: job report failed action=<x>` for each copy. The checks are in
+`launcher-electron/ui-tests/job-view-synthetic.cjs` (a stand-in rebuild that reports steps, an ETA and a log tail with a
+personal folder, fails once and then finishes: the card, the markers and their words, the progress bar's values, the
+announcement, no document scroll at 1040x720 and at 720x500 and 140% zoom, the failure with Try Again focused and
+Tab reaching Copy Report, the clipboard text path-free and bounded, the retry that resets the card, and the log lines),
+`launcher-electron/tests/job-protocol.test.cjs` and `tests/launcher_worker_test.py`.
+
 ### Electron uninstall
 
 The Settings panel queries whether the selected installation has its platform
@@ -4381,6 +4443,28 @@ time and attempts to assign it to a named job. The job name contains a digest of
 root and a unique token. If assignment is refused the build can still run with the PID identity.
 The named job counts remaining processes without killing them when a handle closes.
 
+## `launcher/worker_job_view.py`
+
+What the worker tells the Electron window about a running job, taken from the same `launcher/jobs.py` `Job` the Tk
+window reads.
+
+### `job_view()`
+
+One dictionary, read under the job's lock (`Job.locked()`) so the steps are as one change left them: `kind`, `title`,
+`step` (the id of `Job.current()`), `fraction` (`Job.overall()`, the weighted whole), `steps` (at most 24, each with
+`id`, `title`, `state` as `waiting`, `running`, `done`, `failed` or `skipped`, `fraction`, and a `detail` for the running
+step), `eta` (whole seconds from `Job.eta()`, or `null` while it has no estimate: the first 20 seconds and steps that
+have not moved for a while), `lines` (`Job.shown_lines()`, at most 6) and `error`. Every string goes through `clean()`:
+`shorten_always()` first (the account, the computer and the personal folders written short), control characters
+turned into spaces, then cut to its limit (80 characters for a title, 120 for a detail, 200 for a line and the error).
+A frame with the most steps, lines and escaped characters stays well under the 64 KiB frame limit.
+
+### `report()`
+
+`launcher/jobs.py` `report_text()` with `shorten_always()`, each line cut to 400 characters and the whole to 16000.
+The worker builds it when a job ends in `failed` and keeps it for the `job_report` request; the window never sees the
+lines, only the text it copies.
+
 ## `launcher/worker.py`
 
 `main()` accepts newline-delimited UTF-8 JSON over pipes. It checks the exact integer protocol version
@@ -4398,6 +4482,21 @@ through completion. During a job it requests cancellation and waits for marker, 
 `inspect` uses the read-only installation check, with the notices of "Electron startup, notices and command line"
 added by `installation_view()`. `set_hide_while_playing` accepts a boolean while idle
 and requires a held lock. It acknowledges the change after the settings write succeeds.
+
+The `job_progress` frame keeps its `fraction` and `step` and adds the fields of `launcher/worker_job_view.py`
+`job_view()`. It is sent when the job changed (`Job.rev`) and at least `JOB_FRAME_PAUSE` (0.5 s) after the last one: the
+loop wakes every 0.2 to 1 s while a job runs, so a build that prints a line per file cannot flood the pipe, and a change
+held back goes out at the next wake. The `job_ended` frame carries the same dictionary as `view`, taken after the job
+ended, so the steps and the last lines the window shows are the final ones, not those of the last frame of the
+previous second. A failed job also leaves its report text (`job_report`, a capability): the request returns
+`{text}` for the last job that failed, as many times as asked, and answers `no_job_report` while a job runs, after one
+that did not fail and before any. The worker logs `worker: job report ready chars=N lines=N step=<id>` when a job fails,
+and `worker: job report served chars=N` or `worker: job report unavailable` for each request (ten lines per session
+like the other actions). The window reads `job_report` only through its main process, which checks the sender and
+the text before it copies it.
+A failure while building the view or the report (`launcher/worker_job_view.py` `guarded()`) is logged once per kind as
+`worker: job view failed: <ExceptionName>`; the progress frame then keeps only `fraction` and `step`, and the job that
+failed has no report to serve. The worker never stops for it.
 
 First-run preference requests allow the existing update channel and check-at-start setting,
 plus desktop shortcut on Windows. The worker requires an idle first run and a held lock.

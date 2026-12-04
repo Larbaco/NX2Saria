@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { parseInspection } from './inspection';
+import { parseJobView } from './job-protocol';
 import { parseHandshake, parseUpdateCheck, PROTOCOL_VERSION, type WorkerHandshake } from './worker-protocol';
 
 const MAX_FRAME_BYTES = 65536;
@@ -82,9 +83,11 @@ export class WorkerClient extends EventEmitter {
           } else if (frame.event === 'job_progress') {
             if (this.activeJob !== frame.session || typeof frame.fraction !== 'number' || !Number.isFinite(frame.fraction) ||
                 frame.fraction < 0 || frame.fraction > 1 || typeof frame.step !== 'string' || !/^[a-z_]{1,32}$/.test(frame.step)) throw new Error();
+            if (frame.steps !== undefined) frame.view = parseJobView(frame);
           } else if (frame.event === 'job_ended') {
             if (this.activeJob !== frame.session || !['ok', 'failed', 'cancelled'].includes(frame.result) ||
                 !['resume', 'complete', 'failed', 'cancelled'].includes(frame.outcome)) throw new Error();
+            if (frame.view !== undefined) frame.view = parseJobView(frame.view);
             this.activeJob = null;
           } else if (frame.event === 'game_started') {
             if (this.activeSession !== null || this.activeJob !== null) throw new Error();
