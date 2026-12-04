@@ -207,20 +207,33 @@ def compiled_sleeper(exe, ms, code):
     return True
 
 
+FAKE_FAST = {
+    'clang': ({'clang64/bin/clang.exe': b'clang64', 'clang64/bin/clang-repl.exe': b'not needed',
+               'clang64/lib/clang/23/include/immintrin.h': b'// x86'},
+              ['clang-libs=1.0', 'libc++=1.0', 'lld=1.0', 'headers'], ()),
+    'clang-libs': ({'clang64/bin/libclang-cpp.dll': b'dll'}, ['cc-libs', 'llvm-libs=1.0'], ()),
+    'llvm-libs': ({'clang64/bin/libLLVM-23.dll': b'llvm', 'clang64/share/doc/x': b'skipped'}, ['cc-libs', 'zstd'], ()),
+    'libc++': ({'clang64/lib/libc++.dll.a': b'implib', 'clang64/include/c++/v1/vector': b'// c++'},
+               ['libc++-runtime=1.0-1'], ()),
+    'libc++-runtime': ({'clang64/bin/libc++.dll': b'dll'}, [], ['cc-libs']),
+    'zstd': ({'clang64/bin/libzstd.dll': b'dll'}, ['cc-libs'], ()),
+    'lld': ({'clang64/bin/ld.lld.exe': b'lld'}, ['llvm-libs=1.0'], ()),
+    'headers': ({'clang64/include/windows.h': b'// windows'}, [], ()),
+}
+FAKE_FAST_LOCKED = ('clang', 'clang-libs', 'libc++', 'libc++-runtime', 'llvm-libs', 'zstd')
+
+
 def fake_fast_repo(folder, clang_version='1.0-1'):
     folder = folder / 'clang64'
     folder.mkdir()
     P = toolchain.FAST_PREFIX
-    files = {'clang': {'clang64/bin/clang.exe': b'clang64', 'clang64/bin/clang-repl.exe': b'not needed',
-                       'clang64/lib/clang/23/include/immintrin.h': b'// x86'},
-             'llvm-libs': {'clang64/bin/libLLVM-23.dll': b'llvm', 'clang64/share/doc/x': b'skipped'}}
     entries = {}
-    for root in toolchain.FAST_PACKAGES:
+    for root, (files, depends, provides) in FAKE_FAST.items():
         name, ver = P + root, clang_version if root == 'clang' else '1.0-1'
         fn = f'{name}-{ver}-any.pkg.tar.zst'
-        data = tar_bytes({'.PKGINFO': b'pkg', **files.get(root, {f'clang64/bin/{root}.dll': b'dll'})})
+        data = tar_bytes({'.PKGINFO': b'pkg', **files})
         (folder / fn).write_bytes(data)
-        entries[f'{name}-{ver}/desc'] = desc(name, ver, fn, data, (), ())
+        entries[f'{name}-{ver}/desc'] = desc(name, ver, fn, data, [P + d for d in depends], [P + d for d in provides])
     (folder / 'clang64.db').write_bytes(tar_bytes(entries))
 
 
@@ -682,11 +695,16 @@ class ToolchainTest(Tmp):
         self.addCleanup(srv.close)
         lock = toolchain.make_lock(srv.url, fast_repo=srv.url + 'clang64/')
         self.assertEqual(lock.get('fast_repo'), srv.url + 'clang64/')
-        self.assertEqual(sum(p.get('env') == 'clang64' for p in lock['packages']), len(toolchain.FAST_PACKAGES))
+        self.assertEqual([p['name'] for p in lock['packages'] if p.get('env') == 'clang64'],
+                         [toolchain.FAST_PREFIX + n for n in FAKE_FAST_LOCKED])
         toolchain.install(self.layout, lock, log=lambda m: None)
         fast = self.layout.msys.parent / 'clang64'
         self.assertEqual((fast / 'bin' / 'clang.exe').read_bytes(), b'clang64')
         self.assertTrue((fast / 'bin' / 'libLLVM-23.dll').is_file())
+        self.assertTrue((fast / 'bin' / 'libc++.dll').is_file())
+        self.assertFalse((fast / 'bin' / 'ld.lld.exe').exists())
+        self.assertFalse((fast / 'lib' / 'libc++.dll.a').exists())
+        self.assertFalse((fast / 'include').exists())
         self.assertTrue((fast / 'lib' / 'clang' / '23' / 'include' / 'immintrin.h').is_file())
         self.assertFalse((fast / 'bin' / 'clang-repl.exe').exists())
         self.assertFalse((fast / 'share').exists())

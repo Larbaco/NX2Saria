@@ -264,7 +264,7 @@ Files are under `runtime/`; the first three by number of lines, `...` when there
 | `perf:` | Performance windows: waits, bound verdicts, counters | `vk_exec.c`, `vk_texture.c`, `vk_sync.c`, ... |
 | `perfmon:` | GPU monitoring through NVML | `perfmon.c` |
 | `pl:` | Shared fonts | `ov_system.c` |
-| `platform:` | Memory commit note from the platform layer | `vk_texture.c` |
+| `platform:` | Notes from the platform layer: memory commit, thread stacks | `vk_texture.c`, `main.c`, `gfx_present.c` |
 | `power:` | Power and timer settings | `main.c` |
 | `prepo:` | Play reports (kept local) | `ov_system.c` |
 | `probe:` | The lines the busy crash probes' threads log while the main thread fails (`--probe-crash-busy`) | `main.c` |

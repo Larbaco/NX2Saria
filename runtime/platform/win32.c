@@ -2251,6 +2251,11 @@ void plat_pressure(PlatPressure *p) {
 
 int plat_commit_enforced(void) { return 1; }
 
+int plat_thread_stack_note(char *out, size_t cap, int fallbacks_only) {
+    (void)out, (void)cap, (void)fallbacks_only;
+    return 0;
+}
+
 int plat_commit_note(char *out, size_t cap) {
     if (cap) out[0] = 0;
     return 0;

@@ -29,9 +29,19 @@ its thread. Why 32 KiB: `runtime/platform/win32.c` `plat_stack_guarantee()`.
 `plat_thread_new()` starts `fn(arg)` on a new thread named `name` (shown in debuggers and profilers; may be NULL);
 NULL on failure. `plat_thread_new_ex()` is the same with the stack size given: `stack` bytes reserved for the thread
 (0: `PLAT_STACK_DEFAULT`, `16u << 20`). The default is the same on every OS, so a thread that fits on Windows fits
-elsewhere. `plat_thread_spawn()` starts a thread nobody joins (`plat_thread_new_ex()` and `plat_thread_detach()`); 1 on
+elsewhere. A size given is what the thread's own frames may use: on Linux the stack made is larger by the process's
+static TLS (`runtime/platform/linux.c` `plat_thread_new_ex()`), and a size the system refuses gives the default instead
+of no thread. `plat_thread_spawn()` starts a thread nobody joins (`plat_thread_new_ex()` and `plat_thread_detach()`); 1 on
 success. `plat_thread_name()`: the name the calling thread was made with here, NULL for a thread made elsewhere; it is
 kept in the thread itself, so the crash report can read it with any lock held.
+
+### `plat_thread_stack_note()`
+
+What the sizes given to `plat_thread_new_ex()` became, as one line for the log: on Linux the static TLS added to each and
+how many threads asked, then, if any, how many ran on the default after their own size was refused, with the last one's
+name and error. `fallbacks_only`: only that second part, and 0 when there is none. 0 on Windows, where the stack holds no
+TLS. `runtime/main.c` logs the whole line as `platform:` once the stderr reader has started; `runtime/gfx/gfx_present.c`
+logs the fallbacks at exit.
 
 ### `plat_thread_join()`, `plat_thread_join_ns()`, `plat_thread_detach()`
 
@@ -782,6 +792,17 @@ IPv4 one as ::ffff:a.b.c.d), the port big-endian at 16, the scope id little-endi
 What a thread keeps for itself (the hooks `runtime/platform/platform.h` declares): up to `PLAT_THREAD_END_HOOKS`
 functions in `end_hooks`, counted by `n_end_hooks`.
 
+## `runtime/platform/thread_stack.h`
+
+### `thread_stack_for()`, `thread_stack_tls_round()`, `thread_stack_static_tls()`
+
+`thread_stack_for()`: the stack to ask the system for a thread that should have `asked` bytes of its own, with `tls`
+bytes of static TLS taken from it: `asked + tls + THREAD_STACK_SLACK` (16 KiB, for glibc's thread descriptor and its
+own use) rounded up to the page; 0 stays 0 (the default). `thread_stack_static_tls()` (Linux): the sum of the `PT_TLS`
+blocks of every loaded object, each rounded to its alignment, through `dl_iterate_phdr()`. It counts libraries opened
+later too, whose TLS glibc does not take from stacks: a little more stack than needed, never less.
+`tests/thread_stack_check.py` checks them.
+
 ## `runtime/platform/linux.c`
 
 The Linux implementation of `runtime/platform/platform.h`: pthreads, `CLOCK_MONOTONIC`, futex locks and condition
@@ -806,6 +827,21 @@ detached thread's struct may go. `thread_main()` calls `plat_thread_end_run()` a
 other files keep per thread.
 
 The stack is mapped lazily, as Windows reserves it: only the pages a thread touches cost memory.
+
+glibc puts a thread's static TLS (the TLS blocks of the executable and of every library loaded at the start,
+`LD_PRELOAD` ones included) at the top of the stack it maps, inside the size asked. The game's own block is 58 KiB
+(0xe808 bytes in 0.29), so a thread that asked for 64 KiB kept a few KiB or was not made at all:
+- On glibc 2.39, 59,400 bytes of TLS and 64 KiB: `pthread_create()` refuses it (EINVAL). With 54,000 or 56,000 bytes the
+  thread is made with 7 KiB or 5 KiB below its first frame, and the stderr reader's 4 KiB read buffer and a 2 KiB log
+  line run into the guard page (SIGSEGV). With 50,000 bytes it runs; a preloaded library with 4 KiB of initial-exec
+  TLS makes it crash, and one with 16 KiB keeps it from being made.
+- A Linux player on 0.28.0 had every start end at 0 s in `runtime/diag/stderr_log.c` `sl_drain()`, writing below the
+  stack (61 sessions); 0.28.0-rc.1, without the stderr reader, started.
+So `plat_thread_new_ex()` adds the static TLS, measured once with `dl_iterate_phdr()`
+(`runtime/platform/thread_stack.h` `thread_stack_static_tls()`), and 16 KiB to any size given, and checks
+`pthread_attr_setstacksize()`. If the create still fails, it is made again at `PLAT_STACK_DEFAULT` and counted for
+`plat_thread_stack_note()`. The threads that give a size on Linux: the stderr reader and `plat_open_folder()`'s reaper
+(64 KiB each), the preset state writer (`runtime/cfg/cfg.c`, 256 KiB) and the guest threads (`HOST_STACK`, 256 MiB).
 
 `cpu_rest` and `cpu_rest_set` are set in the thread that took a core in `plat_cpu_reserve()`: the processors the
 threads it starts run on (not that core). Threads inherit the mask of the thread that starts them, which for those would
