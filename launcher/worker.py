@@ -751,6 +751,21 @@ def defer_crash_offer(ctx, run, end):
             ctx.log('worker: crash offer unavailable')
 
 
+EXIT_WAIT = 5
+
+
+def settle_network(ctx, threads):
+    alive = [t for t in threads if t is not None and t.is_alive()]
+    if not alive:
+        return
+    started = time.monotonic()
+    for thread in alive:
+        thread.join(max(0.0, EXIT_WAIT - (time.monotonic() - started)))
+    left = sum(t.is_alive() for t in alive)
+    ctx.log(f'worker: exit waited for {len(alive)} network thread(s) {int((time.monotonic() - started) * 1000)} ms, '
+            f'{left} still running')
+
+
 def main(argv=None):
     global _output
     _output = sys.stdout.buffer
@@ -895,6 +910,7 @@ def main(argv=None):
                     job.cancel()
                 if not run and not job:
                     ctx.log('worker: output disconnected idle')
+                    settle_network(ctx, [check and check.thread, gamebanana_bench.thread])
                     return 0
             if check and check.finished is not None and not disconnected:
                 update = checked_update(ctx, check, counts, check_channel)
@@ -1090,6 +1106,7 @@ def main(argv=None):
                     disconnected = True
                     continue
                 ctx.log(f'worker: {reason} idle')
+                settle_network(ctx, [check and check.thread, gamebanana_bench.thread])
                 return 0
             if request.get('method') == 'job_report':
                 if job or job_report is None:

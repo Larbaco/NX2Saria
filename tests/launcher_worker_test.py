@@ -18,6 +18,28 @@ sys.path.insert(0, str(ROOT))
 
 
 class WorkerTest(unittest.TestCase):
+    def test_exit_waits_for_network_threads_within_a_bound(self):
+        from launcher import worker
+        lines = []
+        ctx = type('Ctx', (), {'log': staticmethod(lines.append)})()
+        release = threading.Event()
+        slow = threading.Thread(target=release.wait, args=(0.3,), daemon=True)
+        stuck = threading.Thread(target=release.wait, args=(30,), daemon=True)
+        slow.start()
+        worker.settle_network(ctx, [None, slow])
+        self.assertFalse(slow.is_alive())
+        self.assertRegex(lines[-1], r'^worker: exit waited for 1 network thread\(s\) \d+ ms, 0 still running$')
+        stuck.start()
+        with patch.object(worker, 'EXIT_WAIT', 0.2):
+            started = time.monotonic()
+            worker.settle_network(ctx, [stuck])
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertRegex(lines[-1], r', 1 still running$')
+        release.set()
+        lines.clear()
+        worker.settle_network(ctx, [slow, None])
+        self.assertEqual(lines, [])
+
     def setUp(self):
         self.enterContext(patch.dict(os.environ, NX2SARIA_ELECTRON_TEST_SEND_REPORTS='0'))
         self.tmp = tempfile.TemporaryDirectory(prefix='nx2-worker-')

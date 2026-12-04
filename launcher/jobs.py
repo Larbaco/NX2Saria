@@ -146,6 +146,7 @@ class Job:
         self.lines = collections.deque(maxlen=500)
         self.started = time.time()
         self.finished = None
+        self.thread = None
         self.after = None
         self.note = ''
         self._lock = threading.RLock()
@@ -263,7 +264,8 @@ class Job:
         self._touch()
 
     def start(self):
-        threading.Thread(target=self._main, name=f'job-{self.kind}', daemon=True).start()
+        self.thread = threading.Thread(target=self._main, name=f'job-{self.kind}', daemon=True)
+        self.thread.start()
         return self
 
     def run_inline(self):

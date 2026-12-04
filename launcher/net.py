@@ -90,8 +90,19 @@ class _Redirect(urllib.request.HTTPRedirectHandler):
         return new
 
 
+class _LazyHTTPS(urllib.request.HTTPSHandler):
+    def __init__(self):
+        urllib.request.AbstractHTTPHandler.__init__(self, 0)
+        self._context = None
+
+    def https_open(self, req):
+        if self._context is None:
+            self._context = ssl.create_default_context()
+        return super().https_open(req)
+
+
 def _open(url, h, timeout, ctx=None, data=None, method=None, hosts=None):
-    handlers = [_Redirect(hosts)] + ([urllib.request.HTTPSHandler(context=ctx)] if ctx is not None else [])
+    handlers = [_Redirect(hosts), urllib.request.HTTPSHandler(context=ctx) if ctx is not None else _LazyHTTPS()]
     return urllib.request.build_opener(*handlers).open(urllib.request.Request(url, data=data, headers=h, method=method),
                                                        timeout=timeout)
 

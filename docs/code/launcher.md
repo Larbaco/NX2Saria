@@ -1708,6 +1708,12 @@ launcher's) is resumed as before, and so is one whose note could not be written.
 - HTTP 401, 403, 404 and 410 and any 3xx (a redirect `_Redirect` refused) are not tried again.
 - `ENOSPC` while writing means the disk filled meanwhile: trying again cannot help, and `NoSpace` is raised.
 
+
+### `_open()`
+
+A request without its own SSL context gets `_LazyHTTPS`, which builds the default context only when an `https://` URL
+is opened. A plain `http://` loopback request in the tests therefore never loads the system certificates, which a
+daemon thread could otherwise still be doing when the process exits (see `launcher/worker.py` `settle_network()`).
 ## `launcher/paths.py`
 
 `install_folder()` keeps the chosen folder if it is empty, has a build cache, or already has an NX2Saria or
@@ -4666,3 +4672,12 @@ After the game log is finalized, `defer_crash_offer()` calls the selected instal
 opt-out and log identity and may leave a local marker for the installed launcher. It runs before a disconnected
 worker exits. A failure to load the helper or write the marker is logged and the worker still reports game end.
 Session sending and crash-offer display remain with the installed launcher.
+
+### `settle_network()`
+
+An update check (`jobs.CheckJob`) and a GameBanana lookup (`worker_gamebanana.Bench.run()`) run on daemon threads. When
+the worker leaves after idle EOF or a lost output, `main()` gives those threads up to `EXIT_WAIT` seconds to finish and
+logs how long it waited and how many were still running. Without it, the interpreter's exit tore down OpenSSL while such
+a thread was still loading the system certificates, and the worker ended with SIGSEGV instead of code 0 (about one exit
+in four in `tests/launcher_worker_test.py` when a check was answered right before EOF). The threads keep their handles
+in `jobs.Job.thread` and `worker_gamebanana.Bench.thread`.

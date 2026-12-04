@@ -47,6 +47,7 @@ def layout_view(file_id, layout):
 
 class Bench:
     def __init__(self, ctx):
+        self.thread = None
         self.ctx = ctx
         self.pages = {}
         self.layouts = {}
@@ -120,7 +121,8 @@ class Bench:
 
         def go():
             requests.put(('gb_done', (tag, work())))
-        threading.Thread(target=go, daemon=True).start()
+        self.thread = threading.Thread(target=go, daemon=True)
+        self.thread.start()
 
     def finish_lookup(self, got):
         self.busy = False
