@@ -509,6 +509,7 @@ static void cache_build_enter(void) {
     }
 }
 
+static void pipe_name(VkPipeline pipe);
 static __thread VkPipelineCache own_cache;
 static __thread int no_cache;
 static volatile uint32_t cache_merges;
@@ -543,6 +544,7 @@ static VkResult pipe_create_in(int kind, void *ci, VkPipeline *pipe, VkPipelineC
     }
     if (shared) plat_mutex_unlock_shared(&cache_rw);
     perf_mark_end(PERF_M_PIPE, t0, 0);
+    if (r == VK_SUCCESS && *pipe) pipe_name(*pipe);
     return r;
 }
 
@@ -555,8 +557,12 @@ void vk_pipeline_foreign_counts(VkForeignPipes *o) {
 
 static VkResult foreign_one(VkDevice dev, int compute, VkPipelineCache cache, uint32_t n, const void *ci,
                             const VkAllocationCallbacks *alloc, VkPipeline *out) {
-    return compute ? vkCreateComputePipelines(dev, cache, n, ci, alloc, out)
-                   : vkCreateGraphicsPipelines(dev, cache, n, ci, alloc, out);
+    VkResult r = compute ? vkCreateComputePipelines(dev, cache, n, ci, alloc, out)
+                         : vkCreateGraphicsPipelines(dev, cache, n, ci, alloc, out);
+    for (uint32_t i = 0; r == VK_SUCCESS && i < n; i++)
+        vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)out[i], "vk_pipeline: an upscaler library's %s pipeline",
+                      compute ? "compute" : "graphics");
+    return r;
 }
 
 VkResult vk_pipeline_create_foreign(VkDevice dev, int compute, uint32_t n, const void *infos,
@@ -2725,8 +2731,16 @@ static const char *origin_name(const GfxShader *s) {
     return s ? name[gfx_shader_origin(s)] : "none";
 }
 
+static __thread char crash_buf[320];
+
+static void pipe_name(VkPipeline pipe) {
+    const char *t = crash_buf;
+    if (!strncmp(t, "building ", 9)) t += 9;
+    vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)pipe, "vk_pipeline: %s", *t ? t : "a pipeline");
+}
+
 static void crash_note(const char *what, const GfxShader *a, const GfxShader *b, const GfxShader *c) {
-    static __thread char buf[320];
+    char *buf = crash_buf;
     char *o = buf;
     o += snprintf(o, 160, "building %s", what);
     const GfxShader *sh[3] = {a, b, c};
@@ -2970,6 +2984,7 @@ static VkPipeline emu_compute(const uint32_t *w, size_t n, VkPipelineLayout layo
                                       .layout = layout};
     VkPipeline p = VK_NULL_HANDLE;
     if (vkCreateComputePipelines(P.device, P.cache, 1, &ci, NULL, &p) != VK_SUCCESS) p = VK_NULL_HANDLE;
+    vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)p, "vk_pipeline: the mesh emulation's compute pipeline");
     vkDestroyShaderModule(P.device, m, NULL);
     return p;
 }
@@ -4123,6 +4138,7 @@ static VkPipeline gpl_link(const VkPipeState *s, const GKey *k, const Layout *lc
                  k->depth, k->stencil, k->samples, pk.missing);
         crash_note(what, s->vs, s->fs, mesh ? s->ts : NULL);
         if (vkCreateGraphicsPipelines(P.device, VK_NULL_HANDLE, 1, &pi, NULL, &pipe) != VK_SUCCESS) pipe = VK_NULL_HANDLE;
+        if (pipe) pipe_name(pipe);
         plat_crash_context(NULL);
         double ms = ms_since(t1);
         if (build) plat_mutex_lock(&P.lock);
@@ -8358,6 +8374,15 @@ void vk_pipeline_shutdown(void) {
         pipes[i] = NULL;
     }
     libs_destroy();
+    for (int i = 0; i < EMU_BUCKETS; i++) {
+        for (MeshEmuEnt *e = emu_ents[i], *n; e; e = n) {
+            n = e->next;
+            if (e->mesh) vkDestroyPipeline(P.device, e->mesh, NULL);
+            if (e->task) vkDestroyPipeline(P.device, e->task, NULL);
+            free(e);
+        }
+        emu_ents[i] = NULL;
+    }
     for (int i = 0; i < LAYOUT_BUCKETS; i++) {
         for (Layout *l = layouts[i], *n; l; l = n) {
             n = l->next;

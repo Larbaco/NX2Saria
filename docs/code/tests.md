@@ -5867,6 +5867,19 @@ when the GPU runs this draw, in stream order) and `read` (the value the draw rea
 who steps first, and returns the value the reader's draw read; with `expect_right` the read must be the stream
 order's value, else the case is the known open one and must read wrong.
 
+## `tests/val_count_check.py`
+
+Builds and runs `tests/val_count_check.c` on `runtime/vk/vk_val_count.h`, the validation messages counted by kind
+(`runtime/vk/vk_device.c` `debug_cb()`):
+
+- a kind of 282 messages (the old layer's maximal-reconvergence error) keeps only `VAL_PER_KIND` for the log, and a kind
+  that comes after it still keeps its own;
+- a message without a name and one with an empty name are the same kind; the same name with another id is another;
+- the order by count, the error counts;
+- past `VAL_KINDS` kinds a new kind is only counted, and a known one goes on counting.
+
+No GPU, any Python.
+
 ## `tests/validate_shader_cache_test.py`
 
 `tools/validate_shader_cache.py` on a fake shader cache: the entries the game would refuse (a cut or zero-filled

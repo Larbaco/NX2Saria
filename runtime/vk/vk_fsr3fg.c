@@ -342,6 +342,7 @@ static int make_pass(const VkCtx *c, int p) {
                                                 .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main"},
                                       .layout = G.layout[p]};
     VkResult r = vkCreateComputePipelines(c->device, VK_NULL_HANDLE, 1, &ci, NULL, &G.pipe[p]);
+    vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)G.pipe[p], "vk_fsr3fg: pass %d", (int)p);
     vkDestroyShaderModule(c->device, m, NULL);
     if (r != VK_SUCCESS) G.pipe[p] = VK_NULL_HANDLE;
     return r == VK_SUCCESS;

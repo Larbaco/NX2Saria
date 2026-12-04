@@ -5715,6 +5715,7 @@ static int me_alloc_pipe(void) {
                                                 .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main"},
                                       .layout = ME.alayout};
     VkResult r = vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &ci, NULL, &ME.apipe);
+    vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)ME.apipe, "vk_exec_draw: the mesh emulation's argument pass");
     vkDestroyShaderModule(dev, m, NULL);
     if (r != VK_SUCCESS) return ME.apipe = VK_NULL_HANDLE, 0;
     return 1;

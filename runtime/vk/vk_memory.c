@@ -3150,6 +3150,7 @@ static int comp_pipe(VkCtx *c, const uint32_t *code, size_t size, int nb, uint32
                                                 .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main"},
                                       .layout = *layout};
     VkResult res = vkCreateComputePipelines(c->device, VK_NULL_HANDLE, 1, &ci, NULL, pipe);
+    vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)*pipe, "vk_memory: a write-back pass");
     vkDestroyShaderModule(c->device, m, NULL);
     return res == VK_SUCCESS;
 }
@@ -3183,6 +3184,7 @@ static int merge_init(VkCtx *c) {
                                                 .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main"},
                                       .layout = WM.layout};
     VkResult res = vkCreateComputePipelines(c->device, VK_NULL_HANDLE, 1, &ci, NULL, &WM.pipe);
+    vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)WM.pipe, "vk_memory: the write-back merge");
     vkDestroyShaderModule(c->device, m, NULL);
     if (res != VK_SUCCESS) goto fail;
     if (!(WM.dok = diff_init(c))) rt_log("mem: the write-back by difference could not be created: large ranges stay copies");
