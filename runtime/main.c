@@ -839,6 +839,8 @@ static int main_run(int argc, char **argv) {
             rt_log("console: QuickEdit off; closing the console ends the game as its window does");
         mem_start_note(0);
         stderr_log_start();
+        char ts_note[320];
+        if (plat_thread_stack_note(ts_note, sizeof ts_note, 0)) rt_log("platform: %s", ts_note);
         session_summary_start();
         hang_watch_start();
         cfg.boot = cfg.seconds > 0;

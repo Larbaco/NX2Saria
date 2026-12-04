@@ -1880,6 +1880,9 @@ Linux".
   its writes are dropped, as at /dev/null. `sl_fd` stays -1, so `stderr_log_end()` writes no count for a reading that
   never happened.
 - After the end line nothing is logged (`sl_ended`); the reader returns at its next wake.
+- The reader asks for 64 KiB of stack. Until `runtime/platform/linux.c` `plat_thread_new_ex()` added the static TLS to
+  it, glibc left it a few KiB next to the game's 58 KiB of TLS, or refused the thread: on 0.28.0 a Linux player's every
+  start ended at 0 s in `sl_drain()`, writing below the stack.
 
 ### `stderr_log_end()`
 
