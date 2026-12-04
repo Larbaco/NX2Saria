@@ -225,6 +225,28 @@ def native_compiler(lock):
             [windres, '--target=x86_64-w64-mingw32'])
 
 
+def check_fast_clang(lock):
+    if not lock.get('fast_repo'):
+        return
+    import make_game
+    msys = Layout(root=MAIN_ROOT / 'toolchain' / 'launcher-msys').msys
+    fast = msys.parent / 'clang64' / 'bin' / 'clang.exe'
+    if not fast.is_file():
+        sys.exit(f'{fast} is missing, though the toolchain lock has CLANG64\'s clang')
+    if os.name == 'nt':
+        clang, _, env, _ = make_game.toolchain(msys)
+        ok, why = make_game.fast_choice(fast, clang, env, make_game.windows_system_folder())
+        if not ok:
+            sys.exit(f'CLANG64\'s clang of the toolchain lock cannot compile the lifted code: {why}')
+        say('CLANG64 clang: the DLLs it loads are all in the lock\'s packages, and it reports UCRT64\'s version')
+        return
+    missing = make_game.missing_dlls(fast)
+    if missing:
+        sys.exit('CLANG64\'s clang of the toolchain lock cannot start: '
+                 + '; '.join(f'{name} (loaded by {by}) is in none of its packages' for name, by in missing.items()))
+    say('CLANG64 clang: the DLLs it loads are all in the lock\'s packages (it runs only on Windows)')
+
+
 def build_runtime_lib(folder, ver, out, wine):
     msys = Layout(root=MAIN_ROOT / 'toolchain' / 'launcher-msys').msys
     app = folder / 'app' / ver
@@ -382,6 +404,7 @@ def main():
     build_python(folder / 'python')
     python_texts(folder, ver)
     cc, windres = native_compiler(lock)
+    check_fast_clang(lock)
     build_runtime_lib(folder, ver, out, a.wine)
     stub, setup_stub = build_native(out / 'native', cc, windres)
     shutil.copy2(stub, folder / 'NX2Saria.exe')

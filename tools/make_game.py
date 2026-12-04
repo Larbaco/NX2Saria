@@ -1,9 +1,11 @@
 import argparse
 import collections
 import concurrent.futures
+import contextlib
 import errno
 import hashlib
 import json
+import mmap
 import os
 import re
 import shutil
@@ -62,6 +64,17 @@ else:
     LINK_LIBS = ['-lvulkan', '-lSDL3', '-lopus', '-lvpx', '-ldav1d', '-lzstd', '-l:libstdc++.a', '-latomic',
                  '-lm', '-lpthread', '-ldl']
 SYSTEM_DLLS_SKIP = {'vulkan-1.dll'}
+WINDOWS_DLLS = {'advapi32.dll', 'bcrypt.dll', 'cfgmgr32.dll', 'comctl32.dll', 'comdlg32.dll', 'crypt32.dll',
+                'dbghelp.dll', 'dwmapi.dll', 'gdi32.dll', 'imagehlp.dll', 'imm32.dll', 'iphlpapi.dll', 'kernel32.dll',
+                'kernelbase.dll', 'msvcrt.dll', 'mswsock.dll', 'ncrypt.dll', 'normaliz.dll', 'ntdll.dll', 'ole32.dll',
+                'oleaut32.dll', 'powrprof.dll', 'psapi.dll', 'rpcrt4.dll', 'secur32.dll', 'setupapi.dll',
+                'shell32.dll', 'shlwapi.dll', 'sspicli.dll', 'ucrtbase.dll', 'user32.dll', 'userenv.dll',
+                'uxtheme.dll', 'version.dll', 'winmm.dll', 'wintrust.dll', 'ws2_32.dll'}
+API_SET_PREFIXES = ('api-ms-win-', 'ext-ms-')
+SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SEM_NOOPENFILEERRORBOX = 0x0001, 0x0002, 0x8000
+CLANG_PROBE_S = 60
+EXIT_CAUSES = {0xC0000135: 'a DLL it loads is missing', 0xC0000139: 'a DLL it loads lacks a function it calls',
+               0xC000007B: 'a DLL it loads is not a 64-bit Windows DLL', 0xC0000005: 'it crashed'}
 EXE_NAME = 'ocarina.exe' if WIN else 'ocarina'
 XLATE_NAME = 'nx2navi_xlate.exe' if WIN else 'nx2navi_xlate'
 GENERATED_HEADERS = ('layout.h', 'patches.h', 'romfs_config.h')
@@ -588,28 +601,34 @@ def kit_version():
 
 
 def pe_imports(path):
-    d = Path(path).read_bytes()
-    pe = struct.unpack_from('<I', d, 0x3C)[0]
-    nsec, opt = struct.unpack_from('<H', d, pe + 6)[0], struct.unpack_from('<H', d, pe + 20)[0]
-    sec = pe + 24 + opt
-    rva = struct.unpack_from('<I', d, pe + 24 + 120)[0]
+    with open(path, 'rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as d:
+        if d[:2] != b'MZ':
+            raise ValueError(f'{path} is not a PE file')
+        pe = struct.unpack_from('<I', d, 0x3C)[0]
+        if d[pe:pe + 4] != b'PE\0\0':
+            raise ValueError(f'{path} is not a PE file')
+        nsec, opt = struct.unpack_from('<H', d, pe + 6)[0], struct.unpack_from('<H', d, pe + 20)[0]
+        sec = pe + 24 + opt
+        rva = struct.unpack_from('<I', d, pe + 24 + 120)[0]
 
-    def off(r):
-        for i in range(nsec):
-            va, vs, raw = (struct.unpack_from('<I', d, sec + 40 * i + k)[0] for k in (12, 8, 20))
-            if va <= r < va + max(vs, 1):
-                return r - va + raw
-        return None
+        def off(r):
+            for i in range(nsec):
+                va, vs, raw = (struct.unpack_from('<I', d, sec + 40 * i + k)[0] for k in (12, 8, 20))
+                if va <= r < va + max(vs, 1):
+                    return r - va + raw
+            return None
 
-    names, at = [], off(rva) if rva else None
-    while at is not None:
-        name_rva = struct.unpack_from('<I', d, at + 12)[0]
-        if not name_rva:
-            break
-        o = off(name_rva)
-        names.append(d[o:d.index(b'\0', o)].decode('ascii').lower())
-        at += 20
-    return names
+        names, at = [], off(rva) if rva else None
+        while at is not None:
+            name_rva = struct.unpack_from('<I', d, at + 12)[0]
+            if not name_rva:
+                break
+            o = off(name_rva)
+            if o is None:
+                raise ValueError(f'{path}: an imported DLL\'s name lies outside the sections')
+            names.append(d[o:d.find(b'\0', o)].decode('ascii').lower())
+            at += 20
+        return names
 
 
 def copy_if_changed(src, dst):
@@ -1326,23 +1345,104 @@ def cpu_level(clang, env):
     return 3 if CPU_V3 <= have else 2 if CPU_V2 <= have else 0
 
 
-def clang_ident(clang, env):
+@contextlib.contextmanager
+def no_error_dialogs():
+    if not WIN:
+        yield
+        return
+    import ctypes
+    k32 = ctypes.WinDLL('kernel32')
+    old = k32.GetErrorMode()
+    k32.SetErrorMode(old | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX)
     try:
-        p = subprocess.run([str(clang), '--version'], capture_output=True, text=True, env=env, errors='replace')
-    except OSError:
-        return None
+        yield
+    finally:
+        k32.SetErrorMode(old)
+
+
+def exit_cause(code):
+    if code < 0 and not WIN:
+        return f'signal {-code}'
+    if code < 0:
+        code &= 0xFFFFFFFF
+    if code > 0xFFFF:
+        cause = EXIT_CAUSES.get(code)
+        return f'exit 0x{code:08X}' + (f', {cause}' if cause else '')
+    return f'exit {code}'
+
+
+def clang_ident(clang, env):
+    name = Path(clang).name
+    try:
+        with no_error_dialogs():
+            p = subprocess.run([str(clang), '--version'], capture_output=True, text=True, env=env, errors='replace',
+                               timeout=CLANG_PROBE_S)
+    except subprocess.TimeoutExpired:
+        return None, f'{name} gave no answer to --version in {CLANG_PROBE_S} s'
+    except OSError as e:
+        return None, f'{name} did not start: {e.strerror or e}'
     v, t = re.search(r'clang version (\S+)', p.stdout), re.search(r'^Target: (\S+)', p.stdout, re.M)
-    return (v.group(1), t.group(1)) if p.returncode == 0 and v and t else None
+    if p.returncode == 0 and v and t:
+        return (v.group(1), t.group(1)), ''
+    if p.returncode:
+        return None, f'{name} --version: {exit_cause(p.returncode)}'
+    return None, f'{name} --version named no version and target'
+
+
+def system_dll(name, system=None):
+    if name.startswith(API_SET_PREFIXES):
+        return True
+    if system is not None:
+        return (Path(system) / name).is_file()
+    return name in WINDOWS_DLLS
+
+
+def missing_dlls(exe, system=None):
+    exe = Path(exe)
+    here = {p.name.lower(): p for p in exe.parent.iterdir() if p.suffix.lower() == '.dll'}
+    missing, seen, todo = {}, set(), [exe]
+    while todo:
+        f = todo.pop()
+        for name in pe_imports(f):
+            if name in here:
+                if name not in seen:
+                    seen.add(name)
+                    todo.append(here[name])
+            elif not system_dll(name, system):
+                missing.setdefault(name, f.name)
+    return missing
+
+
+def windows_system_folder():
+    return Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32' if WIN else None
+
+
+def fast_choice(fast, clang, env, system=None):
+    fast = Path(fast)
+    try:
+        missing = missing_dlls(fast, system)
+    except (OSError, ValueError, struct.error):
+        missing = {}
+    if missing:
+        return None, '; '.join(f'{name} (loaded by {by}) is not in {fast.parent}' for name, by in missing.items())
+    mine, why = clang_ident(clang, env)
+    if not mine:
+        return None, f'UCRT64\'s clang named no version ({why})'
+    theirs, why = clang_ident(fast, env)
+    if not theirs:
+        return None, why
+    if theirs != mine:
+        return None, f'it reports clang {theirs[0]} for {theirs[1]}, UCRT64\'s clang {mine[0]} for {mine[1]}'
+    return fast, ''
 
 
 def fast_clang(msys, clang, env):
     if not WIN:
-        return None
+        return None, ''
     fast = Path(msys).parent / 'clang64' / 'bin' / 'clang.exe'
     if not fast.is_file():
-        return None
-    mine = clang_ident(clang, env)
-    return fast if mine and clang_ident(fast, env) == mine else None
+        return None, f'{fast} is not there'
+    return fast_choice(fast, clang, env, windows_system_folder())
 
 
 PGO_NAME = 'pgo-v111.profdata'
@@ -1972,9 +2072,11 @@ def step_compile(out, cache_dir, msys, jobs, romfs_job=None, update=False):
     else:
         say(f'  the lifted code is built for {f"x86-64-v{level}" if level else "generic x86-64"}, as the objects kept '
             f'from before this update were (Rebuild the Game compiles it for this processor\'s level)')
-    fast = fast_clang(msys, clang, env)
+    fast, why = fast_clang(msys, clang, env)
     if fast:
         say(f'  the lifted code compiles with {fast}')
+    elif why:
+        say(f'  CLANG64\'s clang is not used, the lifted code compiles with UCRT64\'s: {why}')
     vulkan = vulkan_headers(clang, env)
     if vulkan:
         say(f'  the Vulkan headers come from {vulkan[1]}')
