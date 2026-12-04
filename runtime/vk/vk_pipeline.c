@@ -2619,6 +2619,7 @@ static int spirv_mark_list_test(const char *list) {
 static void module_keep(uint64_t h, const uint32_t *w, uint64_t words) {
     static volatile int32_t kept;
     const char *log = rt_log_path();
+    if (!log && P.cache_path[0]) log = P.cache_path;
     const char *sep = log ? plat_last_sep(log) : NULL;
     if (!sep || plat_inc32(&kept) > MODULES_KEPT) return;
     char dir[PLAT_PATH_MAX], path[PLAT_PATH_MAX + 40];
