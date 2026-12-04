@@ -99,12 +99,14 @@ int vk_meshfb_init(void) {
                                                 .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main"},
                                       .layout = M.layout};
     VkResult res = vkCreateComputePipelines(c->device, VK_NULL_HANDLE, 1, &ci, NULL, &M.scan);
+    vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)M.scan, "vk_mesh_fb: scan");
     vkDestroyShaderModule(c->device, m, NULL);
     if (res != VK_SUCCESS) goto fail;
     mi.codeSize = sizeof meshfb_clamp_spv, mi.pCode = meshfb_clamp_spv, m = VK_NULL_HANDLE;
     if (vkCreateShaderModule(c->device, &mi, NULL, &m) != VK_SUCCESS) goto fail;
     ci.stage.module = m;
     res = vkCreateComputePipelines(c->device, VK_NULL_HANDLE, 1, &ci, NULL, &M.clamp);
+    vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)M.clamp, "vk_mesh_fb: clamp");
     vkDestroyShaderModule(c->device, m, NULL);
     if (res != VK_SUCCESS) goto fail;
     rt_log("vk: mesh fallback: %llu MiB for task payloads, %llu MiB for mesh output (mesh_fallback_mb = %llu)",

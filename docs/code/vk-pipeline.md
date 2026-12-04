@@ -991,6 +991,13 @@ Where a shader's translation came from (`gfx_shader_origin`), for the log.
 The shaders of the pipeline this thread builds, for the crash notes (`runtime/platform/platform.h`
 `plat_crash_context()`): the first 8 bytes of each cache key, as `runtime/gfx/gfx_shader.c` names its cache files.
 
+### `pipe_name()`
+
+Under the validation layer, a pipeline just made (`pipe_create_in()`, the library links) is named by what
+`crash_note()` recorded for it on this thread (`crash_buf`, without "building "), through `runtime/vk/vk_device.c`
+`vk_debug_name()`. The mesh emulation's compute pipelines (`emu_compute()`) and the upscaler libraries' pipelines
+(`foreign_one()`) get fixed names.
+
 ### `binding_span()`
 
 One past the highest binding a shader uses (1 with no resources: binding 0 is the support buffer).
@@ -3161,7 +3168,9 @@ the disk each) ran on the present thread, and the render thread waited for it to
 ### `vk_pipeline_shutdown()`
 
 Stops the background builders (`lb_stop()`), drains the workers (`workers_drain()`: jobs point at layouts and Pipe
-entries freed here), saves, and destroys the pipelines, stage libraries, layouts and caches. The caches go under
+entries freed here), saves, and destroys the pipelines, stage libraries, the mesh emulation's entries (`emu_ents`),
+layouts and caches. The emulation's entries were left before: their compute pipelines outlived the device, and an
+entry keyed by a layout pointer could be found again after a new init. The caches go under
 `save_lock`: not while the autosave thread copies one.
 
 ### Self-test

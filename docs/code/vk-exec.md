@@ -1573,6 +1573,28 @@ starts, and `create_instance` calls it for the other modes. Every call happens b
 - The swapchain colour space extension (HDR10 surface formats) when HDR is armed, not wanted: the menu switches HDR on
   during the run (`runtime/vk/vk_hdr.c`), and the extensions are fixed here.
 
+### `debug_cb()`, `vk_validation_counts_log()`, `vk_debug_name()`
+
+With `NX2SARIA_VK_VALIDATION=1` and the layer installed, the messenger's messages go to the log by kind (VUID, or the
+message id). The first 10 of each kind (`VAL_PER_KIND`) are logged, then only counted, and 2,000 in all at most. One
+line at the start says so.
+- **Why per kind:** with one limit for the whole session (500 until now), a layer older than an extension the game
+  turns on used it up during the boot's pipelines. On the bench (layer 1.3.275, 2026-12-04), 496 of the 500 were the
+  layer not knowing maximal reconvergence (`VUID-VkShaderModuleCreateInfo-pCode-08741` and `-08737`, execution mode
+  6023), so nothing it said about draws reached the log.
+- **The counts:** `vk_validation_counts_log()` writes them once per process, sorted, up to 32 kinds: count, name, id
+  and errors. It runs:
+  - at the teardown after `vkDestroyDevice()` (`destroy_all()`), so the objects left undestroyed (`05137`) are in it;
+  - at the game's exit (`runtime/gfx/gfx_present.c`), since a game session does not run the teardown;
+  - as a fatal note, with a try-lock, since a fault can come from inside the layer.
+- **`vk_debug_name()`:** with the messenger on, names an object (`vkSetDebugUtilsObjectNameEXT`) so the layer's messages
+  say what it is. Without validation it does nothing.
+  - Every pipeline the runtime makes is named: `runtime/vk/vk_pipeline.c` `pipe_name()` from what `crash_note()`
+    recorded, the upscaler libraries' pipelines, and a fixed label in `vk_astc.c`, `vk_fsr3.c`, `vk_fsr3fg.c`,
+    `vk_tonemap.c`, `vk_contact.c`, `vk_hdr.c`, `vk_fsr.c`, `vk_dlaa.c`, `vk_aa.c`, `vk_color.c`, `vk_mesh_fb.c`,
+    `vk_memory.c` and `vk_exec_draw.c`.
+  - It is there to say which pipeline the probes leave undestroyed.
+
 ### `missing_required()`
 
 Name of the first missing required extension, or NULL.
@@ -1866,6 +1888,16 @@ What `runtime/vk/vk_device.c` `mesa_submit_thread()` does with `MESA_VK_ENABLE_S
 game's mark and `NX2SARIA_SUBMIT_THREAD`: `SUBMIT_THREAD_CLEAR` takes out a variable and mark left by the game before a
 restart (or a mark alone), `SUBMIT_THREAD_SET` sets both; `why` is the reason the log gives. `tests/submit_thread_check.py`
 checks it.
+
+## `runtime/vk/vk_val_count.h`
+
+### `val_count_add()`, `val_count_order()`, `val_count_keep()`
+
+The validation messages counted by kind, without Vulkan (`runtime/vk/vk_device.c` `debug_cb()`). A kind is the
+message id with its name (no name: "no id"). Up to `VAL_KINDS` (128) kinds are kept, and messages of a further kind are
+only counted in `uncounted`. `val_count_add()` gives the message's number within its kind (0 when it was not counted),
+`val_count_keep()` whether that number is still logged, and `val_count_order()` the kinds by count, most first.
+`tests/val_count_check.py` checks them.
 
 ## `runtime/vk/vk_caps.c`
 

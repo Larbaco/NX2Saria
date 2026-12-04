@@ -133,6 +133,7 @@ void rt_exit_steps(unsigned what) {
     cheats_exit_log();
     pause_tab_exit_log();
     vk_exec_mfb_batch_exit_log();
+    vk_validation_counts_log();
     char ts_note[320];
     if (plat_thread_stack_note(ts_note, sizeof ts_note, 1)) rt_log("platform: %s", ts_note);
     logq_flush();

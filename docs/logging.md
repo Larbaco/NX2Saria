@@ -67,7 +67,8 @@ aggregated. The ways the runtime does it:
 - Once per session: a static flag beside the call. `vk_pipeline.c` and `vk_exec_xfer.c` each define a local
   `LOG_ONCE(...)` macro for it, `nvn_ext.c` an `ONCE(...)` with the `nvn: ` prefix; `host.h` has no shared one.
 - A count with a cap: `wide_bars.c` `screen_log` (its last line says that later ones are not logged),
-  `vk_texture.c` `log_limited` (16 lines), `vk_device.c` validation messages (500).
+  `vk_texture.c` `log_limited` (16 lines), `vk_device.c` validation messages (10 of each kind, 2,000 in all, then
+  one line of counts by kind at the end).
 - A sum over a period, written as one line every N frames or seconds: the `perf:` windows, `frametime:`, the
   `fsr3fg:` and `fg:` periodic lines, `log:` slow writes.
 - A summary at the end of the run: `frametime: exit`, the stutter map, `log: ... had a personal folder written short`.
@@ -306,6 +307,7 @@ Files are under `runtime/`; the first three by number of lines, `...` when there
 | `version:` | Product and game version, at start | `main.c` |
 | `vi:` | Display service: HDR status and metadata, refresh rate | `ov_gfx.c` |
 | `vk` | Vulkan validation layer messages, no colon | `vk_device.c` |
+| `vk validation:` | With the validation layer: the start line, a kind's last logged message, the counts by kind at the end | `vk_device.c` |
 | `vk:` | Vulkan back end: device, memory, textures, passes, presents | `vk_texture.c`, `vk_exec_draw.c`, `vk_device.c`, ... |
 | `vk caps:` | Vulkan capabilities the runtime chose | `vk_caps.c` |
 | `vk selftest:` | Vulkan self-test | `vk_device.c` |

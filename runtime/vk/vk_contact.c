@@ -66,6 +66,7 @@ static int init(VkCtx *c) {
                                                 .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main"},
                                       .layout = C.layout};
     VkResult r = vkCreateComputePipelines(c->device, VK_NULL_HANDLE, 1, &ci, NULL, &C.pipe);
+    vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)C.pipe, "vk_contact: contact shadows");
     vkDestroyShaderModule(c->device, m, NULL);
     if (r != VK_SUCCESS) {
         rt_log("vk: contact shadows off: their pipeline could not be created");

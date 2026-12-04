@@ -160,6 +160,7 @@ static int pipes_init(void) {
                                                         .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main"},
                                               .layout = P.layout[p]};
             ok = vkCreateComputePipelines(c->device, VK_NULL_HANDLE, 1, &ci, NULL, &P.pipe[p]) == VK_SUCCESS;
+            vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)P.pipe[p], "vk_aa: pass %d", (int)p);
         }
         if (m) vkDestroyShaderModule(c->device, m, NULL);
         if (!ok) rt_log("aa: the %s pipeline could not be created", PIPES[p].name);

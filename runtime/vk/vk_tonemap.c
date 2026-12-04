@@ -95,6 +95,7 @@ static int tm_init(void) {
                                                     .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main"},
                                           .layout = TM.layout};
         ok = vkCreateComputePipelines(c->device, VK_NULL_HANDLE, 1, &ci, NULL, &TM.pipe) == VK_SUCCESS;
+        vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)TM.pipe, "vk_tonemap: the tonemap");
     }
     if (m) vkDestroyShaderModule(c->device, m, NULL);
     rt_log("vk_exec: upscaler stand-in: %s", ok ? "scale and square-decode pass" : "blit (its pass could not be created)");
@@ -119,6 +120,7 @@ static VkPipeline tm_easu(void) {
                                           .layout = TM.layout};
         if (vkCreateComputePipelines(c->device, VK_NULL_HANDLE, 1, &ci, NULL, &TM.easu) != VK_SUCCESS)
             TM.easu = VK_NULL_HANDLE;
+        vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)TM.easu, "vk_tonemap: EASU");
         vkDestroyShaderModule(c->device, m, NULL);
     }
     if (!TM.easu) rt_log("vk_exec: upscaler stand-in: its edge-adaptive pass could not be created; it scales bilinearly");

@@ -47,6 +47,7 @@ static VkPipeline make_pipeline(VkCtx *c, const uint32_t *code, size_t size) {
                                       .layout = F.layout};
     VkPipeline p = VK_NULL_HANDLE;
     if (vkCreateComputePipelines(c->device, VK_NULL_HANDLE, 1, &ci, NULL, &p) != VK_SUCCESS) p = VK_NULL_HANDLE;
+    vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)p, "vk_fsr: a pass");
     vkDestroyShaderModule(c->device, m, NULL);
     return p;
 }

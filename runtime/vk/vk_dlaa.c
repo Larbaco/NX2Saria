@@ -952,6 +952,7 @@ static int mv_init(void) {
                                                 .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main"},
                                       .layout = D.mv_layout};
     VkResult r = vkCreateComputePipelines(c->device, VK_NULL_HANDLE, 1, &ci, NULL, &D.mv_pipe);
+    vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)D.mv_pipe, "vk_dlaa: motion vectors");
     vkDestroyShaderModule(c->device, m, NULL);
     m = VK_NULL_HANDLE;
     if (r != VK_SUCCESS) goto fail;
@@ -1326,6 +1327,7 @@ static int mask_init(void) {
                                                 .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main"},
                                       .layout = R.layout};
     VkResult r = vkCreateComputePipelines(c->device, VK_NULL_HANDLE, 1, &ci, NULL, &R.pipe);
+    vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)R.pipe, "vk_dlaa: R pass");
     vkDestroyShaderModule(c->device, m, NULL);
     m = VK_NULL_HANDLE;
     if (r != VK_SUCCESS) goto fail;
@@ -1866,6 +1868,7 @@ static int sharpen_init(void) {
                                                 .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main"},
                                       .layout = SH.layout};
     VkResult r = vkCreateComputePipelines(c->device, VK_NULL_HANDLE, 1, &ci, NULL, &SH.pipe);
+    vk_debug_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)SH.pipe, "vk_dlaa: sharpening");
     vkDestroyShaderModule(c->device, m, NULL);
     if (r != VK_SUCCESS) {
         rt_log("dlaa: FSR 3.1's second sharpening pass could not be set up");
