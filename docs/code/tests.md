@@ -5895,6 +5895,15 @@ OpReturn (253), OpFunctionEnd (56). `cut_module()` is a module whose last instru
 what a write cut short leaves. The cut cases: not a whole number of words, and a last instruction that runs past the
 end.
 
+## `tests/view_usage_check.py`
+
+Builds and runs `tests/view_usage_check.c` on `runtime/vk/vk_view_usage.h`. `view_usage_without_storage()` must:
+- take `STORAGE` out of a render target's usage for a view in a format that cannot be a storage image, and keep the
+  other usages (sampled, colour attachment, feedback loop);
+- leave alone a view in a storage format, an image without `STORAGE`, and a view that has a usage chained already.
+
+No GPU, any Python.
+
 ## `tests/vk_layers_check.py`
 
 Builds and runs `tests/vk_layers_check.c`: `runtime/vk/vk_layers.h`'s recording programs (by name, library and
