@@ -315,9 +315,9 @@ static uint64_t category_layout(uint64_t cat) {
     return ok_at(holder, 0x88) ? rd64(holder + 0x80) : 0;
 }
 
-static volatile int32_t g_five;
+static volatile int32_t g_five, g_five_again, g_game_again;
 static int g_five_failed, g_five_pending, g_trans = -1;
-enum { FIVE_NOT_SEEN, FIVE_TOOK, FIVE_PUT_BACK, FIVE_ELSEWHERE, FIVE_NO_OFFSET, FIVE_SHAPE };
+enum { FIVE_NOT_SEEN, FIVE_TOOK, FIVE_PUT_BACK, FIVE_ELSEWHERE, FIVE_NO_OFFSET, FIVE_SHAPE, FIVE_ELSEWHERE_BACK };
 static volatile int32_t g_five_state;
 static uint64_t g_five_ms;
 
@@ -335,9 +335,12 @@ static int moved_panes(uint64_t s, uint64_t cats, uint64_t p[PT_MOVED]) {
     return p[4] && p[5];
 }
 
-static void place(const uint64_t p[PT_MOVED], const float x[PT_MOVED]) {
-    for (int i = 0; i < PT_MOVED; i++) memcpy((void *)(uintptr_t)(p[i] + (uint64_t)g_trans), &x[i], 4);
+static void place_some(const uint64_t p[PT_MOVED], const float x[PT_MOVED], int mask) {
+    for (int i = 0; i < PT_MOVED; i++)
+        if (mask >> i & 1) memcpy((void *)(uintptr_t)(p[i] + (uint64_t)g_trans), &x[i], 4);
 }
+
+static void place(const uint64_t p[PT_MOVED], const float x[PT_MOVED]) { place_some(p, x, (1 << PT_MOVED) - 1); }
 
 static int find_trans(const uint64_t p[PT_MOVED]) {
     float words[PT_MOVED][PANE_STRIDE / 4];
@@ -351,6 +354,14 @@ static int find_trans(const uint64_t p[PT_MOVED]) {
                "after the R icon", k == -2 ? "is at more than one place" : "was not found");
     }
     return k >= 0 ? k * 4 : -1;
+}
+
+static void trace_header(const char *what) {
+    static char last[120];
+    static int lines;
+    if (!pause_tab_test("log") || !strcmp(last, what)) return;
+    snprintf(last, sizeof last, "%s", what);
+    if (lines++ < 120) rt_log("pause_tab: header: %s", what);
 }
 
 static void respace(uint64_t s, uint64_t cats, int want) {
@@ -375,27 +386,56 @@ static void respace(uint64_t s, uint64_t cats, int want) {
     for (int i = 0; i < PT_MOVED; i++) x[i] = rdf(p[i] + (uint64_t)g_trans), y[i] = rdf(p[i] + (uint64_t)g_trans + 4);
     int as = pt_spacing(x), ys = fabsf(y[3]) < 0.5f && fabsf(y[5] - 2.0f) < 0.5f;
     uint64_t now = plat_now_ms();
-    if ((as == PT_AS_OTHER || !ys) && !want) return;
-    if (as == PT_AS_OTHER || !ys) {
-        g_five_failed = 1;
-        if (__atomic_load_n(&g_five, __ATOMIC_ACQUIRE)) place(p, PT_GAME_X);
-        __atomic_store_n(&g_five, 0, __ATOMIC_RELEASE);
-        __atomic_store_n(&g_five_state, FIVE_ELSEWHERE, __ATOMIC_RELAXED);
-        rt_log("pause_tab: the header's panes are at x %.1f %.1f %.1f %.1f, L %.1f, R %.1f (y %.1f, %.1f), not where the "
-               "game or this tab puts them: they are left alone and the tab stands after the R icon",
-               (double)x[0], (double)x[1], (double)x[2], (double)x[3], (double)x[4], (double)x[5], (double)y[3],
-               (double)y[5]);
-        return;
-    }
-    if (want && as == PT_AS_GAME) {
-        place(p, PT_FIVE_X);
-        g_five_pending = 1, g_five_ms = now;
-        if (said++ < 8) rt_log("pause_tab: the header's categories moved to make room for a fifth (x -840, -420, 0, 420; L and R at -1100 and 1100)");
-    } else if (!want && as == PT_AS_FIVE) {
-        place(p, PT_GAME_X);
+    char seen[120];
+    snprintf(seen, sizeof seen, "x %.1f %.1f %.1f %.1f, L %.1f, R %.1f (the fourth %s)", (double)x[0], (double)x[1],
+             (double)x[2], (double)x[3], (double)x[4], (double)x[5], want ? "shown" : "hidden");
+    trace_header(seen);
+    if (!want) {
+        int ours = pt_at(x, PT_FIVE_X);
+        if (!ours || !ys) return;
+        place_some(p, PT_GAME_X, ours);
         g_five_pending = 0;
         __atomic_store_n(&g_five, 0, __ATOMIC_RELEASE);
-        if (said++ < 8) rt_log("pause_tab: the header's categories back where the game puts them (the Minus menu's header)");
+        if (as == PT_AS_FIVE) {
+            if (said++ < 8) rt_log("pause_tab: the header's categories back where the game puts them (the Minus menu's header)");
+            return;
+        }
+        static int lines;
+        __atomic_add_fetch(&g_game_again, 1, __ATOMIC_RELAXED);
+        if (lines++ < 16)
+            rt_log("pause_tab: with the fourth category hidden (the Minus menu's header) %d of the header's six panes were "
+                   "still in five places (mask %#x: x %.1f %.1f %.1f %.1f, L %.1f, R %.1f): these put back where the game "
+                   "puts them, the others left where the game has them", __builtin_popcount((unsigned)ours), ours,
+                   (double)x[0], (double)x[1], (double)x[2], (double)x[3], (double)x[4], (double)x[5]);
+        return;
+    }
+    if (as == PT_AS_OTHER || !ys) {
+        int five = __atomic_load_n(&g_five, __ATOMIC_ACQUIRE);
+        g_five_failed = 1;
+        if (five) place(p, PT_GAME_X);
+        __atomic_store_n(&g_five, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_five_state, five ? FIVE_ELSEWHERE_BACK : FIVE_ELSEWHERE, __ATOMIC_RELAXED);
+        rt_log("pause_tab: the header's panes are at x %.1f %.1f %.1f %.1f, L %.1f, R %.1f (y %.1f, %.1f), not where the "
+               "game or this tab puts them: %s, and the tab stands after the R icon for the rest of the session",
+               (double)x[0], (double)x[1], (double)x[2], (double)x[3], (double)x[4], (double)x[5], (double)y[3],
+               (double)y[5], five ? "all six put back where the game puts them" : "they are left alone");
+        return;
+    }
+    if (as == PT_AS_MIXED) {
+        static int lines;
+        int back = pt_at(x, PT_GAME_X);
+        __atomic_add_fetch(&g_five_again, 1, __ATOMIC_RELAXED);
+        if (lines++ < 16)
+            rt_log("pause_tab: with the fourth category shown %d of the header's six panes were back where the game puts "
+                   "them (mask %#x: x %.1f %.1f %.1f %.1f, L %.1f, R %.1f): the five places set again",
+                   __builtin_popcount((unsigned)back), back, (double)x[0], (double)x[1], (double)x[2], (double)x[3],
+                   (double)x[4], (double)x[5]);
+    }
+    if (as != PT_AS_FIVE) {
+        place(p, PT_FIVE_X);
+        g_five_pending = 1, g_five_ms = now;
+        if (as == PT_AS_GAME && said++ < 8)
+            rt_log("pause_tab: the header's categories moved to make room for a fifth (x -840, -420, 0, 420; L and R at -1100 and 1100)");
     }
     if (g_five_pending && now - g_five_ms > 150) {
         PtBox b;
@@ -620,17 +660,21 @@ void pause_tab_exit_log(void) {
     static const char *const header[] = {
         "never shown", "in five places", "put back (the new places did not take)",
         "left alone (its panes not where the game puts them)", "left alone (the panes' own position not found)",
-        "left alone (its panes not the ones this tab knows)"};
+        "left alone (its panes not the ones this tab knows)",
+        "put back where the game puts it (its panes moved elsewhere while in five places)"};
     if (!pause_tab_on()) return;
     int r = __atomic_load_n(&g_opened_r, __ATOMIC_RELAXED), c = __atomic_load_n(&g_opened_click, __ATOMIC_RELAXED);
     int st = __atomic_load_n(&g_five_state, __ATOMIC_RELAXED);
-    if (st < 0 || st > FIVE_SHAPE) st = FIVE_NOT_SEEN;
+    if (st < 0 || st > FIVE_ELSEWHERE_BACK) st = FIVE_NOT_SEEN;
     char closed[200];
     int at = 0;
     for (int k = 0; k <= CLOSE_KINDS && at < (int)sizeof closed; k++)
         at += snprintf(closed + at, sizeof closed - (size_t)at, "%s%s %d", k ? ", " : "", k < CLOSE_KINDS ? CLOSE_WHY[k] : "other",
                        __atomic_load_n(&g_closed[k], __ATOMIC_RELAXED));
     rt_log("pause_tab: session: the tab opened %d time(s) (R %d, a click %d); closed by %s; %d Apply with %d change(s); "
-           "More settings %d; the header %s", r + c, r, c, closed, __atomic_load_n(&g_applies, __ATOMIC_RELAXED),
-           __atomic_load_n(&g_changes, __ATOMIC_RELAXED), __atomic_load_n(&g_more_times, __ATOMIC_RELAXED), header[st]);
+           "More settings %d; the header %s; the five places set again %d time(s) after the game put panes back at its "
+           "x; panes left in five places under the Minus menu's header put back %d time(s)", r + c, r, c, closed,
+           __atomic_load_n(&g_applies, __ATOMIC_RELAXED), __atomic_load_n(&g_changes, __ATOMIC_RELAXED),
+           __atomic_load_n(&g_more_times, __ATOMIC_RELAXED), header[st],
+           __atomic_load_n(&g_five_again, __ATOMIC_RELAXED), __atomic_load_n(&g_game_again, __ATOMIC_RELAXED));
 }
