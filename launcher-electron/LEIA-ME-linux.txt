@@ -12,16 +12,40 @@ Como abrir
    selecionar manualmente, escolha a raiz do launcher, que contém
    app e data. O Electron usa o Python e as ferramentas dessa raiz.
 
+Como navegar
+
+- A janela não rola. À esquerda fica o trilho com Início, Saves,
+  Mods, Steam, Personalizar e Configurações. Cada item abre uma
+  seção por vez. Clicar de novo no item aberto volta ao Início.
+  Sem jogo pronto, o trilho mostra só Início e Personalizar.
+- No alto fica Selecionar instalação. Embaixo, a barra fixa mostra
+  o estado do jogo, Recompilar e Jogar em todas as seções, e
+  Cancelar compilação durante uma compilação.
+- Só listas e notas rolam por dentro, como a lista de mods e as
+  notas de atualização. Em janela pequena ou com zoom, o trilho
+  vira só ícones e depois uma faixa no alto.
+- Teclado: Tab e as setas andam entre os controles, Enter abre a
+  seção e leva o foco para dentro dela, Esc volta ao Início.
+- Controle: o direcional anda entre os controles e passa do trilho
+  para a seção, A ativa, B volta ao Início, LB e RB trocam de seção,
+  Start vai para Jogar e o analógico direito rola a seção.
+
 O que testar
 
+- Navegue por todas as seções com o mouse, depois com o teclado e
+  com o controle. Confira que nada fica cortado e que Jogar continua
+  visível. Repita com a janela pequena e com zoom (Ctrl e +).
 - Em Jogar, confira “Abrindo o jogo…”, a ocultação enquanto o jogo
   está aberto e a volta da janela ao fechar o jogo. Repita com a
   opção Ocultar o launcher ao jogar desligada.
-- Em Configurações, escolha Estável e use Buscar atualizações.
+- Em Configurações, escolha Estável. Depois use Buscar atualizações
+  no quadro Atualizações do Início.
   A referência desta rodada é 0.29.0. Como a instalação já está numa
   Prévia mais nova, a tela pode dizer que está atualizada. Troque
   para Prévia e confirme a consulta e as notas quando houver versão
-  mais nova. A busca manual pode pedir até um minuto de intervalo.
+  mais nova. Se a última busca foi há menos de um minuto, a tela
+  mostra o resultado dela, com canal e há quanto tempo foi feita. A
+  busca roda de novo se o canal mudou ou se a última busca falhou.
   Restaure o canal que você quer usar no Tk. O Electron desta rodada
   consulta versões e notas. O Tk continua aplicando as atualizações.
 - Em Saves, exporte para uma pasta separada e confira o ZIP.
