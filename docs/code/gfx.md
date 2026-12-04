@@ -2393,9 +2393,14 @@ word count. `is_decl()` says an opcode is a type, constant or global variable de
   (`runtime/shaders/meshfb_probe_*`, built by glslc) did not have it, and their compute modules broke the rule that the
   memory model needs Shader (`VUID-VkShaderModuleCreateInfo-pCode-08737` under the validation layer, six in the
   `--probe-meshfb` runs). The translator's modules declare Shader themselves.
-- Debug names (`OpName`, `OpMemberName`) are left out: some named what pass 2 removes (the old entry function and its
-  locals in glslc's modules), and a name of an id that no longer exists is an error spirv-val reports.
-  `tests/mesh_cs_shader_check.py` checks both on the probe's programs.
+- Names (`OpName`) go only with the ids pass 2 removes; the others stay.
+  - **Why:** the game's modules converted here stay bit for bit what earlier versions made, so a driver's cache keeps
+    their pipelines across an update. `tests/mesh_fb_identity_check.py` checks this against a reference `mesh_fb.c`
+    (520 of 520 of the bench's translations, against 0.29.0 and 0.30.0-rc.1).
+  - **0.30.0-rc.2** left every name out: the same 520 came out 120 to 250 bytes smaller, each one a module the
+    driver compiled again.
+  - **The probe's programs:** glslc's also name the old entry function's locals, which stay named after it is gone. A
+    driver ignores such names; spirv-val reports them, and `tests/mesh_cs_shader_check.py` allows them.
 
 ### `meshfb_vs()`
 
