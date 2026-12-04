@@ -2510,6 +2510,7 @@ void vk_dlaa_upscaler(VkExec *ex, VkImage out, VkFormat fmt, uint32_t w, uint32_
     static int on = -1;
     if (on < 0) on = rt_knob("DLAA_AT_UPSCALER", "1");
     if (!inputs_on() || !out || fmt != VK_FORMAT_B10G11R11_UFLOAT_PACK32) return;
+    vk_exec_upscaler_wait();
     if (D.armed && !D.gbuf && w >= D.color.width && h >= D.color.height) D.pic_w = w, D.pic_h = h;
     if (D.pre) {
         prebloom_upscaler(ex, out, w, h);

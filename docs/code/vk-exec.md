@@ -2124,8 +2124,8 @@ whose command buffers are not in their part yet.
   (`vk_exec_mesh_run` reads on from it); `rw_ordered` says every earlier chunk of its group is done. `rw_behind`: the
   submitting thread records on past groups whose chunks may not all be done yet (`NX2SARIA_REPLAY_PIPE`); `PW_*` (in
   `RW.pw_*`) say why it waited for them: room for the next group, an op chunks never record, a pass's hooks, an effect
-  that waits for its turn (`vk_exec_turn`), a texture entry, a part split, the submission's end; and the waits that
-  found every group done already. `tfr_lock` guards the target frames (`runtime/vk/vk_target_frames.h`) that several
+  that waits for its turn (`vk_exec_turn`), a texture entry, a part split, the submission's end, the upscaler
+  (`vk_exec_upscaler_wait`); and the waits that found every group done already. `tfr_lock` guards the target frames (`runtime/vk/vk_target_frames.h`) that several
   chunks note at once.
 - `replay_counts`: a chunk's counts are written only by the thread recording it. The submitting thread's other work is
   local until the submission ends. Publishing whole batches avoids contention per draw; a concurrent present can report
@@ -2813,6 +2813,24 @@ Records chunk c with the command pool `pool` (a worker's index; the submitting t
 
 The submitting thread past groups it handed out (RW.pipe): until every chunk of them is done. With `help` (only between
 two ops) it records the chunks no worker took yet itself. Then nothing of them runs beside it any more.
+
+### `vk_exec_upscaler_wait()`, `vk_exec_upscaler_wait_exit_log()`
+
+`runtime/vk/vk_dlaa.c` `vk_dlaa_upscaler()` calls it first, before it reads anything the draws collected. The upscaler is
+entered from the game's dispatch (`runtime/vk/vk_exec_draw.c` `untranslated_dispatch_fallback()`), and a dispatch is a
+`pipe_op()`: with `NX2SARIA_REPLAY_PIPE` (the menu's "Helpers work ahead"), the submitting thread reaches it while the
+workers may still record the groups before it.
+- **What those draws fill:** the per-object motion list (`MQ`: `mvobj_draw()` adds to it under `mo_lock`) and the
+  poses (`runtime/vk/vk_fg_pose.inc`), which `vk_fg_pose_prepare()` and `vk_mvobj_execute()` then read, compact and
+  emit without a lock; and the upscaler's inputs (`vk_dlaa_draw()`).
+- **The race:** a worker's `mo_grow()` could move the list while the upscaler emitted it, giving a freed `MoDraw` and
+  pushes built from a stale `VkPipeInfo`, and the motion pass could miss the draws still being recorded.
+- **The wait:** so it waits for every group out (`group_wait(PW_UPSCALER, 1)`, helping with their chunks) when the
+  calling thread is behind (`vk_exec_behind()`). With `NX2SARIA_REPLAY_PIPE=0`, the default, a group is always done
+  before the ops after it, and this does nothing.
+- **Logging:** the first wait that found a group not done is logged with its time. The exit line gives how often the
+  upscaler came ahead of the workers, how often it had to wait, and the time in all and at most. The start line of the
+  workers with `NX2SARIA_REPLAY_PIPE` says it.
 
 ### `group_put()`
 

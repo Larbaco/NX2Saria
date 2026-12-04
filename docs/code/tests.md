@@ -5809,6 +5809,17 @@ blanked code `extern "C"` reads as `extern " "`. `functions()` returns [(name, b
 defined; `calls()` [(line, enclosing function)] of each call of a callee, its definition's own head and declarations
 left out; `call_offsets()` the offsets of each call of a callee between two places.
 
+## `tests/upscaler_wait_check.py`
+
+Reads `runtime/vk/vk_dlaa.c` and `runtime/vk/vk_exec.c` (no build, no GPU):
+- `vk_dlaa_upscaler()` calls `vk_exec_upscaler_wait()` before it reads `D.` and before `prebloom_upscaler()`,
+  `mv_pass()` or `evaluate()`;
+- the `PW_` kinds and `pw_name` match one for one, with `PW_UPSCALER` named "upscaler";
+- `vk_exec_upscaler_wait()` waits for the groups (`group_wait(PW_UPSCALER, 1)`) when the thread is behind;
+- `pipe_op()` still lets a dispatch go past the workers, which is why the wait is there.
+
+It fails on the source before the wait, with the first three.
+
 ## `tests/usnap_concurrency_check.py`
 
 Builds the real `runtime/vk/vk_usnap.c` concurrency probe (`tests/usnap_concurrency_check.c`) on Linux, with optional
