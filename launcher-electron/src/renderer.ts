@@ -17,7 +17,7 @@ type UdmabufAction = 'apply' | 'remove';
 type InstalledSettings = { game_dir: string; dump: string; channel: 'stable' | 'preview'; auto_check: boolean;
   auto_install: boolean; keep_cache: boolean; warn_low_commit: boolean | null; writable: boolean; uninstall_available: boolean; discord_status: boolean | null; udmabuf_action: UdmabufAction | null; system: string };
 type AutomaticUpdateCheck = 'home' | 'installed' | 'minute';
-type UpdateView = { status: string; version?: string; notes?: string[] };
+type UpdateView = { status: string; version?: string; notes?: string[]; age?: number; channel?: string };
 type BuildAction = 'install' | 'rebuild';
 type RecoveryAction = 'wait' | 'stop' | 'confirm';
 type BuildFeedback = { action: BuildAction; outcome: string; state: Result | null };
@@ -871,16 +871,24 @@ checkUpdatesButton.onclick = async () => {
   updateControls();
   let status = 'unavailable';
   try { status = await window.launcher.checkUpdates(); } catch {}
-  if (selected !== installation || status === 'checking') return;
+  if (selected !== installation || status === 'checking' || status === 'last_result') return;
   checkingUpdates = false;
   updateResult.textContent = tr(updateMessages[status] || updateMessages.unavailable);
   updateControls();
 };
+function lastResultSuffix(update: UpdateView) {
+  if (update.age === undefined) return '';
+  const age = update.age < 60 ? tr("{value1} s atrás", { value1: update.age }) : tr("{value1} min atrás", { value1: Math.floor(update.age / 60) });
+  const channel = update.channel === 'preview' ? tr("Prévia") : tr("Estável");
+  return ' ' + tr("Último resultado: canal {value1}, {value2}.", { value1: channel, value2: age });
+}
+
 function showUpdate(update: UpdateView, open: boolean) {
-  availableUpdate = update.status === 'available' ? update : null;
+  availableUpdate = update.status === 'available' ? { status: update.status, version: update.version, notes: update.notes } : null;
   updateOpened = Boolean(availableUpdate && open);
-  updateResult.textContent = update.status === 'available'
-    ? tr("Versão {value1} disponível", { value1: update.version }) : tr(updateMessages[update.status] || updateMessages.unavailable);
+  updateResult.textContent = (update.status === 'available'
+    ? tr("Versão {value1} disponível", { value1: update.version }) : tr(updateMessages[update.status] || updateMessages.unavailable))
+    + lastResultSuffix(update);
   updateNotes.textContent = update.notes?.join('\n') ?? '';
   updateNotes.hidden = !open || !updateNotes.textContent;
   updateControls();

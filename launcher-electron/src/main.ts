@@ -9,7 +9,7 @@ import { parseModAction, parseModsPage } from './mods-protocol';
 import { parseCrashOffer, parseReportsView, readReportPreview, readWorkerBytes } from './reports-protocol';
 import { parseInspection, type Inspection } from './inspection';
 import { openWorker, WorkerRequestError, type WorkerClient } from './worker-client';
-import { parsePlayResult, type PlayResult } from './worker-protocol';
+import { parsePlayResult, parseUpdateCheck, type PlayResult } from './worker-protocol';
 import { defaultRoots, discoverRoot, explicitLauncherRoot, findDefaultRoot, registeredWindowsRoots, type DiscoverySource } from './discovery';
 import { InstallationRuntimeError, runtimePaths } from './runtime-paths';
 import { createDevelopmentLog, type DevelopmentLog } from './dev-log';
@@ -897,14 +897,22 @@ app.whenReady().then(() => {
         worker.handshake.lock !== 'held' || !state || state.job_marker_present) return 'unavailable';
     if (automatic !== undefined && automatic !== 'home' && automatic !== 'installed' && automatic !== 'minute') return 'unavailable';
     let status = 'unavailable';
+    let detail = '';
     try {
       const active = worker;
       const response = await active.request('check_updates', { automatic });
       if (worker === active && (response?.status === 'checking' || response?.status === 'recent_check' || response?.status === 'idle')) {
         status = response.status;
+      } else if (worker === active && response?.status === 'last_result') {
+        const age = response.age;
+        const view = { ...parseUpdateCheck(response.update), age: Number.isSafeInteger(age) && age >= 0 && age < 3600 ? age : 0,
+          channel: response.channel === 'preview' ? 'preview' : 'stable' };
+        status = 'last_result';
+        detail = ` age=${view.age} channel=${view.channel} result=${view.status}`;
+        if (!window.isDestroyed()) window.webContents.send('update-checked', view);
       }
     } catch {}
-    if (!automatic || status === 'checking') log?.write('update', `check request=${status}`);
+    if (!automatic || status === 'checking') log?.write('update', `check request=${status}${detail}`);
     return status;
   });
   ipcMain.handle('play', async event => {

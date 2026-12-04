@@ -727,6 +727,7 @@ def main(argv=None):
         check_started = None
         check_started_at = 0.0
         check_channel = None
+        last_check = None
         home_check_started = False
         steam_result = {'status': 'idle'}
         background_image = None
@@ -751,6 +752,7 @@ def main(argv=None):
             if check and check.finished is not None and not disconnected:
                 update = checked_update(ctx, check, counts, check_channel)
                 check = None
+                last_check = (update, time.monotonic(), check_channel)
                 sequence += 1
                 emit({'event': 'update_checked', 'sequence': sequence, 'session': 0, 'update': update})
             if recovery_poll is not None and time.monotonic() >= recovery_poll and not disconnected:
@@ -1447,6 +1449,7 @@ def main(argv=None):
                     continue
                 now = time.time()
                 last = max(ctx.settings['last_check'], check_started_at)
+                extra = {}
                 game = ctx.settings['game_dir']
                 if lock_state != 'held' or job or build_recovery.blocked(layout):
                     status = 'unavailable'
@@ -1462,9 +1465,28 @@ def main(argv=None):
                     status = 'idle'
                 elif automatic == 'minute' and now - last < jobs.RECHECK:
                     status = 'idle'
-                elif not automatic and check_started is not None and time.monotonic() - check_started < jobs.FORCED_CHECK_PAUSE:
+                elif (not automatic and check_started is not None and
+                      time.monotonic() - check_started < jobs.FORCED_CHECK_PAUSE and
+                      check_channel == ctx.settings['channel'] and
+                      not (last_check is not None and last_check[0]['status'] == 'failed')):
                     status = 'recent_check'
+                    if last_check is not None and last_check[2] == check_channel:
+                        age = int(time.monotonic() - last_check[1])
+                        status = 'last_result'
+                        extra = {'update': last_check[0], 'age': age, 'channel': check_channel}
+                        action_log(ctx, counts, 'check', f'manual within pause: showing last result age={age}s '
+                                   f'channel={check_channel} status={last_check[0]["status"]}')
+                    else:
+                        action_log(ctx, counts, 'check', 'manual within pause: no last result')
                 else:
+                    if (not automatic and check_started is not None and
+                            time.monotonic() - check_started < jobs.FORCED_CHECK_PAUSE):
+                        if check_channel != ctx.settings['channel']:
+                            action_log(ctx, counts, 'check', f'manual within pause: channel changed '
+                                       f'{check_channel}->{ctx.settings["channel"]}, checking')
+                        else:
+                            action_log(ctx, counts, 'check', f'manual within pause: last result failed '
+                                       f'age={int(time.monotonic() - last_check[1])}s channel={check_channel}, checking')
                     if automatic in ('home', 'installed'):
                         home_check_started = True
                     check_started = time.monotonic()
@@ -1473,7 +1495,7 @@ def main(argv=None):
                     action_log(ctx, counts, 'check', f'started automatic={automatic}' if automatic else 'started')
                     check = jobs.CheckJob(ctx).start()
                     status = 'checking'
-                emit({'id': request['id'], 'result': {'status': status}})
+                emit({'id': request['id'], 'result': {'status': status, **extra}})
             elif request.get('method') == 'recover_build':
                 action = request.get('action')
                 if lock_state != 'held' or run or job or pending or action not in ('wait', 'stop', 'confirm'):

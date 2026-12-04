@@ -494,13 +494,18 @@ class WorkerTest(unittest.TestCase):
                     'notes': '## Release Notes\n- One synthetic change\n[Read more](https://example.test/)\n- Symbols '
                              + '🚀' * 400}
         requests = []
-        requested, release = threading.Event(), threading.Event()
+        requested, release, failing = threading.Event(), threading.Event(), threading.Event()
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 requests.append(self.path)
                 requested.set()
                 release.wait(5)
+                if failing.is_set():
+                    self.send_response(500)
+                    self.send_header('Content-Length', '0')
+                    self.end_headers()
+                    return
                 body = json.dumps(manifest).encode()
                 self.send_response(200)
                 self.send_header('Content-Length', str(len(body)))
@@ -551,13 +556,32 @@ class WorkerTest(unittest.TestCase):
                 self.assertEqual(event['event'], 'update_checked')
                 self.assertEqual(event['update'], {'status': 'available', 'version': '999.0.0',
                                                   'notes': ['Release Notes', 'One synthetic change', 'Symbols ' + '🚀' * 252]})
-                self.assertEqual(request(5, 'check_updates')['status'], 'recent_check')
+                shown = request(5, 'check_updates')
+                self.assertEqual(shown['status'], 'last_result')
+                self.assertEqual(shown['update'], event['update'])
+                self.assertEqual(shown['channel'], 'preview')
+                self.assertIn(shown['age'], range(0, 5))
+                self.assertEqual(request(6, 'first_run_preference', key='channel', value='stable'),
+                                 {'key': 'channel', 'value': 'stable'})
+                self.assertEqual(request(7, 'check_updates')['status'], 'checking')
+                event = frames.get(timeout=5)
+                self.assertEqual(event['event'], 'update_checked')
+                self.assertEqual(event['update']['status'], 'available')
+                self.assertEqual(request(9, 'check_updates', automatic='minute')['status'], 'idle')
+                failing.set()
+                self.assertEqual(request(10, 'first_run_preference', key='channel', value='preview'),
+                                 {'key': 'channel', 'value': 'preview'})
+                self.assertEqual(request(11, 'check_updates')['status'], 'checking')
+                self.assertEqual(frames.get(timeout=5)['update'], {'status': 'failed'})
+                self.assertEqual(request(12, 'check_updates')['status'], 'checking')
+                self.assertEqual(frames.get(timeout=5)['update'], {'status': 'failed'})
                 worker.stdin.close()
                 self.assertEqual(worker.wait(timeout=10), 0)
             finally:
                 release.set()
                 server.shutdown()
-        self.assertEqual(requests, ['/manifest.json'])
+        self.assertEqual(set(requests), {'/manifest.json'})
+        self.assertGreaterEqual(len(requests), 4)
         self.assertEqual((staged / 'payload').read_text(), 'keep')
         self.assertEqual((self.root / 'app' / 'current.txt').read_text(), '0.0.1')
         active = json.loads(settings.read_text())
@@ -566,6 +590,11 @@ class WorkerTest(unittest.TestCase):
                                   'last_seen': '999.0.0'})
         log = (data / 'logs' / 'launcher.log').read_text()
         self.assertIn('worker: check result=available version=999.0.0 notes=3', log)
+        self.assertRegex(log, r'worker: check manual within pause: showing last result age=[0-4]s '
+                              r'channel=preview status=available')
+        self.assertIn('worker: check manual within pause: channel changed preview->stable, checking', log)
+        self.assertRegex(log, r'worker: check manual within pause: last result failed age=[0-4]s '
+                              r'channel=preview, checking')
 
     def test_save_export_uses_existing_format_and_preserves_preferences(self):
         from launcher import saves

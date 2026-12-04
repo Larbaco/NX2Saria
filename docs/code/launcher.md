@@ -4060,6 +4060,23 @@ escaped frame stays within the pipe limit. The Electron client applies that limi
 frames even when the pipe delivers part of one frame and another frame together. A response from an earlier channel
 is discarded if the channel changes. The check event is independent of game and build sessions.
 
+The worker keeps the last finished check (its result, when it ended and its channel). A manual
+`check_updates` inside `FORCED_CHECK_PAUSE` of the last start no longer answers `recent_check`
+when that result exists and the channel is still the one it ran for: it answers `last_result`
+with the result, its age in whole seconds and the channel, and logs `worker: check manual within
+pause: showing last result age=9s channel=preview status=available`. When the channel changed
+since the check started, the manual check runs for real and logs `worker: check manual within
+pause: channel changed preview->stable, checking`. A check still running keeps answering
+`checking`. A last result that `failed` releases the manual check like a channel change and logs
+`worker: check manual within pause: last result failed age=9s channel=preview, checking`.
+`recent_check` stays only for a pause with no result kept (`worker: check manual
+within pause: no last result`). `launcher-electron/src/main.ts` turns `last_result` into an
+`update-checked` event carrying the result with `age` and `channel`, returns `last_result` to
+the window and logs `electron: update check request=last_result age=9 channel=preview
+result=available`. `launcher-electron/src/renderer.ts` `showUpdate()` appends the channel and the
+age ("Last result: Preview channel, 9 s ago.") only when the event has an age, and keeps the
+stored available update without it.
+
 
 `export_save()` keeps the existing ZIP writer and the selected destination. The protocol
 returns the generated filename, file count and whether there are diagnostic attachments.
