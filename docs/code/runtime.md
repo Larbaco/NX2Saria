@@ -264,7 +264,10 @@ address and the word below the module dispatch to nothing.
 
 The memory SVCs without modules: heap, physical memory in the alias region, a stack move, QueryMemory, GetInfo. The
 over-limit request is one page more than the whole pool (GetInfo 6), so it is over the limit whatever the title's pool
-is.
+is. Then the host reads' check on the heap and on a page of the gap after the alias region, which QueryMemory calls
+Code: `mem_readable()`, `mem_read_hold()` and `mem_readable_held()` (under `mem_read_hold_map()`) must take the heap
+and refuse the gap (`runtime/memory.c` `gap_readable()`), so a stale pointer of the game's into a gap reads nothing
+instead of faulting. Its `mem: a readability check of ...` line shows in the selftest's output.
 
 ### `probe_crash()`
 
