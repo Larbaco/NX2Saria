@@ -3600,9 +3600,10 @@ builds and runs it. No game files.
 
 Builds the probe's own mesh and task programs (`runtime/shaders/meshfb_probe_m.mesh`, `meshfb_probe_t.task`) with
 glslc as `tools/build_shaders.py` does. They declare MeshShading and not Shader. Then it runs `runtime/gfx/mesh_fb.c`
-`meshfb_mesh_cs()` and `meshfb_task_cs()` on them. The compute modules must declare Shader, drop MeshShading and pass
-spirv-val (Vulkan 1.2). Before the fix they failed it on the memory model ("requires one of these capabilities:
-Shader"). Needs clang, glslc and spirv-val; no GPU, no game files.
+`meshfb_mesh_cs()` and `meshfb_task_cs()` on them. The compute modules must declare Shader and drop MeshShading.
+spirv-val (Vulkan 1.2) must not find the memory model without Shader, as it did before the fix ("requires one of these
+capabilities: Shader"). Names of the removed entry function's locals, which the converter keeps (see `runtime/gfx/mesh_fb.c`
+`convert()`), are reported and allowed. Needs clang, glslc and spirv-val; no GPU, no game files.
 
 ## `tests/mesh_fb_hold_check.py`
 
@@ -3619,6 +3620,20 @@ game's memory has them (0x59220f600 and 0x26d876000).
 - The present count's 24 bits wrap (77 hours at 60 fps): the hold counts across the wrap. The highest address the
   game's memory has keeps its bits above the count.
 - Every index is inside the table, and a field of records (256 records of 12 bytes) spreads over it.
+
+## `tests/mesh_fb_identity_check.py`
+
+Whether the mesh fallback's compute modules of the translator's programs are bit for bit what a reference
+`runtime/gfx/mesh_fb.c` makes (`--ref`, default `v0.30.0-rc.1`), so that a change to the converter does not make
+drivers compile them again.
+- **Its input:** a shader cache pack (`--pack`, game data: run by hand). Without one it says it is skipped and
+  passes. It writes the task and mesh inputs and their translations under `build/test/mesh_fb_identity`.
+- **Matching:** a translation is found by its key, sha256 of "TKSK", the key version, the translator identity mixed
+  with the host options (`--host`, `runtime/gfx/gfx_shader.c` `host_text()`, default a RADV bench's) and the input id.
+- **The comparison:** it builds a small converter from the reference's `mesh_fb.c` and one from the working tree's,
+  converts every pair with both and compares the modules.
+- **Results** (2026-12-04, the bench's 520 translations): 520 of 520 identical to 0.29.0 and 0.30.0-rc.1 with names
+  kept; 0 of 520 with 0.30.0-rc.2's converter.
 
 ## `tests/mesh_invariant_check.py`
 
