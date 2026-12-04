@@ -286,6 +286,23 @@ def states(app):
     def mod_order():
         app.show('mod_order', 1)
 
+    def gamebanana_page():
+        from .. import gamebanana, mod_layout
+        f = gamebanana.ModFile(1889402, 'tunic_colours_v2.zip', 18_400_000, '0' * 32, 1794685489, 'v2.0',
+                               'Three colours', ('ok', 'clean'), 'https://gamebanana.com/dl/1889402')
+        app.gb_text = 'https://gamebanana.com/mods/738051'
+        app.gb_page = gamebanana.ModPage(738051, 'Tunic Colours', 'An Author', 'v2.0', 1794685489,
+                                         'https://gamebanana.com/mods/738051', [f], [], False, False, False)
+        app.gb_file, app.gb_message = 0, ''
+        app.gb_layouts = {f.id: mod_layout.classify([
+            '0400486024DEC000/Red/romfs/Actor/a.bin', '0400486024DEC000/Green/romfs/Actor/a.bin',
+            '0400486024DEC000/Blue/romfs/Actor/a.bin', '0400486024DEC000/Blue/exefs/E0F3CCFAF50065AE.ips'])}
+        app.gb_chosen = {'0400486024DEC000/Red', '0400486024DEC000/Blue'}
+        app.show('mod_gb', 3)
+
+    def gamebanana_code():
+        app.show('mod_gb_code', 2)
+
     def restore_game():
         s['game_dir'] = was_game
         app.show('home', 0)
@@ -318,6 +335,7 @@ def states(app):
             ('10-shaders', shaders), ('11-update-staged', update_staged), ('12-export-save', export_save),
             ('13-customize', customize), ('14-color-scheme', color_scheme), ('15-custom-picker', custom_picker),
             ('16-first-scheme', restore_scheme), ('17-mods', mods_screen), ('18-mod-order', mod_order),
+            ('18a-gamebanana', gamebanana_page), ('18b-gamebanana-code', gamebanana_code),
             ('19-home-again', restore_game), ('20-consent', consent), ('21-sent-view', sent_view),
             ('22-reports', reports), ('23-comment', comment),
             ('24-crash-offer', crash_offer_screen)]

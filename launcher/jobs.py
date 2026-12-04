@@ -5,14 +5,15 @@ import threading
 import time
 import traceback
 
-from . import build, feed, gamefiles, locks, net, paths, toolchain, updater, versions, winsys
+from . import build, feed, gamebanana, gamefiles, locks, mod_install, net, paths, toolchain, updater, versions, winsys
 from .context import shorten
 
 RECHECK = 3600
 
 PENDING, RUNNING, DONE, SKIPPED, FAILED = 'pending', 'running', 'done', 'skipped', 'failed'
 
-PLAIN_FAILURES = (feed.FeedError, build.BuildError, locks.Busy)
+PLAIN_FAILURES = (feed.FeedError, build.BuildError, locks.Busy, mod_install.InstallError,
+                  gamebanana.GameBananaError)
 
 
 MARKER = 'job-running.json'
@@ -67,9 +68,15 @@ STEPS = {
     'download': ('Download {ver}', 'Downloading the new version of NX2Saria.'),
     'verify': ('Verify the Download', 'Checking the download against its checksum.'),
     'swap': ('Swap In the New Build', 'Linking the new build. It replaces the old one only once it is complete.'),
+    'mod_download': ('Download the Mod', 'Downloading the mod\'s file from GameBanana.'),
+    'mod_check': ('Check the Download', 'Checking the file against the MD5 checksum GameBanana gives for it.'),
+    'mod_unpack': ('Unpack the Mod', 'Unpacking the archive with its checks: nothing in it runs, and programs are left '
+                                     'out.'),
+    'mod_install': ('Put It in the Mods Folder', 'Moving each chosen variant into a mod folder of its own.'),
 }
 WEIGHTS = {'tools': 12, 'tools_update': 4, 'check': 1, 'exefs': 2, 'romfs': 14, 'lift': 14, 'compile': 55,
-           'compile_changed': 55, 'shaders': 18, 'prompts': 4, 'scan': 5, 'ready': 0, 'download': 8, 'verify': 1, 'swap': 6}
+           'compile_changed': 55, 'shaders': 18, 'prompts': 4, 'scan': 5, 'ready': 0, 'download': 8, 'verify': 1, 'swap': 6,
+           'mod_download': 20, 'mod_check': 1, 'mod_unpack': 4, 'mod_install': 1}
 
 
 SCAN_EXPECTED = frozenset((
@@ -490,6 +497,32 @@ class ModsRebuildJob(RebuildJob):
     def __init__(self, ctx, game_dir):
         super().__init__(ctx, game_dir)
         self.after = 'play'
+
+
+class ModInstallJob(Job):
+    kind = 'mod'
+
+    def __init__(self, ctx, game_dir, page, file, chosen, hosts=None):
+        super().__init__(ctx, ['mod_download', 'mod_check', 'mod_unpack', 'mod_install'])
+        self.game_dir, self.page, self.file, self.chosen = game_dir, page, file, list(chosen)
+        self.hosts = hosts
+        self.title = f'Adding {page.name}'
+        self.task = f'adding the mod {page.name}'
+        self.targets, self.code = [], False
+
+    def run(self):
+        def step(what, sid, value=None):
+            if what == 'begin':
+                self.begin(sid)
+            else:
+                self.finish(sid, value)
+        prog = lambda d, t: self.progress('mod_download', d / max(t, 1), f'{d / 1e6:.1f} of {t / 1e6:.1f} MB')  # noqa: E731
+        self.targets, self.code = mod_install.install(self.ctx, self.game_dir, self.page, self.file, self.chosen,
+                                                      progress=prog, cancel=self.cancelled, step=step,
+                                                      hosts=self.hosts or gamebanana.HOSTS)
+        names = ', '.join(t.name for t in self.targets)
+        self.note = f'Added {names} from GameBanana.' + (
+            ' Its code is built into the game at the next Play, which takes a few minutes.' if self.code else '')
 
 
 class UpdateDownloadJob(Job):

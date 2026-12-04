@@ -2807,6 +2807,21 @@ nothing outside, and its reason is in the log.
   not unpacked again by Play; a mod of an emulator's `<title>/<mod>/` layout is found and removed; an empty name, `..`,
   a path, a missing mod and the staging folder's name are refused.
 
+`GameBananaTest` (needs the `openssl` command): a local HTTPS server with a certificate made for the test plays
+GameBanana's API and file server, with synthetic pages and zips (`launcher/gamebanana.py`, `launcher/mod_layout.py`,
+`launcher/mod_install.py`, `launcher/jobs.py` `ModInstallJob`).
+
+- Links and numbers: a page with and without `www.` and `https://`, a 1-click link, a file's link, another site.
+- A page read once and kept: a second ask makes no request; the User-Agent is the launcher's; a mod of another game,
+  an answer without a file's MD5 (with its line) and a missing mod are refused.
+- Layouts: a wrapped mod with a program, an emulator's two variants, an Atmosphere layout, cheats at the top,
+  `exefs_patches`, and DLLs that hold nothing the game reads.
+- An install: the program left out, the source file written, the mod on, its line; two variants as two mods, the
+  variants line, and none once one is off.
+- Refused, with nothing left in or beside the mods folder: an MD5 that does not match, a file larger than GameBanana
+  says, a redirect to another host, a file that is no archive, no variant, a mod that is gone.
+- The job: four steps done and its note; a variant the file does not hold fails it.
+
 ## `tests/layout_tools_check.py`
 
 Checks `tools/layout_dump.py` and `tools/layout_preview.py` on a layout archive the test makes itself. No game files;

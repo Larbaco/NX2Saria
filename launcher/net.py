@@ -74,28 +74,37 @@ def _plain_ok(url):
 
 
 class _Redirect(urllib.request.HTTPRedirectHandler):
+    def __init__(self, hosts=None):
+        super().__init__()
+        self.hosts = hosts
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if urllib.parse.urlsplit(newurl).scheme.lower() != 'https' and not _plain_ok(newurl):
             raise urllib.error.HTTPError(newurl, code, f'redirect to {newurl} refused: not https', headers, fp)
+        if self.hosts is not None and (urllib.parse.urlsplit(newurl).hostname or '').lower() not in self.hosts:
+            raise urllib.error.HTTPError(newurl, code, f'redirect to {newurl} refused: not a host it may go to',
+                                         headers, fp)
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
         if new is not None and urllib.parse.urlsplit(newurl).hostname != urllib.parse.urlsplit(req.full_url).hostname:
             new.remove_header('Authorization')
         return new
 
 
-def _open(url, h, timeout, ctx=None, data=None, method=None):
-    handlers = [_Redirect()] + ([urllib.request.HTTPSHandler(context=ctx)] if ctx is not None else [])
+def _open(url, h, timeout, ctx=None, data=None, method=None, hosts=None):
+    handlers = [_Redirect(hosts)] + ([urllib.request.HTTPSHandler(context=ctx)] if ctx is not None else [])
     return urllib.request.build_opener(*handlers).open(urllib.request.Request(url, data=data, headers=h, method=method),
                                                        timeout=timeout)
 
 
-def request(url, headers=None, timeout=30, version='dev', data=None, method=None):
+def request(url, headers=None, timeout=30, version='dev', data=None, method=None, hosts=None):
     h = {'User-Agent': user_agent(version)}
     h.update(headers or {})
+    if hosts is not None and (urllib.parse.urlsplit(url).hostname or '').lower() not in hosts:
+        raise DownloadError(f'{url}: not a host it may go to')
     if urllib.parse.urlsplit(url).scheme.lower() != 'https':
         if not _plain_ok(url):
             raise DownloadError(f'{url}: not an https address')
-        return _open(url, h, timeout, data=data, method=method)
+        return _open(url, h, timeout, data=data, method=method, hosts=hosts)
     host = urllib.parse.urlsplit(url).hostname or ''
     checks = _checks()
     first = min(_ACCEPTED.get(host, 0), len(checks) - 1)
@@ -103,7 +112,7 @@ def request(url, headers=None, timeout=30, version='dev', data=None, method=None
     for i in [first] + [i for i in range(len(checks)) if i != first]:
         name, ctx = checks[i]
         try:
-            r = _open(url, h, timeout, ctx, data, method)
+            r = _open(url, h, timeout, ctx, data, method, hosts)
         except urllib.error.URLError as e:
             if not isinstance(e.reason, ssl.SSLCertVerificationError):
                 raise
@@ -167,11 +176,11 @@ def _check_eof(response):
         raise ConnectionError(f'connection closed with {remaining} response bytes still expected')
 
 
-def get_bytes(url, headers=None, timeout=30, version='dev', limit=64 << 20, retries=3):
+def get_bytes(url, headers=None, timeout=30, version='dev', limit=64 << 20, retries=3, hosts=None):
     last_error = None
     for attempt in range(retries):
         try:
-            with request(url, headers, timeout, version) as r:
+            with request(url, headers, timeout, version, **({'hosts': hosts} if hosts is not None else {})) as r:
                 data = r.read(limit + 1)
                 if len(data) > limit:
                     raise DownloadError(f'{url}: more than {limit >> 20} MB')
@@ -232,7 +241,7 @@ PART_OF = '.of'
 
 
 def download(url, dest, sha256=None, size=None, progress=None, cancel=None, headers=None, retries=4, version='dev',
-             log=None):
+             log=None, hosts=None):
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     if sha256 and dest.is_file() and sha256_file(dest) == sha256.lower():
@@ -267,7 +276,7 @@ def download(url, dest, sha256=None, size=None, progress=None, cancel=None, head
         if have:
             h['Range'] = f'bytes={have}-'
         try:
-            with request(url, h, 60, version) as r:
+            with request(url, h, 60, version, **({'hosts': hosts} if hosts is not None else {})) as r:
                 status = getattr(r, 'status', 200)
                 if have and status != 206:
                     have = 0
@@ -304,7 +313,8 @@ def download(url, dest, sha256=None, size=None, progress=None, cancel=None, head
                 last_error = e
                 continue
             if e.code in (401, 403, 404, 410) or 300 <= e.code < 400:
-                raise DownloadError(f'{url}: HTTP {e.code}') from e
+                refused = 300 <= e.code < 400 and 'refused' in str(e.msg)
+                raise DownloadError(f'{url}: {e.msg}' if refused else f'{url}: HTTP {e.code}') from e
             last_error = e
         except (urllib.error.URLError, OSError, IncompleteRead) as e:
             if isinstance(e, OSError) and e.errno == errno.ENOSPC:
