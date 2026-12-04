@@ -15,6 +15,7 @@ import { openWorker, WorkerRequestError, type WorkerClient } from './worker-clie
 import { parsePlayResult, parseUpdateCheck, type PlayResult } from './worker-protocol';
 import { defaultRoots, discoverRoot, explicitLauncherRoot, findDefaultRoot, registeredWindowsRoots, type DiscoverySource } from './discovery';
 import { InstallationRuntimeError, runtimePaths } from './runtime-paths';
+import { appUserModelId, windowIcon } from './window-identity';
 import { createDevelopmentLog, type DevelopmentLog } from './dev-log';
 
 const buildActions = ['install', 'rebuild'] as const;
@@ -23,6 +24,7 @@ type BuildAction = typeof buildActions[number];
 const startedAt = new Date();
 let build = 'unknown';
 try { build = readFileSync(path.join(__dirname, 'build-id.txt'), 'utf8').trim(); } catch {}
+if (process.platform === 'win32') app.setAppUserModelId(appUserModelId);
 app.whenReady().then(() => {
   const detectedLocale = systemLocale(app.isPackaged || !process.env.NX2SARIA_TEST_LOCALE
     ? app.getPreferredSystemLanguages() : [process.env.NX2SARIA_TEST_LOCALE]);
@@ -66,6 +68,15 @@ app.whenReady().then(() => {
     }
   }
   let argumentsLoggedFor: DevelopmentLog | null = null;
+  let identityLoggedFor: DevelopmentLog | null = null;
+  function applyWindowIdentity(appFolder: string) {
+    if (process.platform !== 'win32') return;
+    const icon = windowIcon(appFolder);
+    if (icon) window.setIcon(icon);
+    if (!log || identityLoggedFor === log) return;
+    identityLoggedFor = log;
+    log.write('window', `identity app_id=${appUserModelId} icon=${icon ? 'set' : 'missing'}`);
+  }
   let uninstallPending = commandLine.uninstall === 'accepted';
   let commandUninstall = false;
   let screen = 'home';
@@ -208,6 +219,7 @@ app.whenReady().then(() => {
     }
     try {
       const { source, python, installed, suppressReports } = runtimePaths(app.isPackaged, process.resourcesPath, __dirname, process.env, process.platform, root);
+      applyWindowIdentity(installed?.app ?? source);
       current = await openWorker(root, python, source, installed, suppressReports);
       if (!current.handshake.capabilities.includes('inspect') || !current.handshake.capabilities.includes('play')) throw new Error('Unsupported worker');
       const active = current;

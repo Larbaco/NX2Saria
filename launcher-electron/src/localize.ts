@@ -4,6 +4,8 @@ type LanguageView = { choice: LanguageChoice; locale: Exclude<LanguageChoice, 'a
 
 const staticMessages = Array.from(document.querySelectorAll<HTMLElement>('[data-message]'), element =>
   [element, element.textContent || ''] as const);
+const labelledMessages = Array.from(document.querySelectorAll<HTMLElement>('[data-message-label]'), element =>
+  [element, element.dataset.messageLabel || ''] as const);
 const languageSelect = document.querySelector<HTMLSelectElement>('#launcher-language')!;
 let languageView: LanguageView | null = null;
 
@@ -20,6 +22,9 @@ function applyLanguage(view: LanguageView) {
   languageSelect.value = view.choice;
   for (const [element, message] of staticMessages) {
     if (element.isConnected) element.textContent = tr(message);
+  }
+  for (const [element, message] of labelledMessages) {
+    element.setAttribute('aria-label', element.title = tr(message));
   }
 }
 

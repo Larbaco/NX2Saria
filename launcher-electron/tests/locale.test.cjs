@@ -44,6 +44,7 @@ test('the catalog covers static window labels and directly referenced messages',
   const labels = [...html.matchAll(/<[^>]+\bdata-message(?:\s[^>]*)?>([^<]*)</g)];
   assert.ok(labels.length > 80);
   for (const [, label] of labels) assert.ok(sources.has(label), label);
+  for (const [, label] of html.matchAll(/\bdata-message-label="([^"]*)"/g)) assert.ok(sources.has(label), label);
 
   for (const name of ['appearance.ts', 'job-view.ts', 'main.ts', 'renderer.ts', 'reports.ts', 'updates-view.ts']) {
     const source = ts.createSourceFile(name, fs.readFileSync(path.join(directory, name), 'utf8'), ts.ScriptTarget.Latest);

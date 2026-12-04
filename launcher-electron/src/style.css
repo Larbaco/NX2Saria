@@ -56,6 +56,8 @@ fieldset.card{margin-inline:0}
 .columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px;align-items:start}
 .button-row,.toolbar{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
 .card .button-row:last-child{margin-bottom:0}
+.add-group{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.add-label{color:var(--muted)}
 .card p.label{margin:16px 0 2px}
 .card h3+p.label{margin-top:0}
 label{color:var(--text)}
@@ -110,6 +112,19 @@ button.primary:enabled:hover{background:color-mix(in srgb,var(--accent) 86%,#fff
 #gb-variant-list .small{color:var(--muted)}
 #gb-message{margin:0 0 10px;color:var(--text)}
 #gb-message:empty{display:none}
+#mods-result:empty{margin:0}
+@media (min-width:701px) and (min-height:600px){
+  #gb-panel:not([hidden]){flex:1 1 auto;min-height:0}
+  #gb-panel>#gb-result:not([hidden]){display:flex;flex-direction:column;flex:0 1 auto;min-height:0;margin-bottom:10px}
+  #gb-panel:has(#gb-result:not([hidden]))>.card:first-child :is(p.small,.gb-search label){position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  #gb-panel:has(#gb-result:not([hidden]))>.card:first-child .gb-search{margin-bottom:0}
+  #gb-result>*{flex:none}
+  #gb-result>.gb-columns{flex:0 1 auto;min-height:0;grid-template-rows:minmax(0,1fr);align-items:stretch}
+  .gb-columns>div{min-height:0;overflow:auto}
+  #gb-variants{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+  #gb-variant-list{flex:0 1 auto;min-height:0;max-height:none}
+  #gb-result>.gb-actions{position:static;margin-top:0}
+}
 #gb-warning-dialog[open]{display:flex;flex-direction:column;overflow:hidden}
 #gb-warning-text{min-height:0;overflow:auto;margin-bottom:8px}
 #gb-warning-dialog>h2{flex:none;margin-top:0}

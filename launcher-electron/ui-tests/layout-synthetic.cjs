@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
+const { gamebananaFixture } = require('./gamebanana-fixture.cjs');
 
 const views = [
   { id: 'home', button: '#home-button', root: '#view-home', visible: '#view-home' },
@@ -140,14 +141,53 @@ async function openView(page, view) {
   await settled(page);
 }
 
-async function suite(name, { locale, game, mods = 0, sizes, shots, names, wait }) {
+async function checkToolbar(page, label) {
+  const tops = await page.evaluate(() => Array.from(document.querySelectorAll('#mods-panel .toolbar button'))
+    .filter(button => button.getClientRects().length)
+    .map(button => ({ middle: button.getBoundingClientRect().top + button.getBoundingClientRect().height / 2,
+      height: button.getBoundingClientRect().height })));
+  assert.equal(tops.length, 4, `${label}: toolbar buttons`);
+  assert.ok(Math.max(...tops.map(box => box.middle)) - Math.min(...tops.map(box => box.middle)) < 2,
+    `${label}: the mods toolbar is on one row ${JSON.stringify(tops)}`);
+  for (const box of tops) assert.ok(box.height >= 39.5, `${label}: toolbar button ${box.height}px high`);
+}
+
+async function checkGamebanana(app, page, scope, size, shots, shotName) {
+  const mods = views.find(view => view.id === 'mods');
+  await openView(page, mods);
+  await page.locator('#add-mod-gamebanana').click();
+  await page.locator('#gb-ref').fill('1001');
+  await page.locator('#gb-search').click();
+  await page.locator('#gb-variant-list input').nth(2).waitFor({ timeout: 20000 });
+  await page.locator('#gb-file-info').getByText(/3/).first().waitFor({ timeout: 20000 });
+  await settled(page);
+  const label = `${scope} gamebanana`;
+  if (shots) await capture(app, page, path.join(shots, `${shotName}.png`), size.zoom);
+  check(label, size, await measure(page), mods);
+  const boxes = await page.evaluate(() => {
+    const box = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
+    return { body: box('#mods-control .view-body'), install: box('#gb-install'), list: box('#gb-variant-list'),
+      choices: Array.from(document.querySelectorAll('#gb-variant-list label'), label => label.getBoundingClientRect().toJSON()),
+      card: box('.gb-actions') };
+  });
+  if (size.fits) {
+    assert.ok(boxes.install.bottom <= boxes.body.bottom + 1, `${label}: Instalar inside the view`);
+    assert.ok(boxes.list.bottom <= boxes.card.top + 1, `${label}: the variant list ends above the Instalar row`);
+    assert.ok(boxes.list.height >= 80, `${label}: variant list ${boxes.list.height}px high`);
+  }
+  await page.locator('#gb-back').click();
+  await page.locator('#mods-panel').waitFor({ state: 'visible' });
+}
+
+async function suite(name, { locale, game, mods = 0, sizes, shots, names, wait, gamebanana }) {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'nx2-layout-'));
   let app;
   try {
     const root = await prepare(base, { game, mods });
     app = await _electron.launch({ args: ['--no-sandbox', '.'], cwd: path.resolve(__dirname, '..'),
       env: { ...process.env, HOME: base, XDG_DATA_HOME: base, NX2SARIA_TEST_LOCALE: locale, NX2SARIA_TELEMETRY_URL: 'none',
-        NX2SARIA_ELECTRON_TEST_SEND_REPORTS: '0', GSETTINGS_BACKEND: 'memory' } });
+        NX2SARIA_ELECTRON_TEST_SEND_REPORTS: '0', GSETTINGS_BACKEND: 'memory',
+        ...(gamebanana && { NX2SARIA_GAMEBANANA_URL: gamebanana }) } });
     const page = await app.firstWindow();
     await page.locator('#views').waitFor();
     await page.waitForFunction(() => !document.documentElement.classList.contains('language-loading'));
@@ -162,6 +202,7 @@ async function suite(name, { locale, game, mods = 0, sizes, shots, names, wait }
           const rows = await page.locator('#mods-list li').count();
           assert.equal(rows, Math.min(mods, 6), `${label}: a full page of mod rows`);
           if (mods > 6) assert.equal(await page.locator('#mods-pagination').isVisible(), true, `${label}: pagination`);
+          if (size.fits) await checkToolbar(page, label);
         }
         const measured = await measure(page);
         check(label, size, measured, view);
@@ -172,6 +213,9 @@ async function suite(name, { locale, game, mods = 0, sizes, shots, names, wait }
             `${label}: #begin-install ${JSON.stringify(install)} outside the viewport`);
         }
         if (shots) await capture(app, page, path.join(shots, `${name}${size.width}x${size.height}-z${size.zoom}-${view.id}.png`), size.zoom);
+      }
+      if (gamebanana && size.fits) {
+        await checkGamebanana(app, page, scope, size, shots, `${name}${size.width}x${size.height}-z${size.zoom}-gamebanana`);
       }
       if (names && game) {
         const rail = await checkNames(page, scope);
@@ -196,7 +240,15 @@ async function main() {
     await page.getByRole('button', { name: 'Configurações', exact: true }).waitFor();
     await page.waitForFunction(() => !document.querySelector('#appearance-button').hidden);
   };
-  await suite('', { locale: 'pt-BR', game: true, mods: 8, sizes: readySizes, shots, names: true, wait: ready });
+  const site = await fs.mkdtemp(path.join(os.tmpdir(), 'nx2-layout-gb-'));
+  const gb = await gamebananaFixture(site);
+  try {
+    await suite('', { locale: 'pt-BR', game: true, mods: 8, sizes: readySizes, shots, names: true, wait: ready,
+      gamebanana: gb.url });
+  } finally {
+    gb.server.close();
+    await fs.rm(site, { recursive: true, force: true });
+  }
   await suite('firstrun-', { locale: 'pt-BR', game: false, sizes: firstRunSizes, shots, wait: async page => {
     await page.locator('#first-run').waitFor();
     await page.waitForFunction(() => document.querySelector('#game-folder-proposal').textContent &&

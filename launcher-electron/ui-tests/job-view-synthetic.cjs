@@ -56,6 +56,8 @@ with (mock.patch.object(jobs.RebuildJob, 'run', rebuild),
 
 const sizes = [{ width: 1040, height: 720, zoom: 1 }, { width: 720, height: 500, zoom: 1.4 }];
 
+const fullSizes = [{ width: 1280, height: 800, zoom: 1 }, { width: 1040, height: 720, zoom: 1 }];
+
 async function resize(app, page, { width, height, zoom }) {
   const content = await app.evaluate(({ BrowserWindow }, size) => {
     const window = BrowserWindow.getAllWindows()[0];
@@ -93,6 +95,15 @@ async function fits(page, label, ...selectors) {
     assert.ok(box.left >= 0 && box.top >= 0 && box.right <= measured.innerWidth && box.bottom <= measured.innerHeight,
       `${label}: ${name} ${JSON.stringify(box)} outside ${measured.innerWidth}x${measured.innerHeight}`);
   }
+}
+
+async function noViewOverflow(page, label) {
+  const region = await page.evaluate(() => {
+    const body = document.querySelector('#view-home .view-body');
+    return { scrollHeight: body.scrollHeight, clientHeight: body.clientHeight };
+  });
+  assert.ok(region.scrollHeight <= region.clientHeight + 1,
+    `${label}: Home content region ${region.scrollHeight} > ${region.clientHeight}`);
 }
 
 async function main() {
@@ -161,6 +172,12 @@ async function main() {
       assert.equal(await page.locator(hidden).isVisible(), false, `${hidden} hidden while the job runs`);
     }
     assert.equal(await page.locator('#job-log').getAttribute('tabindex'), '0');
+    assert.equal(rows.length, 7, 'the job card lists seven steps');
+    for (const size of fullSizes) {
+      await resize(app, page, size);
+      await noViewOverflow(page, `running ${size.width}x${size.height}`);
+      if (shots) await capture(app, path.join(shots, `job-running-full-${size.width}x${size.height}.png`));
+    }
     for (const size of sizes) {
       await resize(app, page, size);
       await fits(page, `running ${size.width}x${size.height} z${size.zoom}`, '#job-title', '#job-progress', '#cancel-job', '#status');
@@ -184,6 +201,10 @@ async function main() {
     await page.waitForFunction(() => document.activeElement?.id === 'retry-job');
     assert.equal(await text('#status'), 'Não foi possível concluir a recompilação');
     assert.match(await text('#job-announce'), /A tarefa parou\./);
+    for (const size of fullSizes) {
+      await resize(app, page, size);
+      await noViewOverflow(page, `failed ${size.width}x${size.height}`);
+    }
     for (const size of sizes) {
       await resize(app, page, size);
       await fits(page, `failed ${size.width}x${size.height} z${size.zoom}`, '#job-title', '#retry-job', '#copy-job-report', '#play', '#status');

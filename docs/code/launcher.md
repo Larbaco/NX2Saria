@@ -3119,10 +3119,15 @@ a fixed height with hidden overflow, and the body is a grid of header, workspace
     `#update-notes`, a bounded scrollable `pre`. During first run `#first-run` is in Home, the introduction compacts,
     and the folder and dump rows sit in two columns above the preferences and Begin Installation.
   - Saves (`#saves-control`): export on one side, import on the other, one column when narrow.
-  - Mods (`#mods-control`): the toolbar and the priority note, `#mods-list` taking the remaining height with its own
+  - Mods (`#mods-control`): the one-row toolbar (Abrir pasta dos mods, then an "Adicionar:" group with Arquivo, Pasta
+    and GameBanana, whose accessible names and titles keep the full labels through `data-message-label`, applied by
+    `launcher-electron/src/localize.ts` `applyLanguage()`; it wraps only at small effective widths) and the priority note, `#mods-list` taking the remaining height with its own
     scroll, `#mods-pagination` under it. Each row ends with a Remover button, and the toolbar's Adicionar do GameBanana
-    replaces the list with `#gb-panel` (see "Electron Mods: removal and GameBanana"). `#mods-control .view-body` has no
-    bottom padding so the panel's sticky Instalar row sits on the edge of the region.
+    (shown as GameBanana) replaces the list with `#gb-panel` (see "Electron Mods: removal and GameBanana"). `#mods-control .view-body` has no
+    bottom padding so the panel's sticky Instalar row sits on the edge of the region. From 701x600 CSS px up the panel
+    takes the height of the view instead: once a mod is shown, the hint and the visible field label are clipped (the
+    label stays accessible), the result card shrinks, and the variant list and the file text scroll inside it. Below
+    that the panel keeps its natural height and the region scrolls.
   - Steam (`#steam-control`): status, requirement, the add button and the result.
   - Personalizar (`#appearance-control`): theme and custom colors on one side, picture, dimming, animations and sounds on
     the other.
@@ -3145,6 +3150,16 @@ window has loaded and the log exists. Each view change reaches the main process 
 larger sizes, the rail names), `launcher-electron/ui-tests/views-synthetic.cjs` (open and close races, a failed open, an
 installation that stops being ready, reduced motion, the 40-line cap) and `launcher-electron/ui-tests/input-synthetic.cjs`.
 The log lines are described in [logging.md](../logging.md).
+
+`layout-synthetic.cjs` also checks that the toolbar is one row and that a looked-up mod with three variants fits at
+1040x720 and 1280x800, against the loopback server of `launcher-electron/ui-tests/gamebanana-fixture.cjs`.
+`launcher-electron/ui-tests/job-view-synthetic.cjs` checks that Home with a seven-step job card does not overflow at
+those sizes.
+
+On Windows the window has the identity of the Tk launcher: `launcher-electron/src/main.ts` sets the app user model id of
+`launcher-electron/src/window-identity.ts` (the one `launcher/winsys.py` `app_id()` sets) before any window, and
+`applyWindowIdentity()` sets the icon `runtime/nx2saria.ico` of the application folder (`windowIcon()`) once an
+installation is picked. That file is the output of `launcher/ui/art.py` `sprig_ico()`, which Tk derives at each start.
 
 ### Keyboard and controller in the Electron window
 

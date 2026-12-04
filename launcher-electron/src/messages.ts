@@ -59,6 +59,8 @@ const catalogue: ReadonlyArray<readonly [string, string, string, string]> = [
   ["Abrir pasta dos mods", "Open mods folder", "Открыть папку модов", "打开模组文件夹"],
   ["Adicionar arquivo de mod", "Add mod archive", "Добавить архив мода", "添加模组压缩包"],
   ["Adicionar pasta de mod", "Add mod folder", "Добавить папку мода", "添加模组文件夹"],
+  ["Adicionar:", "Add:", "Добавить:", "添加："],
+  ["Pasta", "Folder", "Папка", "文件夹"],
   ["Nenhum mod instalado.", "No mods installed.", "Моды не установлены.", "尚未安装模组。"],
   ["Página anterior", "Previous page", "Предыдущая страница", "上一页"],
   ["Próxima página", "Next page", "Следующая страница", "下一页"],
