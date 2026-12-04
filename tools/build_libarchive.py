@@ -88,11 +88,26 @@ def run(cmd, env):
     subprocess.run([str(c) for c in cmd], env=env, check=True)
 
 
+def cm(path):
+    return path.as_posix()
+
+
 def cmake(src, build, prefix, env, *opts, target=None):
-    run(['cmake', '-S', src, '-B', build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=MinSizeRel',
-         '-DCMAKE_POSITION_INDEPENDENT_CODE=ON', f'-DCMAKE_INSTALL_PREFIX={prefix}', f'-DCMAKE_PREFIX_PATH={prefix}',
-         *opts], env)
-    run(['cmake', '--build', build] + (['--target', target] if target else []), env)
+    run(['cmake', '-S', cm(src), '-B', cm(build), '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=MinSizeRel',
+         '-DCMAKE_POSITION_INDEPENDENT_CODE=ON', f'-DCMAKE_INSTALL_PREFIX={cm(prefix)}',
+         f'-DCMAKE_PREFIX_PATH={cm(prefix)}', *opts], env)
+    run(['cmake', '--build', cm(build)] + (['--target', target] if target else []), env)
+
+
+def libarchive_options(prefix, windows):
+    lib, inc = prefix / 'lib', cm(prefix / 'include')
+    flags = '-s' if windows else '-Wl,--exclude-libs,ALL -s'
+    return ['-DBUILD_SHARED_LIBS=ON', *(f'-DENABLE_{o}=OFF' for o in OFF), '-DENABLE_ZLIB=ON', '-DENABLE_LZMA=ON',
+            '-DENABLE_BZip2=ON', '-DENABLE_ZSTD=ON', f'-DZLIB_LIBRARY={cm(lib / "libz.a")}', f'-DZLIB_INCLUDE_DIR={inc}',
+            f'-DLIBLZMA_LIBRARY={cm(lib / "liblzma.a")}', f'-DLIBLZMA_INCLUDE_DIR={inc}',
+            f'-DBZIP2_LIBRARY_RELEASE={cm(lib / "libbz2.a")}', f'-DBZIP2_INCLUDE_DIR={inc}',
+            f'-DZSTD_LIBRARY={cm(lib / "libzstd.a")}', f'-DZSTD_INCLUDE_DIR={inc}', '-DCMAKE_C_FLAGS=-DLZMA_API_STATIC',
+            f'-DCMAKE_SHARED_LINKER_FLAGS={flags}']
 
 
 def build(out, work, cache):
@@ -113,7 +128,7 @@ def build(out, work, cache):
     lib = prefix / 'lib'
     (src['bzip2'] / 'CMakeLists.txt').write_text(BZIP2_CMAKE, encoding='utf-8')
     cmake(src['bzip2'], work / 'b-bzip2', prefix, env)
-    run(['cmake', '--install', work / 'b-bzip2'], env)
+    run(['cmake', '--install', cm(work / 'b-bzip2')], env)
     cmake(src['zlib'], work / 'b-zlib', prefix, env, '-DZLIB_BUILD_EXAMPLES=OFF', target='zlibstatic')
     zlib_a = next(p for p in (work / 'b-zlib').iterdir() if p.name in ('libz.a', 'libzlibstatic.a', 'libzlib.a'))
     lib.mkdir(parents=True, exist_ok=True)
@@ -125,18 +140,12 @@ def build(out, work, cache):
     cmake(src['xz'], work / 'b-xz', prefix, env, '-DBUILD_SHARED_LIBS=OFF', '-DXZ_NLS=OFF', '-DXZ_DOC=OFF',
           *(f'-DXZ_TOOL_{t}=OFF' for t in ('XZ', 'XZDEC', 'LZMADEC', 'LZMAINFO', 'SCRIPTS', 'SYMLINKS',
                                            'SYMLINKS_LZMA')))
-    run(['cmake', '--install', work / 'b-xz'], env)
+    run(['cmake', '--install', cm(work / 'b-xz')], env)
     cmake(src['zstd'] / 'build' / 'cmake', work / 'b-zstd', prefix, env, '-DZSTD_BUILD_SHARED=OFF',
           '-DZSTD_BUILD_PROGRAMS=OFF', '-DZSTD_BUILD_TESTS=OFF', '-DZSTD_LEGACY_SUPPORT=OFF')
-    run(['cmake', '--install', work / 'b-zstd'], env)
-    flags = '-s' if os.name == 'nt' else '-Wl,--exclude-libs,ALL -s'
-    cmake(src['libarchive'], work / 'b-libarchive', prefix, env, '-DBUILD_SHARED_LIBS=ON',
-          *(f'-DENABLE_{o}=OFF' for o in OFF), '-DENABLE_ZLIB=ON', '-DENABLE_LZMA=ON', '-DENABLE_BZip2=ON',
-          '-DENABLE_ZSTD=ON', f'-DZLIB_LIBRARY={lib / "libz.a"}', f'-DZLIB_INCLUDE_DIR={prefix / "include"}',
-          f'-DLIBLZMA_LIBRARY={lib / "liblzma.a"}', f'-DLIBLZMA_INCLUDE_DIR={prefix / "include"}',
-          f'-DBZIP2_LIBRARY_RELEASE={lib / "libbz2.a"}', f'-DBZIP2_INCLUDE_DIR={prefix / "include"}',
-          f'-DZSTD_LIBRARY={lib / "libzstd.a"}', f'-DZSTD_INCLUDE_DIR={prefix / "include"}',
-          '-DCMAKE_C_FLAGS=-DLZMA_API_STATIC', f'-DCMAKE_SHARED_LINKER_FLAGS={flags}', target='archive')
+    run(['cmake', '--install', cm(work / 'b-zstd')], env)
+    cmake(src['libarchive'], work / 'b-libarchive', prefix, env, *libarchive_options(prefix, os.name == 'nt'),
+          target='archive')
     made = (work / 'b-libarchive' / 'bin' / 'libarchive.dll' if os.name == 'nt' else
             (work / 'b-libarchive' / 'libarchive' / 'libarchive.so.13').resolve())
     config = (work / 'b-libarchive' / 'config.h').read_text(encoding='utf-8', errors='replace')

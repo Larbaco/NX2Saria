@@ -356,6 +356,14 @@ The compiler comes from `tests/diff/common.py` when its packages are there, else
 
 Names and legacy paths for the portable and the Linux desktop packaging, without building or running the game.
 
+## `tests/build_libarchive_check.py`
+
+`tools/build_libarchive.py` hands CMake no backslash: the options `libarchive_options()` makes from a Windows prefix
+(`D:\a\NX2Saria\...`) hold forward slashes only, and `cm()` writes a Windows path so. Where cmake, ninja, mingw's gcc and
+the libarchive source of an earlier build (`build/libarchive-work`) are there, libarchive is configured for Windows
+twice: with a backslash path it must fail with "Invalid character escape", as the Windows release build did, and with
+the path from `libarchive_options()` it must pass. Elsewhere that part is skipped, and the line says so.
+
 ## `tests/build_game_gate_test.py`
 
 `tools/build_game.py` through the memory gate. No game files, no game build.

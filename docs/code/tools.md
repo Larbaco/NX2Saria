@@ -297,6 +297,10 @@ clang (or `cc`) on Linux. Both need `cmake` and `ninja`.
   `api-ms-win-` sets, read with MSYS2's `objdump -p`): inside MSYS2 a DLL that needs one of its runtime DLLs still
   loads, and on a player's PC would not.
 - Its licence texts go into `--out/licenses/` (`LICENCES`), one file per library.
+- `cm()`: every path handed to CMake is written with forward slashes, and `libarchive_options()` makes libarchive's
+  options with it. libarchive's `CMakeLists.txt` pastes the library paths into CMake code on Windows
+  (`TRY_MACRO_FOR_LIBRARY`), where a backslash starts an escape: `D:\a\...` stopped the first Windows release build
+  with "Invalid character escape '\a'" (`tests/build_libarchive_check.py`).
 
 In December 2026: 1.38 MB on Linux, about 1.5 MB on Windows (720 KB in a zip).
 
