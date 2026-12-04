@@ -323,10 +323,6 @@ void perf_segment(const char *name) {
     plat_mutex_unlock(&seg_lock);
 }
 
-static volatile uint64_t area_load_ns;
-
-uint64_t perf_area_load_ns(void) { return __atomic_load_n(&area_load_ns, __ATOMIC_RELAXED); }
-
 static char scene_now[64];
 
 void perf_scene_now(char *out, size_t cap) {
@@ -372,7 +368,6 @@ void perf_area_watch(void) {
 }
 
 void perf_scene(const char *name) {
-    __atomic_store_n(&area_load_ns, plat_now_ns(), __ATOMIC_RELAXED);
     plat_mutex_lock(&seg_lock);
     snprintf(scene_now, sizeof scene_now, "%s", name ? name : "");
     plat_mutex_unlock(&seg_lock);

@@ -1199,10 +1199,9 @@ not readable now" when `seg_lock` is held, so that the report of a lost device n
 ### `perf_scene_name()`
 
 The area's name alone, from `perf_area_watch()` or the reserve (`runtime/hle/romfs.c` `scene_note()`) in a session
-without `NX2SARIA_TRACE=perf` or the stutter map: `scene_now` for `perf_scene_now()`, no stamp (`area_load_ns` stays 0,
-as the memory freezes' area hold expects). Where the game's current area cannot be read, one line at the first
-placement read says that a lost device's fatal line names the last placement read; where it can, the watch's own
-`scene: now in` lines say it.
+without `NX2SARIA_TRACE=perf` or the stutter map: `scene_now` for `perf_scene_now()`, nothing else. Where the game's
+current area cannot be read, one line at the first placement read says that a lost device's fatal line names the last
+placement read; where it can, the watch's own `scene: now in` lines say it.
 
 ### `perf_area_watch()`, `perf_area_watch_live()`
 
@@ -1223,8 +1222,7 @@ nothing. Only the present thread calls it.
 is exact to 50 us at any frame rate. `perf_segment()` and `perf_scene()` come from any thread (the input script's
 guest thread, the game's loading threads) and leave a request under `seg_lock` for the present: `seg_next` the
 requested segment's name, `scene_name` the areas loaded since the last snapshot, `seg_asked`, and `scene_at`, the
-last area load (`plat_now_ns`; 0 none since the last snapshot). `area_load_ns` is the last area load for
-`perf_area_load_ns()`, 0 none.
+last area load (`plat_now_ns`; 0 none since the last snapshot).
 
 ### `perf_size()`
 
