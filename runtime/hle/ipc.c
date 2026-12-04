@@ -83,6 +83,15 @@ static void applet_proxy_handler(IpcSession *s, const IpcRequest *rq, IpcRespons
     rs->result = 0;
 }
 
+static int gives_applet_accessor(const char *object, unsigned cmd) {
+    static const struct { const char *object; unsigned cmd; } gives[] = {
+        {"library applet creator", 0}, {"library applet creator", 3}, {"process winding controller", 11},
+    };
+    for (size_t k = 0; k < sizeof gives / sizeof *gives; k++)
+        if (gives[k].cmd == cmd && !strcmp(gives[k].object, object)) return 1;
+    return 0;
+}
+
 static void applet_stub_handler(IpcSession *s, const IpcRequest *rq, IpcResponse *rs) {
     if (rt_trace & RT_TRACE_IPC) rt_log("%s: command %u", s->name, rq->cmd);
     int common = !strcmp(s->name, "common state getter");
@@ -122,14 +131,20 @@ static void applet_stub_handler(IpcSession *s, const IpcRequest *rq, IpcResponse
         rs->result = 0;
         return;
     }
-    if (!strcmp(s->name, "library applet creator") && rq->cmd == 0) {
+    if (gives_applet_accessor(s->name, rq->cmd)) {
+        int creator = !strcmp(s->name, "library applet creator");
         uint32_t id[2] = {0, 0};
-        if (rq->data_size >= sizeof id) memcpy(id, rq->data, sizeof id);
+        if (creator && rq->data_size >= sizeof id) memcpy(id, rq->data, sizeof id);
         static volatile int32_t told;
         int32_t n = plat_inc32(&told);
-        if (n <= 8)
-            rt_log("applet: the game asked for library applet %#x (mode %u), which is not emulated: answered %#x, so its "
-                   "call fails instead of the game ending (%d so far)", id[0], id[1], AM_R_APPLET_NOT_CREATED, n);
+        if (n <= 8 && creator)
+            rt_log("applet: the game asked for library applet %#x (mode %u, %s command %u), which is not emulated: "
+                   "answered %#x, so its call fails instead of the game ending (%d so far)", id[0], id[1], s->name,
+                   rq->cmd, AM_R_APPLET_NOT_CREATED, n);
+        else if (n <= 8)
+            rt_log("applet: the game asked the %s for a library applet's accessor (command %u), which is not emulated: "
+                   "answered %#x, so its call fails instead of the game ending (%d so far)", s->name, rq->cmd,
+                   AM_R_APPLET_NOT_CREATED, n);
         rs->result = AM_R_APPLET_NOT_CREATED;
         return;
     }

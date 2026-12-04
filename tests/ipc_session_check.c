@@ -217,6 +217,21 @@ static void domain_check(void) {
     T_CHECK(res == ((701u << 9) | 128u), "CreateLibraryApplet fails with am 2128-0701 (%#x), not success with no accessor",
             res);
     T_CHECK(ipc_sessions_live() == before, "and makes no object (%ld live, %ld before)", ipc_sessions_live(), before);
+    res = 0, accessor = 0xFFFFFFFFu;
+    dom_call(&c, h, 1, creator, 3, &res, &accessor);
+    T_CHECK(res == ((701u << 9) | 128u), "the SDK's CreateLibraryApplet (command 3) fails with am 2128-0701 (%#x)", res);
+    T_CHECK(ipc_sessions_live() == before, "and makes no object (%ld live, %ld before)", ipc_sessions_live(), before);
+    uint32_t winding = 0;
+    dom_call(&c, h, 1, proxy, 10, &res, &winding);
+    T_CHECK(!res && winding, "GetProcessWindingController gives an object (%u, %#x)", winding, res);
+    before = ipc_sessions_live();
+    res = 0;
+    dom_call(&c, h, 1, winding, 11, &res, &accessor);
+    T_CHECK(res == ((701u << 9) | 128u), "OpenCallingLibraryApplet fails with am 2128-0701 (%#x)", res);
+    T_CHECK(ipc_sessions_live() == before, "and makes no object (%ld live, %ld before)", ipc_sessions_live(), before);
+    res = 1;
+    dom_call(&c, h, 1, creator, 2, &res, &accessor);
+    T_CHECK(res == 0, "another creator command still answers success (%#x)", res);
     kern_handle_close(h);
     T_CHECK(ipc_sessions_live() == live0, "the creator goes with the domain (%ld live, %ld before)", ipc_sessions_live(),
             live0);
