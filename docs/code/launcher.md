@@ -3117,7 +3117,7 @@ a fixed height with hidden overflow, and the body is a grid of header, workspace
   visible `.view`) has `overflow: auto` only as the last resort at tiny effective sizes. The smallest supported size is
   a 720x500 window at 140% zoom, about 514x357 CSS px: there the document still does not scroll in either direction and
   the view region does. At 1040x720 and 1280x800 no view needs the fallback.
-- **Updates.** The 60 s automatic update check (`launcher-electron/src/renderer.ts`) still runs only when no panel is
+- **Updates.** The 60 s automatic update check (`launcher-electron/src/updates-view.ts`) still runs only when no panel is
   open, which now means Home is visible. `loadSelection()` returns to Home.
 
 The log: `launcher-electron/src/main.ts` `logLayout()` writes `electron: window layout=views` once per log, when the
@@ -4432,6 +4432,33 @@ the window and logs `electron: update check request=last_result age=9 channel=pr
 result=available`. `launcher-electron/src/renderer.ts` `showUpdate()` appends the channel and the
 age ("Last result: Preview channel, 9 s ago.") only when the event has an age, and keeps the
 stored available update without it.
+
+The Updates card of the Electron Home shows what the Tk Updates row shows, without applying anything (applying stays with
+the installed launcher). `launcher/worker.py` `cached_check()` seeds the kept last result at start from the settings'
+`last_check` and `last_seen` (no notes, the status from `last_seen` against the running version, the channel from the
+settings; none when `last_seen` is empty), and `update_info()` adds `update_info` to every `inspect` of a ready
+installation: `last` (that result, its age in whole seconds and its channel; only for the current channel) and `staged` (the
+version `launcher/updater.py` `staged()` reports, dropped when it is newer than the last release found, as
+`launcher/jobs.py` `BackgroundUpdate.ready()` does). `update_checked` carries the `channel` the check ran for. The first
+automatic `home` check is skipped, as Tk's `check_now()` skips it, when the settings' `last_check` is under
+`RECENT_CHECK` (600) seconds old and a release is cached (`last_check` is set); it answers `idle`, marks the home check as
+done and logs once `worker: check startup skipped: last check 300s ago is under 600s, cached release 999.0.0`. A manual
+check is never skipped.
+
+`launcher-electron/src/updates-view.ts` (a classic script loaded before `renderer.js`; it reads `installation`, `selecting`,
+`activeDialog()` and `updateControls()` from the other scripts at call time) owns the card. `applyUpdateInfo()` fills it
+from `update_info` when a selection loads. The text is the state, the age and the channel joined by " · ": "Pronta para
+instalar: X" first when a staged update waits, then "Buscando atualizações…" while a check runs (manual, or an automatic
+one the worker answered `checking`), else the result ("Versão X disponível", "Atualizado", "Não foi possível verificar") with
+"Verificado agora há pouco" (under 90 s), "Verificado há N min" or "Verificado há N h" ("Tentativa ..." after a failed
+check) and "Estável" or "Prévia". The age is the worker's age plus the time since the window received it, redrawn every
+15 s. A failed check keeps showing an available update found earlier. The notes (hidden until "Ver atualização"; a
+result seeded from the settings has none) are the focusable `#update-notes`: PageUp and PageDown scroll them from anywhere
+on Home when they overflow, and `launcher-electron/src/input.ts` `scrollLauncher()` scrolls them with the right stick
+before the view's own region. `launcher-electron/src/main.ts` logs `electron: update notes version=999.0.0 lines=18
+scroll=yes` once per version (`scroll` is whether they overflow the panel, as Tk's `notes_logged` line says) and
+`electron: update check result=available channel=stable` for each finished check.
+`launcher-electron/ui-tests/updates-synthetic.cjs` covers the states, the age text and the paging with a loopback feed.
 
 
 `export_save()` keeps the existing ZIP writer and the selected destination. The protocol

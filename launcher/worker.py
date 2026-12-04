@@ -22,6 +22,7 @@ from .worker_reports import QUESTION_ANSWERS, Reports, installed_crash_offer, pr
 PROTOCOL = 1
 MAX_FRAME = 65536
 MAX_ACTION_LOGS = 10
+RECENT_CHECK = 600
 MODS_PAGE_SIZE = 6
 SETTINGS_FLAGS = ('auto_check', 'auto_install', 'keep_cache')
 _input_buffer = bytearray()
@@ -267,6 +268,39 @@ def checked_update(ctx, check, counts, channel):
         detail += f' version={result["version"]} notes={len(result["notes"])}'
     action_log(ctx, counts, 'check', detail)
     return result
+
+
+def cached_check(ctx, now):
+    settings = ctx.settings
+    checked, seen = settings['last_check'], settings['last_seen']
+    if not isinstance(checked, (int, float)) or not isinstance(seen, str) or checked <= 0 or not seen:
+        return None
+    try:
+        version = versions.display(seen)
+        if not version or len(version) > 64 or not version.isascii():
+            return None
+        status = 'available' if versions.newer(seen, ctx.layout.version) else 'up_to_date'
+    except (ValueError, TypeError):
+        return None
+    return ({'status': status, 'version': version, 'notes': []}, time.monotonic() - max(0.0, now - checked),
+            settings['channel'])
+
+
+def update_info(ctx, last_check):
+    settings = ctx.settings
+    channel = settings['channel']
+    last = None
+    if last_check is not None and last_check[2] == channel:
+        last = {'update': last_check[0], 'age': max(0, int(time.monotonic() - last_check[1])), 'channel': channel}
+    staged = None
+    try:
+        found = updater.staged(ctx.layout, channel=channel, skip=settings.get('rolled_back', ''))
+        if found and last and 'version' in last['update'] and versions.newer(found['version'], last['update']['version']):
+            found = None
+        staged = versions.display(found['version']) if found else None
+    except (OSError, ValueError, TypeError, KeyError):
+        staged = None
+    return {'staged': staged, 'last': last}
 
 
 def export_save(ctx, game, counts):
@@ -755,7 +789,7 @@ def main(argv=None):
         check_started = None
         check_started_at = 0.0
         check_channel = None
-        last_check = None
+        last_check = cached_check(ctx, time.time())
         home_check_started = False
         steam_result = {'status': 'idle'}
         background_image = None
@@ -783,7 +817,8 @@ def main(argv=None):
                 check = None
                 last_check = (update, time.monotonic(), check_channel)
                 sequence += 1
-                emit({'event': 'update_checked', 'sequence': sequence, 'session': 0, 'update': update})
+                emit({'event': 'update_checked', 'sequence': sequence, 'session': 0, 'update': update,
+                      'channel': check_channel})
             if recovery_poll is not None and time.monotonic() >= recovery_poll and not disconnected:
                 previous = recovery
                 recovery = inspect_recovery(ctx, counts, recovery)
@@ -1589,6 +1624,12 @@ def main(argv=None):
                       and not build.game_running(game)):
                     home_check_started = True
                     status = 'idle'
+                elif (automatic == 'home' and check_started is None and last_check is not None and
+                      last_check[2] == ctx.settings['channel'] and 0 <= now - ctx.settings['last_check'] < RECENT_CHECK):
+                    home_check_started = True
+                    status = 'idle'
+                    action_log(ctx, counts, 'check', f'startup skipped: last check {int(now - ctx.settings["last_check"])}s '
+                               f'ago is under {RECENT_CHECK}s, cached release {last_check[0]["version"]}')
                 elif automatic == 'minute' and now - last < jobs.RECHECK:
                     status = 'idle'
                 elif (not automatic and check_started is not None and
@@ -1665,6 +1706,8 @@ def main(argv=None):
                     if not job and lock_state == 'held':
                         recovery = inspect_recovery(ctx, counts, recovery)
                     result = installation_view(ctx, recovery, counts)
+                    if result['status'] == 'ready':
+                        result['update_info'] = update_info(ctx, last_check)
                 except (OSError, ValueError, RuntimeError):
                     action_log(ctx, counts, 'inspect', 'failed')
                     error(request['id'], 'inspection_failed')

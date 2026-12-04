@@ -206,8 +206,9 @@ app.whenReady().then(() => {
       active.on('event', async frame => {
         if (worker !== active) return;
         if (frame.event === 'update_checked') {
-          log?.write('update', `check result=${frame.update.status}`);
-          if (!window.isDestroyed()) window.webContents.send('update-checked', frame.update);
+          const channel = frame.channel === 'preview' ? 'preview' : 'stable';
+          log?.write('update', `check result=${frame.update.status} channel=${channel}`);
+          if (!window.isDestroyed()) window.webContents.send('update-checked', { ...frame.update, age: 0, channel });
         } else if (frame.event === 'recovery_changed') {
           state = frame.inspection;
           log?.write('recovery', `state=${state?.recovery?.state ?? 'none'}`);
@@ -1096,6 +1097,14 @@ app.whenReady().then(() => {
       viewLines++;
       log.write('view', `limit=${viewLineLimit} more not logged`);
     }
+  });
+  const notesLogged = new Set<string>();
+  ipcMain.on('update-notes-shown', (event, version, lines, scrolls) => {
+    if (event.sender !== window.webContents || typeof version !== 'string' || version.length > 64 ||
+        !/^v?[0-9]+(?:\.[0-9]+)*(?:-[0-9A-Za-z.-]+)?$/.test(version) || !Number.isSafeInteger(lines) || lines < 0 || lines > 20 ||
+        typeof scrolls !== 'boolean' || notesLogged.has(version) || notesLogged.size >= 20) return;
+    notesLogged.add(version);
+    log?.write('update', `notes version=${version} lines=${lines} scroll=${scrolls ? 'yes' : 'no'}`);
   });
   ipcMain.on('play-message-shown', (event, id, kind) => {
     if (event.sender !== window.webContents || pendingPlayMessage === null || id !== pendingPlayMessage ||

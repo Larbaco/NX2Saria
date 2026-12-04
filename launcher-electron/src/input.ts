@@ -194,7 +194,7 @@ function scrollableFrom(element: Element | null) {
 
 function scrollLauncher(delta: number) {
   const dialog = activeDialog();
-  const target = scrollableFrom(document.activeElement) ?? dialog ?? viewContentRegion();
+  const target = scrollableFrom(document.activeElement) ?? dialog ?? updateNotesScrollable() ?? viewContentRegion();
   target?.scrollBy(0, delta);
 }
 

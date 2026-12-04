@@ -59,6 +59,7 @@ contextBridge.exposeInMainWorld('launcher', {
   reportsCrashAnswer: (answer: string) => ipcRenderer.invoke('reports-crash-answer', answer),
   reportsComment: (text: string, attach: boolean) => ipcRenderer.invoke('reports-comment', text, attach),
   checkUpdates: (automatic?: 'home' | 'installed' | 'minute') => ipcRenderer.invoke('check-updates', automatic),
+  updateNotesShown: (version: string, lines: number, scrolls: boolean) => ipcRenderer.send('update-notes-shown', version, lines, scrolls),
   onUpdateChecked: (callback: (result: unknown) => void) => ipcRenderer.on('update-checked', (_event, result) => callback(result)),
   play: () => ipcRenderer.invoke('play'),
   cancelJob: () => ipcRenderer.invoke('cancel-job'),

@@ -483,6 +483,99 @@ class WorkerTest(unittest.TestCase):
         self.assertIn('update check: no releases found for synthetic/project', log)
         self.assertEqual((app.parent / 'current.txt').read_text(), '0.0.1')
 
+    def update_state_fixture(self, **settings):
+        from launcher.platform import game_executable
+
+        game = self.root / 'game'
+        (game / 'build-cache').mkdir(parents=True, exist_ok=True)
+        (game / 'build-cache' / 'state.json').write_text('{"kit":"0.0.1","steps":{"compile":{}}}')
+        game_executable(game).touch()
+        (self.root / 'data' / 'launcher.json').write_text(json.dumps(
+            {'game_dir': str(game), 'telemetry': 'off', **settings}))
+
+    def run_update_frames(self, frames):
+        requests = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                requests.append(self.path)
+                self.send_error(404)
+
+            def log_message(self, *_args):
+                pass
+
+        with http.server.HTTPServer(('127.0.0.1', 0), Handler) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                script = ("import runpy,sys\n"
+                          "from unittest import mock\n"
+                          "from launcher import feed\n"
+                          "root,url=sys.argv[1:]\n"
+                          "sys.argv=['launcher.worker','--root',root]\n"
+                          "with mock.patch.object(feed,'load',return_value={'type':'url','url':url}):\n"
+                          " runpy.run_module('launcher.worker',run_name='__main__')\n")
+                result = subprocess.run(
+                    [sys.executable, '-c', script, str(self.root), f'http://127.0.0.1:{server.server_port}/manifest.json'],
+                    input=''.join(json.dumps({'id': number, **frame}) + '\n' for number, frame in enumerate(frames, 1)),
+                    text=True, capture_output=True, cwd=ROOT, timeout=15)
+            finally:
+                server.shutdown()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        answers = {}
+        for line in result.stdout.splitlines():
+            frame = json.loads(line)
+            if 'id' in frame:
+                answers[frame['id']] = frame['result']
+        return answers, requests, (self.root / 'data' / 'logs' / 'launcher.log').read_text()
+
+    def test_inspection_reports_the_last_check_and_the_waiting_update(self):
+        self.update_state_fixture(last_check=time.time() - 300, last_seen='999.0.0')
+        answers, _, _ = self.run_update_frames([{'method': 'hello', 'protocol': 1}, {'method': 'inspect'}])
+        info = answers[2]['update_info']
+        self.assertEqual(info['last']['update'], {'status': 'available', 'version': '999.0.0', 'notes': []})
+        self.assertEqual(info['last']['channel'], 'stable')
+        self.assertIn(info['last']['age'], range(300, 306))
+        self.assertIsNone(info['staged'])
+        self.update_state_fixture(last_check=time.time() - 7200, last_seen='999.0.0')
+        staged = self.root / 'app' / '999.0.0'
+        (staged / 'launcher').mkdir(parents=True)
+        (staged / 'launcher' / 'start.pyw').write_text('synthetic')
+        (staged / 'VERSION').write_text('999.0.0')
+        (staged / 'staged.json').write_text(json.dumps({'version': '999.0.0', 'runtime': ''}))
+        answers, _, _ = self.run_update_frames([{'method': 'hello', 'protocol': 1}, {'method': 'inspect'}])
+        info = answers[2]['update_info']
+        self.assertEqual(info['last']['update']['status'], 'available')
+        self.assertIn(info['last']['age'], range(7200, 7206))
+        self.assertEqual(info['staged'], '999.0.0')
+        self.update_state_fixture(last_check=time.time() - 60, last_seen='0.0.1')
+        answers, _, _ = self.run_update_frames([{'method': 'hello', 'protocol': 1}, {'method': 'inspect'}])
+        self.assertEqual(answers[2]['update_info']['last']['update']['status'], 'up_to_date')
+        self.assertIsNone(answers[2]['update_info']['staged'])
+        self.update_state_fixture()
+        answers, _, _ = self.run_update_frames([{'method': 'hello', 'protocol': 1}, {'method': 'inspect'}])
+        self.assertEqual(answers[2]['update_info']['last'], None)
+
+    def test_startup_check_is_skipped_when_the_last_check_is_recent_and_a_release_is_cached(self):
+        self.update_state_fixture(last_check=time.time() - 300, last_seen='999.0.0')
+        answers, requests, log = self.run_update_frames([
+            {'method': 'hello', 'protocol': 1}, {'method': 'check_updates', 'automatic': 'home'},
+            {'method': 'check_updates', 'automatic': 'home'}, {'method': 'check_updates', 'automatic': 'minute'}])
+        self.assertEqual([answers[number]['status'] for number in (2, 3, 4)], ['idle', 'idle', 'idle'])
+        self.assertEqual(requests, [])
+        self.assertRegex(log, r'worker: check startup skipped: last check 30\ds ago is under 600s, cached release 999\.0\.0')
+        self.assertEqual(log.count('startup skipped'), 1)
+
+    def test_startup_check_runs_when_the_last_check_is_old_or_no_release_is_cached(self):
+        for settings in ({'last_check': time.time() - 700, 'last_seen': '999.0.0'},
+                         {'last_check': time.time() - 300, 'last_seen': ''},
+                         {'last_check': time.time() - 300, 'last_seen': '999.0.0', 'channel': 'preview', 'auto_check': False}):
+            with self.subTest(settings=settings):
+                self.update_state_fixture(**settings)
+                answers, _, log = self.run_update_frames([
+                    {'method': 'hello', 'protocol': 1}, {'method': 'check_updates', 'automatic': 'home'}])
+                self.assertEqual(answers[2]['status'], 'idle' if settings.get('auto_check') is False else 'checking')
+                self.assertNotIn('startup skipped', log)
+
     def test_manual_update_check_reads_only_the_manifest_and_leaves_inspection_responsive(self):
         data = self.root / 'data'
         settings = data / 'launcher.json'

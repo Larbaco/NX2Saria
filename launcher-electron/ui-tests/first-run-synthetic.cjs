@@ -258,7 +258,7 @@ async function main() {
     await assert.rejects(fs.access(oldMarker), { code: 'ENOENT' });
 
     await page.getByRole('button', { name: 'Buscar atualizações' }).click({ timeout: 5000 });
-    await page.getByText('Versão 999.0.0 disponível', { exact: true }).waitFor({ timeout: 5000 });
+    await page.getByText(/^Versão 999\.0\.0 disponível · Verificado agora há pouco · /).waitFor({ timeout: 5000 });
     await page.getByText('A synthetic update note.', { exact: true }).waitFor({ timeout: 5000 });
     assert.deepEqual(feedRequests, ['/manifest.json']);
     assert.equal((await fs.readFile(path.join(root, 'app', 'current.txt'), 'utf8')).trim(), '0.0.1');
@@ -366,10 +366,11 @@ async function main() {
     await app.close();
     app = await _electron.launch(launchOptions);
     const reopened = await app.firstWindow();
-    await reopened.getByText('Versão 999.0.0 disponível', { exact: true }).waitFor({ timeout: 5000 });
+    await reopened.getByText(/^Versão 999\.0\.0 disponível · Verificado (agora há pouco|há \d+ min) · /).waitFor({ timeout: 5000 });
     const notes = reopened.getByText('A synthetic update note.', { exact: true });
     assert.equal(await notes.isVisible(), false);
-    await reopened.getByRole('button', { name: 'Ver atualização', exact: true }).click();
+    assert.deepEqual(feedRequests, ['/manifest.json'], 'the startup check is skipped under 600 s after the last one');
+    await reopened.getByRole('button', { name: 'Buscar atualizações', exact: true }).click();
     await notes.waitFor({ timeout: 5000 });
     assert.deepEqual(feedRequests, ['/manifest.json', '/manifest.json']);
     assert.equal((await fs.readFile(path.join(root, 'app', 'current.txt'), 'utf8')).trim(), '0.0.1');

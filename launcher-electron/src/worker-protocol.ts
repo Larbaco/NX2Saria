@@ -61,3 +61,22 @@ export function parseUpdateCheck(value: unknown): UpdateCheck {
       !result.notes.every(line => typeof line === 'string' && line.length <= 512)) throw new Error('Invalid update result');
   return { status, version: result.version, notes: result.notes };
 }
+
+export type UpdateInfo = { staged: string | null; last: { update: UpdateCheck; age: number; channel: 'stable' | 'preview' } | null };
+
+export function parseUpdateInfo(value: unknown): UpdateInfo {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid update info');
+  const info = value as Record<string, unknown>;
+  const label = /^v?[0-9]+(?:\.[0-9]+)*(?:-[0-9A-Za-z.-]+)?$/;
+  if (info.staged !== null && (typeof info.staged !== 'string' || info.staged.length > 64 || !label.test(info.staged))) {
+    throw new Error('Invalid update info');
+  }
+  let last: UpdateInfo['last'] = null;
+  if (info.last !== null) {
+    const entry = info.last as Record<string, unknown> | undefined;
+    if (!entry || typeof entry !== 'object' || !Number.isSafeInteger(entry.age) || (entry.age as number) < 0 ||
+        (entry.channel !== 'stable' && entry.channel !== 'preview')) throw new Error('Invalid update info');
+    last = { update: parseUpdateCheck(entry.update), age: entry.age as number, channel: entry.channel };
+  }
+  return { staged: info.staged as string | null, last };
+}
