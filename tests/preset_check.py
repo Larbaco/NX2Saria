@@ -398,6 +398,14 @@ def main():
           and "GAME_RES: '1080' -> '1080'" not in out and 'game_res' not in ini_after
           and get(out, 'value GAME_RES', 4) == '1080' and get(out, 'in_use', 4) == 'low',
           'a key handed back at the value it had: removed from the file, not listed as a change', out + ini_after)
+    rc, out, f = draft(OWNER, OWNER_INI, actions=('set=UPSCALER=bilinear', 'set=DLAA=1', 'set=DLSS=balanced',
+                                                 'set=TAA=fsr3', 'set=FSR4=0', 'set=DLSS=quality'))
+    check(rc == 0 and "log: menu: draft + DLSS: 'quality' -> 'balanced'" in out
+          and "log: menu: draft - DLSS: back to 'quality'" in out
+          and not re.search(r'menu: draft [+-] (UPSCALER|DLAA|TAA|FSR4):', out)
+          and get(out, 'value DLSS', 3) == 'balanced' and get(out, 'value DLSS', 6) == 'quality',
+          'the upscaling row from FSR 3.1 Quality to Balanced and back: only DLSS enters the draft, the keys it sets '
+          'to the value they have do not', out)
     rc, out, f = draft(GTX1650, '[display]\nscene_share = 0.9\n', actions=('stage=high', 'discard'))
     check(get(out, 'handback high') == '' and get(out, 'value SCENE_SHARE', 1) == '0.9'
           and get(out, 'default SCENE_SHARE', 1) == '0.75' and get(out, 'default GAME_RES', 1) == '1440'
