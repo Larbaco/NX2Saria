@@ -1004,6 +1004,14 @@ Play with a mod whose code cheats or ExeFS patches the game was not built with (
 the game is built again with them, compiling only what they change, and then starts (`launcher/ui/app.py`
 `App.play()`).
 
+### `ModInstallJob`
+
+Add from GameBanana (`launcher/ui/app.py` `App.gb_start()`): the steps `mod_download`, `mod_check`, `mod_unpack` and
+`mod_install` of `launcher/mod_install.py` `install()`, with the download's progress and its cancel. It claims nothing:
+a mod can be added while the game runs, as Add a Mod can (the game reads the mods at its next start). `note` is the
+Mods screen's message; `targets` and `code` say what went in. `InstallError` and `GameBananaError` are failures with a
+plain line in the log (`PLAIN_FAILURES`), not a traceback.
+
 ### `UpdateDownloadJob`
 
 Before the restart: download, check and stage the release, then switch `app/current.txt` to it. A checkout runs from
@@ -1121,16 +1129,26 @@ replace, and a mod nobody switched off is on.
 A mod as players download it often does not sit that way, so `prepare()` puts the mods folder in order before the game
 starts, and `add()` does the same for an archive or a folder the player picks:
 
-- An archive in the mods folder (`.zip`; `.7z` and `.rar` through the system's `tar`, which reads them on Windows 10
-  and 11) is unpacked into a folder of its own name, unless that folder is there already. The archive stays: removing
-  the folder and the archive removes the mod, and switching it off keeps both.
+- An archive in the mods folder (`.zip`, `.7z`, `.rar`: `launcher/mod_archive.py`) is unpacked into a folder of its
+  own name, unless that folder is there already. The archive stays; switching the mod off keeps both, and `remove()`
+  deletes the folder and lists the archive in `<mods>/.unpacked`, so it is not unpacked again.
 - A mod folder with nothing of a mod at its top and one folder inside, down to where the mod's parts are, gets that
   folder's contents (an archive unpacked into a folder of its own name, holding the mod's folder).
 - A `romfs`, `romfslite`, `exefs` or `cheats` folder put straight into the mods folder becomes a mod of its own (the
   Atmosphere layouts, `atmosphere/`, `contents/` and the title's folder, already are one as they are).
+- A folder named after the title id inside a mod folder, down to `TITLE_DEPTH` (4) folders, that holds no part itself
+  but folders that are mods (an emulator's `<title>/<mod>/` layout inside an archive's folder,
+  `<archive>/0400486024DEC000/<mod>/exefs`) gives each of those folders a mod of its own, under the folder's name
+  (`lift_title_mods()`); the folders left empty go. The game reads `<title>/<mod>/` only at the top of the mods
+  folder (`runtime/patches/mods.c`), so before this such an archive was one mod with nothing the game reads.
 
 Nothing is deleted: files only move inside the mods folder, and a mod that holds several folders with mod files (a
-download with options to pick from) stays as it is, with a note.
+download with options to pick from) stays as it is, with a note. An archive whose folder a title id's mods were moved
+out of is listed in `<mods>/.unpacked` (`UNPACKED`: its name, size and time of change), so that Play does not unpack it
+again into a second copy once its own folder is gone.
+
+A mod that still holds nothing the game reads says where its parts are when they lie deeper than the game looks
+(`deep_part()`, down to `DEEP_DEPTH` (6) folders; `Mod.deep`).
 
 Mods that change the game's code (code cheats, ExeFS patches) need the game built with them (the lift step of
 `tools/make_game.py`). `code_waiting()` names the enabled ones whose files the last build did not take in
@@ -1142,8 +1160,13 @@ The import of `mod_files` from `tools/` comes after the path is set, hence its `
 - `MOD_TOP` is what a folder holds at its top when a mod starts there (the places of `runtime/patches/mods.c`
   `find_root()`).
 - `STAND_INS` ("Damaged file stand-ins") is the launcher's own mod (`tools/romfs_check.py`), shown as such.
-- `WINDOWS_DEVICES` are the names Windows keeps for devices, with or without an extension and in any case: a file
-  called so is the device.
+- `WINDOWS_DEVICES` and `windows_name_problem()` live in `launcher/mod_archive.py` and are imported here for the
+  names of mod folders (hence the `# noqa: F401`, which stays).
+- `TITLE_DEPTH`, `DEEP_DEPTH`, `UNPACKED`: see above. `title_mods()` lists each such title id folder with its mod
+  folders (a part folder is not searched); `_prune()` removes the folders a move left empty, from the title id's
+  folder up to the mod folder; `_moved_note()` is the line of a move; `_unpacked()`, `_archive_key()` and
+  `_note_unpacked()` read and add to the list. `add()` moves each mod of a title id folder in on its own and returns
+  the first.
 - `STAGING` (`.adding-mod`) is beside the mods folder: where `add()` puts a mod together before it moves in.
   `STAGING_STALE` (24 hours, in seconds) is the age after which a staging folder is one a stopped launcher left.
 
@@ -1238,24 +1261,14 @@ A mod folder with nothing of a mod at its top and one folder inside (files besid
 The chain's top folder may share its name with a folder of the mod (`MyMod/romfs/romfs`), so it is moved aside first.
 The mod's folders go up first, then whatever lay beside them on the way down (a readme), so nothing stays behind.
 
-### `windows_name_problem()`
-
-Why Windows cannot keep a file or folder under a name, empty when it can: a device's name (`CON`, `NUL.txt`), a dot or
-a space at its end (Windows drops them, so the file gets another name than the one the game asks for), or a character
-Windows does not allow (a colon makes a hidden stream of another file).
-
-### `_safe_members()`
-
-`ModError` when a file of an archive (its member names) would land outside the archive's own folder, or, on Windows
-(`windows=None` asks the system), under another name than its own or not at all (`windows_name_problem()`): unpacked
-all the same, such a file is missing where the game looks for it, with no word about it. The game for Linux reads such
-names as they are, so there they pass.
-
 ### `unpack()`
 
-Unpacks an archive into `dest` (a new folder); `ModError` when it cannot be. A zip's unpacked size is compared with the
-free space first (`launcher/net.py` `space_problem()`), so a full disk is told before a file is written, not as an
-error halfway through.
+`launcher/mod_archive.py` `unpack()`, with its `ArchiveError` turned into `ModError`. Returns what it unpacked
+(`Unpacked`: files, bytes, the program files left out).
+
+### `_left_out_note()`
+
+The line for the program files an archive held and the unpack left out: their count and the first five names.
 
 ### `prepare()`
 
@@ -1266,6 +1279,20 @@ sentence each.
   device's name exists in every folder.
 - An Atmosphere layout straight in the mods folder is a mod as it is, and a link (or a junction) is the player's own
   arrangement: neither is unwrapped.
+- An archive that holds programs is unpacked without them, with a line (`_left_out_note()`).
+
+### `remove()`
+
+Deletes a mod: its folder in the mods folder, or a mod of an emulator's `<title>/<mod>/` layout found where
+`tools/mod_files.py` `mod_folders()` finds it. Its name leaves `mods_disabled` and `mods_order`. Returns the archives
+of the same name in the mods folder, which stay and are listed in `<mods>/.unpacked` (`_note_unpacked()`): else the
+next Play would unpack the archive again into a new copy of the mod. One line in the log says what went.
+
+- The folder is first renamed out of the mods folder (`REMOVING`, `.removing-mod`, beside it, like `STAGING`) and then
+  deleted: a mod deleted halfway (a file in use on Windows) would be a mod of its own at the game's next start. A
+  rename that fails leaves the mod whole, with `ModError`.
+- A link or a junction is the player's own arrangement: only the link goes, not what it points at.
+- The caller checks that the game is not running (`launcher/ui/app.py` `do_mod_remove()`).
 
 ### `_staging()`
 
@@ -1294,6 +1321,141 @@ folder: copied straight into it, the half that had arrived was a mod of its own,
 start. The staging folder is removed in a `finally`, so also on Ctrl+C and when the window closes.
 
 When the player picked the mod's `romfs` (or `atmosphere`) folder itself, a folder is made around it.
+
+An archive that cannot be unpacked is logged with the reason (`mods: <archive> was not added: ...`), and the program
+files left out of one are logged too.
+
+## `launcher/mod_archive.py`
+
+Unpacks the archive of a mod into a new folder, for `launcher/mods.py`. The archive is content from the internet:
+whoever made it, it may hold names that point outside the folder, links, special files, more data than any mod
+(a decompression bomb) or programs. Nothing from it runs, and what the checks refuse refuses the whole archive, with
+the reason in `ArchiveError`; the folder is then removed.
+
+- `.zip`: Python's `zipfile`. `.7z` and `.rar` (also RAR 5): libarchive through `ctypes` (`libarchive()`), else the
+  system's `tar` (`System32\tar.exe` on Windows, `bsdtar` elsewhere), which is libarchive's own tool.
+- The checks run on the archive's list before anything is written (`check_entries()`), and again on what was written.
+
+### The limits
+
+- `MAX_ENTRIES` (20,000 files and folders), `MAX_TOTAL` (8 GiB unpacked), and no more than `MAX_RATIO` (50) times the
+  archive's size once past `RATIO_FLOOR` (64 MiB). The game's published mods, 448 archives in December 2026: at
+  most 4,275 entries in an archive of the 150 looked into, at most 623 MB packed.
+- `MAX_DEPTH` (32) folders and `MAX_NAME` (255 bytes) a name, as file systems allow.
+- `TAR_TIMEOUT` (15 minutes) for each run of `tar`.
+
+### `windows_name_problem()`
+
+Why Windows cannot keep a file or folder under a name, empty when it can: a device's name (`CON`, `NUL.txt`), a dot or
+a space at its end (Windows drops them, so the file gets another name than the one the game asks for), or a character
+Windows does not allow (a colon makes a hidden stream of another file). `WINDOWS_DEVICES` are the names Windows keeps
+for devices, with or without an extension and in any case: a file called so is the device.
+
+### `is_program()`, `PROGRAMS`
+
+A file whose extension says it is a program or a script for a PC (`.exe`, `.dll`, `.so`, `.bat`, `.ps1`, `.sh`, `.py`,
+a shortcut...): left out of the folder. Published mods bring them for other ports and as installers (24 of 150
+archives looked into); the game runs none, and kept in the mods folder one would be a double click away. A plugin of
+the game (`exefs/subsdkN`) has no extension and stays.
+
+### `check_names()`
+
+`ArchiveError` when a name would land outside the folder (absolute, a drive letter, `..`), lies deeper than
+`MAX_DEPTH`, has a part longer than `MAX_NAME`, or, on Windows (`windows=None` asks the system), would be kept under
+another name or not at all (`windows_name_problem()`), or differs from another only in capitals (Windows would keep one
+of the two). Unpacked all the same, such a file is missing where the game looks for it, with no word about it. The game
+for Linux reads such names as they are, so there they pass.
+
+### `check_entries()`
+
+The list's checks: the number of entries, a link (a symbolic link or a hard link) or a special file (a device, a pipe),
+an archive with no file in it (a damaged 7z reads as empty), the names, the total size and the ratio. Returns the
+total.
+
+### `_zip_kind()`, `_inside()`, `_unzip()`
+
+A zip entry's kind from the Unix mode in its `external_attr` (a zip made on Windows has none: a file); the target of a
+name, which must stay inside the folder; and the zip's unpack, file by file, with the bytes counted (a zip whose
+entries hold more than their list says stops).
+
+### `libarchive()`, `libarchive_candidates()`, `_bind()`
+
+libarchive is looked for beside the launcher's Python first (`libarchive.dll` beside `python.exe` in the Windows
+release, `libarchive.so.13` in the Python folder's `lib/` in the AppImage and the Linux runtime:
+`tools/build_libarchive.py`), then on the system (`ctypes.util.find_library`). The functions used are bound with their types. None found:
+the `tar` path.
+
+### `_Reader`, `_unarchive()`
+
+Two reads of the archive. The first takes the headers only: the names, the kinds (`archive_entry_filetype()`; a hard
+link has `archive_entry_hardlink()`), the sizes, and refuses an entry locked with a password. The checks run on that
+list. The second writes each file itself, with the bytes counted against the list (or `MAX_TOTAL` when a size is not
+given): libarchive's own writer to disk (`archive_write_disk`) is not used, so the launcher decides every path and
+makes no link. An entry that reads differently the second time refuses the archive. The ratio is checked again on what
+was written.
+
+### `tar_tool()`, `_tar_entries()`, `_walk_check()`, `_untar()`
+
+Without libarchive: the list comes from `tar -tf` (the names) and `tar -tvf` (the kind and the size, by the first
+character of the mode and the fifth field; `link to` marks a hard link), which must have as many lines. After
+`tar -xf`, the folder is walked without following links: a link or a special file, or more bytes or entries than the
+list said, refuses the archive. Programs are then deleted, and on Linux the files lose their execute bits.
+
+## `launcher/gamebanana.py`
+
+GameBanana's public API, read without an account, for Add from GameBanana: the site's own `apiv11`, which has no
+published documentation and no published terms or limits.
+
+- `parse_ref()`: a mod's number, the address of its page (`gamebanana.com/mods/<number>`, with or without `www.` and
+  `https://`), or a 1-click link (`<scheme>:https://gamebanana.com/mmdl/<file>,Mod,<mod>`, which also chooses the
+  file). A file's own link (`/dl/<number>`) names no mod, so it is refused with what to paste instead.
+- `Client`: one request at a time, at least `GAP_SECONDS` (1 s) apart, and each answer kept for `CACHE_SECONDS` (10
+  minutes, as the site's own cache); the User-Agent is the launcher's own (`launcher/net.py` `user_agent()`), nothing
+  of the player. Every request goes to `HOSTS` only (`gamebanana.com`, `files.gamebanana.com`,
+  `images.gamebanana.com`), over https. An answer is read with `ANSWER_LIMIT` (8 MB), a file list with `LIST_LIMIT`.
+- `Client.mod()`: `Mod/<id>/ProfilePage`. A mod of another game is refused by name. `_aFiles` (and `_aArchivedFiles`,
+  for updates) become `ModFile`s: id, name, size, MD5 (required, 32 hex digits), date, version, description, the
+  site's own check of the file (`_sAnalysisResult`, `_sAvResult`; `checked_ok()`) and the download address the
+  launcher makes itself (`download_url()`, `/dl/<id>` on the API's host), not the one in the answer. Trashed,
+  withheld or private mods are `gone`; files on another site (`_aAlternateFileSources`) are `elsewhere`; a mod with
+  content ratings is `rated`.
+- `Client.file_list()`: `File/<id>/RawFileList`, the names inside the archive, without downloading it.
+- An answer in another form (a field missing or of another type, `ShapeError`) is a `GameBananaError` that says the
+  site may have changed, with a line `gamebanana: the answer to <path> is not in the form the launcher knows (...)`;
+  404 is "no such mod", other HTTP errors and no connection say so.
+
+## `launcher/mod_layout.py`
+
+What an archive holds, from its names: the list GameBanana gives before the download, and the unpacked folder after.
+
+- `classify()`: each file under a part folder (`romfs`, `romfslite`, `exefs`, `cheats`, also
+  `atmosphere/exefs_patches/`) belongs to the root above its place (the four places of `tools/mod_files.py`); each
+  root is one mod, and an archive with several is one with variants (an emulator's `<title>/<mod>/`, or option
+  folders side by side). Per root: game files, code patches (`.ips`, `.pchtxt`), code modules (`exefs/subsdkN`),
+  cheat files and `exefs/main`. Programs (`launcher/mod_archive.py` `is_program()`) and other files are counted
+  apart. No root: nothing the game reads (a DLL for another port, an installer, a save, source code).
+- `has_code()`, `what()`: whether a root brings code, and what it holds in words.
+
+## `launcher/mod_install.py`
+
+`install()`: one GameBanana file into the mods folder.
+
+1. Refused before the download: a mod no longer offered, no variant chosen, more than `MAX_DOWNLOAD` (2 GB), a file
+   that is no `.zip`, `.7z` or `.rar` (`archive_suffix()`).
+2. Download into a staging folder beside the mods folder (`launcher/mods.py` `_staging()`), with the size GameBanana
+   gives as the most it may be, through `launcher/net.py` `download()` with `hosts`.
+3. Its MD5 must be GameBanana's (`md5_file()`); else nothing is unpacked.
+4. Unpack with `launcher/mods.py` `unpack()` (`launcher/mod_archive.py`'s checks; programs left out, with their line),
+   and the unpacked folder is classified again (`launcher/mod_layout.py`): a chosen variant it does not hold refuses
+   the install.
+5. Each chosen variant moves in as a mod folder of its own (`folder_name()`: the mod's name, and ` - <variant>` when
+   the file has several, made a name Windows keeps), with `SOURCE` (`nx2saria-source.json`, `source_record()`): the
+   mod and file ids, the MD5, the file's date, version and description, the variant and the time. A new mod is on,
+   also when a stale `mods_disabled` entry had its name. The staging folder is removed in a `finally`.
+
+One line says what went in (`mods: gamebanana: mod <id> file <id> (<bytes>, MD5 OK, <n> files) installed as ...;
+code: yes|no`). `variants_on()` lists the GameBanana mods two or more of whose variants are on (by `source_of()`),
+and `variants_line()` is its line: after an install, and at each Play (`launcher/play.py` `prepare()`).
 
 ## `launcher/mods_job.py`
 
@@ -1458,6 +1620,10 @@ The open response to a GET of the address (or `method`, with `data` as its body:
 DELETE, `launcher/telemetry.py`). An https address is tried with each certificate check in turn, first the one that
 accepted the host last, until one accepts the server; `CertificateError` when none does. Plain http is refused but for
 this PC's own address.
+
+With `hosts`, the address and every redirect must be on one of those hosts (`_Redirect`): GameBanana's addresses
+(`launcher/gamebanana.py` `HOSTS`) send a download to its file server, and nowhere else is followed. `get_bytes()` and
+`download()` pass it on; a refused redirect says so in `DownloadError`.
 
 ### `server_clock()`
 
@@ -3177,6 +3343,28 @@ logs record the action and result. Python errors are shortened before being sent
 `App.mod_list()` gives the game folder's mods in the game's load order (empty before the game is installed or when the
 folder cannot be read). `App.mods_row()` is the row of the Mods screen; orange while a mod's code waits to be built
 into the game.
+
+### `App.gb_open()`, `App.rows_mod_gb()`, `App.gb_lookup()`, `App.gb_turn()`, `App.gb_install()`, `App.rows_mod_gb_code()`, `App.draw_gb()`
+
+Add from GameBanana. The link or number is typed into a one-line box (`GB_BOX`, a `tk.Entry` over the side panel,
+which the comment's typing rules drive: Enter looks it up, Esc and B leave it), and Look Up asks `launcher/gamebanana.py`
+for the mod and the first file's list (or the file a 1-click link named) on a background task (`App.gb_fetch()`,
+`telemetry.Tasks`); the answer or the error is the panel's message, and an error goes into the log. The file row
+turns through the mod's files, reading each one's list once (`gb_layouts`). With several variants each has an On/Off
+row (`gb_chosen`, the first one on); they are added as separate mods. Install checks what is missing
+(`App.gb_ready()`); when a chosen variant brings code, or GameBanana's own check of the file did not pass, a second
+screen says so first (`CODE_WARNING`, what each variant brings, the author and the page): the warning comes before the
+install, and the mod goes in on. The install is `launcher/jobs.py` `ModInstallJob` on the job
+screen; when it ends, the Mods screen's message says what was added. `App.mod_desc()` names the GameBanana origin of a
+mod and, while two variants of one mod are on, the other one (`App.rows_mods()` reads `variants_on()` once per
+showing, `gb_twins`).
+
+### `App.rows_mod_remove()`, `App.mod_remove_ask()`, `App.rows_mod_remove_ask()`, `App.do_mod_remove()`
+
+Remove a Mod: the mods, ten to a page as in the load order (`App.mod_remove_focus()` keeps the page of the one last
+chosen), then a screen that asks with Remove and Cancel, as Uninstall does. `App.do_mod_remove()` refuses while the
+game runs (it reads the mods when it starts) and calls `launcher/mods.py` `remove()`; the message says what went and
+which archive stayed. `App.mods_back_focus()` takes the label of the row to come back to.
 
 ### `App.staged_desc()`
 

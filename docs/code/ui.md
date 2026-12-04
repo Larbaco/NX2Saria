@@ -1677,6 +1677,11 @@ Puts a key at a value in the draft. A change back to the value the key had when 
 log names a key when it enters the draft and when it leaves it (a slider dragged through many values is not every
 step); Apply and Discard list the values they settle on.
 
+A key not in the draft that a change leaves at the value it has does not enter it: a row that sets several keys at once
+(the upscaling row sets `UPSCALER`, `DLAA`, `TAA` and `FSR4` at every step) put each unchanged key in and took it out
+again on the same call, two log lines each and nothing else (the config's version moved twice, in the call that moves
+it for the key that did change). Only the group's "to" is still updated, when the group is in the draft.
+
 A key the player set that a preset choice hands back to the preset (`runtime/ui/menu.cpp` `row_preset()`) stays in the
 draft though the preset gives it the same value (`handed`): its line leaves the settings file, so a later tier sets it
 again.
@@ -3154,13 +3159,28 @@ scale), which the first guess took for the position: the check before writing re
 menu clears that bit), the four categories go to x -840, -420, 0 and 420 and the L and R icons to -1100 and 1100
 (`runtime/ui/pause_tab_core.h` `PT_FIVE_X`), so the tab gets the fifth place at 840; with the bit clear they go back to
 the game's -690, -230, 230, 690 and -990, 990 (`PT_GAME_X`). The panes are the header layout's 8 to 11, 13 and 14,
-checked by shape (`PT_OVERLAY_TREE`) and against the categories' own part panes, and written only when all six are
-where the game or this tab puts them (and the fourth's y is 0, R's 2); with the bit clear, other places (the Minus
-menu's own, if it had them) are left alone and turn nothing off. 150 ms after a move the fourth category's box
-must be centred within 3 units of 420 (and `NX2SARIA_PAUSE_SETTINGS_TAB_TEST=nofive` must be off); otherwise
-everything goes back, the line says what the pane holds from +0x58,
-and the tab keeps the place after the R icon for the session (`g_five_failed`). `g_five` is read by
-`runtime/ui/menu_mouse.c` for its clicks on the tab row.
+checked by shape (`PT_OVERLAY_TREE`) and against the categories' own part panes. The game moves some of them by
+itself, measured on the bench with `NX2SARIA_PAUSE_SETTINGS_TAB_TEST=log`: the Minus menu (the map) puts its three
+categories at its own x, -520, 0 and 520, and leaves the fourth, L and R where they are; the pause menu, opened
+again, puts those three back at -690, -230 and 230 and leaves the other three where they are. So after the pause
+menu, the Minus menu and the pause menu again, the header reads -690, -230, 230, 420, -1100, 1100: a mix of the
+game's places and ours (`PT_AS_MIXED`; `pt_at()` gives the mask of the panes at either). With the bit set, a mix
+gets the five places again, with a line (16 at most) that gives the mask of the panes found at the game's x; before
+that was taken for "elsewhere", the six went back to the game's x and the tab stood after the R icon for the rest of
+the session (a player's log). With the bit clear, only the panes still in five places go back to the game's x (all
+six from the pause menu straight to the Minus menu; the fourth, L and R once the Minus menu has its own x for the
+other three, with a line, 16 at most); before, L and R stayed at -1100 and 1100 in the Minus menu, further out than
+the game puts them. With the bit set, a pane neither at the game's x nor ours, or the fourth's y other than 0 or R's
+other than 2, ends the five places for the session (`g_five_failed`): the six go back to the game's x if they were in
+five places, and the line says which. 150 ms after a move the fourth category's box must be centred within 3 units
+of 420 (and `NX2SARIA_PAUSE_SETTINGS_TAB_TEST=nofive` must be off); otherwise everything goes back, the line says
+what the pane holds from +0x58, and the tab keeps the place after the R icon for the session. `g_five` is read by `runtime/ui/menu_mouse.c` for its clicks on the tab row.
+
+### `trace_header()`
+
+The line of `NX2SARIA_PAUSE_SETTINGS_TAB_TEST=log` for the header: the six x and whether the fourth category is
+shown, each time they change (120 lines at most). It has its own last text, apart from `trace()`'s, as both run every
+frame.
 
 ### `header_tick()`
 
@@ -3191,8 +3211,10 @@ so the game stays in its pause menu, and the buttons that close it are held from
 
 At the orderly end (`runtime/gfx/gfx_present.c` `rt_exit_steps()`), with the tab on: one line with the session's
 openings (by R, by a click), closings by reason (`CLOSE_WHY`, the reasons `runtime/ui/menu.cpp` passes; anything else
-is "other"), Applies and their changes, More settings, and the header's state (`g_five_state`: never shown, in five
-places, put back, or left alone and why).
+is "other"), Applies and their changes, More settings, the header's state (`g_five_state`: never shown, in five
+places, put back, left alone and why, or put back at the game's x after its panes went elsewhere), how many times the
+five places were set again after the game put panes back at its x (`g_five_again`), and how many times panes left in
+five places under the Minus menu's header went back (`g_game_again`).
 
 ### `pause_tab_poll()`
 
@@ -3225,8 +3247,9 @@ The parts of the tab that need neither the game's memory nor the runtime, so `te
 - `pt_page_box()`: the page's box in layout units, under the header's plate (its bottom at 382) and over the footer's
   guides (their top at -939): x -1560..1560, y -880..410. With the wide menus spread (`wide_menus = full`, the default)
   it grows by the picture's extra units `u` on each side, as the game's pages do (`runtime/patches/wide_hud.c`).
-- `PT_GAME_X`, `PT_FIVE_X`, `pt_spacing()`: the x of the four categories, L and R as the game has them and in five
-  places, and which of the two a reading is (within half a unit), or neither. `pt_five_box()`: the fifth place, x
+- `PT_GAME_X`, `PT_FIVE_X`, `pt_spacing()`, `pt_at()`: the x of the four categories, L and R as the game has them
+  and in five places; which of the two a reading is (within half a unit), a mix of the two (each pane at one of
+  them), or neither; and the mask of the panes at one of them. `pt_five_box()`: the fifth place, x
   670..1010, between the moved System category and R. `pt_five_tab_at()`: a click on the tab row in five places: the
   four categories, L (x below -1040), R (above 1040) and the tab (`PT_TAB_SETTINGS`). `PT_OVERLAY_TREE`: the parents of
   the header panes moved (the categories under `N_MenuChange_00`, the icons under `N_InOut_01`).

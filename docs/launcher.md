@@ -564,19 +564,51 @@ folder's `mods` folder (`runtime/patches/mods.c`; `mods_dir` in nx2saria.ini nam
 folder, either at its top or in the Atmosphere layout (`atmosphere/contents/0400486024DEC000/romfs` and the others
 `tools/mod_files.py` lists).
 
-A mod goes in as it came. Play first puts the folder in order (`mods.prepare`): an archive (`.zip`, and `.7z` or
-`.rar` through Windows' own `tar`, which reads them on Windows 10 and 11) is unpacked into a folder of its name unless
-that folder is there already, and the archive stays; a mod folder whose files sit one or more folders down (an archive
+A mod goes in as it came. Play first puts the folder in order (`mods.prepare`): an archive (`.zip`, `.7z` or `.rar`;
+`launcher/mod_archive.py`) is unpacked into a folder of its name unless that folder is there already, and the archive
+stays; a mod folder whose files sit one or more folders down (an archive
 that held the mod's own folder) gets them moved up; a `romfs`, `romfslite`, `exefs` or `cheats` folder put straight into
 the mods folder becomes a mod of its own, *Unnamed mod*. An archive that would write outside its folder is refused.
 So is, on Windows, one that holds a file Windows cannot keep under its name (`mods.windows_name_problem`): a device's
 name such as `CON.pchtxt`, a name ending in a dot or a space, or one with a colon or another character Windows does
 not allow. Unpacked anyway such a file is lost, renamed or a hidden stream, and the game misses it without a word; the
 refusal names the file.
-Nothing is deleted. Add a Mod and Add a Mod Folder do the same for an archive or folder the player picks, which is
+
+An archive is content from the internet, so its unpack trusts nothing in it. Before a file is written, its list is
+checked, and any of these refuses the whole archive with the reason in the log and on the Mods screen:
+- a link or a special file (a device, a pipe);
+- more than 20,000 files and folders;
+- more than 8 GB unpacked, or more than 50 times its own size past 64 MB (a decompression bomb);
+- a name more than 32 folders deep or longer than 255 bytes;
+- on Windows, two names that differ only in capitals.
+The files written are counted against that list, and an archive that holds more than its list says is refused too.
+Programs and scripts for a PC in an archive (`.exe`, `.dll`, `.so`, `.bat`, `.ps1`, `.sh`, `.py`, shortcuts) are left
+out of the mod's folder, with a line that names them: the game runs no program a mod brings, and mods made for other
+ports bring them. `.7z` and `.rar` (RAR 4 and 5) are read with the libarchive the releases carry beside their Python
+(`tools/build_libarchive.py`), else one of the system, else with the system's `tar` (Windows 10 and 11 have one; on
+Linux it is `bsdtar`).
+
+Nothing is deleted by Play. Add a Mod and Add a Mod Folder do the same for an archive or folder the player picks, which is
 unpacked or copied into the mods folder under a free name; Open Mods Folder opens it. The picked mod is put together
 in a folder beside the mods folder (`.adding-mod`) and moves in with one rename once it is complete, so a copy that
 stops halfway (a full disk, the launcher closed) leaves no half mod for the game to load (`mods.add`).
+
+**Add from GameBanana** takes the link of a mod's page on GameBanana (`gamebanana.com/mods/<number>`) or its number.
+The launcher asks GameBanana's public API for the mod: its name, author, files and, for each file, what it holds
+without downloading it. It refuses a mod of another game, one GameBanana no longer offers and a file that holds
+nothing the game reads (a DLL for another port, an installer). A file with several variants (colours, options, an
+emulator's `0400486024DEC000/<mod>/` folders) shows one On/Off row for each; each chosen variant becomes a mod of its
+own, which the player switches and orders as any other, and while two variants of one mod are on, the log says so at
+each Play and the mod's description names the other. When a chosen variant changes the game's code, a screen says so
+before the install: the mod runs inside the game with the game's access to the PC, and the game is built again at
+the next Play. The download goes over https to GameBanana's own hosts only, is checked against the MD5 GameBanana
+gives, and is unpacked with the checks above; the mod goes in on, with `nx2saria-source.json` in its folder (the mod,
+the file, its MD5, date and version, the variant), which later updates read. The launcher waits a second between
+requests and keeps answers for ten minutes, and names itself only as the launcher.
+
+Remove a Mod deletes a mod the player chooses, after a confirmation, while the game is not running (`mods.remove`). Its
+folder goes, and its name leaves `mods_disabled` and `mods_order`. An archive of the same name in the mods folder
+stays, and is noted in `mods/.unpacked` so that Play does not unpack it again.
 
 Each mod has an On/Off row; its description says what it changes (how many game files, code patches, cheats), which
 other mod changes the same files and which of the two wins, and why the game leaves it off when it does: a code module
@@ -597,7 +629,10 @@ the second in name order stays off and says why. A mod with a code module of its
 emulators bring) has it translated with the game too and started when the game starts, while the mod is on; a module
 that does something the translated game cannot follow (it needs other modules, or changes code memory) leaves its mod
 off, and the Mods row says why. Unpacked as an emulator wants it (`mods/0400486024DEC000/<mod>/`), such a ZIP works
-as it is: each folder in the title id's folder is a mod. When an enabled mod brings code no build has seen, Play builds the game again first (a few minutes;
+as it is: each folder in the title id's folder is a mod. Left in the mods folder as it came, an archive that holds the
+title id's folder unpacks into a folder of its own name, and Play then moves each `<mod>` of that title id folder up
+into a mod folder of its own, under the mod's name (`mods/<mod>/`); a mod that still holds nothing the game reads says
+where its files are. When an enabled mod brings code no build has seen, Play builds the game again first (a few minutes;
 the home's Mods row says "Build Waiting") and starts it after. A Play from Steam then opens the window for that build.
 Code mods are built from the game folder's own `mods` folder only.
 
@@ -706,6 +741,9 @@ stays playable and Rebuild the Game, or Begin Installation, goes on from the ste
    ```powershell
    uv run --no-project --python 3.14 --with numpy tools\make_launcher.py --xlate build\xlate --ffx amd_fidelityfx_vk.dll --feed owner/name --notes notes.md
    ```
+
+   The release builds the libarchive it carries for `.7z` and `.rar` mods (`tools/build_libarchive.py`, with MSYS2
+   UCRT64's `clang`, `cmake` and `ninja`) unless `--libarchive <folder>` names one built before.
 
    `--ffx` puts AMD's signed `amd_fidelityfx_vk.dll` (FidelityFX SDK 1.1.4) in the release for FSR 3.1.
    `--ffx4 <folder>` puts AMD's signed `amd_fidelityfx_loader_vk.dll` and `amd_fidelityfx_upscaler_vk.dll` (FSR SDK

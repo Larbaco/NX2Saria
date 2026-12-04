@@ -356,6 +356,14 @@ The compiler comes from `tests/diff/common.py` when its packages are there, else
 
 Names and legacy paths for the portable and the Linux desktop packaging, without building or running the game.
 
+## `tests/build_libarchive_check.py`
+
+`tools/build_libarchive.py` hands CMake no backslash: the options `libarchive_options()` makes from a Windows prefix
+(`D:\a\NX2Saria\...`) hold forward slashes only, and `cm()` writes a Windows path so. Where cmake, ninja, mingw's gcc and
+the libarchive source of an earlier build (`build/libarchive-work`) are there, libarchive is configured for Windows
+twice: with a backslash path it must fail with "Invalid character escape", as the Windows release build did, and with
+the path from `libarchive_options()` it must pass. Elsewhere that part is skipped, and the line says so.
+
 ## `tests/build_game_gate_test.py`
 
 `tools/build_game.py` through the memory gate. No game files, no game build.
@@ -2774,6 +2782,46 @@ code in (`tools/make_game.py`, `tools/mod_files.py`).
   the layout gives main, the first module of its order, and follows it when it changes.
 - The mods' code is in the lift key and not the shaders key; files of the game's data make no build.
 
+`ModArchiveTest`: the unpack of a mod's archive (`launcher/mod_archive.py`) against archives made to break it, and
+Remove a Mod (`launcher/mods.py` `remove()`). A refused archive leaves nothing in the mods folder or beside it, writes
+nothing outside, and its reason is in the log.
+
+- A zip with `../../outside.txt` or an absolute name; one with a symbolic link or a pipe (its Unix mode in
+  `external_attr`).
+- A decompression bomb: 80 MiB of zeros packed under 1 MiB, refused by the ratio before a byte is written; and an
+  archive past `MAX_TOTAL` (lowered for the test).
+- One entry more than `MAX_ENTRIES` (lowered to 100) is refused, as many as it is not.
+- A name 40 folders deep, one of 300 bytes, and two that differ only in capitals (refused for Windows, not for Linux).
+- Programs (`Setup.EXE`, `run.sh`, a `.dll`) are left out of an added mod and of one Play unpacks, with their line.
+- The `tar` path with a stand-in `tar` (a shell script, so not on Windows) that prints a list and writes files: a link
+  in the list (symbolic, or a hard link's `link to`) refuses it before the unpack; a link the unpack writes anyway, or
+  more bytes than the list said, refuses it after; a list it cannot read refuses it. Programs are deleted and the
+  execute bits dropped.
+- A real 7z through libarchive (the one `tools/build_libarchive.py` built into `build/libarchive`, else the system's)
+  and the `7z` command, else skipped: programs left out, a 7z that stores a symbolic link (`-snl`) refused, the entry
+  limit, and a damaged 7z (which libarchive reads as empty) refused.
+- RAR 5 and RAR 4 through that build, with two test archives of libarchive's own source (uuencoded, read from
+  `build/libarchive-work`, so skipped without a build): the solid RAR 5 unpacks its 7 files, the RAR 4 one holds a
+  symbolic link and is refused. The tests workflow builds libarchive first.
+- Remove: the folder goes, its names leave `mods_disabled` and `mods_order`, the archive of the same name stays and is
+  not unpacked again by Play; a mod of an emulator's `<title>/<mod>/` layout is found and removed; an empty name, `..`,
+  a path, a missing mod and the staging folder's name are refused.
+
+`GameBananaTest` (needs the `openssl` command): a local HTTPS server with a certificate made for the test plays
+GameBanana's API and file server, with synthetic pages and zips (`launcher/gamebanana.py`, `launcher/mod_layout.py`,
+`launcher/mod_install.py`, `launcher/jobs.py` `ModInstallJob`).
+
+- Links and numbers: a page with and without `www.` and `https://`, a 1-click link, a file's link, another site.
+- A page read once and kept: a second ask makes no request; the User-Agent is the launcher's; a mod of another game,
+  an answer without a file's MD5 (with its line) and a missing mod are refused.
+- Layouts: a wrapped mod with a program, an emulator's two variants, an Atmosphere layout, cheats at the top,
+  `exefs_patches`, and DLLs that hold nothing the game reads.
+- An install: the program left out, the source file written, the mod on, its line; two variants as two mods, the
+  variants line, and none once one is off.
+- Refused, with nothing left in or beside the mods folder: an MD5 that does not match, a file larger than GameBanana
+  says, a redirect to another host, a file that is no archive, no variant, a mod that is gone.
+- The job: four steps done and its note; a variant the file does not hold fails it.
+
 ## `tests/layout_tools_check.py`
 
 Checks `tools/layout_dump.py` and `tools/layout_preview.py` on a layout archive the test makes itself. No game files;
@@ -4363,6 +4411,10 @@ hardware in `NX2SARIA_TEST_HW`, then each action:
 After the start and after each action ("--- after <action>") it prints "got: ..." lines: the staged tier, the handback
 for every tier, and for each key of `cfg_preset_keys` what `opt_value`, `opt_get` and `opt_default` give.
 
+`tests/preset_check.py` also runs the upscaling row's steps (`runtime/ui/menu.cpp` sets `UPSCALER`, `DLAA`, `DLSS`,
+`TAA` and `FSR4` at each one) from FSR 3.1 Quality to Balanced and back: only `DLSS` enters and leaves the draft, and
+the log has no draft line for the four keys set to the value they have (`runtime/ui/option_rows.cpp` `record()`).
+
 ## `tests/private_paths_test.py`
 
 `tools/private_paths.py`: the account's folders written short in what the launcher and the build tools write for
@@ -4410,7 +4462,10 @@ the panes the tab writes and the parents it relies on are as `PT_SYSTEM_TREE` an
 - The page is settled only in the middle and still.
 - The panes' shapes, a changed shape refused, too few panes refused.
 - The name setting: unset and `product`, `settings`, an unknown value.
-- The five places: the game's and the tab's told apart and a pane elsewhere refused, the categories 420 apart, the
+- The five places: the game's and the tab's told apart and a pane elsewhere refused; a mix of the two (a player's
+  header after the Minus menu: the first three categories at the game's x, the rest in five places) told apart from
+  both, with the mask of the panes at the game's x, and a mix with one pane elsewhere refused; the Minus menu's header
+  (its three categories at its own x) neither, with the fourth, L and R found still in five places; the categories 420 apart, the
   fifth place between System and R, a click on each of the five, on L and R and off the row; with `--romfs` the header
   panes moved are `Pa_Category_00` to `_03`, `T_BtnL_00` and `T_BtnR_00` at the game's x and y, with the parents the
   tab checks.

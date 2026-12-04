@@ -872,9 +872,20 @@ On the library applet creator, command 0 is CreateLibraryApplet (applet id, mode
 It now answers `AM_R_APPLET_NOT_CREATED`, am 2128-0701. That SDK function turns an am result with a description from
 701 to 749 into its own failure (0xe83) for the caller, the applet's own function (`nn::web::ShowWebPage()`,
 `nn::err::ShowError()` and the others the game has not been seen to call), instead of going on. The first 8 such
-requests are logged with the applet id and mode (`applet: the game asked for library applet ...`). The applets the
-game is known to start are emulated a step higher, by `runtime/hle/ov_system.c` overrides (the error viewer, the
-controller applet, the amiibo settings), and never get here.
+requests are logged with the object and the command, and for the creator the applet id and mode (`applet: the game
+asked for ...`). The applets the game is known to start are emulated a step higher, by `runtime/hle/ov_system.c`
+overrides (the error viewer, the controller applet, the amiibo settings), and never get here.
+
+The SDK the game is built with does not send command 0: its `ILibraryAppletCreator` proxy (vtable at sdk+0xe5b1d8,
++0x38 is sdk+0x1d09a0, which calls sdk+0x1d0b54) writes command 3 into the CMIF header (`SFCI`, then the command id,
+sdk+0x1d0c80), with the applet id, the mode and a 64-bit value from the caller. Answering command 0 alone, as the
+first version of this did, left the call the game makes answered with success and no object, and the same crash came
+back (0.30.0-rc.3, a session that had played its amiibo window, as the crash logs with a guest stack of 0.26.0 and
+0.27.0 show: `AmiiboWindow_00`, then `nn::web::ShowWebPage()` at sdk+0x7711e4, `nn::applet::CreateLibraryApplet()` at
+sdk+0x1e36b0, `f_70053e37f0`). `gives_applet_accessor()` lists every command that hands out an `ILibraryAppletAccessor`
+and so is answered so: the creator's 0 and 3, and the process winding controller's 11 (OpenCallingLibraryApplet, which
+`nn::applet::CreateLibraryAppletHandleOnUnwinding()` (sdk+0x1e3740) would take its accessor from; nothing in the game
+calls that function).
 
 ### `ipc_domain_add()`
 

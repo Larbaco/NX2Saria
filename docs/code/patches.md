@@ -444,7 +444,11 @@ the next build (the launcher's Play), and its mod stays off until then.
 - `scan_cb()`: one mod folder of the scan (`ScanCtx`: the switched-off list and the folder listed, the mods folder or
   the title id's folder of mods). A symbolic link or junction to a folder is a mod, as the build's tools see it
   (`tools/mod_files.py` `cheat_files()`). A mod whose code part the port cannot use is off as a whole: its RomFS files
-  may expect that code.
+  may expect that code. An empty mod (`MOD_EMPTY`) gets a note: where a part folder lies when it is deeper than the
+  places `find_root()` reads (`deep_part()`, `deep_cb()`: the first `romfs`, `romfslite`, `exefs` or `cheats` folder
+  down to `DEEP_DEPTH` (6) folders, `DEEP_SUBS` (32) folders looked into at each level), else that it holds none. An
+  archive unpacked into a folder of its name with an emulator's layout inside (`<archive>/0400486024DEC000/<mod>/`)
+  was such a mod; `launcher/mods.py` `lift_title_mods()` now moves its mods up.
 
 ### `mods_scan()`, `write_keys()`
 

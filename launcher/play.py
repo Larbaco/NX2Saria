@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 import time
 
-from . import build, commit, mods, saves, winsys
+from . import build, commit, mod_install, mods, saves, winsys
 from .game_session import GameRun
 from .platform import game_executable
 
@@ -43,6 +43,11 @@ def prepare(ctx, settings, game_dir, current, failed_mods, built=False):
                     home = line
         except OSError as e:
             ctx.log(f'mods: the mods folder could not be put in order: {e}')
+        try:
+            for mid, name, names in mod_install.variants_on(game_dir):
+                ctx.log(mod_install.variants_line(mid, name, names))
+        except OSError as e:
+            ctx.log(f'mods: {e}')
         try:
             waiting = mods.code_waiting(game_dir) if build.can_rebuild(game_dir) else []
         except OSError as e:

@@ -67,6 +67,16 @@ static void five(void) {
     CHECK(pt_spacing(game) == PT_AS_GAME, "the game's places");
     CHECK(pt_spacing(five_x) == PT_AS_FIVE, "the five places");
     CHECK(pt_spacing(odd) == PT_AS_OTHER, "one pane elsewhere: neither");
+    float owner[PT_MOVED] = {-690.0f, -230.0f, 230.0f, 420.0f, -1100.0f, 1100.0f};
+    CHECK(pt_spacing(owner) == PT_AS_MIXED, "three categories back at the game's x, the rest in five places: mixed");
+    CHECK(pt_at(owner, PT_GAME_X) == 7, "the three moved back are the first three (mask %#x)", pt_at(owner, PT_GAME_X));
+    owner[1] = -300.0f;
+    CHECK(pt_spacing(owner) == PT_AS_OTHER, "a mix with one pane at neither place: neither");
+    CHECK(pt_at(game, PT_GAME_X) == 0x3f && pt_at(five_x, PT_GAME_X) == 0, "all six or none at the game's x");
+    float minus[PT_MOVED] = {-520.0f, 0.0f, 520.0f, 420.0f, -1100.0f, 1100.0f};
+    CHECK(pt_spacing(minus) == PT_AS_OTHER, "the Minus menu's three categories at its own x: neither");
+    CHECK(pt_at(minus, PT_FIVE_X) == 0x38, "in the Minus menu the fourth, L and R still in five places (mask %#x)",
+          pt_at(minus, PT_FIVE_X));
     for (int i = 1; i < 4; i++)
         CHECK(PT_FIVE_X[i] - PT_FIVE_X[i - 1] == 420.0f, "the categories 420 apart");
     PtBox last = {230, 888, 630, 1112}, tab;

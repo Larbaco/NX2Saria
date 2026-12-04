@@ -65,19 +65,25 @@ static inline void pt_header_boxes(PtBox *before, PtBox *last) {
 }
 
 enum { PT_TAB_SETTINGS = 6 };
-enum { PT_MOVED = 6, PT_AS_GAME = 0, PT_AS_FIVE = 1, PT_AS_OTHER = 2 };
+enum { PT_MOVED = 6, PT_AS_GAME = 0, PT_AS_FIVE = 1, PT_AS_OTHER = 2, PT_AS_MIXED = 3 };
 static const float PT_GAME_X[PT_MOVED] = {-690.0f, -230.0f, 230.0f, 690.0f, -990.0f, 990.0f};
 static const float PT_FIVE_X[PT_MOVED] = {-840.0f, -420.0f, 0.0f, 420.0f, -1100.0f, 1100.0f};
 #define PT_FIVE_TAB_X 840.0f
 #define PT_FIVE_TAB_HALF 170.0f
 
+static inline int pt_at(const float x[PT_MOVED], const float at[PT_MOVED]) {
+    int mask = 0;
+    for (int i = 0; i < PT_MOVED; i++) mask |= (fabsf(x[i] - at[i]) < 0.5f) << i;
+    return mask;
+}
+
 static inline int pt_spacing(const float x[PT_MOVED]) {
-    int game = 1, five = 1;
+    int game = 1, five = 1, either = 1;
     for (int i = 0; i < PT_MOVED; i++) {
-        game &= fabsf(x[i] - PT_GAME_X[i]) < 0.5f;
-        five &= fabsf(x[i] - PT_FIVE_X[i]) < 0.5f;
+        int g = fabsf(x[i] - PT_GAME_X[i]) < 0.5f, f = fabsf(x[i] - PT_FIVE_X[i]) < 0.5f;
+        game &= g, five &= f, either &= g | f;
     }
-    return game ? PT_AS_GAME : five ? PT_AS_FIVE : PT_AS_OTHER;
+    return game ? PT_AS_GAME : five ? PT_AS_FIVE : either ? PT_AS_MIXED : PT_AS_OTHER;
 }
 
 static const float PT_GAME_Y[PT_MOVED] = {0.0f, 0.0f, 0.0f, 0.0f, 2.0f, 2.0f};
