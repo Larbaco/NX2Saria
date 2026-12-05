@@ -6,7 +6,7 @@ import tarfile
 import zipfile
 from pathlib import Path
 
-from . import feed, net, versions
+from . import activation, feed, net, versions
 
 STAGED = 'staged.json'
 STAGED_PYTHON = 'python.staged'
@@ -283,11 +283,7 @@ def shell_accepts(app_folder):
 
 
 def ui_is_tk(layout):
-    try:
-        data = json.loads((layout.data / UI_FILE).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return False
-    return isinstance(data, dict) and data.get('ui') == 'tk'
+    return activation.read_ui(layout) == 'tk'
 
 
 def _release_shell(release):

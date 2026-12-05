@@ -4430,8 +4430,8 @@ activation module that owns the journal, `launcher-ui.json` and the selection ru
 - The archive's `shell.json` must say the manifest entry's `electron`, `platform`, `arch` and `interface` (a boolean is
   not a number), and `interface.txt` the same interface (`_verify_shell()`). The entry's `id` cannot be inside it: the
   id is the digest of the archive. The shell packaging tool writes these two files to this contract.
-- `ui_is_tk()` reads `data/launcher-ui.json` for `{"ui": "tk"}` and nothing else; the player who chose Tk downloads no
-  shell. Any other content, a missing file included, is not Tk.
+- `ui_is_tk()` asks `launcher/activation.py` `read_ui()` whether the player chose Tk; that player downloads no shell.
+  A missing or invalid file is `DEFAULT_UI` (`ask`), which is not Tk.
 - `shell_accepts()`: the integers in `app/<v>/electron/shell-accepts.txt`, one per line (`SHELL_ACCEPTS`), or `None`
   when the app has no such file (an app from before the bridge accepts nothing and declares nothing).
 
