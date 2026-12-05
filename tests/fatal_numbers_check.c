@@ -49,6 +49,20 @@ int main(void) {
     commit_parts_text(parts, sizeof parts, 14, player, 0, 0);
     if (strcmp(parts, ", 14 s in")) printf("FAIL: commit before the first memory report: \"%s\"\n", parts), fails++;
     else printf("ok: commit before the first memory report: the time alone\n");
+    CommitPart boot[COMMIT_PARTS_MAX];
+    int nb = commit_parts_now(boot, 13845, 1203, 6910, 2672);
+    commit_parts_text(parts, sizeof parts, 75, boot, nb, 75);
+    snprintf(line, sizeof line, MEM_COMMIT_FATAL, "physical memory", 0x542600000ull, 0x14f9000ull, 21991424ull, 23219.0,
+             23232.0, 13845.0, parts, reason);
+    printf("COMMIT %s\n", line);
+    within("commit in the boot, before the first memory report", line, ", 75 s in: heap 6910, other 3060, maps 2672 MB at 75 s");
+    within("commit in the boot, before the first memory report", line, "Win32 1455 (ERROR_COMMITMENT_LIMIT)");
+    nb = commit_parts_now(boot, 9000, -1, 6910, 2672);
+    if (nb != 4 || boot[0].mb != 0 || boot[3].mb != 0)
+        printf("FAIL: no GPU figure counts 0, and the rest is never negative\n"), fails++;
+    else printf("ok: no GPU figure counts 0, and the rest is never negative\n");
+    if (commit_parts_now(boot, -1, 0, 6910, 2672)) printf("FAIL: no process figure gives no parts\n"), fails++;
+    else printf("ok: no process figure gives no parts\n");
     char all[400];
     commit_parts_all(all, sizeof all, player, 7, 1, 1174, 227);
     if (strcmp(all, "GPU 6918, heap 6910, maps 2675, host VMA 408, C heap 90, pipe cache 622, other 4126 MB; pipelines 1174 "

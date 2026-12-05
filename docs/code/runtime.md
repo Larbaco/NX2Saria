@@ -839,12 +839,20 @@ Defined in `runtime/memory.c`.
   launcher's `launcher/commit.py` `fatal_summary()` finds the error by its `Win32 1455 (ERROR_COMMITMENT_LIMIT)` part,
   which stays. After this process's commit come the seconds since `mem_init()` and the three largest parts of it at the
   last memory sample, every 600 frames (`runtime/vk/vk_memory.c` `vk_mem_commit_parts()`, `runtime/commit_parts.h`),
-  with when it was taken: `, 828 s in: GPU 6918, heap 6910, other 4126 MB at 820 s`. Before the first report the seconds alone. The
+  with when it was taken: `, 828 s in: GPU 6918, heap 6910, other 4126 MB at 820 s`. Before the first report, which is
+  the whole boot (a commit fatal of 0.30.0 on a 16 GB Windows PC came 75 s in, during the boot's pipeline builds, with
+  the seconds alone), the parts are read at the failure (`commit_parts_now()`): the device-local memory in use where the
+  commit counts it (`vk_mem_device_used_mb()`, a weak stand-in that gives none without `runtime/vk/vk_memory.c`), the
+  heap's and the maps' committed bytes (`mem_guest_usage()`, atomics only, so a failure under any lock can read them),
+  and the rest of this process's commit as other. None of it takes a lock of the game's own, since the failure may come
+  with one held (the heap's first touch commits under `frz_lock`); the GPU figure is one driver query, and only once the
+  device is up. Before `mem_init()` the time reads 0, the measure's too. The
   physical-map fatals of 0.27.0 came from 54 sessions of 19 machines, nearly all of 16 GB, with a request of about
   1 MB each: the commit was full of something else, and only one line of them carried the process's number. Without
   `runtime/vk/vk_memory.c` (tests that link this file alone), `vk_mem_commit_parts()` is a weak stand-in that gives
   none. Before the fatal, a `mem:` line gives all seven parts and the live graphics and compute pipelines of the last
-  report (`commit_parts_all()`, `runtime/vk/vk_memory.c` `vk_mem_commit_pipes()`, a weak stand-in likewise): the count
+  report, or the four read at the failure, and it says which (`commit_parts_all()`, `runtime/vk/vk_memory.c`
+  `vk_mem_commit_pipes()`, a weak stand-in likewise): the count
   of pipelines tells whether other grew with them, which differs by driver; it is not in the fatal line, whose
   longest form already ends 9 characters short of the 300 the telemetry keeps.
 - `mem_start_note()`: a game's start: a warning line when the free commit is below the game's need
@@ -3285,8 +3293,9 @@ The note `runtime/memory.c` `commit_failed()` puts after the process's commit, a
 `COMMIT_PARTS_SHOWN` (3) parts over half a MB by size, then when they were measured; a buffer too short keeps what came
 first, so the time survives any cut. The part names are short (`maps`, `pipe cache`) because with 7-digit seconds and
 6-digit parts the Win32 name of the commit line has to end within 300 characters: 291 with the longest one and the
-three longest part names. `commit_parts_all()`: every part and the pipeline counts, for the log line before the
-fatal.
+three longest part names. `commit_parts_now()`: the parts read at the failure before the first memory report (GPU,
+heap, maps and the rest as other, never negative; none without this process's commit). `commit_parts_all()`: every part
+and the pipeline counts, for the log line before the fatal.
 
 ## `runtime/mem_need.h`
 

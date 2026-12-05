@@ -1263,8 +1263,11 @@ telemetry cuts it, to `launcher/commit.py` `fatal_summary()`. With the numbers a
 line's last number ended at character 388. The widest video memory line, the replay's submit, ends at character 290.
 The commit line also carries the parts note (`runtime/commit_parts.h`) at its widest, 7-digit seconds and three 6-digit
 parts with the three longest names: the parts end at character 251 and `Win32 1450 (ERROR_NO_SYSTEM_RESOURCES)` at 291. A
-player's line, the rc.3 one with the parts of a 16 GB session, ends its parts at 182. Before the first memory report the
-note is the seconds alone, and a buffer too short for the parts keeps the seconds. The detail line before the fatal
+player's line, the rc.3 one with the parts of a 16 GB session, ends its parts at 182. Without parts the note is the
+seconds alone, and a buffer too short for the parts keeps the seconds. Before the first memory report the parts are read
+at the failure (`commit_parts_now()`): the 0.30.0 boot fatal of a 16 GB PC, 75 s in with 13,845 MB of commit, gives
+`, 75 s in: heap 6910, other 3060, maps 2672 MB at 75 s`, ending at 185; no GPU figure counts 0, the rest is never
+negative, and no process figure gives no parts. The detail line before the fatal
 (`commit_parts_all()`) has the seven parts in order and the pipeline counts, and nothing before the first report.
 The lost device's line, with a 150-character place and a 70-character area (cut to 100 and 40), has the area end at
 character 183 and the shaders at 235, the area before the shaders; a player's line, with the longest place the game
