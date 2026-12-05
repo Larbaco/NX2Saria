@@ -2055,6 +2055,8 @@ static int commit_is_low(void) {
         commit_free_now = limit - used, commit_low_mark = want;
         commit_critical = limit - used < want / 2;
         crit_track(limit - used, want, limit);
+    } else if (commit_free_mb) {
+        crit_track(-1, 0, limit);
     }
     double dev = 0;
     VkCtx *c = vk_ctx();
@@ -2455,9 +2457,10 @@ static uint64_t evict_disused(uint64_t want, int crit) {
     evict_wait = vk_sync_issued() + 2;
     if (disuse_logs < 8 || ((rt_trace & RT_TRACE_PERF) && disuse_logs < 64)) {
         disuse_logs++;
-        rt_log("vk: %d textures no shader sampled for %d s or more evicted (%.1f MiB), least recently sampled first; their "
-               "images go once the texture pool sets no longer name them, and one sampled again is made again within a "
-               "few frames", n, DISUSE_SECONDS, freed / 1048576.0);
+        rt_log("vk: %d textures no shader sampled for %d s or more evicted (%.1f MiB), %sleast recently sampled first; "
+               "their images go once the texture pool sets no longer name them, and one sampled again is made again "
+               "within a few frames", n, DISUSE_SECONDS, freed / 1048576.0,
+               crit ? "for a critical system commit, those in system memory and then " : "");
     }
     return retiring_bytes;
 }
@@ -2592,6 +2595,16 @@ void vk_pool_marks_read(const uint32_t *marks, uint32_t n) {
 #define COMMIT_EVICT_STEP ((uint64_t)256 << 20)
 static int commit_evict_on = -1;
 
+static int commit_mirrors_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        on = rt_knob("TEX_COMMIT_MIRRORS", plat_commit_counts_vram() ? "1" : "0") == 1;
+        rt_log("vk: idle VRAM mirrors %s while the system's commit is low (NX2SARIA_TEX_COMMIT_MIRRORS=%d)%s",
+               on ? "go" : "stay", on, plat_commit_counts_vram() ? "" : ": video memory does not count against it here");
+    }
+    return on;
+}
+
 static int commit_retire_on(void) {
     static int on = -1;
     if (on < 0) on = rt_knob("TEX_COMMIT_RETIRE", "1") == 1;
@@ -2649,7 +2662,7 @@ static void commit_evict(void) {
     uint64_t used = 0, budget = 0;
     vk_mem_vram_live(&used, &budget);
     uint64_t freed = evict_idle(COMMIT_EVICT_STEP, used, budget, DROP_IDLE_COMMIT);
-    if (freed < COMMIT_EVICT_STEP) freed += vk_mem_commit_mirrors(COMMIT_EVICT_STEP - freed);
+    if (freed < COMMIT_EVICT_STEP && commit_mirrors_on()) freed += vk_mem_commit_mirrors(COMMIT_EVICT_STEP - freed);
     if (freed < COMMIT_EVICT_STEP) evict_disused(COMMIT_EVICT_STEP - freed, commit_critical && commit_retire_on());
 }
 

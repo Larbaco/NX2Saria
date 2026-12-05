@@ -1609,7 +1609,10 @@ the commit low for minutes no live texture went (a 42 GB process). The entries t
 `drop_stale()` leaves them, and the evictions below take live textures only.
 
 After the idle textures, idle VRAM mirrors go (`runtime/vk/vk_memory.c` `vk_mem_commit_mirrors()`): Windows charges
-their device memory to the commit, 870 MiB on a 4 GB card whose process ended at the commit limit (0.30.0-rc.5). Then,
+their device memory to the commit, 870 MiB on a 4 GB card whose process ended at the commit limit (0.30.0-rc.5).
+`NX2SARIA_TEX_COMMIT_MIRRORS` (`commit_mirrors_on()`, default on where `plat_commit_counts_vram()`; 1 forces it, for a
+test on Linux, where video memory is not in the figure and an evicted mirror only costs its upload when it comes
+back). Then,
 with the commit critical (`commit_critical`: free under half the floor) and `NX2SARIA_TEX_COMMIT_RETIRE` on (default),
 `evict_disused()` retires textures no shader sampled for `DISUSE_SECONDS`, those in system memory first, whether or not
 `NX2SARIA_TEX_DISUSE_EVICT` is on. `evict_idle()` finds nothing there: the pool refresh looks up every registered slot,
@@ -1625,10 +1628,12 @@ makes the commit low and critical from the start, for a test.
 
 ### `crit_track()`, `crit_counts()`
 
-From `commit_is_low()`: a line when the commit turns critical and when it no longer is, the first `CRIT_SWITCH_LINES`
+From `commit_is_low()`, also when the commit could not be read (critical no more then): a line when the commit turns
+critical and when it no longer is, the first `CRIT_SWITCH_LINES`
 times, and every `CRIT_NOTE_EVERY_NS` while it stays so (`CRIT_NOTE_LINES` in all): the textures retired for it, those
 of them from system memory, the ones taken back since (`n_back_all`: a retired entry used again, or a held key's slot
-marked), and the mirrors evicted for the commit and made again (`vk_mem_commit_mirror_stats()`).
+marked; any texture taken back, so an upper bound for the retired ones), and the mirrors evicted for the commit and made
+again (`vk_mem_commit_mirror_stats()`).
 
 ### `disuse_before()`
 
