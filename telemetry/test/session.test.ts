@@ -287,3 +287,56 @@ describe("per-IP limit", () => {
     expect(JSON.stringify(rows.results)).not.toContain("203.0.113");
   });
 });
+
+describe("replay_pipe and mesh", () => {
+  const stored = () => env.DB.prepare("SELECT settings_replay_pipe, mesh_path, mesh_reason FROM sessions ORDER BY id DESC LIMIT 1").first<Record<string, unknown>>();
+
+  it("accepts the old shape without the new keys and stores nulls", async () => {
+    expect((await postJson("/v1/session", sessionBody())).status).toBe(201);
+    expect(await stored()).toEqual({ settings_replay_pipe: null, mesh_path: null, mesh_reason: null });
+  });
+
+  it("stores the new keys", async () => {
+    const body = withSummary((s) => {
+      s.settings.replay_pipe = 2;
+      s.mesh = { path: "fallback", reason: "amd_rdna12" };
+    });
+    expect((await postJson("/v1/session", body)).status).toBe(201);
+    expect(await stored()).toEqual({ settings_replay_pipe: 2, mesh_path: "fallback", mesh_reason: "amd_rdna12" });
+  });
+
+  it("accepts nulls and the one key without the other", async () => {
+    const body = withSummary((s) => {
+      s.settings.replay_pipe = null;
+      s.mesh = { path: null, reason: null };
+    });
+    expect((await postJson("/v1/session", body)).status).toBe(201);
+    expect(await stored()).toEqual({ settings_replay_pipe: null, mesh_path: null, mesh_reason: null });
+    expect((await postJson("/v1/session", withSummary((s) => (s.settings.replay_pipe = 0)))).status).toBe(201);
+    expect(await stored()).toMatchObject({ settings_replay_pipe: 0, mesh_path: null });
+  });
+
+  it("accepts every listed path and reason", async () => {
+    for (const path of ["native", "fallback", "emulation", "none"]) {
+      expect((await postJson("/v1/session", withSummary((s) => (s.mesh = { path, reason: "default" })))).status).toBe(201);
+    }
+    for (const reason of ["default", "setting", "no_mesh_shaders", "amd_rdna12", "intel_fog", "radv_task_regression"]) {
+      expect((await postJson("/v1/session", withSummary((s) => (s.mesh = { path: "native", reason })))).status).toBe(201);
+    }
+  });
+
+  it("refuses values outside the lists", async () => {
+    await expect400(withSummary((s) => (s.settings.replay_pipe = 5)), "replay_pipe");
+    await expect400(withSummary((s) => (s.settings.replay_pipe = -1)), "replay_pipe");
+    await expect400(withSummary((s) => (s.settings.replay_pipe = "2")), "replay_pipe");
+    await expect400(withSummary((s) => (s.mesh = { path: "other", reason: "default" })), "mesh.path");
+    await expect400(withSummary((s) => (s.mesh = { path: "native", reason: "other" })), "mesh.reason");
+  });
+
+  it("refuses a mesh with an extra or a missing key, or not an object", async () => {
+    await expect400(withSummary((s) => (s.mesh = { path: "native", reason: "default", extra: 1 })), "unknown key");
+    await expect400(withSummary((s) => (s.mesh = { path: "native" })), "missing key");
+    await expect400(withSummary((s) => (s.mesh = null)), "mesh");
+    await expect400(withSummary((s) => (s.settings.other = 1)), "unknown key");
+  });
+});

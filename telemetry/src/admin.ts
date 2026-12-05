@@ -309,7 +309,7 @@ export async function renderPanel(request: Request, env: Env, now: number): Prom
   const sessions = head?.sessions ?? 0;
   const abnormalPct = sessions === 0 ? 0 : ((head?.abnormal ?? 0) * 100) / sessions;
 
-  const [byGpu, byOs, byPreset, byAspect, byUpscaler, byFramegen, byMods, patchRows] = await Promise.all([
+  const [byGpu, byOs, byPreset, byAspect, byUpscaler, byFramegen, byReplayPipe, byMeshPath, byMeshReason, byMods, patchRows] = await Promise.all([
     (async () => {
       const rows = await all<{ name: string | null; vendor: string | null; n: number }>(
         db,
@@ -332,6 +332,9 @@ export async function renderPanel(request: Request, env: Env, now: number): Prom
     countBy(db, f, "display_game_aspect", 20),
     countBy(db, f, "settings_upscaler", 20),
     countBy(db, f, "settings_framegen", 20),
+    countBy(db, f, "settings_replay_pipe", 10),
+    countBy(db, f, "mesh_path", 10),
+    countBy(db, f, "mesh_reason", 10),
     countBy(
       db,
       f,
@@ -444,6 +447,9 @@ export async function renderPanel(request: Request, env: Env, now: number): Prom
 <div class="scroll">${table("By aspect ratio", ["game_aspect", "sessions"], byAspect)}</div>
 <div class="scroll">${table("By upscaler", ["upscaler", "sessions"], byUpscaler)}</div>
 <div class="scroll">${table("By frame generation", ["framegen", "sessions"], byFramegen)}</div>
+<div class="scroll">${table("By replay pipe", ["replay_pipe", "sessions"], byReplayPipe)}</div>
+<div class="scroll">${table("By mesh path", ["mesh_path", "sessions"], byMeshPath)}</div>
+<div class="scroll">${table("By mesh reason", ["mesh_reason", "sessions"], byMeshReason)}</div>
 <div class="scroll">${table("By mods", ["mods on", "sessions"], byMods)}</div>
 <div class="scroll">${table("By patch set on", ["patch set", "sessions"], byPatch)}</div>
 </div>

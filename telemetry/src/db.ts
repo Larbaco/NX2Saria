@@ -44,6 +44,7 @@ export const SUMMARY_COLUMNS = [
   "settings_framegen",
   "settings_fps_limit",
   "settings_vk_present",
+  "settings_replay_pipe",
   "session_duration_s",
   "session_frames",
   "session_end",
@@ -60,6 +61,8 @@ export const SUMMARY_COLUMNS = [
   "mods_count",
   "mods_code",
   "fatal",
+  "mesh_path",
+  "mesh_reason",
 ] as const;
 
 function flattenSummary(s: Summary): (string | number | null)[] {
@@ -90,6 +93,7 @@ function flattenSummary(s: Summary): (string | number | null)[] {
     s.settings.framegen,
     s.settings.fps_limit,
     s.settings.vk_present,
+    s.settings.replay_pipe ?? null,
     s.session.duration_s,
     s.session.frames,
     s.session.end,
@@ -106,6 +110,8 @@ function flattenSummary(s: Summary): (string | number | null)[] {
     s.mods.count,
     s.mods.code,
     s.fatal,
+    s.mesh?.path ?? null,
+    s.mesh?.reason ?? null,
   ];
 }
 

@@ -39,7 +39,7 @@ const CONTROL_EXCEPT_LINES_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\
 
 // One leaf or object of the expected shape.
 type Spec =
-  | { kind: "object"; fields: Record<string, Spec> }
+  | { kind: "object"; fields: Record<string, Spec>; optional?: readonly string[] }
   | { kind: "string"; max: number; nullable: boolean; pattern?: RegExp; oneOf?: readonly string[] }
   | { kind: "int"; max: number; nullable: boolean }
   // A number >= 0 with at most one decimal.
@@ -48,7 +48,7 @@ type Spec =
   // A list of patch set names, each once.
   | { kind: "names"; max: number; nullable: boolean };
 
-const obj = (fields: Record<string, Spec>): Spec => ({ kind: "object", fields });
+const obj = (fields: Record<string, Spec>, optional: readonly string[] = []): Spec => ({ kind: "object", fields, optional });
 const str = (max: number, extra: { pattern?: RegExp; oneOf?: readonly string[]; required?: boolean } = {}): Spec => ({
   kind: "string",
   max,
@@ -60,6 +60,10 @@ const int = (max: number): Spec => ({ kind: "int", max, nullable: true });
 const dec = (max: number): Spec => ({ kind: "decimal1", max, nullable: true });
 const bool = (): Spec => ({ kind: "bool", nullable: true });
 const token = (): Spec => str(32, { pattern: TOKEN_RE });
+
+export const MESH_PATHS = ["native", "fallback", "emulation", "none"] as const;
+export const MESH_REASONS = ["default", "setting", "no_mesh_shaders", "amd_rdna12", "intel_fog", "radv_task_regression"] as const;
+const MAX_REPLAY_PIPE = 4;
 
 export const SESSION_ENDS = ["normal", "fatal", "device_lost", "crash"] as const;
 
@@ -80,15 +84,19 @@ const SUMMARY_SPEC = obj({
     vram_mb: int(MAX_MEMORY_MB),
   }),
   display: obj({ output: token(), render_scale: token(), fullscreen: bool(), game_aspect: token(), picture: token() }),
-  settings: obj({
-    preset: token(),
-    upscaler: token(),
-    taa: token(),
-    dlss: token(),
-    framegen: token(),
-    fps_limit: int(MAX_FPS),
-    vk_present: token(),
-  }),
+  settings: obj(
+    {
+      preset: token(),
+      upscaler: token(),
+      taa: token(),
+      dlss: token(),
+      framegen: token(),
+      fps_limit: int(MAX_FPS),
+      vk_present: token(),
+      replay_pipe: int(MAX_REPLAY_PIPE),
+    },
+    ["replay_pipe"],
+  ),
   session: obj({
     duration_s: int(THIRTY_DAYS_S),
     frames: int(THIRTY_DAYS_S * MAX_FPS),
@@ -110,7 +118,8 @@ const SUMMARY_SPEC = obj({
   patches: { kind: "names", max: MAX_PATCHES, nullable: true },
   mods: obj({ count: int(MAX_MODS), code: int(MAX_MODS) }),
   fatal: str(300),
-});
+  mesh: obj({ path: str(16, { oneOf: MESH_PATHS }), reason: str(24, { oneOf: MESH_REASONS }) }),
+}, ["mesh"]);
 
 export interface Summary {
   schema: string;
@@ -135,6 +144,7 @@ export interface Summary {
     framegen: string | null;
     fps_limit: number | null;
     vk_present: string | null;
+    replay_pipe?: number | null;
   };
   session: { duration_s: number | null; frames: number | null; end: string };
   frametime: {
@@ -153,6 +163,7 @@ export interface Summary {
   patches: string[] | null;
   mods: { count: number | null; code: number | null };
   fatal: string | null;
+  mesh?: { path: string | null; reason: string | null };
 }
 
 export interface SessionBody {
@@ -207,8 +218,12 @@ function checkSpec(value: unknown, spec: Spec, path: string): void {
   if (spec.kind === "object") {
     if (!isPlainObject(value)) fail(`${path} must be an object`);
     const keys = Object.keys(spec.fields);
-    checkKeys(value, keys, `${path}.`);
-    for (const key of keys) checkSpec(value[key], spec.fields[key]!, `${path}.${key}`);
+    const optional = spec.optional ?? [];
+    checkKeys(value, keys.filter((key) => !optional.includes(key)), `${path}.`, optional);
+    for (const key of keys) {
+      if (optional.includes(key) && !Object.prototype.hasOwnProperty.call(value, key)) continue;
+      checkSpec(value[key], spec.fields[key]!, `${path}.${key}`);
+    }
     return;
   }
   if (value === null) {
