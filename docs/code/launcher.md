@@ -3315,7 +3315,10 @@ a fixed height with hidden overflow, and the body is a grid of header, workspace
   - Home (`#view-home`): the introduction (below), `#hide-while-playing`, `#setting-error`, `#recovery-controls`,
     `#reports-notice` and an updates card, the old `#update-control`, with the check button, `#update-result` and
     `#update-notes`, a bounded scrollable `pre`. During first run `#first-run` is in Home, the introduction compacts,
-    and the folder and dump rows sit in two columns above the preferences and Begin Installation. The introduction is
+    and the folder and dump rows sit in two columns above the preferences and Begin Installation. The first run hides the
+    Hide Launcher While Playing option (there is no game to play yet) and bounds `#first-run-requirements` to about four
+    lines that scroll inside it, so a long list of missing build tools still leaves Begin Installation in view at
+    1040x720. The introduction is
     the eyebrow, title and text of `launcher-electron/src/renderer.ts` `renderHome()`, chosen from the installation
     state on every `updateControls()`: no installation or one that could not be inspected ("Escolha sua instalação.",
     eyebrow NX2SARIA); `not_configured` or `not_ready` ("Vamos preparar o jogo.", the text stays visible in first run);
@@ -3351,7 +3354,7 @@ log exists. Each view change reaches the main process through `viewOpened()` (pr
 `view-opened` handler, which checks the sender and allow-lists the view name and the input kind, and writes
 `electron: view open=<home|saves|mods|steam|appearance|settings> input=<mouse|key|pad>`: 40 lines per session, then one
 `electron: view limit=40 more not logged`; a line counts toward the 40 only when it is written. The checks are in
-`launcher-electron/ui-tests/layout-synthetic.cjs` (ready installation with a full page of mods, first run, no installation, each with the Home texts and the header tag,
+`launcher-electron/ui-tests/layout-synthetic.cjs` (ready installation with a full page of mods, first run with an eight-line missing-tools notice, no installation, each with the Home texts and the header tag,
 and Russian at
 720x500 and zoom 1.2, every view: no document scroll, `#play` and `#status` inside the viewport, no view overflow at the
 larger sizes, the rail names), `launcher-electron/ui-tests/views-synthetic.cjs` (open and close races, a failed open, an
@@ -3487,9 +3490,10 @@ to say; with all three Home scrolls inside itself.
   puts the whole message in `#game-end-notice` as well as in `#detail`, which clips it to two lines. It stays until the
   next Play or build, or another installation; changing the language keeps it. The message is the core's English text,
   as Tk shows it.
-- **Old runtimes.** After the handshake `drop_old_runtimes()` removes `python.old*` and `python.failed*` from the
+- **Old runtimes.** Before it answers the handshake `drop_old_runtimes()` removes `python.old*` and `python.failed*` from the
   launcher folder, as Tk does at start. A worker that did not get the lock neither looks nor logs: a refused worker
-  leaves the installation untouched. With the lock it keeps them with a build marker, with a game running or when there
+  leaves the installation untouched. It runs before the answer, so nothing the worker writes at start comes after
+  the window (or a test) is told the lock is held. With the lock it keeps them with a build marker, with a game running or when there
   is no `python` folder, because the leftover may then be the only runtime.
 - **Command line.** `launcher-electron/src/command-line.ts` `startupArguments()` reads `--uninstall` (a bare flag) and
   `--from <folder>` or `--from=<folder>` (one absolute folder; `launcher-electron/src/main.ts` also requires it to

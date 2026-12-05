@@ -864,12 +864,12 @@ def main(argv=None):
             ctx.log('worker: appearance unavailable')
         else:
             capabilities.append('appearance')
-        emit({'id': request['id'], 'result': {'protocol': PROTOCOL, 'version': ctx.version, 'lock': lock_state,
-                                              'capabilities': capabilities, 'update_waiting': waiting}})
         try:
             drop_old_runtimes(ctx, lock_state)
         except OSError:
             ctx.log('worker: old runtimes cleanup failed')
+        emit({'id': request['id'], 'result': {'protocol': PROTOCOL, 'version': ctx.version, 'lock': lock_state,
+                                              'capabilities': capabilities, 'update_waiting': waiting}})
         counts = {}
         reports = Reports(ctx) if lock_state == 'held' else None
         requests = queue.Queue(maxsize=64)

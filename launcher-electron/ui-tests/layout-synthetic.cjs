@@ -279,6 +279,12 @@ async function main() {
     await page.locator('#first-run').waitFor();
     await page.waitForFunction(() => document.querySelector('#game-folder-proposal').textContent &&
       !document.querySelector('#begin-install').hidden);
+    await page.evaluate(() => {
+      installation.first_run_requirements = { status: 'linux_tools_missing', message: Array.from({ length: 8 },
+        (_, n) => `Missing build tool ${n + 1}: install it with the package manager of the system before Begin Installation.`).join('\n') };
+      updateControls();
+    });
+    await page.locator('#first-run-requirements').waitFor();
   } });
   await suite('none-', { locale: 'pt-BR', game: false, none: true, sizes: [readySizes[0], readySizes[2], readySizes[3]], shots, wait: async page => {
     await page.getByText('Nenhuma instalação selecionada', { exact: true }).waitFor({ timeout: 15000 });

@@ -37,6 +37,12 @@ body{margin:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-row
 .hero h1{margin:6px 0 8px;font:400 clamp(28px,4vw,44px) Georgia,serif;color:var(--text);line-height:1.1}
 .hero-intro{margin:0 0 12px}
 :root[data-state="first-run"] .hero h1{font-size:clamp(24px,3vw,32px);margin-bottom:12px}
+:root[data-state="first-run"] .hero h1{margin:4px 0 6px}
+:root[data-state="first-run"] .hero-intro{margin-bottom:10px}
+:root[data-state="first-run"] .home-option{display:none}
+:root[data-state="first-run"] #first-run-requirements{max-height:min(16vh,92px)}
+:root[data-state="first-run"] #first-run .card{padding:12px 16px;margin-bottom:10px}
+:root[data-state="first-run"] #first-run .install-action{margin-bottom:10px}
 p{margin:.5em 0;color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
 .small,.note{font-size:12.5px}
 .note{margin-top:14px}
