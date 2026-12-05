@@ -8,7 +8,7 @@ from collections import namedtuple
 from pathlib import Path
 
 from . import mod_layout, mods, net
-from .gamebanana import HOSTS, GameBananaError
+from .gamebanana import HOSTS, GameBananaError, checked_ok
 
 SOURCE = 'nx2saria-source.json'
 MAX_DOWNLOAD = 2 << 30
@@ -220,6 +220,23 @@ def check_updates(ctx, game_dir, client):
                 f'file, {counts["current"]} current, {counts["gone"]} no longer offered, {counts["unread"]} could not be '
                 'read')
     return found
+
+
+UpdateWarning = namedtuple('UpdateWarning', 'code check what')
+
+
+def update_warning(client, game_dir, name, file):
+    folder = mods.mods_dir(game_dir) / name
+    src = source_of(folder) or {}
+    had = any(mod_layout.has_code(r) for r in mod_layout.classify(tree_names(folder)).roots)
+    layout = mod_layout.classify(client.file_list(file.id))
+    root = match_root(layout, src.get('variant', ''))
+    roots = [root] if root else layout.roots
+    brings = [r for r in roots if mod_layout.has_code(r)]
+    code = bool(brings) and not had
+    check = not checked_ok(file)
+    what = '; '.join(mod_layout.what(r) for r in brings) if code else ''
+    return UpdateWarning(code, check, what) if code or check else None
 
 
 def update(ctx, game_dir, name, page, file, progress=None, cancel=None, step=None, hosts=HOSTS):

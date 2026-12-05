@@ -39,7 +39,7 @@ if os.name != 'nt':
     FRAME_MS = 33
 SPARKS = 22
 DEPTH = {'first_run': 0, 'home': 0, 'job': 1, 'saves': 1, 'settings': 1, 'customize': 1, 'uninstall': 2,
-         'color': 2, 'mods': 1, 'mod_order': 2, 'mod_remove': 2, 'mod_remove_ask': 3, 'mod_gb': 2, 'mod_gb_code': 3, 'mod_updates': 2, 'udmabuf': 2, 'reports': 2,
+         'color': 2, 'mods': 1, 'mod_order': 2, 'mod_remove': 2, 'mod_remove_ask': 3, 'mod_gb': 2, 'mod_gb_code': 3, 'mod_updates': 2, 'mod_update_ask': 3, 'udmabuf': 2, 'reports': 2,
          'consent': 1, 'sent_view': 3,
          'comment': 3, 'crash_offer': 1}
 MODS_PAGE = 7
@@ -186,7 +186,7 @@ class App:
         self.mods_page = 0
         self.gb_text, self.gb_page, self.gb_file, self.gb_layouts, self.gb_chosen = '', None, 0, {}, set()
         self.gb_message, self.gb_busy, self.gb_client, self.gb_twins = '', False, None, []
-        self.gb_updates, self.gb_checked = {}, False
+        self.gb_updates, self.gb_checked, self.gb_pending = {}, False, None
         self.mods_failed = []
         self.steam_busy = False
         self.steam_flatpak_logged = False
@@ -599,7 +599,8 @@ class App:
         if self.offer_guarded():
             return
         if self.screen in ('settings', 'uninstall', 'saves', 'customize', 'job', 'color', 'mods', 'mod_order',
-                           'mod_remove', 'mod_remove_ask', 'mod_gb', 'mod_gb_code', 'mod_updates', 'udmabuf', 'reports',
+                           'mod_remove', 'mod_remove_ask', 'mod_gb', 'mod_gb_code', 'mod_updates', 'mod_update_ask',
+                           'udmabuf', 'reports',
                            'consent',
                            'sent_view', 'comment', 'crash_offer'):
             self.sounds.play('back')
@@ -637,6 +638,8 @@ class App:
             self.show('mod_gb', self.gb_install_focus())
         elif self.screen == 'mod_updates':
             self.show('mods', self.mods_back_focus('Updates'))
+        elif self.screen == 'mod_update_ask':
+            self.show('mod_updates', 0)
         elif self.screen == 'customize':
             self.show('home', self.home_row('Customize Launcher'))
         elif self.screen == 'job' and self.job and self.job.result is None:
@@ -2170,7 +2173,61 @@ class App:
             self.mods_message = 'Quit the game first: it reads the mods when it starts.'
             self.show('mods', self.mods_back_focus('Updates'))
             return
+        if self.gb_busy:
+            return
+        client = self.gb_api()
+        self.gb_busy = True
+
+        def run():
+            try:
+                return ('ok', mod_install.update_warning(client, gd, u.name, f))
+            except gamebanana.GameBananaError as e:
+                return ('err', str(e))
+            except Exception as e:
+                return ('err', f'{type(e).__name__}: {e}')
+
+        def end(got):
+            self.gb_busy = False
+            kind, value = got if isinstance(got, tuple) and len(got) == 2 else ('err', str(got))
+            if kind == 'err':
+                self.mods_message = f'{u.name} was not updated: {value}.'
+                self.ctx.log(f'mods: gamebanana: the update of {u.name} could not be prepared: {value}')
+                self.show('mods', self.mods_back_focus('Updates'))
+            elif value:
+                self.gb_pending = (u, f, value)
+                self.ctx.log(f'mods: gamebanana: the update of {u.name} asks first:'
+                             + (' it brings code the installed version did not have' if value.code else '')
+                             + (' and' if value.code and value.check else '')
+                             + (' GameBanana\'s own check of the file did not pass' if value.check else ''))
+                self.show('mod_update_ask')
+            else:
+                self.gb_update_start(u, f)
+        self.tasks.start(run, end)
+
+    def gb_update_start(self, u, f):
+        gd = self.settings.get('game_dir')
         self.run_job(jobs.ModUpdateJob(self.ctx, gd, u.name, u.page, f), 'mods', 'mod_updates')
+
+    def rows_mod_update_ask(self):
+        u, f, warn = self.gb_pending
+        text = []
+        if warn.code:
+            text += ['The new version of this mod changes the game\'s code, which the installed one did not: it runs '
+                     'inside the game, with the same access to your PC as the game has. Update only if you trust its '
+                     'author. The game is built again with it at the next Play, which takes a few minutes.',
+                     f'It brings {warn.what}.']
+        if warn.check:
+            text.append(f'GameBanana\'s own check of the new file did not pass ({f.checked[0] or "not done"}, '
+                        f'{f.checked[1] or "not done"}).')
+        text.append(f'By {u.page.author or "an unnamed author"}: {u.page.page}')
+        return [
+            Row('value', fit(self.f['label'], u.name, self.X(LABEL_W - 30)), f.version or u.page.version or '',
+                on=lambda: None, desc=lambda: {'title': u.name, 'text': text}),
+            Row('divider'),
+            Row('pair', actions=[('Update', lambda: self.gb_update_start(u, f)),
+                                 ('Cancel', lambda: self.show('mod_updates', 0))],
+                desc=lambda: {'title': 'Update?', 'text': text}),
+        ]
 
     def rows_mod_order(self):
         gd = self.settings.get('game_dir')

@@ -318,6 +318,12 @@ def states(app):
     def gamebanana_update_list():
         app.show('mod_updates', 0)
 
+    def gamebanana_update_ask():
+        from .. import mod_install
+        u = app.gb_updates['Better Menus']
+        app.gb_pending = (u, u.files[0], mod_install.UpdateWarning(True, False, '12 game files, 1 code patch'))
+        app.show('mod_update_ask', 2)
+
     def restore_game():
         s['game_dir'] = was_game
         app.show('home', 0)
@@ -352,6 +358,7 @@ def states(app):
             ('16-first-scheme', restore_scheme), ('17-mods', mods_screen), ('18-mod-order', mod_order),
             ('18a-gamebanana', gamebanana_page), ('18b-gamebanana-code', gamebanana_code),
             ('18c-mods-updates', gamebanana_updates), ('18d-mod-updates', gamebanana_update_list),
+            ('18e-mod-update-ask', gamebanana_update_ask),
             ('19-home-again', restore_game), ('20-consent', consent), ('21-sent-view', sent_view),
             ('22-reports', reports), ('23-comment', comment),
             ('24-crash-offer', crash_offer_screen)]

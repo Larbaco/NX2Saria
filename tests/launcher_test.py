@@ -6887,7 +6887,7 @@ class WindowTest(Tmp):
         r = subprocess.run([sys.executable, '-m', 'launcher', '--root', str(self.tmp / 'w'), '--selftest'],
                            cwd=ROOT, capture_output=True, text=True, timeout=180)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn('32 screens drawn', r.stdout)
+        self.assertIn('33 screens drawn', r.stdout)
 
 
 class TelemetryHiddenTest(Tmp):
@@ -7728,6 +7728,29 @@ class GameBananaTest(Tmp):
         job = jobs.ModUpdateJob(self.ctx, self.game, 'Blue Tunic - Red', page, page.files[0],
                                 hosts={'127.0.0.1'}).run_inline()
         self.assertEqual((job.result, job.note), ('ok', 'Blue Tunic - Red is updated.'))
+
+    def test_an_update_warns_of_new_code_or_a_failed_check_only(self):
+        plain = self.archive(91, [('Plain/romfs/a.bin', 'p1')])
+        coded = self.archive(93, [('Coded/romfs/a.bin', 'c1'), ('Coded/exefs/E0F3CCFAF50065AE.ips', 'PATCH')])
+        self.page(9001, [self.file_entry(91, plain, _sDescription='One')])
+        self.page(9003, [self.file_entry(93, coded, _sDescription='One')])
+        self.install(9001, 91, ['Plain'])
+        self.install(9003, 93, ['Coded'])
+        new_plain = self.archive(92, [('Plain v2/romfs/a.bin', 'p2'), ('Plain v2/exefs/E0F3CCFAF50065AE.ips', 'P')])
+        new_coded = self.archive(94, [('Coded v2/romfs/a.bin', 'c2'), ('Coded v2/exefs/subsdk9', 'MOD')])
+        self.page(9001, [self.file_entry(92, new_plain, _sDescription='One')])
+        self.page(9003, [self.file_entry(94, new_coded, _sDescription='One')])
+        self.fresh()
+        page = self.client.mod(9001)
+        warn = self.mi.update_warning(self.client, self.game, 'Blue Tunic', page.files[0])
+        self.assertEqual((warn.code, warn.check, warn.what), (True, False, '1 game file, 1 code patch'))
+        page = self.client.mod(9003)
+        self.assertIsNone(self.mi.update_warning(self.client, self.game, 'Blue Tunic 2', page.files[0]))
+        self.page(9003, [self.file_entry(94, new_coded, _sDescription='One', _sAvResult='suspicious')])
+        self.fresh()
+        page = self.client.mod(9003)
+        warn = self.mi.update_warning(self.client, self.game, 'Blue Tunic 2', page.files[0])
+        self.assertEqual((warn.code, warn.check), (False, True))
 
     def test_the_install_job(self):
         data = self.archive(51, [('Mod/romfs/a.bin', 'a')])
