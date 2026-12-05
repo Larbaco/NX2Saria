@@ -1,6 +1,6 @@
 # Electron launcher replacement plan
 
-Status: the owner approved the overall plan. The Electron branch has synthetic coverage for Play, first-run operations, installed-game settings, mod removal and Add from GameBanana, the job card and the startup parity items on both platforms (CI run ids for the newest slices are not yet recorded). The provisioning design is awaiting authorization for implementation after review of the download and disk costs.
+Status: the owner approved the overall plan. The Electron branch has synthetic coverage for Play, first-run operations, installed-game settings, mod removal and Add from GameBanana, the job card and the startup parity items on both platforms (CI run ids for the newest slices are not yet recorded). The design for applying updates from Electron is approved and not implemented (see Applying updates from Electron).
 
 Maintain `docs/electron-launcher-plan-visual.html` alongside this plan: update the visual page whenever this plan changes, preserving decisions, open questions and validation limits.
 
@@ -172,7 +172,11 @@ Update decisions of the release reviewer. Electron still cannot apply updates; t
 - **(b) Rollback.** It stays with the stub on Windows and the wrapper on Linux. Electron confirms a successful startup to the stub or wrapper, and does not decide or perform a rollback itself.
 - **(c) Windows runtime.** The stub swaps the Windows runtime. Electron does not replace files of the runtime it runs on.
 - **(d) Play around a rebuild.** It follows Tk. No Play while the ContinueUpdateJob runs. After a cancelled or failed rebuild, Play stays available for the last completed build and Rebuild is emphasized. This settles the product question in the rebuild section above and the owner item on an older completed build.
-- **(a) Pending.** Whether the Electron shell ships in the feed as a third artefact addressed by digest awaits the owner (see Shell distribution under Owner decisions and evidence). Staging, activation and the bridge update stay unimplemented until then.
+- **(a) Shell by digest.** The approved design takes as a premise that the Electron shell ships in the feed as a third
+  artefact addressed by digest.
+
+The approved design for the whole handover, with the reviewer's later decisions and the one still pending the owner, is
+in [Applying updates from Electron](#applying-updates-from-electron-approved-design). It is not implemented yet.
 
 ## Replacement gate
 
@@ -192,8 +196,8 @@ and a verified transition from existing Tk installations.
   launcher with a game still running. The current private package
   `4bbd8059` is available for the native Windows startup and Play check.
   Hardware controller use, Game Mode and real rebuild remain pending.
-- **Migration and rollback.** Still requires the owner and releases
-  decision on the measured shell download and disk cost. The current
+- **Migration and rollback.** The design is approved and unimplemented;
+  one choice, switching a Tk player automatically or asking once, awaits the owner. The current
   updater, staged files, app activation and rollback remain with Tk.
   Prove the current and legacy transition and interrupted rollback with a
   scratch install and local feed on Linux and Windows before requesting
@@ -206,11 +210,8 @@ and a verified transition from existing Tk installations.
 
 ### Owner decisions and evidence
 
-- **Shell distribution.** Do you approve one shell download per new digest of 139.7 MiB
-  on Windows and 116.2 MiB on Linux, with the standard AppImage kept at 97.9 MiB?
-  Prefer one separate, digest-addressed archive, with the previous runnable shell retained
-  until the approved pruning rule. This decision gates staging, activation, the bridge
-  update and release workflow implementation.
+- **First switch to Electron.** Should an existing Tk player be moved to Electron automatically at the next start, or
+  asked once? See Applying updates from Electron, reviewer decisions.
 - **Older completed build.** Decided by the release reviewer (see Decisions, (d)): keep Tk
   parity, with Play for the last finished build and Rebuild emphasized.
 - **Session and crash reports.** Will you enable the private package's opt-in switch to
@@ -933,7 +934,7 @@ selected shell, journals, logs and protected files through the installation root
    settings, saves, mods, and the game directory selection. Inspect app and runtime pointers,
    and assert the launcher does not request the real release feed.
 
-These scenarios specify the test boundary while provisioning is awaiting approval. Synthetic
+These scenarios specify the test boundary for the activation work. Synthetic
 coverage of pending activation and rollback will use the same entry points on both platforms.
 A sandbox failure case must record the reason and leave Tk usable. A CI namespace probe may
 help identify eligible Linux runners, but the sandbox check must use the actual Electron
@@ -1030,6 +1031,197 @@ headless shortcuts working with only their already authorized paths. Test the ex
 Flatpak Steam separately and surface an unavailable sandbox or entry point without asking for broad
 host permissions. A working desktop launch does not complete either Steam scenario.
 [Flathub Steam wrapper](https://github.com/flathub/com.valvesoftware.Steam)
+
+## Applying updates from Electron (approved design)
+
+Approved by the release reviewer; none of it is implemented yet. It takes decisions (a) to (d) under Decisions as
+premises, and Steam `--play` stays in Python. Where it differs from Provisioning and handover design above, this
+section holds. Names of new functions, files and flags below are planned.
+
+### Starting points in the current code
+
+- `launcher/native/nx2saria.c` `wWinMain()` swaps `python.next` through `swap_python()`, runs the app's Python start
+  script and, on exit code 86 or a failure within 6 s, restores the previous app. It does not restore Python or know
+  Electron. It is not in the app ZIP: `tools/make_launcher.py` puts it only in the Setup.
+- The Linux wrapper (`tools/appimage_install.py` `_write_wrapper()`) does the same in `sh` and also restores
+  `python.old`. `launcher/platform/linux.py` `refresh_installed_wrapper()` rewrites it at each start.
+- The installed Electron worker takes the `launcher` package from the shell's resources and the tools from the app
+  (`launcher-electron/src/worker-client.ts` `installedBootstrap()`).
+- `launcher/worker.py` `main()` refuses an `--app-version` other than the current app with `runtime_incompatible`,
+  so a stale Electron cannot start a worker after an apply.
+
+### Manifest and release
+
+- The Windows manifest (and its NX2navi copy) and the Linux manifest gain a `shell` entry: `name`, `size`, `sha256`,
+  `id` (first 16 hex of the digest), `electron`, `platform`, `arch`, `interface` and `format` (`zip` or `tar.gz`).
+  Every release from the bridge on carries it, so a client decides by comparing `id` with `shell/current.txt`.
+- The release reader in `launcher/feed.py` maps `shell` like `app` and `runtime`. Old clients ignore the key. A feed
+  without it downloads no shell and updates the app as today. Both are tested.
+- No new job: each shell is built inside the Windows or Linux build workflow and uploaded in the artifacts that
+  attestation and publishing already download. A planned make_shell tool, with a pinned Electron version and
+  SHA-256 per platform, verifies before unpacking, keeps the four locales, adds the notices, `shell.json` and
+  `interface.txt`, and packs deterministically (two builds compare byte for byte).
+- `tools/release_files.py` `check_files()` will require both shells with the expected name, `id` matching the digest
+  and an `interface` the app accepts. The release goes from 10 files to 12, covered by `SHA256SUMS.txt`, attestation
+  and the notices check. Everything that counts release files must be updated, including `tools/rc_smoke.py` and
+  `.github/workflows/release-promote.yml`.
+
+### Disk layout and Electron/Tk selection
+
+| Path | Content |
+|---|---|
+| `shell/<id>/` | verified Electron distribution with `shell.json` and `interface.txt`; appears by atomic rename (`<id>.part` while building) |
+| `shell/current.txt`, `previous.txt`, `failed.txt`, `health.json` | pointers, refused ids and start streak |
+| `data/update-trial.txt` | journal of the attempt in progress, `key=value` lines readable by C and `sh` |
+| `data/launcher-ui.json` | `{"ui": "auto"}`, `"tk"` or `"ask"` |
+| `data/ready/<nonce>` | confirmation marker |
+
+The app lists accepted interfaces in `electron/shell-accepts.txt`. Linux extraction uses a new safe tar extractor: no
+outside links, devices or setuid, and `chrome-sandbox` never gains setuid.
+
+Stub and wrapper apply the same rule in order: `--tk` (removed from the line; Tk accepts it as a no-op); `--play`,
+CLI and any shortcut or Steam argument keep the Python path; `ui: tk`; then Tk if there is no valid current shell, no
+accept list, an interface not on it or an id in `failed.txt`. Otherwise Electron. The Tk path does not change.
+
+### Startup confirmation
+
+The stub or wrapper exports `NX2SARIA_READY_FILE` (`data/ready/<nonce>`) and `NX2SARIA_ENTRY` (its own path). The
+Electron main process writes the marker by atomic rename only after the worker handshake and a ready window
+(`ready-to-show` plus the renderer's first `ready`). The deadline is **45 s** (a cold Electron is slow; Tk uses 6 s),
+overridable with `NX2SARIA_CONFIRM_MS` for tests. The stub polls the process and the file; the wrapper runs Electron
+in the background and polls both. A `busy` handshake counts as confirmation without commit.
+
+### Revert
+
+An exit before the marker, with any code including 0, or an expired deadline (the process tree is killed) is a
+failure. Only when `update-trial.txt` exists, exactly what it lists is restored from its `from_*` fields,
+idempotently:
+
+| Pointer | Revert |
+|---|---|
+| app | `current.txt = from_app`, `previous.txt` removed |
+| Python | restored from `python.old` (the Windows stub starts doing this, journaling the `python.old-<n>` name) |
+| shell | `shell/current.txt = from_shell`, new id added to `failed.txt` |
+
+The previous UI then starts with `--rolled-back <version>`. **One hop only**: if it also fails before the marker, Tk
+opens. Without a journal, an Electron failure opens Tk that one time and logs why. Confirmation deletes the journal.
+A journal found in state `applying` (power cut) is reverted before Python runs. The stub gains `--swap-runtime`
+(swap `python.next`, write the journal, exit with a code), testable alone and used by a normal start.
+
+### Worker handover
+
+1. **Stage**, with the old Electron open. `launcher/updater.py` `stage()` also stages the shell after app and runtime
+   when the release has a new `id`, and skips it with `ui: tk`. `staged.json` gains `shell` and is still written last;
+   `staged_info()` there also requires the complete shell. The existing disk space check uses the shell peak figures.
+2. **Apply**. New request `apply_update {version}`: an install with deferred runtime writes the journal
+   (`state=applying`, `from_*`, `to_*`, `nonce`), moves `python.staged` to `python.next` (the worker never swaps the
+   runtime it runs on, on either platform), switches app and shell pointers, sets `state=applied`, removes
+   `staged.json`, emits `update_applied {version, old}` and exits 0 after flushing output. Tk keeps its current
+   install path.
+3. **Relaunch**. The main process waits for the worker (10 s, then kills it), spawns `NX2SARIA_ENTRY
+   --continue-update <old>` detached and quits, without starting its own worker. A spawn error offers a retry; the
+   pointers already hold, so the next normal start is the same trial. The worker accepts `--continue-update` and
+   `--rolled-back`, retrying the lock for up to 20 s as Tk does.
+4. **Continue**. After the handshake the new worker starts a ContinueUpdateJob through the usual job path.
+   Confirmation does not wait for the rebuild, and a failed or cancelled rebuild reverts nothing (decision (d); with
+   no receipt, Rebuild is required).
+
+Refusals: a running game answers `game_running`; an active job, blocked build recovery or an unavailable lock answer
+`busy` or `recovery_pending`. A request during staging is remembered and applied when it ends. `auto_install` is
+evaluated by the worker after startup confirmation (never in a `--continue-update` or `--rolled-back` start), when
+the game exits, and every minute while an update waits, under Tk's conditions. `apply_update` is advertised only when
+`NX2SARIA_ENTRY` exists and the install is not a development one.
+
+### Compatibility
+
+In installed mode the `launcher` package comes from `app/<v>`, not from the shell's resources, and the Electron code
+(main, preload, renderer) ships in the app ZIP under `app/<v>/electron/`. The shell is only the Electron binary
+distribution; resources stay for development and test packages. Worker and tools are then always one version.
+
+- **Shell and app**: the shell's `interface` must be in the app's `shell-accepts.txt`. Checked at release (refused),
+  at staging (an update is ready only if the installed or new shell is accepted) and at start (Tk otherwise).
+- **Electron and worker**: the exact protocol check already in the handshake.
+
+An app-only release carries the same shell `id`. A new interface changes the `id` by construction. If the shell
+download fails, the app update is not offered and the next check retries.
+
+### Provisioning and migration
+
+- The Windows Setup **embeds the shell** (+139.7 MiB download, 311.1 MiB on disk). The AppImage carries no seed; the
+  first Tk run downloads it. Neither installer may delete `shell/` or `launcher-ui.json`.
+- **Existing Tk install**: an ordinary update delivers the bridge app. On a normal check, even when current, the
+  bridge stages only the newest shell its app accepts, without touching app or Python. The next idle start opens
+  Electron as a trial (`from_ui=tk`); failure records the shell as failed and opens Tk.
+- **Windows stub**: the bridge ZIP carries the new stub and its version. Tk, 10 s after opening, atomically renames
+  the running stub to `NX2Saria.exe.old`, copies the new one and checks it with `--stub-info`. The old stub is kept
+  until the new start confirms and is restored through the journal otherwise. An old stub with a new app never picks
+  Electron; an install without the bridge stays on Tk. The new Linux wrapper arrives at the first bridge start, and
+  Electron at the second.
+- The previous shell is pruned after 3 successful starts of the new one, with no process using it and no pending
+  journal. A shell that no retained app accepts is pruned with them.
+
+### Updates card and log
+
+| State | Card | Action bar |
+|---|---|---|
+| Downloading n% | version and current part (app, runtime, shell) | normal Play |
+| Ready | ready to install | Install and restart; disabled with "Close the game to install" while it runs |
+| Installing | installing | all disabled |
+| Restarting | restarting; on spawn error, retry | all disabled |
+| Rebuilding | the update job in the job view | no Play |
+| Reverted | the new version did not start, back on the old one | normal Play |
+
+New texts go into the four languages. Log lines:
+
+- `update: staged <v> app=ok runtime=same shell=<id>|same|none` and `update: shell <id> downloaded <n> B sha256 ok`
+- `update: apply <v> refused: game_running|busy|recovery_pending` (once per wait)
+- `update: applied <v> from=<old> shell=<a>-><b> python=next|same trial=<nonce>`
+- `update: auto install <v> (why=startup|game_exit|minute)`
+- `launcher: start ui=electron shell=<id> confirm_ms=N streak=n`
+- From stub or wrapper into `data/logs/launcher.log`: `stub: trial <nonce> confirmed in N ms` or
+  `stub: rolled back reason=timeout|exit:<c>|applying` with the restored pointers. The C stub gains log appending.
+
+### Validation
+
+Synthetic only:
+
+- **Worker**, loopback feed and a small fake shell: download only for a new `id`; feed without `shell`; old reader
+  with the new manifest; network failure offers neither; refusals; journal and pointers after apply; `update_applied`
+  then exit 0; both startup flags; the three automatic triggers; stale `--app-version`.
+- **Stub and wrapper**, fake processes and an injected deadline: commit, immediate exit, no marker, death midway,
+  `applying` state, separate and combined reverts, one hop then Tk, the Tk choices and `--play`, old stub with new
+  app, open shell executable on Windows. The wrapper runs on Linux, the compiled stub in the Windows job.
+- **Release**: correct and wrong 12-file folders, deterministic packing, notices.
+- **Electron**: the six card states with a fake worker, marker only after handshake and window, relaunch through a
+  fake entry, spawn error.
+
+**Owner validation**: real Tk-to-Electron and Electron-to-Electron updates on Windows and Linux, a cold first start
+against the 45 s deadline with antivirus, a real rebuild, Steam Deck, Flatpak Steam and perceived size.
+
+### Reviewer decisions
+
+- (1) **Pending the owner**: switch a Tk player to Electron automatically, or ask once. Either answer must be only a
+  change in the selection rule, so `launcher-ui.json` accepts `"ask"` as a possible initial state.
+- (2) The Windows Setup embeds the shell.
+- (3) The bridge may replace the Windows stub, under the atomic rename, retention and journal revert above.
+- (4) Electron code in the writable `app/<v>/electron/` without asar is accepted: integrity comes from the manifest
+  SHA-256 and the release attestation.
+
+### Implementation slices
+
+Slices 1 to 4 come first, one at a time for review; 5 onwards later.
+
+1. Manifest and feed: shell release entry, schema, release file checks, feed-without-shell tests.
+2. Shell packaging: pin, deterministic archive, notices, workflow steps, 12 files. Check the two release-counting
+   files named above and list every other counter.
+3. Updater: shell staging, staged information, safe tar extraction, pruning, shell-only staging; worker tests.
+4. Pure Python module for disk layout, `launcher-ui.json`, journal and revert, with interruption tests.
+5. Linux wrapper: selection, marker, revert.
+6. Windows stub: selection, marker, `--swap-runtime`, `--stub-info`, logging.
+7. Electron: confirmation, app-sourced runtime paths and bootstrap, startup flags.
+8. Worker apply, `update_applied`, automatic install; Electron relaunch.
+9. Updates card, states, four-language messages, UI test.
+10. Provisioning: Setup with shell, AppImage, stub bridge, Tk-to-Electron migration in a scenario install.
 
 ## Open design questions
 
