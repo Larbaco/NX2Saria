@@ -4816,7 +4816,7 @@ static void back_note(double ms, int fast) {
 static int unused_min_cfg(void) {
     static int v = -2;
     if (v == -2) {
-        v = rt_knob("PIPE_UNUSED_MIN", "10");
+        v = cfg_int("NX2SARIA_PIPE_UNUSED_MIN");
         if (v < 0) v = 0;
         rt_log("vk_pipeline: graphics pipelines no draw used in this run %s (NX2SARIA_PIPE_UNUSED_MIN=%d)", v
                ? "are given back after that many minutes of play, and at once while the system's commit is low"

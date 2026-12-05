@@ -1820,7 +1820,11 @@ drawn once in a 15-minute session. On RADV the boot's build costs 0.11-0.12 MiB 
 AMD's Windows driver for GCN (2.0.279) it costs next to nothing: 3,438 pipelines at the title screen with other at
 0.2 GB. Not building them at the boot (`NX2SARIA_PIPE_PREBUILD=0`) gave back nothing by the end of a session on RADV,
 as play builds what it draws plus its stage libraries, and it cost 9 s of boot and 24 fps at an area's first minute;
-giving back what play never drew keeps the boot as it is.
+giving back what play never drew keeps the boot as it is. On RADV, though, it gave nothing back either: 1,610
+pipelines given back after the first minute left this process's commit and the C runtime heap where they were (914 MB
+before and after; the heap handed out 659 MiB against 654 without the rule at the same frame), as the driver keeps the
+compiled shaders after the pipeline goes. 898 of them were drawn again, 44 ms each on average and 197 ms at the
+longest. What Windows' drivers keep has not been measured.
 
 A pipeline given back this way and then drawn is a miss like any other (`pipe_miss()`). Its key goes into `BK`
 (`runtime/vk/vk_pipe_back.h`) when it goes. At the miss, the time from the miss until a draw can use it is noted
