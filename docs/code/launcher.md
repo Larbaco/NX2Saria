@@ -3113,8 +3113,14 @@ instead of ending the launcher.
 a fixed height with hidden overflow, and the body is a grid of header, workspace and action bar. The theme variables
 (`--shell-*`, `--shell-picture-opacity`) and `#shell-background` behave as before.
 
-- **Header.** The brand, the installation picker (`#select`) and the development tag. It stays in every view, and
-  `#select` stays clickable while a view is open.
+- **Header.** The brand, the installation picker (`#select`) and the package tag (`#package-tag`). It stays in every
+  view, and `#select` stays clickable while a view is open. The tag reads DESENVOLVIMENTO in a development checkout,
+  TESTE in a private test package and nothing in a player release (the tag is hidden).
+  `launcher-electron/src/runtime-paths.ts` `packageKind()` decides from `app.isPackaged` and the file
+  `resources/disable-report-sending`: not packaged is `development`, packaged with the file `private`, packaged without
+  it `release`. The main process hands the kind to the window through the `package-kind` handler (sender checked) and
+  `launcher.packageKind()` in the preload; `launcher-electron/src/renderer.ts` accepts only those three values and shows
+  no tag until it has one.
 - **Rail.** `<nav id="views">` holds one button per view, in this order: `#home-button`, `#saves-button`,
   `#mods-button`, `#steam-button`, `#appearance-button`, `#settings-button`. The last five are the old toggle buttons,
   moved into the rail with their ids, accessible names, click handlers and `aria-expanded`. The active item carries
@@ -3145,10 +3151,17 @@ a fixed height with hidden overflow, and the body is a grid of header, workspace
   `launcher-electron/src/appearance.ts` goes through `toggleView()` too. When the open view's item
   becomes unavailable (installation no longer ready), `updateControls()` closes it, and focus left in a view that
   closed or in a control that disappeared moves to `#home-button`.
-  - Home (`#view-home`): the introduction, `#hide-while-playing`, `#setting-error`, `#recovery-controls`,
+  - Home (`#view-home`): the introduction (below), `#hide-while-playing`, `#setting-error`, `#recovery-controls`,
     `#reports-notice` and an updates card, the old `#update-control`, with the check button, `#update-result` and
     `#update-notes`, a bounded scrollable `pre`. During first run `#first-run` is in Home, the introduction compacts,
-    and the folder and dump rows sit in two columns above the preferences and Begin Installation.
+    and the folder and dump rows sit in two columns above the preferences and Begin Installation. The introduction is
+    the eyebrow, title and text of `launcher-electron/src/renderer.ts` `renderHome()`, chosen from the installation
+    state on every `updateControls()`: no installation or one that could not be inspected ("Escolha sua instalação.",
+    eyebrow NX2SARIA); `not_configured` or `not_ready` ("Vamos preparar o jogo.", the text stays visible in first run);
+    `ready` with `rebuild_required` ("Quase lá.", with " Você ainda pode jogar com o build anterior." appended when
+    `build_version` is present, that is when Play stays available); `ready` otherwise ("Bem-vindo de volta."). The old
+    footer note about the Python flow is gone; `#private-note` ("Launcher de teste: ...") shows only when the package
+    kind is `private`. At small heights the existing media rules still hide the text and the eyebrow.
   - Saves (`#saves-control`): export on one side, import on the other, one column when narrow.
   - Mods (`#mods-control`): the one-row toolbar (Abrir pasta dos mods, then an "Adicionar:" group with Arquivo, Pasta
     and GameBanana, whose accessible names and titles keep the full labels through `data-message-label`, applied by
@@ -3171,12 +3184,14 @@ a fixed height with hidden overflow, and the body is a grid of header, workspace
 - **Updates.** The 60 s automatic update check (`launcher-electron/src/updates-view.ts`) still runs only when no panel is
   open, which now means Home is visible. `loadSelection()` returns to Home.
 
-The log: `launcher-electron/src/main.ts` `logLayout()` writes `electron: window layout=views` once per log, when the
-window has loaded and the log exists. Each view change reaches the main process through `viewOpened()` (preload) and the
+The log: `launcher-electron/src/main.ts` `logPackage()` writes `electron: window package=<development|private|release>`
+once per log, and `logLayout()` writes `electron: window layout=views` once per log, when the window has loaded and the
+log exists. Each view change reaches the main process through `viewOpened()` (preload) and the
 `view-opened` handler, which checks the sender and allow-lists the view name and the input kind, and writes
 `electron: view open=<home|saves|mods|steam|appearance|settings> input=<mouse|key|pad>`: 40 lines per session, then one
 `electron: view limit=40 more not logged`; a line counts toward the 40 only when it is written. The checks are in
-`launcher-electron/ui-tests/layout-synthetic.cjs` (ready installation with a full page of mods, first run, and Russian at
+`launcher-electron/ui-tests/layout-synthetic.cjs` (ready installation with a full page of mods, first run, no installation, each with the Home texts and the header tag,
+and Russian at
 720x500 and zoom 1.2, every view: no document scroll, `#play` and `#status` inside the viewport, no view overflow at the
 larger sizes, the rail names), `launcher-electron/ui-tests/views-synthetic.cjs` (open and close races, a failed open, an
 installation that stops being ready, reduced motion, the 40-line cap) and `launcher-electron/ui-tests/input-synthetic.cjs`.

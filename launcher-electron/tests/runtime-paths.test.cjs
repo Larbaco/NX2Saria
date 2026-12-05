@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { runtimePaths } = require('../dist/runtime-paths.js');
+const { packageKind, runtimePaths } = require('../dist/runtime-paths.js');
 
 test('packaged worker uses the selected installation interpreter and the current app tools', t => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'nx2-runtime-'));
@@ -32,4 +32,18 @@ test('development uses an explicit Python override', () => {
   const r = runtimePaths(false, '/ignored', path.join(checkout, 'launcher-electron', 'dist'), { NX2SARIA_PYTHON: '/python' }, 'linux', '');
   assert.equal(r.source, checkout);
   assert.equal(r.python, '/python');
+});
+
+test('package kind tells a development checkout, a private test package and a player release apart', t => {
+  const resources = fs.mkdtempSync(path.join(os.tmpdir(), 'nx2-kind-'));
+  t.after(() => fs.rmSync(resources, { recursive: true, force: true }));
+  assert.equal(packageKind(false, resources), 'development');
+  assert.equal(packageKind(true, resources), 'release');
+  fs.writeFileSync(path.join(resources, 'disable-report-sending'), '');
+  assert.equal(packageKind(true, resources), 'private');
+  assert.equal(packageKind(false, resources), 'development');
+  fs.rmSync(path.join(resources, 'disable-report-sending'));
+  fs.mkdirSync(path.join(resources, 'disable-report-sending'));
+  assert.equal(packageKind(true, resources), 'release');
+  assert.equal(packageKind(true, path.join(resources, 'missing')), 'release');
 });

@@ -14,7 +14,7 @@ import { parseJobReport, type JobView } from './job-protocol';
 import { openWorker, WorkerRequestError, type WorkerClient } from './worker-client';
 import { parsePlayResult, parseUpdateCheck, type PlayResult } from './worker-protocol';
 import { defaultRoots, discoverRoot, explicitLauncherRoot, findDefaultRoot, registeredWindowsRoots, type DiscoverySource } from './discovery';
-import { InstallationRuntimeError, runtimePaths } from './runtime-paths';
+import { InstallationRuntimeError, packageKind, runtimePaths } from './runtime-paths';
 import { appUserModelId, windowIcon } from './window-identity';
 import { createDevelopmentLog, type DevelopmentLog } from './dev-log';
 
@@ -58,6 +58,8 @@ app.whenReady().then(() => {
   let viewLines = 0;
   let windowLoaded = false;
   let layoutLoggedFor: DevelopmentLog | null = null;
+  let packageLoggedFor: DevelopmentLog | null = null;
+  const kind = packageKind(app.isPackaged, process.resourcesPath);
   const commandLine = startupArguments(process.argv.slice(app.isPackaged ? 1 : 2), process.platform);
   if (commandLine.from) {
     let folder = false;
@@ -86,6 +88,11 @@ app.whenReady().then(() => {
   const viewNames = ['home', 'saves', 'mods', 'steam', 'appearance', 'settings'];
   const viewSources = ['mouse', 'key', 'pad'];
   const viewLineLimit = 40;
+  function logPackage() {
+    if (!log || packageLoggedFor === log) return;
+    packageLoggedFor = log;
+    log.write('window', `package=${kind}`);
+  }
   function logLayout() {
     if (!log || !windowLoaded || layoutLoggedFor === log) return;
     layoutLoggedFor = log;
@@ -98,6 +105,7 @@ app.whenReady().then(() => {
   }
   window.webContents.once('did-finish-load', () => {
     windowLoaded = true;
+    logPackage();
     logLayout();
   });
   window.once('show', () => {
@@ -112,6 +120,7 @@ app.whenReady().then(() => {
     if (!log && findDefaultRoot([root])) {
       log = createDevelopmentLog(root, process.platform, build, startedAt);
       if (shown) log?.write('window', 'shown');
+      logPackage();
       logLayout();
       logArguments();
       noticesLogged.clear();
@@ -708,6 +717,10 @@ app.whenReady().then(() => {
     }
     log?.write('mods', `gamebanana install result=${result.status} ${tag}`);
     return result;
+  });
+  ipcMain.handle('package-kind', event => {
+    if (event.sender !== window.webContents) throw new Error('Package kind unavailable');
+    return kind;
   });
   ipcMain.handle('language-info', async event => {
     if (event.sender !== window.webContents) throw new Error('Language unavailable');

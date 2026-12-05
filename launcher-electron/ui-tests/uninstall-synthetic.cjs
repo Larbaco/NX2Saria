@@ -52,6 +52,18 @@ async function main() {
     await page.getByText(`O jogo foi compilado com 0.0.0. Recompilar o jogo atualiza para ${version}.`, { exact: true }).waitFor();
     await page.waitForFunction(() => !document.querySelector('#play').disabled);
     assert.equal(await page.locator('#rebuild[data-rebuild-required]').isEnabled(), true);
+    const hero = () => page.evaluate(() => ['#hero-eyebrow', '#hero-title', '#hero-intro'].map(selector => document.querySelector(selector).textContent));
+    const rebuildIntro = 'O launcher mudou desde a última compilação. Recompile o jogo para jogar com a versão nova.';
+    assert.deepEqual(await hero(), ['SUA AVENTURA CONTINUA', 'Quase lá.', rebuildIntro + ' Você ainda pode jogar com o build anterior.']);
+    const shots = process.env.NX2SARIA_UI_SHOTS;
+    const shoot = async name => {
+      if (!shots) return;
+      await fs.mkdir(shots, { recursive: true });
+      const encoded = await app.evaluate(async ({ BrowserWindow }) =>
+        (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64'));
+      await fs.writeFile(path.join(shots, name), Buffer.from(encoded, 'base64'));
+    };
+    await shoot('rebuild-can-play-home.png');
     await app.evaluate(({ dialog }, selected) => {
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] });
     }, root);
@@ -60,11 +72,14 @@ async function main() {
     await status.getByText('Recompilação necessária', { exact: true }).waitFor();
     await page.waitForFunction(() => !document.querySelector('#rebuild').disabled);
     assert.equal(await play.isDisabled(), true);
+    assert.deepEqual(await hero(), ['SUA AVENTURA CONTINUA', 'Quase lá.', rebuildIntro]);
+    await shoot('rebuild-no-play-home.png');
     assert.equal((await page.evaluate(() => window.launcher.play())).error, 'rebuild_required');
     await fs.writeFile(receipt, JSON.stringify({ kit: version, steps: { compile: {} } }));
     await page.locator('#select').click();
     await status.getByText('Instalação encontrada', { exact: true }).waitFor();
     await page.waitForFunction(() => !document.querySelector('#play').disabled);
+    assert.deepEqual(await hero(), ['SUA AVENTURA CONTINUA', 'Bem-vindo de volta.', 'Tudo pronto. Use Jogar na barra abaixo.']);
     const workerLog = await fs.readFile(path.join(data, 'logs', 'launcher.log'), 'utf8');
     assert.doesNotMatch(workerLog, /worker: spawn started/);
     await page.getByRole('button', { name: 'Configurações', exact: true }).click();

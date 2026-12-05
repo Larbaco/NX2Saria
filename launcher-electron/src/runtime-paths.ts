@@ -12,6 +12,15 @@ type RuntimePaths = {
   suppressReports?: boolean;
 };
 
+export type PackageKind = 'development' | 'private' | 'release';
+
+export const packageKinds: readonly PackageKind[] = ['development', 'private', 'release'];
+
+export function packageKind(packaged: boolean, resources: string): PackageKind {
+  if (!packaged) return 'development';
+  return statSync(path.join(resources, 'disable-report-sending'), { throwIfNoEntry: false })?.isFile() ? 'private' : 'release';
+}
+
 export function runtimePaths(packaged: boolean, resources: string, dirname: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform, root: string): RuntimePaths {
   if (!packaged) {
     return { source: path.resolve(dirname, '../..'), python: env.NX2SARIA_PYTHON || (platform === 'win32' ? 'python' : 'python3') };
@@ -31,6 +40,6 @@ export function runtimePaths(packaged: boolean, resources: string, dirname: stri
   for (const file of [python, path.join(app, 'VERSION'), path.join(app, 'tools', 'make_game.py')]) {
     if (!statSync(file, { throwIfNoEntry: false })?.isFile()) throw new InstallationRuntimeError('runtime_incompatible');
   }
-  const suppressReports = statSync(path.join(resources, 'disable-report-sending'), { throwIfNoEntry: false })?.isFile();
+  const suppressReports = packageKind(true, resources) === 'private';
   return { source: resources, python, installed: { version, app }, ...(suppressReports && { suppressReports }) };
 }

@@ -36,7 +36,6 @@ body{margin:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-row
 .eyebrow{margin:0;font-size:11px;letter-spacing:.15em;text-transform:uppercase;color:#bbc997}
 .hero h1{margin:6px 0 8px;font:400 clamp(28px,4vw,44px) Georgia,serif;color:var(--text);line-height:1.1}
 .hero-intro{margin:0 0 12px}
-:root[data-state="first-run"] .hero-intro{display:none}
 :root[data-state="first-run"] .hero h1{font-size:clamp(24px,3vw,32px);margin-bottom:12px}
 p{margin:.5em 0;color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
 .small,.note{font-size:12.5px}

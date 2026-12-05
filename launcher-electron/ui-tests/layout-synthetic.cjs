@@ -23,8 +23,29 @@ const firstRunSizes = [readySizes[0], readySizes[1], readySizes[3]];
 const russianSizes = [{ width: 720, height: 500, zoom: 1.2, fits: false }];
 const railNames = ['Início', 'Saves', 'Mods', 'Steam', 'Personalizar', 'Configurações'];
 
-async function prepare(base, { game, mods }) {
+const heroTexts = {
+  none: ['NX2SARIA', 'Escolha sua instalação.', 'Selecione a pasta do launcher, a que contém app e data.'],
+  first: ['PRIMEIRA INSTALAÇÃO', 'Vamos preparar o jogo.', 'Confira a pasta do jogo e o dump e use Iniciar instalação.'],
+  ready: ['SUA AVENTURA CONTINUA', 'Bem-vindo de volta.', 'Tudo pronto. Use Jogar na barra abaixo.'],
+};
+
+async function checkHero(page, label, kind, size) {
+  const shown = await page.evaluate(() => ['#hero-eyebrow', '#hero-title', '#hero-intro'].map(selector => {
+    const element = document.querySelector(selector);
+    return { text: element.textContent, visible: element.getClientRects().length > 0 };
+  }));
+  assert.deepEqual(shown.map(item => item.text), heroTexts[kind], `${label}: Home texts`);
+  assert.equal(shown[1].visible, true, `${label}: Home title visible`);
+  if (size.fits) assert.equal(shown[2].visible, true, `${label}: Home intro visible`);
+  assert.equal(await page.locator('#package-tag').textContent(), 'DESENVOLVIMENTO', `${label}: header tag`);
+  if (size.fits) assert.equal(await page.locator('#package-tag').isVisible(), true, `${label}: header tag visible`);
+  assert.equal(await page.locator('#private-note').isHidden(), true, `${label}: private note hidden`);
+  assert.equal(await page.getByText('fluxo Python').count(), 0, `${label}: old note gone`);
+}
+
+async function prepare(base, { game, mods, none }) {
   const root = path.join(base, 'nx2saria');
+  if (none) return root;
   const gameDir = path.join(root, 'game');
   await fs.mkdir(path.join(root, 'data'), { recursive: true });
   await fs.mkdir(path.join(root, 'app'));
@@ -45,8 +66,10 @@ async function prepare(base, { game, mods }) {
 
 async function capture(app, page, file, zoom) {
   if (zoom === 1) {
-    await page.screenshot({ path: file });
-    return;
+    try {
+      await page.screenshot({ path: file });
+      return;
+    } catch {}
   }
   const encoded = await app.evaluate(async ({ BrowserWindow }) =>
     (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64'));
@@ -179,11 +202,11 @@ async function checkGamebanana(app, page, scope, size, shots, shotName) {
   await page.locator('#mods-panel').waitFor({ state: 'visible' });
 }
 
-async function suite(name, { locale, game, mods = 0, sizes, shots, names, wait, gamebanana }) {
+async function suite(name, { locale, game, none, mods = 0, sizes, shots, names, wait, gamebanana }) {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'nx2-layout-'));
   let app;
   try {
-    const root = await prepare(base, { game, mods });
+    const root = await prepare(base, { game, mods, none });
     app = await _electron.launch({ args: ['--no-sandbox', '.'], cwd: path.resolve(__dirname, '..'),
       env: { ...process.env, HOME: base, XDG_DATA_HOME: base, NX2SARIA_TEST_LOCALE: locale, NX2SARIA_TELEMETRY_URL: 'none',
         NX2SARIA_ELECTRON_TEST_SEND_REPORTS: '0', GSETTINGS_BACKEND: 'memory',
@@ -206,7 +229,8 @@ async function suite(name, { locale, game, mods = 0, sizes, shots, names, wait, 
         }
         const measured = await measure(page);
         check(label, size, measured, view);
-        if (!game) {
+        if (view.id === 'home' && locale === 'pt-BR') await checkHero(page, label, none ? 'none' : game ? 'ready' : 'first', size);
+        if (!game && !none) {
           assert.equal(await page.locator('#first-run').isVisible(), true, `${label}: first run block`);
           const install = measured.install;
           if (size.fits) assert.ok(install && install.bottom <= measured.innerHeight && install.right <= measured.innerWidth,
@@ -224,8 +248,10 @@ async function suite(name, { locale, game, mods = 0, sizes, shots, names, wait, 
       if (game && await page.locator('#view-home').isHidden()) await page.locator('#home-button').click();
       await page.locator('#view-home').waitFor();
     }
+    if (none) return;
     const log = await fs.readFile(path.join(root, 'data', 'logs', 'launcher-electron.log'), 'utf8');
     assert.match(log, /electron: window layout=views/);
+    assert.match(log, /electron: window package=development/);
     if (game) assert.match(log, /electron: view open=/);
   } finally {
     if (app) await app.close().catch(() => {});
@@ -253,6 +279,9 @@ async function main() {
     await page.locator('#first-run').waitFor();
     await page.waitForFunction(() => document.querySelector('#game-folder-proposal').textContent &&
       !document.querySelector('#begin-install').hidden);
+  } });
+  await suite('none-', { locale: 'pt-BR', game: false, none: true, sizes: [readySizes[0], readySizes[2], readySizes[3]], shots, wait: async page => {
+    await page.getByText('Nenhuma instalação selecionada', { exact: true }).waitFor({ timeout: 15000 });
   } });
   await suite('ru-', { locale: 'ru-RU', game: true, mods: 8, sizes: russianSizes, shots, wait: async page => {
     await page.getByRole('button', { name: 'Настройки', exact: true }).waitFor();

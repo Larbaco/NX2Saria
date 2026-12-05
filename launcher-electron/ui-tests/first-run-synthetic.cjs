@@ -105,6 +105,11 @@ async function main() {
     assert.equal(await install.isDisabled({ timeout: 5000 }), true);
     await page.getByText('100 GB disponíveis. A instalação precisa de cerca de 34 GB.', { exact: true }).waitFor();
     await page.getByText('Missing synthetic header: opus/opus.h', { exact: true }).waitFor({ timeout: 5000 });
+    const hero = () => page.evaluate(() => ['#hero-eyebrow', '#hero-title', '#hero-intro'].map(selector => document.querySelector(selector).textContent));
+    assert.deepEqual(await hero(), ['PRIMEIRA INSTALAÇÃO', 'Vamos preparar o jogo.', 'Confira a pasta do jogo e o dump e use Iniciar instalação.']);
+    assert.equal(await page.locator('.hero-intro').isVisible(), true);
+    assert.equal(await page.locator('#package-tag').textContent(), 'DESENVOLVIMENTO');
+    assert.equal(await page.locator('#private-note').isHidden(), true);
     await page.getByText('Procurando o dump do jogo…').waitFor({ timeout: 5000 });
 
     await app.evaluate(({ dialog }, selected) => {
@@ -171,6 +176,7 @@ async function main() {
     await fs.writeFile(path.join(folder, 'allow-install'), '');
     await page.getByText('Instalação concluída', { exact: true }).waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole('button', { name: 'Jogar' }).isEnabled(), true);
+    assert.deepEqual(await hero(), ['SUA AVENTURA CONTINUA', 'Bem-vindo de volta.', 'Tudo pronto. Use Jogar na barra abaixo.']);
     assert.deepEqual(JSON.parse(await fs.readFile(settings, 'utf8')), {
       desktop_shortcut: false, channel: 'preview', auto_check: false, game_dir: path.join(folder, 'NX2Saria'), dump: valid,
     });
@@ -180,6 +186,7 @@ async function main() {
     await fs.access(path.join(folder, 'NX2Saria', 'rebuilt'));
     assert.equal(await page.getByRole('button', { name: 'Jogar' }).isEnabled(), true);
     const log = await fs.readFile(path.join(root, 'data', 'logs', 'launcher-electron.log'), 'utf8');
+    assert.match(log, /electron: window package=development/);
     assert.match(log, /electron: rebuild requested/);
     assert.match(log, /electron: rebuild ended outcome=complete/);
     assert.doesNotMatch(log, /electron: play requested/);

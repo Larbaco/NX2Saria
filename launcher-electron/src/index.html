@@ -1,5 +1,5 @@
 <!doctype html><html lang="pt-BR" class="language-loading"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' data:"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="style.css"><title>NX2Saria</title></head><body><img id="shell-background" alt="" hidden>
-<header id="app-header"><div class="brand"><span class="brand-mark" aria-hidden="true">✦</span> NX2SARIA</div><div class="header-tools"><button id="select" class="secondary" disabled><span data-message>Selecionar instalação</span></button><small class="tag"><span data-message>DESENVOLVIMENTO</span></small></div></header>
+<header id="app-header"><div class="brand"><span class="brand-mark" aria-hidden="true">✦</span> NX2SARIA</div><div class="header-tools"><button id="select" class="secondary" disabled><span data-message>Selecionar instalação</span></button><small id="package-tag" class="tag" hidden><span></span></small></div></header>
 <div id="workspace">
 <nav id="views" aria-label="Navegação principal">
 <button id="home-button" type="button" aria-current="page"><span class="rail-icon" aria-hidden="true">⌂</span><span class="rail-label" data-message>Início</span></button>
@@ -12,7 +12,7 @@
 <main id="views-main">
 <section id="view-home" class="view">
 <div class="view-body">
-<div class="hero"><p class="eyebrow"><span data-message>SUA AVENTURA CONTINUA</span></p><h1><span data-message>Bem-vindo de volta.</span></h1><p class="hero-intro"><span data-message>Selecione a pasta do launcher para verificar sua instalação.</span></p></div>
+<div class="hero"><p class="eyebrow"><span id="hero-eyebrow"></span></p><h1><span id="hero-title"></span></h1><p class="hero-intro"><span id="hero-intro"></span></p></div>
 <section id="game-end-notice" class="card notice-card" aria-labelledby="game-end-heading" hidden><h2 id="game-end-heading"><span data-message>Última sessão do jogo</span></h2><p id="game-end-message"></p></section>
 <section id="rolled-back-notice" class="card notice-card" aria-labelledby="rolled-back-heading" hidden><h2 id="rolled-back-heading"><span data-message>Versão anterior restaurada</span></h2><p id="rolled-back-message" role="status"></p></section>
 <section id="kernel-notice" class="card notice-card" aria-labelledby="kernel-heading" hidden><h2 id="kernel-heading"></h2><p id="kernel-message"></p></section>
@@ -49,7 +49,7 @@
 </div>
 <p id="reports-notice" role="status" hidden></p>
 <section id="update-control" class="card" hidden><h2><span data-message>Atualizações</span></h2><div class="update-row"><button id="check-updates"><span data-message>Buscar atualizações</span></button><p id="update-result" role="status"></p></div><pre id="update-notes" tabindex="0" hidden></pre></section>
-<p class="note"><span data-message>A instalação do jogo usa o fluxo Python existente. Para atualizar o launcher, use a versão instalada.</span></p>
+<p id="private-note" class="note" hidden><span data-message>Launcher de teste: instalar e aplicar atualizações continua com o launcher instalado.</span></p>
 </div>
 </section>
 <section id="saves-control" class="view" hidden>

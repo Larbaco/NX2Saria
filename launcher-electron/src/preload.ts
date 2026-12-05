@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('launcher', {
   gbFile: (modId: number, fileId: number) => ipcRenderer.invoke('gb-file', modId, fileId),
   gbInstall: (modId: number, fileId: number, chosen: string[], confirmed: boolean) => ipcRenderer.invoke('gb-install', modId, fileId, chosen, confirmed),
   onModInstallEnded: (callback: (result: unknown) => void) => ipcRenderer.on('mod-install-ended', (_event, result) => callback(result)),
+  packageKind: () => ipcRenderer.invoke('package-kind'),
   languageInfo: () => ipcRenderer.invoke('language-info'),
   languagePreference: (value: string) => ipcRenderer.invoke('language-preference', value),
   controllerUsed: () => ipcRenderer.send('controller-used'),
