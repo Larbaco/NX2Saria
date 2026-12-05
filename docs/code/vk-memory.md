@@ -1153,10 +1153,19 @@ the GPU is past the submission and the destroy shows in VMA's figures.
 `mirror_evict()` and `hot_check()` run: 1, the armed ranges of the mirrors they take away are fetched before `pool_lock`
 is taken for the eviction; 0, under `pool_lock`, as in 0.10.1.
 
-### `mirror_evict()`
+### `mirror_evict()`, `mirror_evict_some()`
 
 Replay thread: evicts mirrors idle for at least `min_idle` submissions, least recently synced first, until need bytes
-are freed; none when the candidates cannot free that much. Returns the bytes freed.
+are freed; none when the candidates cannot free that much, unless `partial`. Returns the bytes freed.
+
+### `vk_mem_commit_mirrors()`, `commit_mirror_note()`, `commit_mirror_back()`, `vk_mem_commit_mirror_stats()`
+
+From `runtime/vk/vk_texture.c` `commit_evict()` while the system's commit is low: mirrors idle for
+`VK_MEM_MIRROR_COMMIT_IDLE` submissions go, as many as there are up to the step (`partial`). Not the `MIRROR_IDLE` of a
+new mirror's room: mirrors evicted after a short idle during a menu were refused again when the world came back and the
+game ran at 4 fps. `cm_ring` keeps the last `CM_RING` pools evicted so; a mirror made again for one of them counts as a
+return (the cost of the eviction: a mirror upload, and a pool read over the bus until then), with a line for the first
+8 and the totals in the texture side's critical lines.
 
 - `for (int i = 0; i < nm; i++)`: the MAXV least recently synced candidates, oldest first.
 - `if (!r->twin && r->gpa_rec) continue`: the table's writes are in the mirror alone.
@@ -2333,13 +2342,17 @@ The game's memory imported for the GPU (`VK_EXT_external_memory_host`): the driv
   maps, VMA's host blocks, the C runtime heap, the pipeline cache data, other) and when, under `parts_lock`, for
   `vk_mem_commit_parts()`.
 
-### `vk_mem_commit_parts()`, `parts_sample()`
+### `vk_mem_commit_parts()`, `parts_sample()`, `vk_mem_commit_pipes()`
 
 The terms of the last `system_log()` line, named for a fatal line (`runtime/memory.c` `commit_failed()`), and when they
 were measured; none before the first report. `system_log()` runs only with `NX2SARIA_TRACE=perf`, so without it
 `vk_mem_census()` takes `parts_sample()` every 600 frames instead: the device-local figure Windows charges
 (`vk_mem_device_used_mb()`), the heap and the physical maps (`runtime/memory.c` `mem_guest_usage()`), VMA's host blocks,
-and the rest of the process's commit as other (the C runtime heap, the pipelines and the caches are in it). It logs
+and the rest of the process's commit as other. The C runtime heap (or what the runtime knows it allocated, when the heap's size
+was not asked) and the driver's pipeline cache are carried from the last `system_log()` and taken out of other: put at
+0, as before, they made other 0.2 GB more than the report's on a 4 GB card, the parts that a commit fatal is to tell
+apart. `vk_mem_commit_pipes()`: the live graphics and compute pipelines at the last report, for the detail line of a
+commit fatal (`runtime/memory.c` `commit_failed()`). It logs
 nothing; its cost is VMA's budget, one budget query of the driver and one of the process's memory. A commit that fails takes `parts_lock` for a copy; `system_log()` holds it
 only to store, with no commit inside, so a commit failing on the reporting thread itself does not wait on it.
 
@@ -2591,6 +2604,12 @@ bookkeeping compares.
 - `census`: `NX2SARIA_MEM_CENSUS` is on.
 - `in_play`: a save's first frame was shown.
 - `slow`: a summary took too long before.
+- `since_ns`: since the last summary in play (`UINT64_MAX`: none yet).
+
+With the census on, in play at most every `CENSUS_HEAP_EVERY_NS` (10 minutes), the first at the first report in play:
+at every report, as before, each summary held every allocation for 55-82 ms, a hitch a minute, and the part that
+measurement is for (other, which grew 1.4 GB in 11 minutes on a 4 GB card) changes over minutes. The line `mem: the C
+runtime heap's summary in play` says each one and its time.
 
 ## `runtime/vk/vk_vma.cpp`
 
