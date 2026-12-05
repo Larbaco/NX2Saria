@@ -112,6 +112,11 @@ class SelectionTest(Base):
         self.shell(OLD_SHELL)
         self.put('shell/current.txt', f'{OLD_SHELL}\n')
         activation.choose(self.layout, [], OLD_APP, self.log)
+        self.assertEqual(self.lines, [f'activation: start ui=ask reason=setting_ask setting=ask app={OLD_APP} '
+                                      f'shell={OLD_SHELL} interface=1'])
+        self.lines.clear()
+        activation.write_ui(self.layout, 'auto')
+        activation.choose(self.layout, [], OLD_APP, self.log)
         self.assertEqual(self.lines, [f'activation: start ui=electron reason=selected setting=auto app={OLD_APP} '
                                       f'shell={OLD_SHELL} interface=1'])
 

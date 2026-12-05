@@ -60,9 +60,11 @@ The pure rule, in this order; the first that applies wins. It returns the UI, a 
 `ui`, `shell`, `interface`, `accepts`, `failed`, then `want`, `reason`, `args`), for the stub's and the wrapper's
 tests too.
 
-Whether a player on Tk moves to Electron by itself or is asked once is not decided. `DEFAULT_UI` is the one line that
-says which: the value of a missing or invalid `launcher-ui.json`, `auto` now, `ask` to ask. With `ask` a new
-installation that has no file is asked too, unless whatever installs it writes `auto`.
+The owner decided that a player on Tk is asked once. `DEFAULT_UI` is `ask`: the value of a missing or invalid
+`launcher-ui.json`, so the first start after the update that brings the shell offers to try the new launcher and
+stores the answer in that file; the Settings of both launchers change it later. A new installation that has no file
+is asked too, unless whatever installs it writes `auto`. If the new launcher does not come up, the journal revert of
+its trial takes the player back to the launcher they had.
 
 ### `choose()`
 

@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 UI_VALUES = ('auto', 'tk', 'ask')
-DEFAULT_UI = 'auto'
+DEFAULT_UI = 'ask'
 STATES = ('applying', 'applied')
 FROM_UIS = ('tk', 'electron')
 HEALTHY_STARTS = 3

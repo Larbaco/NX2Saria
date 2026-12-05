@@ -3,7 +3,7 @@
  {"name": "several accepted interfaces", "argv": [], "ui": "auto", "shell": "0123456789abcdef", "interface": 2, "accepts": [1, 2], "failed": [], "want": "electron", "reason": "selected", "args": []},
  {"name": "another shell failed", "argv": [], "ui": "auto", "shell": "0123456789abcdef", "interface": 1, "accepts": [1], "failed": ["fedcba9876543210"], "want": "electron", "reason": "selected", "args": []},
  {"name": "asks once", "argv": [], "ui": "ask", "shell": "0123456789abcdef", "interface": 1, "accepts": [1], "failed": [], "want": "ask", "reason": "setting_ask", "args": []},
- {"name": "unknown setting is the default", "argv": [], "ui": "bogus", "shell": "0123456789abcdef", "interface": 1, "accepts": [1], "failed": [], "want": "electron", "reason": "selected", "args": []},
+ {"name": "unknown setting is the default", "argv": [], "ui": "bogus", "shell": "0123456789abcdef", "interface": 1, "accepts": [1], "failed": [], "want": "ask", "reason": "setting_ask", "args": []},
  {"name": "--tk", "argv": ["--tk"], "ui": "auto", "shell": "0123456789abcdef", "interface": 1, "accepts": [1], "failed": [], "want": "tk", "reason": "flag_tk", "args": []},
  {"name": "--tk is removed, the rest kept", "argv": ["--tk", "--from", "D:\\dumps"], "ui": "auto", "shell": "0123456789abcdef", "interface": 1, "accepts": [1], "failed": [], "want": "tk", "reason": "flag_tk", "args": ["--from", "D:\\dumps"]},
  {"name": "--tk wins over --play", "argv": ["--play", "--tk"], "ui": "auto", "shell": "0123456789abcdef", "interface": 1, "accepts": [1], "failed": [], "want": "tk", "reason": "flag_tk", "args": ["--play"]},
