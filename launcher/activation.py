@@ -408,6 +408,37 @@ def commit(layout, nonce, log=None):
     return True
 
 
+def core_pending(journal):
+    return journal.from_app != journal.to_app or journal.python != 'same'
+
+
+def confirm_core(layout, nonce, log=None):
+    try:
+        journal = read_journal(layout)
+    except (JournalError, OSError) as e:
+        _say(log, f'trial {nonce} not confirmed by Tk: update-trial.txt: {e}')
+        return ''
+    if journal is None or journal.nonce != nonce or journal.state != 'applied':
+        found = 'no journal' if journal is None else f'the journal is {journal.nonce} state={journal.state}'
+        _say(log, f'trial {nonce} not confirmed by Tk: {found}')
+        return ''
+    if not core_pending(journal):
+        return ''
+    if (layout.root / 'python.next').exists():
+        _say(log, f'trial {nonce} not confirmed by Tk: python.next is waiting')
+        return ''
+    kept = f'app={journal.from_app}->{journal.to_app} python={journal.python}'
+    if journal.from_shell == journal.to_shell:
+        _remove(trial_file(layout))
+        _say(log, f'trial {nonce} confirmed by Tk, nothing pending {kept}')
+        return 'committed'
+    confirmed = dataclasses.replace(journal, from_app=journal.to_app, python='same')
+    write_atomic(trial_file(layout), format_journal(confirmed))
+    _say(log, f'trial {nonce} app confirmed by Tk, shell pending {kept} '
+              f'shell={journal.from_shell or "none"}->{journal.to_shell}')
+    return 'confirmed'
+
+
 def _revert_app(layout, journal):
     if journal.from_app == journal.to_app:
         return 'kept'

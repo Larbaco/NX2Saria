@@ -107,9 +107,36 @@ What a writer must do so that a cut at any point can be undone:
 - A runtime swap picks a name `python.old...` that does not exist, writes it into `python` first, and only then
   renames `python` to it and `python.next` to `python`.
 
+The journal of an update whose app has been confirmed by a Tk start has no key of its own for that: it is the same
+journal with `from_app` set to `to_app` and `python` set to `same`, `state` still `applied`, the shell part untouched.
+That is the shape of a first-shell trial, which every reader already undoes by restoring the shell alone, so a stub,
+wrapper or launcher that knows nothing of the confirmation reverts exactly the shell and nothing else. The original
+`from_app` and the `python.old...` name are gone from it on purpose: nothing can ask for them back, and
+`runtimes_to_keep()` stops keeping that folder.
+
 ### `write_atomic()`
 
 A temporary file beside the target, `fsync`, rename, then `fsync` of the folder (not on Windows). LF on both systems.
+
+### `core_pending()`, `confirm_core()`
+
+An update that changes the app or the runtime is tried by the first start of whatever launcher comes up. When that is
+the Tk window, the app and the runtime have been shown to start; leaving them in the journal would let a later,
+unrelated failure of the Electron shell, days after, put the old app and runtime back. `confirm_core(layout, nonce)`
+is the rule the stub and the wrapper apply when their Tk start counts as started (see their sections):
+
+- `core_pending()` is true when `from_app` differs from `to_app` or `python` is not `same`. A journal for which it is
+  false (a first shell, or one already confirmed) is left alone and `''` comes back.
+- The journal must be valid, `applied` and carry the nonce of the start; another one is left alone (`''`).
+- A `python.next` still waiting means the new runtime has not been swapped in: nothing is confirmed (`''`), because
+  setting `python` to `same` would leave that folder to be swapped later with no journal to undo it.
+- When the shell part changes too (`from_shell` differs from `to_shell`), the journal is rewritten atomically with
+  `from_app` set to `to_app` and `python` set to `same` (`'confirmed'`): a later `revert()` restores the shell, marks
+  its id failed, and keeps app and runtime. When the shell does not change there is nothing left to undo and the
+  journal is deleted (`'committed'`), which also lets the next update begin.
+- No lock is taken. A Tk window that stays up holds the launcher lock, so asking for it would make the confirmation
+  impossible; the write is a monotonic narrowing of what a revert can undo, made only when the journal still is the
+  `applied` one of this start.
 
 ### `commit()`
 
@@ -147,7 +174,9 @@ with no journal pending. Whether a process still runs from it is for the caller 
 
 All start with `activation:` and go where the caller's `log` goes (`data/logs/launcher.log`): the choice at a start,
 `launcher-ui.json` written or invalid, each write of the journal, commit or its refusal, one line per rollback with
-what each part did and one more when it is incomplete, a shell marked failed, the streak, an invalid `health.json`.
+what each part did and one more when it is incomplete, a shell marked failed, the streak, an invalid `health.json`, and
+`trial <nonce> app confirmed by Tk, shell pending app=<a>-><b> python=<step> shell=<a>-><b>` (or `confirmed by Tk,
+nothing pending`, or `not confirmed by Tk: <why>`) for `confirm_core()`.
 
 ## `launcher/build.py`
 
@@ -1718,7 +1747,7 @@ The commands of its own, each given alone except the first two:
 | `--stub-info` | Writes `name=`, `revision=` (`STUB_REVISION`) and `capabilities=` lines to standard output, and touches nothing. An older stub has no such command: it passes the flag to the window and prints nothing | 0 |
 | `--swap-runtime` | The swap of step 1 alone | 0 swapped, 3 nothing waiting, 4 lock held, 5 a folder could not move, 6 the journal is `applying` or unreadable, 7 the journal could not be written |
 
-Raise `STUB_REVISION` when the stub's behaviour changes: whatever replaces an installed stub compares it.
+Raise `STUB_REVISION` when the stub's behaviour changes: whatever replaces an installed stub compares it. It is 3 since the Tk start confirms the app and runtime of a pending trial.
 
 ### `lock_take()`
 
@@ -1787,8 +1816,16 @@ As before the Electron launcher: when the release ends within `QUICK_MS` (6 s) w
 `--rolled-back <version>`. When a trial is pending and it changed the app or the runtime, the whole journal is reverted
 instead. A start that found the lock held and a journal rolls nothing back.
 
-A Tk start that stays up neither commits nor drops a pending journal: it has not tried the shell, and the next start
-that chooses Electron is still the trial.
+A Tk start that counts as started, which is the release still running after `QUICK_MS` or ended with code 0 (the same
+test as for the rollback above, `code == -1 || code == 0`), confirms the app and the runtime of a pending trial
+(`confirm_core()`, `launcher/activation.py` `confirm_core()` in C): the journal gets `from_app` equal to `to_app` and
+`python` `same`, or is deleted when the shell does not change. It does not commit the shell, which Tk has not tried:
+the next start that chooses Electron is still the trial of the shell alone, and a failure of that start reverts the
+shell (`shell\current.txt`, `failed.txt`) and nothing of the app or runtime. Only the start that found the lock free
+holds a trial, so a start that found it held changes nothing, and a `python.next` that this start could not swap in
+leaves the journal as it was (`trial <nonce> not confirmed by Tk: python.next is waiting`). The write is atomic and
+takes no lock, because the window that stayed up holds it. A Tk start that fails within `QUICK_MS` confirms nothing and
+goes through the rollback above.
 
 ### `start_release()`
 
@@ -1808,6 +1845,9 @@ so that `tests/launcher_stub_logic_test.py` compiles the same code on any system
 - `nx_journal_parse()`, `nx_journal_format()`: the grammar of `launcher/activation.py`, byte for byte when written
   back. One limit it does not share: more than `NX_EXTRAS` (32) keys it does not know make the journal unreadable,
   which leaves it alone instead of setting it aside.
+- `nx_core_pending()`, `nx_confirm_core()`: `core_pending()` and the journal rewrite of `confirm_core()`. The function
+  changes the journal in place and says what it did (`NX_CONFIRM_NONE`, `NX_CONFIRM_SHELL_PENDING`,
+  `NX_CONFIRM_DONE` for a journal to delete); the checks that need files (nonce, `python.next`) stay in the stub.
 - `nx_choose()`: `choose()` of the same module, reading through a callback.
 - `nx_ui_value()`: the first `"ui"` key of a file that starts with `{`, as `write_ui()` writes it. It does not check
   that the rest is JSON: a hand-damaged file can give its value here where Python falls back to `ask`.

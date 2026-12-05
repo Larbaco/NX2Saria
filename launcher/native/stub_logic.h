@@ -13,6 +13,9 @@
 #define NX_PATH 256
 #define NX_HEALTHY 3
 #define NX_TOO_MANY_KEYS "too many keys"
+#define NX_CONFIRM_NONE 0
+#define NX_CONFIRM_SHELL_PENDING 1
+#define NX_CONFIRM_DONE 2
 
 typedef struct {
     char state[NX_VALUE], from_app[NX_VALUE], to_app[NX_VALUE], from_shell[NX_VALUE], to_shell[NX_VALUE],
@@ -182,6 +185,16 @@ static int nx_journal_format(const nx_journal *j, char *out, size_t cap)
         used += (size_t)n;
     }
     return (int)used;
+}
+
+static int nx_core_pending(const nx_journal *j) { return strcmp(j->from_app, j->to_app) || strcmp(j->python, "same"); }
+
+static int nx_confirm_core(nx_journal *j)
+{
+    if (strcmp(j->state, "applied") || !nx_core_pending(j)) return NX_CONFIRM_NONE;
+    memcpy(j->from_app, j->to_app, sizeof j->from_app);
+    strcpy(j->python, "same");
+    return strcmp(j->from_shell, j->to_shell) ? NX_CONFIRM_SHELL_PENDING : NX_CONFIRM_DONE;
 }
 
 static const char *nx_skip_bom(const char *s)

@@ -24,6 +24,7 @@ BASE = {'state': 'applied', 'from_app': '0.30.0', 'to_app': '0.31.0', 'from_shel
 VARIANTS = {
     'applied': {},
     'applying': {'state': 'applying', 'python': 'next'},
+    'confirmed_core': {'from_app': '0.31.0', 'python': 'same'},
     'first_shell': {'from_shell': '', 'from_ui': 'tk', 'to_app': '0.30.0', 'python': 'same'},
     'no_shell': {'from_shell': '', 'to_shell': ''},
     'python_old': {'python': 'python.old'},
@@ -138,6 +139,48 @@ class JournalParityTest(Base):
         differ = [(d, w, g) for d, w, g in zip(datas, want, got) if w != g]
         self.assertEqual(differ, [])
         self.assertTrue(any(w is None for w in want) and any(w is not None for w in want))
+
+
+class ConfirmCoreParityTest(Base):
+    def python_confirms(self, change):
+        layout = Layout(root=self.root / 'twin', app=self.root / 'twin' / 'app' / APP)
+        activation.trial_file(layout).unlink(missing_ok=True)
+        activation.write_journal(layout, journal(**change))
+        done = activation.confirm_core(layout, BASE['nonce'])
+        data = activation.trial_file(layout).read_bytes() if activation.trial_file(layout).exists() else None
+        return {'': '0', 'confirmed': '1', 'committed': '2'}[done], data
+
+    def c_confirms(self, change):
+        (self.root / 'j').write_bytes(activation.format_journal(journal(**change)))
+        said = self.run_driver('confirm', 'j').split()
+        return said[0], (self.root / 'j.out').read_bytes()
+
+    def test_the_golden_confirmed_journal_is_what_both_write_from_the_applied_one(self):
+        applied = (GOLDEN / 'applied.txt').read_bytes()
+        self.assertEqual(self.c_journals([applied]), [applied])
+        (self.root / 'j').write_bytes(applied)
+        self.assertEqual(self.run_driver('confirm', 'j').split(), ['1'])
+        self.assertEqual((self.root / 'j.out').read_bytes(), (GOLDEN / 'confirmed_core.txt').read_bytes())
+        self.assertEqual(self.python_confirms({}), ('1', (GOLDEN / 'confirmed_core.txt').read_bytes()))
+
+    def test_both_confirm_alike(self):
+        shell_same = {'to_shell': SHELL}
+        cases = {'everything': {}, 'python only': {**shell_same}, 'app only': {'python': 'same'},
+                 'app only, shell the same': {'python': 'same', **shell_same},
+                 'a runtime waiting': {'python': 'next'}, 'a named old runtime': {'python': 'python.old'},
+                 'prerelease': {'to_app': '0.31.0-rc.1+build.5', 'from_app': 'v0.30.0'},
+                 'shell only': {'from_app': '0.31.0', 'python': 'same'},
+                 'a first shell only': {'from_app': '0.31.0', 'python': 'same', 'from_shell': '', 'from_ui': 'tk'},
+                 'a first shell and the app': {'from_shell': ''}, 'applying': {'state': 'applying'},
+                 'extra keys': {'extra': (('added', 'later_1'), ('empty', ''))}}
+        for name, change in cases.items():
+            with self.subTest(name):
+                python = self.python_confirms(change)
+                code, data = self.c_confirms(change)
+                self.assertEqual(code, python[0])
+                if python[1] is not None and code == '1':
+                    self.assertEqual(data, python[1])
+        self.assertEqual({self.python_confirms(c)[0] for c in cases.values()}, {'0', '1', '2'})
 
 
 class SelectionParityTest(Base):

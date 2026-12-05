@@ -42,12 +42,38 @@ static void journals(int count, char **paths)
     }
 }
 
+static void confirmations(int count, char **paths)
+{
+    static char data[NX_JOURNAL_TEXT], again[NX_JOURNAL_TEXT];
+    static nx_journal journal;
+    for (int i = 0; i < count; i++) {
+        int n = load(paths[i], data, sizeof data);
+        const char *problem = n < 0 ? "cannot be read" : nx_journal_parse(data, (size_t)n, &journal);
+        if (problem) {
+            printf("%s\n", problem);
+            continue;
+        }
+        int result = nx_confirm_core(&journal);
+        int len = nx_journal_format(&journal, again, sizeof again);
+        char out[4096];
+        snprintf(out, sizeof out, "%s.out", paths[i]);
+        FILE *f = fopen(out, "wb");
+        if (f && len >= 0) fwrite(again, 1, (size_t)len, f);
+        if (f) fclose(f);
+        printf("%d\n", result);
+    }
+}
+
 int main(int argc, char **argv)
 {
     static char text[NX_FILE_MAX], next[NX_FILE_MAX];
     if (argc < 2) return 2;
     if (!strcmp(argv[1], "journal")) {
         journals(argc - 2, argv + 2);
+        return 0;
+    }
+    if (!strcmp(argv[1], "confirm")) {
+        confirmations(argc - 2, argv + 2);
         return 0;
     }
     if (!strcmp(argv[1], "select") && argc >= 4) {

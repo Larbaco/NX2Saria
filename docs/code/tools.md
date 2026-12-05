@@ -128,10 +128,12 @@ The order of a start:
    a rolled-back start (`--rolled-back <to_app>`). With the lock held a worker is still applying (a second start, a
    double click): nothing is touched, one line says `revert skipped, lock held`, and the start is an ordinary one.
 3. A journal in `applied` with the lock free makes this start the trial: its marker is the journal's nonce. A Tk start
-   leaves the journal where it is for the next Electron start. With the lock held the start is ordinary, with a nonce
-   of its own, and commits nothing.
+   does not commit it, but when that start counts as started the app and the runtime become final (`confirm_core()`
+   below) and the shell stays on trial for the next Electron start. With the lock held the start is ordinary, with a
+   nonce of its own, and commits nothing.
 4. The selection runs, one `launcher: start` line says what it saw.
-5. Tk (and `ask`) run the old block unchanged: the six-second rollback to `app/previous.txt` and `python.old`.
+5. Tk (and `ask`) run the old block unchanged: the six-second rollback to `app/previous.txt` and `python.old`; when it
+   does not roll back, `confirm_core()` runs for a trial of this start.
 6. Electron: `shell/<id>/NX2Saria-Electron app/<version>/electron <arguments>`, started in a process group of its own
    (`setsid`) with `NX2SARIA_READY_FILE=data/ready/<nonce>` and `NX2SARIA_ENTRY=<this script>` in its environment only,
    so Tk never sees them. The code Electron loads is the folder `app/<version>/electron/` that the plan gives the
@@ -159,8 +161,21 @@ arguments minus `--continue-update` and `--rolled-back`, plus `--rolled-back <to
 of that start, which has no journal, opens Tk. With no journal, or with the lock held, a failure opens Tk once and
 reverts nothing.
 
+`confirm_core()` is `launcher/activation.py` `confirm_core()` in `sh`: the wrapper runs `run_tk` in the foreground and
+learns the result when Tk ends, so this is the moment it decides. A Tk start counts as started when its status is 0 or
+it lasted more than six seconds (the old test, `! ($status != 0 && elapsed <= 6 s)`); one that failed within six
+seconds and rolled back confirms nothing. It then rewrites the journal of the trial of this start with `sed`, to a
+temporary file and `mv`: `from_app` becomes `to_app` and `python` becomes `same`, or the file is deleted when the shell
+does not change. It does nothing for a journal that changes only the shell, for one that changed during the start, or
+while `python.next` is waiting. It is called only on the Tk and `ask` paths of a normal start, and only when the lock
+was free at the start. A wrapper that is killed during a long Tk session leaves the journal pending (the stub confirms
+after six seconds, because it does not wait); the next Tk start confirms it. A later failure of the shell then reverts
+the shell alone (`revert_journal` finds `from_app` equal to `to_app` and `python=same`): `failed.txt`, `shell/current.txt`
+and nothing else, and the previous launcher starts with `--rolled-back <to_app>` as for a first shell.
+
 The wrapper does not swap `python.next` (the apply that writes `python=next` and the swap by the wrapper belong to the
-apply slice), and it writes pointers with a temporary file and `mv` without `fsync`, which `sh` cannot do.
+apply slice; until then a trial with `python=next` is never confirmed by Tk), and it writes pointers with a temporary
+file and `mv` without `fsync`, which `sh` cannot do.
 
 ## `tools/bench.py`
 

@@ -24,6 +24,7 @@ BOM='\r\357\273\277'
 HOP=0
 ROLLED_BACK=
 TRIAL_NONCE=
+CONFIRM_CORE=0
 STOPPED=0
 EPID=
 
@@ -225,6 +226,34 @@ commit_trial() {
   fi
 }
 
+confirm_core() {
+  if ! journal_check || [ "$J_STATE" != applied ] || [ "$J_NONCE" != "$1" ]; then
+    say "wrapper: trial $1 not confirmed by Tk: the journal changed during the start"
+    return 0
+  fi
+  if [ "$J_FROM_APP" = "$J_TO_APP" ] && [ "$J_PYTHON" = same ]; then return 0; fi
+  if [ -e "$ROOT/python.next" ]; then
+    say "wrapper: trial $1 not confirmed by Tk: python.next is waiting"
+    return 0
+  fi
+  kept="app=$J_FROM_APP->$J_TO_APP python=$J_PYTHON"
+  if [ "$J_FROM_SHELL" = "$J_TO_SHELL" ]; then
+    if rm -f "$TRIAL"; then
+      say "wrapper: trial $1 confirmed by Tk, nothing pending $kept"
+    else
+      say "wrapper: trial $1 not confirmed by Tk: update-trial.txt could not be written"
+    fi
+    return 0
+  fi
+  if sed -e "s/^from_app=.*/from_app=$J_TO_APP/" -e 's/^python=.*/python=same/' "$TRIAL" > "$TRIAL.tmp" \
+    && mv "$TRIAL.tmp" "$TRIAL"; then
+    say "wrapper: trial $1 app confirmed by Tk, shell pending $kept shell=${J_FROM_SHELL:-none}->$J_TO_SHELL"
+  else
+    rm -f "$TRIAL.tmp"
+    say "wrapper: trial $1 not confirmed by Tk: update-trial.txt could not be written"
+  fi
+}
+
 health_read() {
   H_SHELL=
   H_STREAK=0
@@ -343,6 +372,8 @@ run_tk() {
         status=$?
       fi
     fi
+  elif [ "$CONFIRM_CORE" = 1 ] && [ -n "$TRIAL_NONCE" ]; then
+    confirm_core "$TRIAL_NONCE"
   fi
   return "$status"
 }
@@ -483,10 +514,12 @@ begin_start() {
       run_electron "$@" ;;
     ask)
       log_start ""
+      CONFIRM_CORE=1
       run_tk "$@" --offer-electron
       exit $? ;;
     *)
       log_start ""
+      CONFIRM_CORE=1
       run_tk "$@"
       exit $? ;;
   esac

@@ -1104,12 +1104,37 @@ idempotently:
 | Python | restored from `python.old` (the Windows stub starts doing this, journaling the `python.old-<n>` name) |
 | shell | `shell/current.txt = from_shell`, new id added to `failed.txt` |
 
+A Tk start in between confirms the app and the runtime: when the stub or wrapper starts Tk with a journal pending and
+that start counts as started (the release still running after its 6 s, or ended with code 0, the test each side
+already applies for its own rollback), it rewrites the journal atomically with `from_app` equal to `to_app` and
+`python` `same`, so that they can no longer be reverted, and deletes the journal when the shell does not change. The
+representation is the one of a first-shell trial, which every reader already undoes by restoring the shell alone, so an
+older stub or wrapper treats it safely; the `python.old...` folder the journal named is no longer kept. Only the shell
+stays on trial for the first Electron start, and a failure of that start (exit before the marker, or the deadline)
+with the lock free reverts the shell alone: `shell/current.txt` back to `from_shell`, the new id in `failed.txt`; the
+app and the runtime are never touched, and Tk starts as below. A journal with a `python.next` still waiting is not
+confirmed. No lock is needed for the rewrite, since a Tk that stays up holds it. Log lines:
+`<side>: trial <nonce> app confirmed by Tk, shell pending ...`. `launcher/activation.py` `confirm_core()` is the
+reference (`docs/code/launcher.md`).
+
 The previous UI then starts with `--rolled-back <version>`. **One hop only**: if it also fails before the marker, Tk
 opens. Without a journal, an Electron failure opens Tk that one time and logs why. Confirmation deletes the journal.
 A journal found in state `applying` (power cut) is reverted before Python runs, but only when the launcher lock is
 free: a held lock means a worker is still applying (a second start, a double click), so the stub or wrapper leaves the
 journal alone and starts as an ordinary start. This check is required in slices 5 and 6. The stub gains `--swap-runtime`
 (swap `python.next`, write the journal, exit with a code), testable alone and used by a normal start.
+
+Open gaps the release reviewer listed, not closed by the Tk confirmation:
+
+- The Linux wrapper does not swap `python.next`, which an apply that writes `python=next` needs (the stub does it with
+  `--swap-runtime` and at each start). Until the wrapper does, a trial with `python=next` stays unconfirmed by Tk and
+  an Electron start would run the new app on the old runtime.
+- `sh` cannot `fsync`: the wrapper writes the pointers, the journal and `failed.txt` with a temporary file and `mv`
+  only, so a power cut can lose the last write that `launcher/activation.py` `write_atomic()` and the stub's
+  `write_atomic()` (`FlushFileBuffers`, `MOVEFILE_WRITE_THROUGH`) would have kept. The journal's `applying` and
+  `applied` order and the idempotent revert are what make a lost write safe, not the durability of one.
+- The wrapper confirms the app after Tk ends (it waits for it in the foreground), the stub after 6 s: a wrapper killed
+  during a long Tk session leaves the journal pending until the next Tk start.
 
 ### Worker handover
 

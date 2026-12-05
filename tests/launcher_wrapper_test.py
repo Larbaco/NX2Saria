@@ -31,6 +31,7 @@ FAKE_PYTHON = '''#!/bin/sh
 case "$2" in -c) exec "$REAL_PYTHON" "$@" ;; esac
 { echo python; for a in "$@"; do echo "arg=$a"; done; echo "env=${NX2SARIA_READY_FILE-unset}|${NX2SARIA_ENTRY-unset}"
   echo "id=$(cat "$(dirname "$0")/../id" 2>/dev/null)"; echo end; } >> "$FAKE_RECORD"
+sleep "${FAKE_PYTHON_SLEEP:-0}"
 exit "${FAKE_PYTHON_EXIT:-0}"
 '''
 
@@ -773,6 +774,8 @@ class RevertTest(Base):
         for args in (['--play'], ['--tk'], ['check']):
             self.assertEqual(self.run_wrapper(*args).returncode, 0)
             self.assertEqual([c['who'] for c in self.calls()], ['python'])
+            self.assertEqual(activation.read_journal(self.layout), journal(from_app=NEW_APP, python='same'))
+            self.write_journal()
             self.assertEqual((self.root / 'data' / 'update-trial.txt').read_bytes(), before)
         self.assertEqual(self.read('shell/current.txt'), f'{NEW_SHELL}\n')
 
@@ -796,6 +799,187 @@ class RevertTest(Base):
         self.assertEqual([c['args'] for c in tk], [self.tk_args(NEW_APP), self.tk_args(OLD_APP, '--rolled-back', NEW_APP)])
         self.assertEqual(self.read('python/id'), 'older')
         self.assertTrue(self.log_has(rf'wrapper: {NEW_APP} exited 86; back to {OLD_APP}$'))
+
+
+class TkConfirmsTest(Base):
+    CONFIRMED = {'from_app': NEW_APP, 'python': 'same'}
+
+    def tk_start(self, *args, **env):
+        result = self.run_wrapper(*args, **env)
+        self.assertEqual(result.returncode, int(env.get('FAKE_PYTHON_EXIT', 0)), result.stderr)
+        return result
+
+    def test_a_tk_start_confirms_the_app_and_the_runtime_and_leaves_the_shell_on_trial(self):
+        self.installed(ui='tk')
+        self.write_journal()
+        self.tk_start()
+        self.assertEqual([c['who'] for c in self.calls()], ['python'])
+        self.assertEqual(activation.read_journal(self.layout), journal(**self.CONFIRMED))
+        self.assertEqual(activation.runtimes_to_keep(self.layout), set())
+        self.assertEqual(self.read('app/current.txt'), f'{NEW_APP}\n')
+        self.assertEqual(self.read('shell/current.txt'), f'{NEW_SHELL}\n')
+        self.assertEqual(self.read('python/id'), 'new')
+        self.assertTrue(self.log_has(rf'wrapper: trial {NONCE} app confirmed by Tk, shell pending app={OLD_APP}->{NEW_APP} '
+                                     rf'python=python.old-7 shell={OLD_SHELL}->{NEW_SHELL}$'))
+        self.assertEqual(len([line for line in self.log() if 'confirmed by Tk' in line]), 1)
+
+    def test_it_also_confirms_on_an_ask_start(self):
+        self.installed(ui='ask')
+        self.write_journal()
+        self.tk_start()
+        self.assertEqual(self.calls()[0]['args'], self.tk_args(NEW_APP, '--offer-electron'))
+        self.assertEqual(activation.read_journal(self.layout), journal(**self.CONFIRMED))
+
+    def test_the_wrapper_writes_what_activation_confirm_core_writes(self):
+        variants = {'all together': {}, 'python alone': {'to_shell': OLD_SHELL}, 'app alone': {'python': 'same'},
+                    'app alone, shell the same': {'python': 'same', 'to_shell': OLD_SHELL},
+                    'shell alone': {'from_app': NEW_APP, 'python': 'same'},
+                    'a first shell': {'from_shell': '', 'from_app': NEW_APP, 'python': 'same', 'from_ui': 'tk'},
+                    'app and a first shell': {'from_shell': ''},
+                    'python waiting': {'python': 'next'}}
+        for name, change in variants.items():
+            with self.subTest(name):
+                self.fresh(name.replace(' ', '_').replace(',', ''))
+                self.installed(python=change.get('python', 'python.old-7'), ui='tk')
+                self.write_journal(**change)
+                twin = self.top / ('twin-' + name.replace(' ', '_').replace(',', ''))
+                shutil.copytree(self.root, twin)
+                twin_layout = Layout(root=twin, app=twin / 'app' / OLD_APP)
+                activation.confirm_core(twin_layout, NONCE)
+                self.run_wrapper()
+                self.assertEqual(snapshot(self.root), snapshot(twin))
+
+    def test_a_confirmed_app_is_not_reverted_when_the_shell_fails_later(self):
+        self.installed(ui='tk', new_mode='exit 1', old_mode='ok 0 0')
+        self.write_journal()
+        self.tk_start()
+        self.put('data/launcher-ui.json', json.dumps({'ui': 'auto'}))
+        (self.root / 'data' / 'logs' / 'launcher.log').unlink()
+        result = self.run_wrapper('--continue-update', OLD_APP)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        first, second = self.calls()
+        self.assertEqual((first['shell'], second['shell']), (NEW_SHELL, OLD_SHELL))
+        self.assertEqual(second['args'], [str(self.root / 'app' / NEW_APP / 'electron'), '--rolled-back', NEW_APP])
+        self.assertEqual(self.read('app/current.txt'), f'{NEW_APP}\n')
+        self.assertEqual(self.read('app/previous.txt'), f'{OLD_APP}\n')
+        self.assertEqual(self.read('python/id'), 'new')
+        self.assertTrue((self.root / 'python.old-7').is_dir())
+        self.assertFalse((self.root / 'python.failed').exists())
+        self.assertEqual(self.read('shell/current.txt'), f'{OLD_SHELL}\n')
+        self.assertIsNone(self.read('shell/previous.txt'))
+        self.assertEqual(self.read('shell/failed.txt'), f'{NEW_SHELL}\n')
+        self.assertIsNone(activation.read_journal(self.layout))
+        self.assertTrue(self.log_has(rf'wrapper: rolled back reason=exit:1 app={NEW_APP}<-{NEW_APP}:kept python=kept '
+                                     rf'shell={OLD_SHELL}<-{NEW_SHELL}:restored failed={NEW_SHELL}$'))
+        self.assertFalse(self.log_has('confirmed by Tk'))
+
+    def test_a_timeout_after_the_tk_confirmation_reverts_only_the_shell_too(self):
+        self.installed(ui='tk', new_mode='hang')
+        self.write_journal()
+        self.tk_start()
+        self.put('data/launcher-ui.json', json.dumps({'ui': 'auto'}))
+        self.run_wrapper(NX2SARIA_CONFIRM_MS='800')
+        self.assertTrue(self.log_has('wrapper: rolled back reason=timeout '))
+        self.assertEqual(self.read('app/current.txt'), f'{NEW_APP}\n')
+        self.assertEqual(self.read('python/id'), 'new')
+        self.assertEqual(self.read('shell/current.txt'), f'{OLD_SHELL}\n')
+
+    def test_without_the_confirmation_the_same_failure_reverts_everything(self):
+        self.installed(ui='auto', new_mode='exit 1')
+        self.write_journal()
+        self.run_wrapper()
+        self.assertEqual(self.read('app/current.txt'), f'{OLD_APP}\n')
+        self.assertEqual(self.read('python/id'), 'old')
+
+    def test_a_confirmed_shell_that_comes_up_commits_the_journal(self):
+        self.installed(ui='tk')
+        self.write_journal()
+        self.tk_start()
+        self.put('data/launcher-ui.json', json.dumps({'ui': 'auto'}))
+        self.assertEqual(self.run_wrapper().returncode, 0)
+        self.assertIsNone(activation.read_journal(self.layout))
+        self.assertTrue(self.log_has(rf'wrapper: trial {NONCE} confirmed in \d+ ms '))
+        self.assertEqual(self.read('shell/current.txt'), f'{NEW_SHELL}\n')
+
+    def test_a_tk_start_that_fails_quickly_confirms_nothing(self):
+        self.installed(ui='tk')
+        self.put('app/previous.txt', f'{NEW_APP}\n')
+        self.write_journal()
+        before = (self.root / 'data' / 'update-trial.txt').read_bytes()
+        self.tk_start(FAKE_PYTHON_EXIT='86')
+        self.assertEqual((self.root / 'data' / 'update-trial.txt').read_bytes(), before)
+        self.assertFalse(self.log_has('confirmed by Tk'))
+
+    def test_a_tk_session_that_ends_badly_after_the_quick_window_still_confirms(self):
+        self.installed(ui='tk')
+        self.write_journal()
+        self.tk_start(FAKE_PYTHON_EXIT='3', FAKE_PYTHON_SLEEP='6.5')
+        self.assertEqual(activation.read_journal(self.layout), journal(**self.CONFIRMED))
+
+    def test_with_the_lock_held_nothing_is_confirmed(self):
+        self.installed(ui='tk')
+        self.write_journal()
+        before = (self.root / 'data' / 'update-trial.txt').read_bytes()
+        self.hold_lock()
+        self.tk_start()
+        self.assertEqual((self.root / 'data' / 'update-trial.txt').read_bytes(), before)
+        self.assertFalse(self.log_has('confirmed by Tk'))
+
+    def test_with_the_lock_held_a_later_electron_failure_reverts_nothing_of_a_confirmed_journal(self):
+        self.installed(new_mode='lock 8 1')
+        self.write_journal(**self.CONFIRMED)
+        before = (self.root / 'data' / 'update-trial.txt').read_bytes()
+        self.run_wrapper()
+        self.assertEqual((self.root / 'data' / 'update-trial.txt').read_bytes(), before)
+        self.assertEqual(self.read('shell/current.txt'), f'{NEW_SHELL}\n')
+        self.assertIsNone(self.read('shell/failed.txt'))
+        self.assertTrue(self.log_has('wrapper: revert skipped, lock held'))
+
+    def test_a_trial_that_changes_only_the_shell_is_not_touched_by_a_tk_start(self):
+        self.installed(python='same', ui='tk')
+        self.write_journal(from_app=NEW_APP, python='same', from_shell='')
+        before = (self.root / 'data' / 'update-trial.txt').read_bytes()
+        self.tk_start()
+        self.assertEqual((self.root / 'data' / 'update-trial.txt').read_bytes(), before)
+        self.assertFalse(self.log_has('confirmed by Tk'))
+
+    def test_an_app_only_trial_is_finished_by_the_tk_start(self):
+        self.installed(python='same', ui='tk')
+        self.write_journal(python='same', to_shell=OLD_SHELL)
+        self.tk_start()
+        self.assertIsNone(activation.read_journal(self.layout))
+        self.assertTrue(self.log_has(rf'wrapper: trial {NONCE} confirmed by Tk, nothing pending '
+                                     rf'app={OLD_APP}->{NEW_APP} python=same$'))
+        self.assertEqual(self.read('app/current.txt'), f'{NEW_APP}\n')
+
+    def test_a_runtime_still_waiting_is_not_confirmed(self):
+        self.installed(python='next', ui='tk')
+        self.write_journal(python='next')
+        before = (self.root / 'data' / 'update-trial.txt').read_bytes()
+        self.tk_start()
+        self.assertEqual((self.root / 'data' / 'update-trial.txt').read_bytes(), before)
+        self.assertTrue(self.log_has(rf'wrapper: trial {NONCE} not confirmed by Tk: python.next is waiting$'))
+
+    def test_a_journal_that_changed_during_the_tk_start_is_not_confirmed(self):
+        self.installed(ui='tk')
+        self.write_journal()
+        self.put('python/bin/python3', FAKE_PYTHON.replace('sleep "${FAKE_PYTHON_SLEEP:-0}"',
+                                                           'printf "x" >> "$FAKE_ROOT/data/update-trial.txt"'), 0o755)
+        self.tk_start(FAKE_ROOT=str(self.root))
+        self.assertTrue(self.log_has(rf'wrapper: trial {NONCE} not confirmed by Tk: the journal changed during the start$'))
+        self.assertTrue((self.root / 'data' / 'update-trial.txt').read_bytes().endswith(b'x'))
+
+    def test_the_old_tk_rollback_does_not_confirm(self):
+        self.installed(ui='tk')
+        self.put('python.old/bin/python3', FAKE_PYTHON, 0o755)
+        self.put('python.old/id', 'older')
+        self.write_journal()
+        self.tk_start(FAKE_PYTHON_EXIT='86')
+        self.assertFalse(self.log_has('confirmed by Tk'))
+
+
+class TkConfirmsUnderBashTest(TkConfirmsTest):
+    SHELL = 'bash'
 
 
 if __name__ == '__main__':

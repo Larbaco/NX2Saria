@@ -1,6 +1,7 @@
 import dataclasses
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -372,6 +373,110 @@ class RevertTest(Base):
         status, _ = activation.recover_at_start(self.layout, self.log)
         self.assertEqual(status, 'reverted')
         self.assertEqual(self.state(), self.reverted())
+
+
+class ConfirmCoreTest(Base):
+    def confirmed(self, **change):
+        return journal(**{'from_app': NEW_APP, 'python': 'same', **change})
+
+    def test_the_app_and_runtime_become_final_and_the_shell_stays_on_trial(self):
+        self.installed()
+        activation.begin_trial(self.layout, journal(state='applying'))
+        activation.write_journal(self.layout, journal())
+        self.assertEqual(activation.confirm_core(self.layout, NONCE, self.log), 'confirmed')
+        self.assertEqual(activation.read_journal(self.layout), self.confirmed())
+        self.assertEqual(self.lines[-1], f'activation: trial {NONCE} app confirmed by Tk, shell pending '
+                                         f'app={OLD_APP}->{NEW_APP} python=python.old-7 shell={OLD_SHELL}->{NEW_SHELL}')
+        self.assertEqual(activation.runtimes_to_keep(self.layout), set())
+        self.assertEqual(self.read('app/current.txt'), f'{NEW_APP}\n')
+        self.assertEqual(self.read('python/id'), 'new')
+        self.assertEqual(activation.confirm_core(self.layout, NONCE, self.log), '')
+        self.assertEqual(activation.read_journal(self.layout), self.confirmed())
+
+    def test_a_later_failure_of_the_shell_reverts_only_the_shell(self):
+        self.installed()
+        activation.begin_trial(self.layout, journal())
+        activation.confirm_core(self.layout, NONCE)
+        done = activation.revert(self.layout, 'timeout', self.log)
+        self.assertEqual((done.app, done.python, done.shell, done.failed, done.complete),
+                         ('kept', 'kept', 'restored', NEW_SHELL, True))
+        self.assertEqual(self.state(), {**self.reverted(), 'app/current.txt': f'{NEW_APP}\n',
+                                        'app/previous.txt': f'{OLD_APP}\n', 'python/id': 'new'})
+        self.assertTrue((self.root / 'python.old-7').is_dir())
+        self.assertFalse((self.root / 'python.failed').exists())
+        self.assertEqual(self.lines[-1], f'activation: trial {NONCE} rolled back reason=timeout app={NEW_APP}<-'
+                                         f'{NEW_APP}:kept python=kept shell={OLD_SHELL}<-{NEW_SHELL}:restored '
+                                         f'failed={NEW_SHELL}')
+
+    def test_a_power_cut_in_that_revert_still_leaves_the_app_alone(self):
+        self.installed()
+        activation.begin_trial(self.layout, journal())
+        activation.confirm_core(self.layout, NONCE)
+        with mock.patch.object(activation, '_revert_shell', side_effect=OSError('cut')):
+            self.assertFalse(activation.revert(self.layout, 'exit:1').complete)
+        self.assertEqual(activation.read_journal(self.layout), self.confirmed(state='applying'))
+        self.assertEqual(activation.recover_at_start(self.layout)[0], 'reverted')
+        self.assertEqual((self.read('app/current.txt'), self.read('python/id')), (f'{NEW_APP}\n', 'new'))
+        self.assertEqual(self.read('shell/current.txt'), f'{OLD_SHELL}\n')
+
+    def test_the_shell_confirming_afterwards_commits_the_confirmed_journal(self):
+        self.installed()
+        activation.begin_trial(self.layout, journal())
+        activation.confirm_core(self.layout, NONCE)
+        self.assertTrue(activation.commit(self.layout, NONCE, self.log))
+        self.assertIsNone(activation.read_journal(self.layout))
+
+    def test_a_trial_that_changes_only_the_shell_is_left_alone(self):
+        self.installed(python='same')
+        activation.begin_trial(self.layout, journal(from_app=NEW_APP, python='same'))
+        before = activation.trial_file(self.layout).read_bytes()
+        self.assertEqual(activation.confirm_core(self.layout, NONCE, self.log), '')
+        self.assertEqual(activation.trial_file(self.layout).read_bytes(), before)
+        self.assertEqual(self.lines, [])
+
+    def test_a_first_shell_trial_is_left_alone(self):
+        self.installed(python='same')
+        activation.begin_trial(self.layout, journal(from_app=NEW_APP, from_shell='', python='same', from_ui='tk'))
+        before = activation.trial_file(self.layout).read_bytes()
+        self.assertEqual(activation.confirm_core(self.layout, NONCE), '')
+        self.assertEqual(activation.trial_file(self.layout).read_bytes(), before)
+
+    def test_an_app_only_update_has_nothing_left_to_try(self):
+        self.installed(python='same')
+        activation.begin_trial(self.layout, journal(to_shell=OLD_SHELL, python='same'))
+        self.assertEqual(activation.confirm_core(self.layout, NONCE, self.log), 'committed')
+        self.assertIsNone(activation.read_journal(self.layout))
+        self.assertEqual(self.lines[-1], f'activation: trial {NONCE} confirmed by Tk, nothing pending '
+                                         f'app={OLD_APP}->{NEW_APP} python=same')
+        self.assertEqual(self.read('app/current.txt'), f'{NEW_APP}\n')
+
+    def test_it_refuses_what_is_not_this_trial(self):
+        self.installed()
+        self.assertEqual(activation.confirm_core(self.layout, NONCE, self.log), '')
+        self.assertEqual(self.lines[-1], f'activation: trial {NONCE} not confirmed by Tk: no journal')
+        activation.begin_trial(self.layout, journal(state='applying'))
+        self.assertEqual(activation.confirm_core(self.layout, NONCE, self.log), '')
+        self.assertEqual(self.lines[-1], f'activation: trial {NONCE} not confirmed by Tk: the journal is {NONCE} '
+                                         f'state=applying')
+        activation.write_journal(self.layout, journal())
+        before = activation.trial_file(self.layout).read_bytes()
+        self.assertEqual(activation.confirm_core(self.layout, 'b' * 32, self.log), '')
+        self.put('data/update-trial.txt', 'state=applied\n')
+        self.assertEqual(activation.confirm_core(self.layout, NONCE, self.log), '')
+        self.assertIn('not confirmed by Tk: update-trial.txt: no ', self.lines[-1])
+        activation.trial_file(self.layout).write_bytes(before)
+        self.assertEqual(activation.read_journal(self.layout), journal())
+
+    def test_a_runtime_still_waiting_is_not_confirmed(self):
+        self.installed(python='next')
+        activation.begin_trial(self.layout, journal(python='next'))
+        before = activation.trial_file(self.layout).read_bytes()
+        self.assertEqual(activation.confirm_core(self.layout, NONCE, self.log), '')
+        self.assertEqual(activation.trial_file(self.layout).read_bytes(), before)
+        self.assertEqual(self.lines[-1], f'activation: trial {NONCE} not confirmed by Tk: python.next is waiting')
+        shutil.rmtree(self.root / 'python.next')
+        self.assertEqual(activation.confirm_core(self.layout, NONCE, self.log), 'confirmed')
+        self.assertEqual(activation.read_journal(self.layout), self.confirmed(python='same'))
 
 
 class CrashTest(Base):

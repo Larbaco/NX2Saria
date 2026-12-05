@@ -10,7 +10,7 @@
 #define KILL_WAIT_MS 10000
 #define LOCK_AFTER_KILL_MS 3000
 #define RELAUNCH_LOCK_MS 20000
-#define STUB_REVISION 2
+#define STUB_REVISION 3
 #define CMDN 32768
 
 enum { JOURNAL_NONE, JOURNAL_OK, JOURNAL_BAD, JOURNAL_UNREADABLE };
@@ -285,6 +285,34 @@ static const char *revert_shell(const wchar_t *root, const nx_journal *j)
     return remove_file(root, "shell/previous.txt") ? "restored" : "failed";
 }
 
+static void confirm_core(const wchar_t *root, const nx_journal *trial)
+{
+    static nx_journal now;
+    wchar_t next[PATHN];
+    char kept[NX_VALUE * 4], shell[NX_VALUE * 2];
+    if (!trial || !nx_core_pending(trial)) return;
+    if (journal_load(root, &now, NULL) != JOURNAL_OK || strcmp(now.nonce, trial->nonce) || strcmp(now.state, "applied")) {
+        append_log(root, "trial %s not confirmed by Tk: update-trial.txt changed or stayed", trial->nonce);
+        return;
+    }
+    if (!nx_core_pending(&now)) return;
+    under(next, root, "python.next");
+    if (is_dir(next)) {
+        append_log(root, "trial %s not confirmed by Tk: python.next is waiting", trial->nonce);
+        return;
+    }
+    snprintf(kept, sizeof kept, "app=%s->%s python=%s", now.from_app, now.to_app, now.python);
+    snprintf(shell, sizeof shell, "%s->%s", now.from_shell[0] ? now.from_shell : "none", now.to_shell);
+    int result = nx_confirm_core(&now);
+    int ok = result == NX_CONFIRM_DONE ? remove_file(root, "data/update-trial.txt") : journal_write(root, &now);
+    if (!ok)
+        append_log(root, "trial %s not confirmed by Tk: update-trial.txt could not be written", trial->nonce);
+    else if (result == NX_CONFIRM_DONE)
+        append_log(root, "trial %s confirmed by Tk, nothing pending %s", trial->nonce, kept);
+    else
+        append_log(root, "trial %s app confirmed by Tk, shell pending %s shell=%s", trial->nonce, kept, shell);
+}
+
 static void revert(const wchar_t *root, const nx_journal *journal, const char *reason)
 {
     int problems = 0;
@@ -464,9 +492,12 @@ static int run_tk(const wchar_t *root, const wchar_t *ver, const wchar_t *args, 
     wchar_t file[PATHN], prev[128], back[160];
     char from[NX_VALUE], to[NX_VALUE], reason[32];
     long code = start_release(root, ver, args, extra);
-    if (code == -1 || code == 0) return 0;
+    if (code == -1 || code == 0) {
+        confirm_core(root, trial);
+        return 0;
+    }
     int failed = may_roll_back && (code == STARTUP_FAILED || code > 0);
-    if (failed && trial && (strcmp(trial->from_app, trial->to_app) || strcmp(trial->python, "same"))) {
+    if (failed && trial && nx_core_pending(trial)) {
         static nx_journal now;
         HANDLE lock;
         if (!lock_take(root, LOCK_AFTER_KILL_MS, &lock)) {
