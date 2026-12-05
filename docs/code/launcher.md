@@ -1456,6 +1456,10 @@ and `variants_line()` is its line: after an install, and at each Play (`launcher
   player to choose (`choose`). A mod no longer offered (`gone`) or without files is left as it is.
 - `match_root()`: the variant in the new file: the root of the same folder name as the one installed (the last part
   of `variant`, in any case), else the only root. None: the variants differ, and the update says to add it again.
+- `update_warning()`: what an update must say before its download, from the new file's list (`launcher/gamebanana.py`
+  `Client.file_list()`, the same variant by `match_root()`) and the installed folder: the new version brings code (a
+  patch, a module, cheats) that the installed one did not have, or GameBanana's own check of the new file did not pass
+  (`checked_ok()`). A mod that had code already is not warned again for its code. `None`: nothing to say.
 - `update()`: the new file is fetched, checked and unpacked as an install is; the variant's folder gets the new
   `SOURCE`; the mod's folder is renamed into the staging folder and the new one takes its name, so the name, and with it
   `mods_order` and `mods_disabled`, stay as they were. A rename that fails puts the old one back. What failed before
@@ -3073,8 +3077,10 @@ Once a session, the first time the Mods screen shows a mod added from GameBanana
 again. The Mods screen then has an Updates row (the count, orange), each mod with an update has ` · Update` after its
 name and a line in its description, and a mod no longer offered says so. The Updates screen lists one row per file to
 offer (a mod whose variant GameBanana now gives in several files has one row for each), and the mods no longer offered
-or not read, with why. Selecting one runs `launcher/jobs.py` `ModUpdateJob`, refused while the game runs (it reads the
-mods' files). Its code is not asked about again: the mod was added with its warning.
+or not read, with why. Selecting one first asks `launcher/mod_install.py` `update_warning()` on a background task;
+with a warning, `App.rows_mod_update_ask()` shows it with Update and Cancel (`gb_pending`), and a line in the log says
+why; else, or on Update, `App.gb_update_start()` runs `launcher/jobs.py` `ModUpdateJob`. The update is refused while the
+game runs (it reads the mods' files).
 
 ### `App.rows_mod_remove()`, `App.mod_remove_ask()`, `App.rows_mod_remove_ask()`, `App.do_mod_remove()`
 
