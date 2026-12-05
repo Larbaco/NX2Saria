@@ -49,6 +49,15 @@ int main(void) {
     commit_parts_text(parts, sizeof parts, 14, player, 0, 0);
     if (strcmp(parts, ", 14 s in")) printf("FAIL: commit before the first memory report: \"%s\"\n", parts), fails++;
     else printf("ok: commit before the first memory report: the time alone\n");
+    char all[400];
+    commit_parts_all(all, sizeof all, player, 7, 1, 1174, 227);
+    if (strcmp(all, "GPU 6918, heap 6910, maps 2675, host VMA 408, C heap 90, pipe cache 622, other 4126 MB; pipelines 1174 "
+                    "graphics, 227 compute"))
+        printf("FAIL: the parts at a commit fatal, all of them: \"%s\"\n", all), fails++;
+    else printf("ok: the parts at a commit fatal, all of them, and the pipelines\n");
+    commit_parts_all(all, sizeof all, player, 0, 0, 0, 0);
+    if (all[0]) printf("FAIL: no report yet gives an empty detail: \"%s\"\n", all), fails++;
+    else printf("ok: no report yet gives an empty detail\n");
     char small[24];
     commit_parts_text(small, sizeof small, 828, player, 7, 820);
     if (strncmp(small, ", 828 s in", 10)) printf("FAIL: a short buffer keeps the time first: \"%s\"\n", small), fails++;

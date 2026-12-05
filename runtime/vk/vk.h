@@ -545,6 +545,9 @@ void vk_texture_compact_plan(const VkBlockRow *other, int nother);
 void vk_texture_block_freed(uint64_t mem);
 void vk_texture_want_room(uint64_t bytes);
 int vk_texture_commit_low(void);
+#define VK_MEM_MIRROR_COMMIT_IDLE 3600
+uint64_t vk_mem_commit_mirrors(uint64_t want);
+void vk_mem_commit_mirror_stats(uint64_t *n, uint64_t *bytes, uint64_t *back_n, uint64_t *back_bytes);
 int vk_mem_vram_live(uint64_t *used, uint64_t *budget);
 int vk_mem_small_vram(void);
 void vk_debug_name(VkObjectType type, uint64_t handle, const char *fmt, ...) __attribute__((format(printf, 3, 4)));

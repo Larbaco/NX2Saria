@@ -1614,6 +1614,8 @@ static struct { uint64_t kh, frame; } cb_slot[CB_SLOTS];
 static uint64_t cb_drops, cb_backs, cb_t0, cb_hold, cb_hold_until;
 static uint64_t n_commit_back, n_commit_held;
 static int commit_critical, cb_logs;
+static uint64_t n_back_all;
+static void crit_track(double free_mb, double floor_mb, double limit);
 
 static uint64_t cb_key(const Tex *e) { return key_hash(&e->key) ^ (e->key.addr * 0x9e3779b97f4a7c15ull); }
 
@@ -2052,6 +2054,9 @@ static int commit_is_low(void) {
         low = limit - used < want;
         commit_free_now = limit - used, commit_low_mark = want;
         commit_critical = limit - used < want / 2;
+        crit_track(limit - used, want, limit);
+    } else if (commit_free_mb) {
+        crit_track(-1, 0, limit);
     }
     double dev = 0;
     VkCtx *c = vk_ctx();
@@ -2288,7 +2293,7 @@ static void retire_cancel(Tex *e) {
     e->retiring = 0;
     retiring_bytes -= e->bytes;
     if (holds.n) nvn_hm_del(&holds, &e->key);
-    n_retire_cancel++, n_disuse_back++;
+    n_retire_cancel++, n_disuse_back++, n_back_all++;
     e->use_round = look_round;
     e->use_frame = __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED);
     tex_gen_bump(e->key.addr);
@@ -2342,7 +2347,7 @@ static int held_out(const TexKey *k) {
     if (!holds.n || !nvn_hm_get(&holds, k)) return 0;
     if (pool_ctx) return 1;
     nvn_hm_del(&holds, k);
-    n_disuse_back++;
+    n_disuse_back++, n_back_all++;
     return 0;
 }
 
@@ -2375,8 +2380,20 @@ static int disuse_evict_on(void) {
     return on;
 }
 
-static uint64_t evict_disused(uint64_t want) {
-    if (!disuse_evict_on()) return 0;
+static int res_sys(VkCtx *c, const Tex *e);
+static uint64_t crit_n, crit_b, crit_sys_n, crit_sys_b;
+
+static int disuse_before(const Tex *a, const Tex *b, VkCtx *c, int sys_first) {
+    if (sys_first && c) {
+        int sa = res_sys(c, a), sb = res_sys(c, b);
+        if (sa != sb) return sa;
+    }
+    return a->samp_frame < b->samp_frame;
+}
+
+static uint64_t evict_disused(uint64_t want, int crit) {
+    if (!crit && !disuse_evict_on()) return 0;
+    VkCtx *vc = crit ? vk_ctx() : NULL;
     if (!want || !vk_pool_marks_enabled() || __atomic_load_n(&vk_pool_marks_missed, __ATOMIC_RELAXED) || marks_reads < 2 ||
         marks_live < 2 || vk_sync_fence_done() < evict_wait)
         return 0;
@@ -2390,7 +2407,7 @@ static uint64_t evict_disused(uint64_t want) {
         if (!e || e->released || e->retiring || !e->bytes || !comes_back_intact(e) || now - e->samp_frame < disuse)
             continue;
         int at = nv;
-        while (at > 0 && v[at - 1]->samp_frame > e->samp_frame) at--;
+        while (at > 0 && disuse_before(e, v[at - 1], vc, crit)) at--;
         if (at == EVICT_STEP) continue;
         if (nv < EVICT_STEP) nv++;
         memmove(v + at + 1, v + at, sizeof *v * (size_t)(nv - 1 - at));
@@ -2430,15 +2447,20 @@ static uint64_t evict_disused(uint64_t want) {
         pool_unlist(e);
         retiring_bytes += e->bytes;
         freed += e->bytes;
+        if (crit) {
+            crit_n++, crit_b += e->bytes;
+            if (vc && res_sys(vc, e)) crit_sys_n++, crit_sys_b += e->bytes;
+        }
         tex_gen_bump(e->key.addr);
     }
     n_disuse += (uint64_t)n, n_disuse_bytes += freed;
     evict_wait = vk_sync_issued() + 2;
     if (disuse_logs < 8 || ((rt_trace & RT_TRACE_PERF) && disuse_logs < 64)) {
         disuse_logs++;
-        rt_log("vk: %d textures no shader sampled for %d s or more evicted (%.1f MiB), least recently sampled first; their "
-               "images go once the texture pool sets no longer name them, and one sampled again is made again within a "
-               "few frames", n, DISUSE_SECONDS, freed / 1048576.0);
+        rt_log("vk: %d textures no shader sampled for %d s or more evicted (%.1f MiB), %sleast recently sampled first; "
+               "their images go once the texture pool sets no longer name them, and one sampled again is made again "
+               "within a few frames", n, DISUSE_SECONDS, freed / 1048576.0,
+               crit ? "for a critical system commit, those in system memory and then " : "");
     }
     return retiring_bytes;
 }
@@ -2555,7 +2577,7 @@ void vk_pool_marks_read(const uint32_t *marks, uint32_t n) {
                        tex_mirrored(&s->t) ? FLIGHT_TF_MIRRORED : 0,
                        (s->finalized ? 1u : 0) | (holds.n && nvn_hm_get(&holds, &k) ? 2u : 0), id);
         if (holds.n && nvn_hm_del(&holds, &k)) {
-            n_disuse_back++;
+            n_disuse_back++, n_back_all++;
             n_disuse_diverted += followed != 0;
             s->cheld = 0;
             s->cwant = 1;
@@ -2572,6 +2594,60 @@ void vk_pool_marks_read(const uint32_t *marks, uint32_t n) {
 
 #define COMMIT_EVICT_STEP ((uint64_t)256 << 20)
 static int commit_evict_on = -1;
+
+static int commit_mirrors_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        on = rt_knob("TEX_COMMIT_MIRRORS", plat_commit_counts_vram() ? "1" : "0") == 1;
+        rt_log("vk: idle VRAM mirrors %s while the system's commit is low (NX2SARIA_TEX_COMMIT_MIRRORS=%d)%s",
+               on ? "go" : "stay", on, plat_commit_counts_vram() ? "" : ": video memory does not count against it here");
+    }
+    return on;
+}
+
+static int commit_retire_on(void) {
+    static int on = -1;
+    if (on < 0) on = rt_knob("TEX_COMMIT_RETIRE", "1") == 1;
+    return on;
+}
+
+#define CRIT_NOTE_EVERY_NS (60ull * 1000000000ull)
+#define CRIT_SWITCH_LINES 16
+#define CRIT_NOTE_LINES 30
+static struct { int on, switches, notes; uint64_t since, noted, back0, n0, b0, sn0, sb0, mn0, mb0, mbn0, mbb0; } CR;
+
+static void crit_counts(const char *head, uint64_t t) {
+    uint64_t mn, mb, mbn, mbb;
+    vk_mem_commit_mirror_stats(&mn, &mb, &mbn, &mbb);
+    const double M = 1048576.0;
+    rt_log("vk: %s %.0f s: %llu textures no shader sampled for %d s retired (%.0f MiB; %llu of them from system memory, "
+           "%.0f MiB), %llu taken back since; %llu idle VRAM mirrors evicted (%.0f MiB), %llu made again (%.0f MiB)",
+           head, (t - CR.since) / 1e9, (unsigned long long)(crit_n - CR.n0), DISUSE_SECONDS, (crit_b - CR.b0) / M,
+           (unsigned long long)(crit_sys_n - CR.sn0), (crit_sys_b - CR.sb0) / M,
+           (unsigned long long)(n_back_all - CR.back0), (unsigned long long)(mn - CR.mn0), (mb - CR.mb0) / M,
+           (unsigned long long)(mbn - CR.mbn0), (mbb - CR.mbb0) / M);
+}
+
+static void crit_track(double free_mb, double floor_mb, double limit) {
+    if (!commit_retire_on()) return;
+    uint64_t t = plat_now_ns();
+    if (commit_critical && !CR.on) {
+        CR.on = 1, CR.since = CR.noted = t, CR.back0 = n_back_all;
+        CR.n0 = crit_n, CR.b0 = crit_b, CR.sn0 = crit_sys_n, CR.sb0 = crit_sys_b;
+        vk_mem_commit_mirror_stats(&CR.mn0, &CR.mb0, &CR.mbn0, &CR.mbb0);
+        if (CR.switches++ < CRIT_SWITCH_LINES)
+            rt_log("vk: system commit critical: %.0f MB free of %.0f MB, under half the floor of %.0f MB: textures no "
+                   "shader sampled for %d s are retired, those in system memory first, and VRAM mirrors idle for %d "
+                   "submissions go (NX2SARIA_TEX_COMMIT_RETIRE=0 keeps the textures; %d such times so far)",
+                   free_mb, limit, floor_mb, DISUSE_SECONDS, VK_MEM_MIRROR_COMMIT_IDLE, CR.switches);
+    } else if (!commit_critical && CR.on) {
+        CR.on = 0;
+        if (CR.switches <= CRIT_SWITCH_LINES) crit_counts("system commit no longer critical after", t);
+    } else if (CR.on && t - CR.noted >= CRIT_NOTE_EVERY_NS && CR.notes < CRIT_NOTE_LINES) {
+        CR.noted = t, CR.notes++;
+        crit_counts("system commit critical for", t);
+    }
+}
 static void commit_evict(void) {
     if (commit_evict_on < 0) commit_evict_on = rt_knob("TEX_COMMIT_EVICT", "1") == 1;
     if (!commit_evict_on || !tex_evict) return;
@@ -2586,7 +2662,8 @@ static void commit_evict(void) {
     uint64_t used = 0, budget = 0;
     vk_mem_vram_live(&used, &budget);
     uint64_t freed = evict_idle(COMMIT_EVICT_STEP, used, budget, DROP_IDLE_COMMIT);
-    if (freed < COMMIT_EVICT_STEP) evict_disused(COMMIT_EVICT_STEP - freed);
+    if (freed < COMMIT_EVICT_STEP && commit_mirrors_on()) freed += vk_mem_commit_mirrors(COMMIT_EVICT_STEP - freed);
+    if (freed < COMMIT_EVICT_STEP) evict_disused(COMMIT_EVICT_STEP - freed, commit_critical && commit_retire_on());
 }
 
 #define REL_CENSUS_SUBS 3600
@@ -2710,7 +2787,7 @@ static void sweep_pressure(void) {
         }
         press_at = e;
         if (tex_evict && freed < over) freed += evict_idle(over - freed, used, budget, DROP_IDLE_VRAM);
-        if (tex_evict && freed < over) evict_disused(over - freed);
+        if (tex_evict && freed < over) evict_disused(over - freed, 0);
     }
     int low = commit_is_low(), more = 0;
     int held = low && commit_drops_held();
