@@ -52,6 +52,17 @@ int main(void) {
     }
     CHECK(changes == 1 && level == MEM_TIGHT, "hovering at 20%%: one change (%d), ends tight (%d)", changes, level);
 
+    CHECK(mem_notice_route(MEM_CRITICAL, 0, MEM_ROOMY) == MEM_NOTICE_VRAM,
+          "video memory critical at the driver's budget: the video memory notice, as before");
+    CHECK(mem_notice_route(MEM_CRITICAL, 1, MEM_ROOMY) == (MEM_NOTICE_RAM | MEM_NOTICE_UMA),
+          "video memory critical at the UMA budget: the system memory notice, not the video memory one");
+    CHECK(mem_notice_route(MEM_CRITICAL, 1, MEM_CRITICAL) == MEM_NOTICE_RAM,
+          "at the UMA budget with the commit critical too: the system memory notice for the commit");
+    CHECK(mem_notice_route(MEM_TIGHT, 1, MEM_CRITICAL) == MEM_NOTICE_RAM, "the commit critical alone: as before");
+    CHECK(mem_notice_route(MEM_CRITICAL, 0, MEM_CRITICAL) == (MEM_NOTICE_VRAM | MEM_NOTICE_RAM),
+          "both critical at the driver's budget: both, as before");
+    CHECK(mem_notice_route(MEM_TIGHT, 1, MEM_TIGHT) == 0, "nothing critical: no notice");
+
     if (fails) printf("mem_budget_check: %d checks failed\n", fails);
     else printf("mem_budget_check: all checks passed\n");
     return fails != 0;

@@ -516,8 +516,9 @@ when the RAM runs short, the same way it acts on a discrete card whose video mem
 - `uma_sample()`: at most every `UMA_SAMPLE_NS` (250 ms), by whichever caller of `vk_mem_vram()` finds the time due and
   takes `UMA.lock` without waiting; the others read the last budget. The first reading sets the budget at once and has
   its line; each later move has its line (`UMA_MOVE_LOGS`, 24, the last says so) with the readings it came from.
-- What else follows it: the `mem_budget:` level and line (`runtime/mem_budget.c` `sample_vram()`), and with it the
-  video memory notice, which can now come for the RAM on such a GPU; the headroom's spare blocks
+- What else follows it: the `mem_budget:` level and line (`runtime/mem_budget.c` `sample_vram()`), whose critical level
+  at this budget feeds the system memory notice, not the video memory one (`runtime/mem_budget.h`
+  `mem_notice_route()`); the headroom's spare blocks
   (`runtime/vk/vk_headroom.c` `room()`), refused past 85% of it; the VRAM mirrors' room (`mirror_create()`), when a
   test forces mirrors on; and the perf and telemetry figures.
 - The switch is read and the numbers set before `UMA.on`, so a reading never runs without its reserve.
