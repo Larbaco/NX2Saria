@@ -3,8 +3,9 @@ NX2Saria Electron — teste privado para Linux x64
 Como abrir
 
 1. Use o launcher Tk da instalação AppImage para atualizar para a
-   Prévia 0.30.0-rc.2 ou rc.3. Feche o Tk e o jogo antes de abrir o
-   Electron. Os dois launchers usam a mesma trava.
+   Prévia mais recente (0.30.0-rc.5 ou mais nova). Feche o Tk e o
+   jogo antes de abrir o Electron. Os dois launchers usam a mesma
+   trava.
 2. Mantenha os arquivos do pacote juntos. Abra NX2Saria-Electron-Teste
    ou execute ./NX2Saria-Electron-Teste no terminal dessa pasta.
    Neste PC o sandbox funciona com o usuário comum, sem sudo.
@@ -30,6 +31,29 @@ Como navegar
   para a seção, A ativa, B volta ao Início, LB e RB trocam de seção,
   Start vai para Jogar e o analógico direito rola a seção.
 
+O que há de novo neste pacote
+
+- Início: o título e o texto mudam com o estado (nenhuma instalação,
+  primeira instalação, recompilação pendente, jogo pronto). O
+  cabeçalho mostra TESTE. Avisos aparecem quando valem: kernel
+  Linux antigo, versão revertida pelo launcher e a mensagem inteira
+  do fim da última partida.
+- Card de tarefa: ao instalar ou recompilar, o Início mostra as
+  etapas com o estado de cada uma, a porcentagem, o tempo restante
+  e as últimas linhas do log. Se a tarefa falhar, aparecem Tentar
+  novamente e Copiar relatório.
+- Atualizações: o quadro do Início mostra a última busca, há quanto
+  tempo foi, o canal e a versão pronta para instalar.
+- Mods e GameBanana: cada mod tem Remover, com confirmação. Em
+  Adicionar, GameBanana busca um mod pelo link ou número, mostra o
+  arquivo e as variantes e instala com o progresso na barra. Um mod
+  com código, ou um arquivo que a checagem do site não aprovou, pede
+  confirmação antes de baixar. Mods instalados do GameBanana mostram
+  "Atualização disponível" e Atualizar quando há versão nova.
+- Aplicar atualizações ainda é pelo launcher atual (Tk). O Electron
+  busca e mostra as versões, mas não baixa nem instala. A pergunta
+  "Experimentar o novo launcher" ainda não existe neste pacote.
+
 O que testar
 
 - Navegue por todas as seções com o mouse, depois com o teclado e
@@ -50,7 +74,13 @@ O que testar
   consulta versões e notas. O Tk continua aplicando as atualizações.
 - Em Saves, exporte para uma pasta separada e confira o ZIP.
   Em Mods, use um mod descartável para experimentar adicionar,
-  habilitar, desabilitar e ordenar. Alguns mods pedem recompilação.
+  habilitar, desabilitar, ordenar e remover. Alguns mods pedem
+  recompilação.
+- Em Mods, Adicionar > GameBanana: cole o link de um mod pequeno,
+  escolha o arquivo e, se houver, as variantes, e instale. Confira o
+  aviso antes de instalar num mod com código. Depois remova-o.
+- Se uma recompilação começar, confira o card de tarefa no Início
+  e o Cancelar na barra.
 - Confira a pasta do jogo, o dump registrado e as opções de
   Configurações. Mude o idioma e confirme a preferência ao reabrir.
 

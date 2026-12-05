@@ -1,22 +1,76 @@
 NX2Saria Electron — teste privado para Windows x64
 
-1. No launcher atual (Tk), use o canal Prévia para atualizar para
-   a 0.29.0-rc.9. Conclua a atualização e feche o Tk e o jogo.
+Como abrir
+
+1. No launcher atual (Tk), use o canal Prévia para atualizar para a
+   mais recente (0.30.0-rc.5 ou mais nova). Conclua a atualização e
+   feche o Tk e o jogo. Os dois launchers usam a mesma trava.
 2. Extraia todo o ZIP em uma pasta separada, fora da instalação atual.
    Abra NX2Saria-Electron-Teste.exe. O teste usa o Python e as
    ferramentas da instalação existente. Se a seleção não for automática,
    escolha a pasta do launcher que contém app e data.
-3. Confira se a janela encontra a instalação e a pasta do jogo já
-   configurada. Clique em Jogar. Confira “Abrindo o jogo…”, a ocultação
-   se estiver habilitada e a volta da janela quando o jogo fechar.
-4. Abra Configurações e confira o canal Prévia. Use Buscar atualizações
-   ou Ver atualização para conferir a versão e as notas. A consulta lê
-   metadados. Para baixar e aplicar a atualização, feche o Electron
-   e use o Tk. Os dois usam a mesma trava.
-5. Confira o caminho do jogo e do dump, o idioma e a opção de ocultar.
-   Em Saves, experimente exportar para uma pasta separada. Se importar,
-   use uma cópia e confira o backup. Em Mods, use um mod de teste
-   descartável para conferir a lista, as opções e a ordem.
+
+Como navegar
+
+- A janela não rola. À esquerda fica o trilho com Início, Saves,
+  Mods, Steam, Personalizar e Configurações. Cada item abre uma
+  seção por vez. Clicar de novo no item aberto volta ao Início.
+  Sem jogo pronto, o trilho mostra só Início e Personalizar.
+- No alto fica Selecionar instalação. Embaixo, a barra fixa mostra
+  o estado do jogo, Recompilar e Jogar em todas as seções, e
+  Cancelar compilação durante uma compilação.
+- Só listas e notas rolam por dentro, como a lista de mods e as
+  notas de atualização. Em janela pequena ou com zoom, o trilho
+  vira só ícones e depois uma faixa no alto.
+- Teclado: Tab e as setas andam entre os controles, Enter abre a
+  seção e leva o foco para dentro dela, Esc volta ao Início.
+- Controle: o direcional anda entre os controles e passa do trilho
+  para a seção, A ativa, B volta ao Início, LB e RB trocam de seção,
+  Start vai para Jogar e o analógico direito rola a seção.
+
+O que há de novo neste pacote
+
+- Início: o título e o texto mudam com o estado (nenhuma instalação,
+  primeira instalação, recompilação pendente, jogo pronto). O
+  cabeçalho mostra TESTE. Avisos aparecem quando valem: versão
+  revertida pelo launcher e a mensagem inteira do fim da última
+  partida.
+- Card de tarefa: ao instalar ou recompilar, o Início mostra as
+  etapas com o estado de cada uma, a porcentagem, o tempo restante
+  e as últimas linhas do log. Se a tarefa falhar, aparecem Tentar
+  novamente e Copiar relatório.
+- Atualizações: o quadro do Início mostra a última busca, há quanto
+  tempo foi, o canal e a versão pronta para instalar.
+- Mods e GameBanana: cada mod tem Remover, com confirmação. Em
+  Adicionar, GameBanana busca um mod pelo link ou número, mostra o
+  arquivo e as variantes e instala com o progresso na barra. Um mod
+  com código, ou um arquivo que a checagem do site não aprovou, pede
+  confirmação antes de baixar. Mods instalados do GameBanana mostram
+  "Atualização disponível" e Atualizar quando há versão nova.
+- Aplicar atualizações ainda é pelo launcher atual (Tk). O Electron
+  busca e mostra as versões, mas não baixa nem instala. A pergunta
+  "Experimentar o novo launcher" ainda não existe neste pacote.
+
+O que testar
+
+- Navegue por todas as seções com o mouse, depois com o teclado e
+  com o controle. Confira que nada fica cortado e que Jogar continua
+  visível. Repita com a janela pequena e com zoom (Ctrl e +).
+- Confira se a janela encontra a instalação e a pasta do jogo já
+  configurada. Clique em Jogar. Confira "Abrindo o jogo…", a ocultação
+  se estiver habilitada e a volta da janela quando o jogo fechar.
+- Use Buscar atualizações no quadro Atualizações do Início e confira a
+  versão, as notas, o canal e há quanto tempo foi a última busca. Para
+  baixar e aplicar a atualização, feche o Electron e use o Tk.
+- Confira o caminho do jogo e do dump, o idioma, a opção de ocultar e
+  o atalho na área de trabalho em Configurações. Em Saves, exporte para
+  uma pasta separada. Se importar, use uma cópia e confira o backup.
+- Em Mods, use um mod de teste descartável para conferir a lista, as
+  opções, a ordem e Remover. Em Adicionar > GameBanana, cole o link de
+  um mod pequeno, escolha o arquivo e as variantes e instale. Confira o
+  aviso antes de instalar num mod com código. Depois remova-o.
+- Se uma recompilação começar, confira o card de tarefa no Início e o
+  Cancelar na barra.
 
 O que é lido ou escrito
 
@@ -30,9 +84,10 @@ O que é lido ou escrito
   pode usar o cache de fonte, imagens e sons da instalação.
 - Jogar usa as rotinas Python existentes. Elas podem preparar os mods,
   atualizar caches e configurações do jogo e, se houver código de mod
-  pendente, usar a rotina de recompilação compartilhada com o Tk. O jogo grava seus saves, ajustes
-  e logs normalmente. Recompilar, mudar mods ou importar saves altera os
-  arquivos correspondentes; a importação cria o backup previsto pelo Tk.
+  pendente, usar a rotina de recompilação compartilhada com o Tk. O jogo
+  grava seus saves, ajustes e logs normalmente. Recompilar, mudar,
+  instalar ou remover mods, ou importar saves altera os arquivos
+  correspondentes; a importação cria o backup previsto pelo Tk.
 - O envio de relatórios de sessão, comentários e logs de queda está
   desligado neste pacote. Resumos e avisos de queda locais podem ficar
   para processamento pelo Tk conforme as preferências já existentes.
