@@ -1608,6 +1608,38 @@ releases and takes back 200-300 textures a frame: 2,048 released entries held 1.
 the commit low for minutes no live texture went (a 42 GB process). The entries the game takes back stay either way:
 `drop_stale()` leaves them, and the evictions below take live textures only.
 
+After the idle textures, idle VRAM mirrors go (`runtime/vk/vk_memory.c` `vk_mem_commit_mirrors()`): Windows charges
+their device memory to the commit, 870 MiB on a 4 GB card whose process ended at the commit limit (0.30.0-rc.5).
+`NX2SARIA_TEX_COMMIT_MIRRORS` (`commit_mirrors_on()`, default on where `plat_commit_counts_vram()`; 1 forces it, for a
+test on Linux, where video memory is not in the figure and an evicted mirror only costs its upload when it comes
+back). Then,
+with the commit critical (`commit_critical`: free under half the floor) and `NX2SARIA_TEX_COMMIT_RETIRE` on (default),
+`evict_disused()` retires textures no shader sampled for `DISUSE_SECONDS`, those in system memory first, whether or not
+`NX2SARIA_TEX_DISUSE_EVICT` is on. `evict_idle()` finds nothing there: the pool refresh looks up every registered slot,
+so `idle()` never holds for the textures the game keeps registered, and on that card 1,112 MiB of textures sat in
+system memory, 11 MiB of them sampled lately, until the commit failed. The disuse eviction is off by default for the
+stand-ins it once left for good (`disuse_evict_on()`); under a critical commit the game is minutes from ending with a
+fatal error, and a stand-in is the lesser harm. `NX2SARIA_TEX_COMMIT_FREE_MB` set above the commit limit (999999)
+makes the commit low and critical from the start, for a test.
+
+### `commit_retire_on()`
+
+`NX2SARIA_TEX_COMMIT_RETIRE` (default 1; 0 = a critical commit retires nothing the disuse switch would not).
+
+### `crit_track()`, `crit_counts()`
+
+From `commit_is_low()`, also when the commit could not be read (critical no more then): a line when the commit turns
+critical and when it no longer is, the first `CRIT_SWITCH_LINES`
+times, and every `CRIT_NOTE_EVERY_NS` while it stays so (`CRIT_NOTE_LINES` in all): the textures retired for it, those
+of them from system memory, the ones taken back since (`n_back_all`: a retired entry used again, or a held key's slot
+marked; any texture taken back, so an upper bound for the retired ones), and the mirrors evicted for the commit and made
+again (`vk_mem_commit_mirror_stats()`).
+
+### `disuse_before()`
+
+Order of `evict_disused()`'s candidates: least recently sampled first; for a critical commit those in system memory
+before any in video memory, as they cost the commit and draw nothing.
+
 `tex_lock` held, the commit is low and the released entries gave what they could.
 
 ### `rel_census()`

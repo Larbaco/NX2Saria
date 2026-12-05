@@ -2545,6 +2545,7 @@ static void refuse(PoolRec *r, int why, const char *what) {
 }
 
 #define MIRROR_IDLE 120
+#define MIRROR_COMMIT_IDLE VK_MEM_MIRROR_COMMIT_IDLE
 #define MIRROR_SHARE 2
 #define RETRY_SOON 16
 static int mirror_evict_on = -1;
@@ -2573,7 +2574,52 @@ static int evict_unlocked(void) {
     return evict_unlocked_on;
 }
 
+#define CM_RING 256
+static struct { uint64_t lo, bytes; uint32_t sub; } cm_ring[CM_RING];
+static uint32_t cm_next;
+static int64_t cm_n, cm_bytes, cm_back_n, cm_back_bytes;
+static int cm_logs;
+
+static void commit_mirror_note(const PoolRec *r) {
+    cm_ring[cm_next % CM_RING].lo = r->lo, cm_ring[cm_next % CM_RING].bytes = r->import_hi - r->import_lo;
+    cm_ring[cm_next % CM_RING].sub = msub ? msub : 1;
+    cm_next++;
+}
+
+static void commit_mirror_back(const PoolRec *r) {
+    for (int i = 0; i < CM_RING; i++) {
+        if (!cm_ring[i].sub || cm_ring[i].lo != r->lo) continue;
+        uint32_t after = msub - cm_ring[i].sub;
+        plat_inc64(&cm_back_n), plat_add64(&cm_back_bytes, (int64_t)cm_ring[i].bytes);
+        if (cm_logs < 8) {
+            cm_logs++;
+            rt_log("mem: mirror of pool %#llx (%.1f MiB) made again %u submissions after the system's low commit took it "
+                   "(%lld such so far, %.0f MiB)", (unsigned long long)r->lo, cm_ring[i].bytes / 1048576.0, after,
+                   (long long)cm_back_n, cm_back_bytes / 1048576.0);
+        }
+        cm_ring[i].sub = 0;
+        return;
+    }
+}
+
+static uint64_t mirror_evict_some(uint64_t need, uint32_t min_idle, const char *why, int partial);
 static uint64_t mirror_evict(uint64_t need, uint32_t min_idle, const char *why) {
+    return mirror_evict_some(need, min_idle, why, 0);
+}
+
+uint64_t vk_mem_commit_mirrors(uint64_t want) {
+    if (!want || !evict_enabled()) return 0;
+    uint64_t f = mirror_evict_some(want, MIRROR_COMMIT_IDLE, "the system's commit is low", 1);
+    return f;
+}
+
+void vk_mem_commit_mirror_stats(uint64_t *n, uint64_t *bytes, uint64_t *back_n, uint64_t *back_bytes) {
+    *n = (uint64_t)__atomic_load_n(&cm_n, __ATOMIC_RELAXED), *bytes = (uint64_t)__atomic_load_n(&cm_bytes, __ATOMIC_RELAXED);
+    *back_n = (uint64_t)__atomic_load_n(&cm_back_n, __ATOMIC_RELAXED);
+    *back_bytes = (uint64_t)__atomic_load_n(&cm_back_bytes, __ATOMIC_RELAXED);
+}
+
+static uint64_t mirror_evict_some(uint64_t need, uint32_t min_idle, const char *why, int partial) {
     enum { MAXV = 64 };
     PoolRec *v[MAXV];
     int nv = 0;
@@ -2593,7 +2639,7 @@ static uint64_t mirror_evict(uint64_t need, uint32_t min_idle, const char *why) 
     }
     uint64_t can = 0;
     for (int i = 0; i < nv; i++) can += v[i]->import_hi - v[i]->import_lo;
-    if (can < need) nv = 0;
+    if (can < need && !partial) nv = 0;
     uint64_t rel[MAXV][3], f = 0;
     int nr = 0;
     for (int i = 0; i < nv; i++) {
@@ -2628,6 +2674,7 @@ static uint64_t mirror_evict(uint64_t need, uint32_t min_idle, const char *why) 
         plat_mutex_unlock(&flush_lock);
         if (r->gpa_rec) r->gpa_rec = vk_gpa_remap_plain(r->import_lo, r->import_hi, r->gpa_rec, r->buf, r->import_lo);
         freed += r->import_hi - r->import_lo;
+        if (partial) commit_mirror_note(r), plat_inc64(&cm_n), plat_add64(&cm_bytes, (int64_t)(r->import_hi - r->import_lo));
         if (m_evicted_n + n < 8)
             rt_log("mem: mirror of pool %#llx+%#llx (%.1f MiB) evicted, idle for %u submissions: %s", (unsigned long long)r->lo,
                    (unsigned long long)r->size, (r->import_hi - r->import_lo) / 1048576.0, idle_for[n], why);
@@ -2789,6 +2836,7 @@ static void mirror_create(PoolRec *r) {
     acc_set(r, msub);
     r->mstate = MS_ON;
     r->asked_room = 0;
+    if (cm_next) commit_mirror_back(r);
     r->twin = (uint8_t)twin;
     if (late) {
         r->gpa_flip = 1, n_gpa_flip++;
@@ -5547,7 +5595,7 @@ static void outside_log(VkCtx *c, uint64_t frame, const VkPhysicalDeviceMemoryBu
 
 typedef struct { uint64_t commit, crt, shaders, pipes, texhost, pcache, other; } SysFig;
 static PlatMutex parts_lock = PLAT_MUTEX_INIT;
-static struct { double mb[7]; uint64_t at; } last_parts;
+static struct { double mb[7]; uint64_t at, gfx, comp; } last_parts;
 static const char *const part_names[7] = {"GPU", "heap", "maps", "host VMA", "C heap", "pipe cache", "other"};
 
 int vk_mem_commit_parts(CommitPart *parts, int max, uint64_t *at_ns) {
@@ -5557,6 +5605,14 @@ int vk_mem_commit_parts(CommitPart *parts, int max, uint64_t *at_ns) {
     *at_ns = last_parts.at;
     plat_mutex_unlock(&parts_lock);
     return n;
+}
+
+int vk_mem_commit_pipes(uint64_t *gfx, uint64_t *comp) {
+    plat_mutex_lock(&parts_lock);
+    *gfx = last_parts.gfx, *comp = last_parts.comp;
+    int known = last_parts.gfx || last_parts.comp;
+    plat_mutex_unlock(&parts_lock);
+    return known;
 }
 
 static void parts_sample(void) {
@@ -5572,10 +5628,10 @@ static void parts_sample(void) {
     plat_process_memory(&res, &priv);
     mem_guest_usage(&heap, &heap_c, &maps);
     const double M = 1048576.0;
-    double other = priv / M - (heap_c / M + maps / M + dev + hblocks / M);
     plat_mutex_lock(&parts_lock);
+    double other = priv / M - (heap_c / M + maps / M + dev + hblocks / M + last_parts.mb[4] + last_parts.mb[5]);
     last_parts.mb[0] = dev, last_parts.mb[1] = heap_c / M, last_parts.mb[2] = maps / M, last_parts.mb[3] = hblocks / M;
-    last_parts.mb[4] = 0, last_parts.mb[5] = 0, last_parts.mb[6] = other > 0 ? other : 0, last_parts.at = plat_now_ns();
+    last_parts.mb[6] = other > 0 ? other : 0, last_parts.at = plat_now_ns();
     plat_mutex_unlock(&parts_lock);
 }
 
@@ -5584,12 +5640,19 @@ static void system_log(uint64_t frame, const ReportFig *f, const VkPipeMem *pm, 
     uint64_t res, priv;
     plat_process_memory(&res, &priv);
     static int heap_off, heap_census = -1;
+    static uint64_t heap_play_at;
     if (heap_census < 0) heap_census = cfg_bool("NX2SARIA_MEM_CENSUS");
     PlatHeapInfo hi = {0};
-    if (mem_heap_summary_due(heap_census, frame_step_world_us() >= 0, heap_off)) {
-        uint64_t t0 = plat_now_ns();
+    int in_play = frame_step_world_us() >= 0;
+    uint64_t t0 = plat_now_ns();
+    if (mem_heap_summary_due(heap_census, in_play, heap_off, heap_play_at ? t0 - heap_play_at : UINT64_MAX)) {
         plat_heap_info(&hi);
         uint64_t took = plat_now_ns() - t0;
+        if (in_play) {
+            heap_play_at = t0 ? t0 : 1;
+            rt_log("mem: the C runtime heap's summary in play (NX2SARIA_MEM_CENSUS) took %.1f ms; the next in %.0f min",
+                   took / 1e6, CENSUS_HEAP_EVERY_NS / 60e9);
+        }
         if (took > HEAP_SLOW_NS && !heap_census)
             heap_off = 1, rt_log("mem: the C runtime heap's summary took %.1f ms; it is not asked for again in this run",
                                  took / 1e6);
@@ -5661,6 +5724,7 @@ static void system_log(uint64_t frame, const ReportFig *f, const VkPipeMem *pm, 
     last_parts.mb[0] = (dev + wc_gap) / M, last_parts.mb[1] = f->heap_c / M, last_parts.mb[2] = f->maps / M;
     last_parts.mb[3] = f->hblocks / M, last_parts.mb[4] = crt / M, last_parts.mb[5] = pcache / M;
     last_parts.mb[6] = other > 0 ? other / M : 0, last_parts.at = plat_now_ns();
+    last_parts.gfx = pm->gfx, last_parts.comp = pm->comp;
     plat_mutex_unlock(&parts_lock);
 }
 

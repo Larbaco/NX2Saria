@@ -36,3 +36,28 @@ static inline size_t commit_parts_text(char *out, size_t size, double session_s,
     }
     return k;
 }
+
+static inline size_t commit_parts_all(char *out, size_t size, const CommitPart *parts, int count, int pipes_known,
+                                      uint64_t gfx, uint64_t comp) {
+    if (!size) return 0;
+    size_t k = 0;
+    out[0] = 0;
+    if (count > COMMIT_PARTS_MAX) count = COMMIT_PARTS_MAX;
+    for (int i = 0; i < count; i++) {
+        int n = snprintf(out + k, size - k, "%s%s %.0f", i ? ", " : "", parts[i].name, parts[i].mb);
+        if (n < 0 || (size_t)n >= size - k) return out[k] = 0, k;
+        k += (size_t)n;
+    }
+    if (count) {
+        int n = snprintf(out + k, size - k, " MB");
+        if (n < 0 || (size_t)n >= size - k) return out[k] = 0, k;
+        k += (size_t)n;
+    }
+    if (pipes_known) {
+        int n = snprintf(out + k, size - k, "%spipelines %llu graphics, %llu compute", count ? "; " : "",
+                         (unsigned long long)gfx, (unsigned long long)comp);
+        if (n < 0 || (size_t)n >= size - k) return out[k] = 0, k;
+        k += (size_t)n;
+    }
+    return k;
+}

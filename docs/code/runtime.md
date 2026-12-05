@@ -843,7 +843,10 @@ Defined in `runtime/memory.c`.
   physical-map fatals of 0.27.0 came from 54 sessions of 19 machines, nearly all of 16 GB, with a request of about
   1 MB each: the commit was full of something else, and only one line of them carried the process's number. Without
   `runtime/vk/vk_memory.c` (tests that link this file alone), `vk_mem_commit_parts()` is a weak stand-in that gives
-  none.
+  none. Before the fatal, a `mem:` line gives all seven parts and the live graphics and compute pipelines of the last
+  report (`commit_parts_all()`, `runtime/vk/vk_memory.c` `vk_mem_commit_pipes()`, a weak stand-in likewise): the count
+  of pipelines tells whether other grew with them, which differs by driver; it is not in the fatal line, whose
+  longest form already ends 9 characters short of the 300 the telemetry keeps.
 - `mem_start_note()`: a game's start: a warning line when the free commit is below the game's need
   (`runtime/mem_need.h`); 1 when it is.
 - `mem_guest_census()`: the committed bytes per guest region (`NX2SARIA_MEM_CENSUS`).
@@ -3266,7 +3269,8 @@ The note `runtime/memory.c` `commit_failed()` puts after the process's commit, a
 `COMMIT_PARTS_SHOWN` (3) parts over half a MB by size, then when they were measured; a buffer too short keeps what came
 first, so the time survives any cut. The part names are short (`maps`, `pipe cache`) because with 7-digit seconds and
 6-digit parts the Win32 name of the commit line has to end within 300 characters: 291 with the longest one and the
-three longest part names.
+three longest part names. `commit_parts_all()`: every part and the pipeline counts, for the log line before the
+fatal.
 
 ## `runtime/mem_need.h`
 

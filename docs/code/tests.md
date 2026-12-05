@@ -1264,7 +1264,8 @@ line's last number ended at character 388. The widest video memory line, the rep
 The commit line also carries the parts note (`runtime/commit_parts.h`) at its widest, 7-digit seconds and three 6-digit
 parts with the three longest names: the parts end at character 251 and `Win32 1450 (ERROR_NO_SYSTEM_RESOURCES)` at 291. A
 player's line, the rc.3 one with the parts of a 16 GB session, ends its parts at 182. Before the first memory report the
-note is the seconds alone, and a buffer too short for the parts keeps the seconds.
+note is the seconds alone, and a buffer too short for the parts keeps the seconds. The detail line before the fatal
+(`commit_parts_all()`) has the seven parts in order and the pipeline counts, and nothing before the first report.
 The lost device's line, with a 150-character place and a 70-character area (cut to 100 and 40), has the area end at
 character 183 and the shaders at 235, the area before the shaders; a player's line, with the longest place the game
 writes and Zora's Fountain, ends its shaders at 170.
@@ -3562,6 +3563,8 @@ before it.
 - The sessions of 2026-11-14: play from the first seconds on, the first report at present 3600 in play, the summary 54
   and 70 ms. The rule before asked there once (the hitch); now it asks never.
 - A long title screen: two reports before play, each fast there, then play: asked twice, both before play.
+- The census switch: the first report in play, then one every `CENSUS_HEAP_EVERY_NS`: once in six reports a minute
+  apart, seven times in an hour of play.
 - A slow summary before play (a heap that is large already at the title screen): once, and no more.
 - With the census switch every report asks, in play too, slow or not.
 

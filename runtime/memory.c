@@ -76,6 +76,11 @@ __attribute__((weak)) int vk_mem_commit_parts(CommitPart *parts, int max, uint64
     return 0;
 }
 
+__attribute__((weak)) int vk_mem_commit_pipes(uint64_t *gfx, uint64_t *comp) {
+    *gfx = *comp = 0;
+    return 0;
+}
+
 static void commit_failed(uint64_t a, uint64_t n, const char *what, uint32_t error) __attribute__((noreturn));
 static void commit_failed(uint64_t a, uint64_t n, const char *what, uint32_t error) {
     char reason[320], note[200];
@@ -87,6 +92,11 @@ static void commit_failed(uint64_t a, uint64_t n, const char *what, uint32_t err
     int count = vk_mem_commit_parts(parts, COMMIT_PARTS_MAX, &at);
     commit_parts_text(note, sizeof note, mem_start_ns ? (now - mem_start_ns) / 1e9 : 0, parts, count,
                       at > mem_start_ns ? (at - mem_start_ns) / 1e9 : 0);
+    char all[400];
+    uint64_t gfx, comp;
+    int pipes = vk_mem_commit_pipes(&gfx, &comp);
+    if (commit_parts_all(all, sizeof all, parts, count, pipes, gfx, comp))
+        rt_log("mem: the commit that failed, by part at the last memory report: %s", all);
     rt_fatal(MEM_COMMIT_FATAL, what, (unsigned long long)a, (unsigned long long)n, (unsigned long long)n, used, limit,
              proc, note, reason);
 }
