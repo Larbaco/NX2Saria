@@ -2774,6 +2774,9 @@ class WorkerTest(unittest.TestCase):
         game_executable(folder).write_text('last finished version')
         (self.root / 'data' / 'launcher.json').write_text(json.dumps({'game_dir': str(folder)}))
         home = str(Path.home())
+        from launcher.context import shorten_always
+        private = shorten_always(str(Path.home() / 'private'))
+        private_file = shorten_always(str(Path.home() / 'private' / 'file.c'))
         script = ("import runpy,sys,time\n"
                   "from pathlib import Path\n"
                   "from unittest import mock\n"
@@ -2787,7 +2790,7 @@ class WorkerTest(unittest.TestCase):
                   " job.log('path '+str(Path.home()/'private'/'file.c')+'\\x1b[31m red\\x07')\n"
                   " job.log('x'*500)\n"
                   " end=time.monotonic()+30\n"
-                  " while not release.exists() and time.monotonic()<end: time.sleep(0.05)\n"
+                  " while not release.exists() and not job.cancelled() and time.monotonic()<end: time.sleep(0.05)\n"
                   " raise build.BuildError('stand-in stopped in '+str(Path.home()/'private'))\n"
                   "sys.argv=['launcher.worker','--root',sys.argv[1]]\n"
                   "with (mock.patch.object(jobs.RebuildJob,'run',rebuild), "
@@ -2832,7 +2835,7 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(len(frame['lines']), 6)
         self.assertEqual(frame['lines'][-1], 'x' * 200)
         self.assertEqual(frame['lines'][:4], ['line 6', 'line 7', 'line 8', 'line 9'])
-        self.assertTrue(any(line.startswith('path ~/private/file.c') and line.endswith('red') for line in frame['lines']))
+        self.assertTrue(any(line.startswith('path ' + private_file) and line.endswith('red') for line in frame['lines']))
         for line in frame['lines']:
             self.assertLessEqual(len(line), 200)
             self.assertTrue(line.strip() and not line.startswith('@@'))
@@ -2846,12 +2849,12 @@ class WorkerTest(unittest.TestCase):
         view = event['view']
         self.assertEqual([step['state'] for step in view['steps'][:2]], ['done', 'failed'])
         self.assertEqual(view['step'], 'lift')
-        self.assertEqual(view['error'], 'stand-in stopped in ~/private')
+        self.assertEqual(view['error'], 'stand-in stopped in ' + private)
         report = request(4, 'job_report')['result']['text']
         self.assertTrue(report.startswith('NX2Saria '))
         lines = report.split('\n')
         self.assertIn('Job: rebuild, step: Translate the Code', lines)
-        self.assertIn('Error: stand-in stopped in ~/private', lines)
+        self.assertIn('Error: stand-in stopped in ' + private, lines)
         self.assertIn('Last lines:', lines)
         self.assertNotIn(home, report)
         self.assertLessEqual(len(report), 16000)

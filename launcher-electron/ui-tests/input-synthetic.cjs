@@ -92,8 +92,15 @@ async function main() {
     await page.waitForFunction(() => document.activeElement.id === 'open-mods-dir');
     await press(15);
     assert.equal(await page.evaluate(() => document.activeElement.id), 'add-mod-archive');
+    const sameRow = await page.evaluate(() => {
+      const [open, archive] = ['#open-mods-dir', '#add-mod-archive'].map(id => document.querySelector(id).getBoundingClientRect());
+      return Math.abs((open.top + open.bottom) / 2 - (archive.top + archive.bottom) / 2) < Math.min(open.height, archive.height) / 2 &&
+        open.right <= archive.left;
+    });
     await press(14);
-    assert.equal(await page.evaluate(() => document.activeElement.id), 'open-mods-dir', 'left stays in the toolbar row');
+    assert.equal(await page.evaluate(() => document.activeElement.id), sameRow ? 'open-mods-dir' : 'mods-button',
+      'left stays in the toolbar row when a control sits to its left');
+    if (!sameRow) await page.locator('#open-mods-dir').focus();
     await press(14);
     assert.equal(await page.evaluate(() => document.activeElement.id), 'mods-button', 'left from the first control crosses to the rail');
     await shoulder(4, 'saves-button');

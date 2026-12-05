@@ -219,7 +219,7 @@ def start_worker_play(ctx, prepared, game):
 
 def write_watch_view(ctx):
     status = ctx.write_watch
-    if not status:
+    if not status or status.get('verdict') not in ('old', 'refused') or not sys.platform.startswith('linux'):
         return None
     from .platform import linux
     if not linux.write_watch_text(status):
