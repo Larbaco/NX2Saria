@@ -48,6 +48,11 @@ case "$mode" in
     : > "$NX2SARIA_READY_FILE"
     sleep "${first:-0}"
     exit "${second:-0}" ;;
+  busy)
+    mkdir -p "$(dirname "$NX2SARIA_READY_FILE")"
+    printf 'busy\n' > "$NX2SARIA_READY_FILE"
+    sleep "${first:-0}"
+    exit "${second:-0}" ;;
   exit)
     exit "${first:-0}" ;;
   hang)
@@ -385,6 +390,21 @@ class ElectronStartTest(Base):
                                      rf'shell={NEW_SHELL} interface=1 confirm_ms=1500 streak=0$'))
         self.assertTrue(self.log_has(rf'wrapper: trial {NONCE} confirmed in \d+ ms app={NEW_APP} shell={NEW_SHELL}$'))
         self.assertTrue(self.log_has(rf'wrapper: shell {NEW_SHELL} start confirmed=yes streak=1/3$'))
+
+    def test_a_busy_marker_confirms_the_start_but_commits_and_reverts_nothing(self):
+        self.installed(new_mode='busy 0.4 0')
+        self.write_journal()
+        before = self.read('data/update-trial.txt')
+        result = self.run_wrapper()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([call['who'] for call in self.calls()], ['electron'])
+        self.assertEqual(self.read('data/update-trial.txt'), before)
+        self.assertEqual(activation.read_health(self.layout), ('', 0))
+        self.assertEqual(self.read('app/current.txt'), f'{NEW_APP}\n')
+        self.assertEqual(self.read('shell/current.txt'), f'{NEW_SHELL}\n')
+        self.assertTrue(self.log_has(r'wrapper: electron up in \d+ ms but another launcher holds the lock: nothing committed$'))
+        self.assertFalse(self.log_has(r'wrapper: trial .* confirmed'))
+        self.assertFalse(self.log_has(r'wrapper: rolled back'))
 
     def test_the_trial_arguments_reach_the_shell(self):
         self.installed()

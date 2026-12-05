@@ -143,8 +143,10 @@ The wait polls every 0.2 s, up to `NX2SARIA_CONFIRM_MS` (45000; anything but dig
 
 - the marker exists: confirmed. A trial commits (the journal goes if it is still `applied` with that nonce), the
   streak of `shell/health.json` goes up (same file text as `activation.record_shell_start()`), and the wrapper waits
-  for Electron to end and exits with its code. Any file at the marker's path confirms: this slice
-  does not look inside it, so a busy handshake counts, and slice 7 decides what Electron writes;
+  for Electron to end and exits with its code. Any file at the marker's path confirms. A marker whose first four
+  bytes are `busy` (Electron's worker found another launcher holding the lock) confirms without committing: the journal
+  stays, nothing is reverted and the streak does not move, as in the Windows program (`wrapper: electron up in <n> ms
+  but another launcher holds the lock: nothing committed`);
 - Electron ended first (the exit status is read from `data/ready/<nonce>.exit`, because `kill -0` still succeeds on a
   child that has not been waited for, and `/proc` is read for the zombie as well): a failure `exit:<code>`, also 0;
 - the deadline passed: a failure `timeout`. In both cases the whole group gets TERM, and KILL after 3 s if any member

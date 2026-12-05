@@ -3695,7 +3695,7 @@ have happened: a worker handshake (`selectRoot()` after the capability check, or
 sent when the first installation result is on screen and again when the first selection ends, whatever it found). A
 handshake that failed any other way, a stale `--app-version` and a missing runtime write nothing, so the start fails at
 its deadline. A `busy` answer writes content that starts with `busy`, which the Windows program reads as "up, nothing
-committed"; the Linux start script only looks for the file. A good handshake that comes before the window is ready
+committed", and so does the Linux start script. A good handshake that comes before the window is ready
 replaces a `busy` one. `writeReadyMarker()` writes only after `readyMarkerPath()` accepts the path: absolute, directly
 inside `<root>/data/ready/` of the installation the handshake was for (case-insensitive on Windows) and named by 32
 lower case hex digits. It writes `ready` and a newline (or `busy`) to `<name>.marker.tmp`, flushes it, and renames it

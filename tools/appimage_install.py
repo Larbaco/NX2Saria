@@ -493,12 +493,17 @@ run_electron() {
     electron_failed "$OUTCOME" "$@"
   fi
   millis=$(( $(now_ms) - BEGAN ))
-  if [ -n "$TRIAL_NONCE" ]; then
-    commit_trial "$nonce" "$millis"
-  else
-    say "wrapper: electron start confirmed in $millis ms"
-  fi
-  health_update "$SHELL_ID" yes
+  case $(head -c 4 "$MARKER" 2>/dev/null) in
+    busy)
+      say "wrapper: electron up in $millis ms but another launcher holds the lock: nothing committed" ;;
+    *)
+      if [ -n "$TRIAL_NONCE" ]; then
+        commit_trial "$nonce" "$millis"
+      else
+        say "wrapper: electron start confirmed in $millis ms"
+      fi
+      health_update "$SHELL_ID" yes ;;
+  esac
   while [ ! -e "$EXITED" ] && runner_alive; do sleep 1; done
   wait "$RUNNER" 2>/dev/null
   code=$(cat "$EXITED" 2>/dev/null)

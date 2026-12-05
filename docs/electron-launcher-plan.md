@@ -1266,7 +1266,7 @@ Slices 1 to 4 come first, one at a time for review; 5 onwards later.
    requires `app/<version>/electron/main.js`; the Windows program passes no app folder). The worker takes the two flags
    in `hello` and applies `--rolled-back`; running the `ContinueUpdateJob` is slice 8. Putting the compiled Electron files
    and `shell-entry/` into the app ZIP and the shell is slice 10 (`tools/make_shell.py` does not add `resources/app` yet).
-   The Linux start script does not read `busy` content (it only looks for the file); the Windows program does.
+   Both the Linux start script and the Windows program read `busy` content as "up, nothing committed".
 8. Worker apply, `update_applied`, automatic install; Electron relaunch.
 9. Updates card, states, four-language messages, UI test.
 10. Provisioning: Setup with shell, AppImage, stub bridge, Tk-to-Electron migration in a scenario install.
