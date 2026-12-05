@@ -94,6 +94,15 @@ test('registry lookup is an optional read-only system command with a bounded res
   }), ['D:\\Jogos\\Instalação 星']);
   assert.deepEqual(await registeredWindowsRoots(system, async () => { throw new Error('timeout'); }), []);
   assert.deepEqual(await registeredWindowsRoots(system, async () => 'unreadable'), []);
+  const { queryWindowsRoots } = require('../dist/discovery.js');
+  const killed = Object.assign(new Error('killed'), { killed: true, signal: 'SIGTERM' });
+  assert.equal((await queryWindowsRoots(system, async () => { throw killed; })).outcome, 'timeout');
+  assert.equal((await queryWindowsRoots(system, async () => { throw Object.assign(new Error('x'), { code: 'ETIMEDOUT' }); })).outcome, 'timeout');
+  assert.equal((await queryWindowsRoots(system, async () => { throw new Error('denied'); })).outcome, 'failed');
+  assert.equal((await queryWindowsRoots(system, async () => 'unreadable')).outcome, 'unreadable');
+  assert.equal((await queryWindowsRoots('relative', () => assert.fail('started'))).outcome, 'no_system_root');
+  const empty = await queryWindowsRoots(system, async () => '[]');
+  assert.deepEqual([empty.roots, empty.outcome, Number.isInteger(empty.ms)], [[], 'ok', true]);
 });
 
 test('Windows registry query round-trips a Unicode folder and ignores a stale entry', {
@@ -111,7 +120,7 @@ test('Windows registry query round-trips a Unicode folder and ignores a stale en
   const key = 'Software\\NX2Saria discovery test ' + randomUUID();
   const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const env = { ...process.env, NX2_TEST_DISCOVERY_KEY: key, NX2_TEST_DISCOVERY_LIVE: live, NX2_TEST_DISCOVERY_STALE: stale };
-  const execute = (file, args) => execFileSync(file, args, { env, windowsHide: true, timeout: 6000, encoding: 'utf8' });
+  const execute = (file, args) => execFileSync(file, args, { env, windowsHide: true, timeout: 60000, encoding: 'utf8' });
   const run = script => execute(powershell, ['-NoProfile', '-NonInteractive', '-Command', script]);
   try {
     await fs.mkdir(path.join(live, 'app'), { recursive: true });
@@ -127,12 +136,16 @@ test('Windows registry query round-trips a Unicode folder and ignores a stale en
       } finally { $current.Dispose(); $legacy.Dispose() }
     `);
     const wanted = String.raw`Software\Microsoft\Windows\CurrentVersion\Uninstall` + '\\';
-    const entries = await registeredWindowsRoots(process.env.SystemRoot, async (file, args) => {
+    const { queryWindowsRoots } = require('../dist/discovery.js');
+    const result = await queryWindowsRoots(process.env.SystemRoot, async (file, args) => {
       assert.equal(file, powershell);
       assert.ok(args[3].includes(wanted));
       const scratch = args[3].replace(wanted, () => key + '\\');
       return execute(file, [...args.slice(0, 3), scratch]);
     });
+    assert.equal(result.outcome, 'ok', `the registry query ended ${result.outcome} after ${result.ms} ms` +
+      (result.outcome === 'timeout' ? ' (time limit)' : ''));
+    const entries = result.roots;
     assert.deepEqual(entries, [stale, live]);
     const chosen = await discoverRoot({
       defaultRoot: () => null,

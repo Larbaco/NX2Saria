@@ -13,7 +13,7 @@ import { parseInspection, type Inspection } from './inspection';
 import { parseJobReport, type JobView } from './job-protocol';
 import { openWorker, WorkerRequestError, type WorkerClient } from './worker-client';
 import { parsePlayResult, parseUpdateCheck, type PlayResult } from './worker-protocol';
-import { defaultRoots, discoverRoot, explicitLauncherRoot, findDefaultRoot, registeredWindowsRoots, type DiscoverySource } from './discovery';
+import { defaultRoots, discoverRoot, explicitLauncherRoot, findDefaultRoot, queryWindowsRoots, type DiscoverySource } from './discovery';
 import { InstallationRuntimeError, packageKind, runtimePaths } from './runtime-paths';
 import { appUserModelId, windowIcon } from './window-identity';
 import { createDevelopmentLog, type DevelopmentLog } from './dev-log';
@@ -366,7 +366,9 @@ app.whenReady().then(() => {
       defaultRoot: () => findDefaultRoot(defaultRoots(process.platform, app.getPath('home'), process.env)),
       registryRoots: async () => {
         if (process.platform !== 'win32' || !app.isPackaged) return [];
-        return (await registeredWindowsRoots(process.env.SystemRoot)).filter(root => {
+        const registry = await queryWindowsRoots(process.env.SystemRoot);
+        log?.write('inspection', `registry outcome=${registry.outcome} roots=${registry.roots.length} ms=${registry.ms}`);
+        return registry.roots.filter(root => {
           try {
             runtimePaths(true, process.resourcesPath, __dirname, process.env, process.platform, root);
             return true;

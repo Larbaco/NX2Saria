@@ -78,23 +78,44 @@ $locations = foreach ($name in 'NX2Saria', 'NX2navi') {
 [Console]::WriteLine((ConvertTo-Json -InputObject @($locations) -Compress))
 `;
 
+export const REGISTRY_TIMEOUT_MS = 6000;
+export type RegistryOutcome = 'ok' | 'timeout' | 'failed' | 'unreadable' | 'no_system_root';
+export type RegistryResult = { roots: string[]; outcome: RegistryOutcome; ms: number };
+
 function registryQuery(file: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(file, args, { windowsHide: true, encoding: 'utf8', timeout: 1800, maxBuffer: 8192 }, (error, stdout) => {
+    execFile(file, args, { windowsHide: true, encoding: 'utf8', timeout: REGISTRY_TIMEOUT_MS, maxBuffer: 8192 }, (error, stdout) => {
       if (error) reject(error);
       else resolve(stdout);
     });
   });
 }
 
-export async function registeredWindowsRoots(systemRoot: string | undefined, query = registryQuery): Promise<string[]> {
-  if (!systemRoot || !absoluteRoot(systemRoot, 'win32')) return [];
+function timedOut(error: unknown): boolean {
+  const failure = error as { killed?: unknown; code?: unknown } | null;
+  return Boolean(failure && (failure.killed === true || failure.code === 'ETIMEDOUT'));
+}
+
+export async function queryWindowsRoots(systemRoot: string | undefined, query = registryQuery): Promise<RegistryResult> {
+  const started = Date.now();
+  const done = (roots: string[], outcome: RegistryOutcome) => ({ roots, outcome, ms: Date.now() - started });
+  if (!systemRoot || !absoluteRoot(systemRoot, 'win32')) return done([], 'no_system_root');
   const exe = path.win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  let text: string;
   try {
-    const data: unknown = JSON.parse((await query(exe, ['-NoProfile', '-NonInteractive', '-Command', setupInstallLocationQuery])).trim());
-    if (!Array.isArray(data)) return [];
-    return data.slice(0, 2).filter(root => typeof root === 'string' && absoluteRoot(root, 'win32'));
-  } catch {
-    return [];
+    text = await query(exe, ['-NoProfile', '-NonInteractive', '-Command', setupInstallLocationQuery]);
+  } catch (error) {
+    return done([], timedOut(error) ? 'timeout' : 'failed');
   }
+  try {
+    const data: unknown = JSON.parse(text.trim());
+    if (!Array.isArray(data)) return done([], 'unreadable');
+    return done(data.slice(0, 2).filter(root => typeof root === 'string' && absoluteRoot(root, 'win32')), 'ok');
+  } catch {
+    return done([], 'unreadable');
+  }
+}
+
+export async function registeredWindowsRoots(systemRoot: string | undefined, query = registryQuery): Promise<string[]> {
+  return (await queryWindowsRoots(systemRoot, query)).roots;
 }

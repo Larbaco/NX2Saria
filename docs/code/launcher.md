@@ -3639,9 +3639,14 @@ existing installation and the open view while the native picker is open. Cancel
 writes a selection outcome to the existing log and keeps the worker and lock.
 `launcher-electron/src/discovery.ts` checks an explicit absolute root before
 either search. `discoverRoot()` checks the normal paths before the Windows
-registry fallback. `registeredWindowsRoots()` reads the Setup's two
-`InstallLocation` values through Windows PowerShell as UTF-8. The query is
-fixed, read-only and bounded. Before the worker opens a registry candidate,
+registry fallback. `queryWindowsRoots()` reads the Setup's two
+`InstallLocation` values through Windows PowerShell as UTF-8 and says how the
+query ended: `ok`, `timeout` (the process outlived `REGISTRY_TIMEOUT_MS`, 6 s:
+a cold PowerShell on a slow machine took over the former 1.8 s), `failed`,
+`unreadable` or `no_system_root`. `launcher-electron/src/main.ts` logs
+`inspection registry outcome=<outcome> roots=<n> ms=<n>`, so a time limit is
+never read as "no installation". `registeredWindowsRoots()` returns the roots
+alone. The query is fixed, read-only and bounded. Before the worker opens a registry candidate,
 the Electron main process checks its active app and installed Python.
 The inspection log identifies the source without recording a path.
 
