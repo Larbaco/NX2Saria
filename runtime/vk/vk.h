@@ -114,11 +114,12 @@ void vk_crumb(VkCommandBuffer cb, int kind, uint64_t n);
 void vk_crumbs_report(void);
 
 #define VK_PASS_MARKS 4096
-enum { VK_MARK_PASS = 1, VK_MARK_DISPATCH };
+enum { VK_MARK_PASS = 1, VK_MARK_DISPATCH, VK_MARK_GROUP };
 typedef struct {
     uint32_t id;
     uint8_t kind;
     uint8_t ncolor;
+    uint8_t chunks;
     uint32_t step;
     uint32_t w, h, d;
     uint32_t draws;
@@ -152,6 +153,8 @@ void vk_pass_mark_end(VkCommandBuffer cb, const VkPassMark *m);
 void vk_pass_mark_cmd(VkCommandBuffer cb, uint32_t id, int end);
 int vk_pass_marks_read(uint32_t *started, uint32_t *finished);
 const VkPassMark *vk_pass_mark_record(uint32_t id);
+VkPassMark *vk_group_mark_new(uint64_t fence);
+void vk_group_mark_cmd(VkCommandBuffer cb, uint32_t id, int end);
 void vk_pass_marks_format(const char *source, uint32_t started, uint32_t finished, char *o, size_t size);
 void vk_pass_marks_report(void);
 void vk_pass_marks_hung(char *out, size_t size);

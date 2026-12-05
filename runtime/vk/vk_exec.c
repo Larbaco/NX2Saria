@@ -65,6 +65,7 @@ struct Group {
     volatile uint64_t seq;
     uint32_t upd;
     int at;
+    uint32_t mark;
     uint64_t out_ns;
 };
 static Group GQ[LIVE_GROUPS];
@@ -2010,6 +2011,7 @@ static void chunk_record(Chunk *c, int pool) {
     x_cur = ex, rw_chunk = c, rw_ordered = !c->idx && groups_before_done(g);
     vk_exec_xfer_worker(1, g->cond + c->cond0, c->ncond, c->oq, c->slot0, c->nslots, c->idx, (int)(g - GQ));
     ex->cb = vk_sync_worker_begin(pool);
+    if (!c->idx) vk_group_mark_cmd(ex->cb, g->mark, 0);
     ex->recorded = 0, ex->barrier_at = 0, ex->in_pass = 0, ex->nfbl = 0, ex->mark = NULL;
     ex->dirty = VK_EXEC_DIRTY_ALL, ex->rt_resolved = 0, ex->fb_fs = NULL;
     ex->views = NULL, ex->nviews = ex->cap_views = 0;
@@ -2035,6 +2037,7 @@ static void chunk_record(Chunk *c, int pool) {
     }
     if (!c->idx) __atomic_store_n(&g->hooks, 1, __ATOMIC_RELEASE);
     vk_exec_barrier(ex);
+    if (c->idx == g->n - 1) vk_group_mark_cmd(ex->cb, g->mark, 1);
     vk_sync_worker_end(ex->cb);
     views_release(ex, ex->fence);
     free(ex->views);
@@ -2186,7 +2189,7 @@ static const op_hdr *group_start(VkExec *ex, const op_hdr *h, int depth) {
     vk_gpu_gap_note(VK_GAP_GROUP, draws);
     g->upd = vk_exec_draw_group_begin(ex);
     if (ph) vk_exec_phase_seg(SEG_GBEGIN, kern_now_ns() - pt), pt = kern_now_ns();
-    uint32_t per = (draws + (uint32_t)n - 1) / (uint32_t)n, cd = 0;
+    uint32_t per = (draws + (uint32_t)n - 1) / (uint32_t)n, cd = 0, mesh = 0, mesh_ind = 0;
     int nc = 1, cut = 0;
     g->ncond = 0;
     vk_exec_xfer_group((int)(g - GQ));
@@ -2200,6 +2203,7 @@ static const op_hdr *group_start(VkExec *ex, const op_hdr *h, int depth) {
         if (cut) c = chunk_open(g, ex, o, nc++), cd = 0, cut = 0;
         switch (o->op) {
         case OP_DRAW: case OP_DRAW_IDX: case OP_DRAW_IDX_IND: case OP_DRAW_MESH: case OP_DRAW_MESH_IND:
+            mesh += o->op == OP_DRAW_MESH, mesh_ind += o->op == OP_DRAW_MESH_IND;
             if (vk_exec_xfer_counting() && !ex->render_disabled) c->nslots++;
             if (++cd == per && nc < n) cut = 1;
             break;
@@ -2226,6 +2230,16 @@ static const op_hdr *group_start(VkExec *ex, const op_hdr *h, int depth) {
     for (int i = 0; i < nc; i++) g->c[i].slot0 = vk_exec_xfer_slots(g->c[i].nslots);
     for (int i = 0; i < nc; i++) g->c[i].done = 0;
     g->hooks = 0, g->ndone = 0, g->n = nc;
+    VkPassMark *gm = vk_group_mark_new(ex->fence);
+    g->mark = gm ? gm->id : 0;
+    if (gm) {
+        gm->step = ex->mark_passes++, gm->draws = draws, gm->chunks = (uint8_t)nc;
+        gm->w = ex->pass_w, gm->h = ex->pass_h, gm->d = ex->pass_layers;
+        gm->ncolor = (uint8_t)(ex->pass_ncolor < 8 ? ex->pass_ncolor : 8);
+        for (int i = 0; i < gm->ncolor; i++) gm->color[i] = ex->pass_color[i];
+        gm->depth = ex->pass_depth ? ex->pass_depth : ex->pass_stencil;
+        gm->mesh = (uint16_t)(mesh < 0xffff ? mesh : 0xffff), gm->mesh_ind = (uint16_t)(mesh_ind < 0xffff ? mesh_ind : 0xffff);
+    }
     __atomic_store_n(&g->seq, ++Q.out, __ATOMIC_RELEASE);
     ex->cb = vk_sync_append_later(nc, &g->at);
     for (int i = 0; i < nc; i++) Q.q[(Q.put + (uint64_t)i) % QN] = &g->c[i];

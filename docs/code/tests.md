@@ -1803,6 +1803,16 @@ next, with it first.
   is kept.
 - A line longer than the buffer is cut, not overrun.
 
+## `tests/group_marks_check.py`
+
+The marks of the groups of draws the replay workers record (`runtime/vk/vk_crumbs.c` `vk_group_mark_new()`,
+`runtime/vk/vk_exec.c` `group_start()` and `chunk_record()`), read in the sources, as the marks need a device: the
+`VK_MARK_GROUP` kind; on only with `VK_AMD_buffer_marker`, with its start line; a group's mark writes the marker alone
+(no timestamp, no checkpoint) and keeps the pass timer and its own group off the gap; the mark is made before the group
+goes to the workers (`Q.put`) and counts its mesh draws; chunk 0 writes the start right after its command buffer
+begins and the last chunk the end after its last barrier, two writes in all; the report and the FATAL line describe
+a group.
+
 ## `tests/gtt_budget_check.py`
 
 Builds and runs `tests/gtt_budget_check.c` on `runtime/vk/vk_span_budget.h`: the margin on a 16 GB and a 32 GB machine,
