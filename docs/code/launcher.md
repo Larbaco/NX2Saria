@@ -3517,7 +3517,22 @@ installation is picked. That file is the output of `launcher/ui/art.py` `sprig_i
 ### Keyboard and controller in the Electron window
 
 Chromium retains the native keyboard sequence. Tab order is the flat DOM order: header, rail, the open view, action
-bar. The controller uses the standard mapping.
+bar.
+
+- **Which controller.** `launcher-electron/src/input.ts` `choosePad()` takes the first connected pad with
+  `mapping: "standard"`, else the first connected pad with at least six buttons. A device without buttons, such as the
+  motion sensors `hid-nintendo` adds next to a Switch Pro Controller, is never chosen. `padLayout()` calls the pad
+  `standard` or `raw`. In `raw` (the kernel's evdev order) the face, shoulder and Start buttons share the standard
+  indices (0 A, 1 B, 4 LB, 5 RB, 9 Start) and the D-pad is buttons 13 to 16 when the pad has them.
+- **Directions.** `padInput()` takes the D-pad from standard buttons 12 to 15 (raw: 13 to 16), then from a hat on
+  axis 9 (`axisHat()`: values near -1, -0.714 ... 1, more than 1 at rest), then from a pair of hat axes from index 4
+  whose values are -1, 0 or 1 (`pairedHat()`), then from the left stick. A Switch Pro Controller under `hid-nintendo`
+  moved nothing but LB and RB in the owner's first test of package `c5ff8a27`: its D-pad does not arrive as standard
+  buttons 12 to 15 there.
+- **Diagnostics.** The first use logs `input controller=<layout> id=<id> mapping=<standard|none> buttons=<n> axes=<n>
+  layout=<standard|raw>`; `gamepadconnected` logs `input connected ...` (at most eight); the first twelve distinct
+  input states log `input pad buttons=<indices or none> axes=<index:value or none>`, so the next report says which
+  indices a controller sends.
 
 - **Focus on open.** A view opened by keyboard Enter or Space, or by controller A (the click has `detail === 0`),
   moves focus to the view's first enabled visible control once its data has loaded. A mouse click leaves focus on the

@@ -166,14 +166,57 @@ document.addEventListener('keydown', event => {
   if (returnFromLauncherPanel('key')) event.preventDefault();
 });
 
+type PadLayout = 'standard' | 'raw';
+
+const hatSteps: [number, Direction | null][] = [[-1, 'up'], [-0.714, 'up'], [-0.428, 'right'], [-0.142, 'down'],
+  [0.142, 'down'], [0.428, 'left'], [0.714, 'left'], [1, 'up']];
+
+function padLayout(pad: Gamepad): PadLayout {
+  return pad.mapping === 'standard' ? 'standard' : 'raw';
+}
+
+function choosePad(pads: (Gamepad | null)[]): Gamepad | null {
+  const usable = pads.filter((pad): pad is Gamepad => Boolean(pad?.connected) && pad!.buttons.length >= 6);
+  return usable.find(pad => pad.mapping === 'standard') ?? usable[0] ?? null;
+}
+
+function axisHat(pad: Gamepad): Direction | null {
+  const value = pad.axes[9];
+  if (pad.axes.length < 10 || typeof value !== 'number' || Math.abs(value) > 1.05) return null;
+  let best: Direction | null = null;
+  let distance = 0.08;
+  for (const [step, direction] of hatSteps) {
+    if (Math.abs(value - step) < distance) {
+      distance = Math.abs(value - step);
+      best = direction;
+    }
+  }
+  return best;
+}
+
+function pairedHat(pad: Gamepad): Direction | null {
+  for (let index = 4; index + 1 < pad.axes.length; index += 2) {
+    const x = pad.axes[index] ?? 0;
+    const y = pad.axes[index + 1] ?? 0;
+    const discrete = (v: number) => Math.abs(v - Math.round(v)) < 0.02 && Math.abs(v) <= 1.0001;
+    if (!discrete(x) || !discrete(y) || (x === 0 && y === 0)) continue;
+    if (index === 9 || index + 1 === 9) continue;
+    if (Math.round(y) !== 0) return y < 0 ? 'up' : 'down';
+    return x < 0 ? 'left' : 'right';
+  }
+  return null;
+}
+
 function padInput(pad: Gamepad) {
   const button = (index: number) => pad.buttons[index]?.pressed === true;
+  const layout = padLayout(pad);
+  const first = layout === 'standard' ? 12 : pad.buttons.length >= 17 ? 13 : -1;
   let direction: Direction | null = null;
-  if (button(12)) direction = 'up';
-  else if (button(13)) direction = 'down';
-  else if (button(14)) direction = 'left';
-  else if (button(15)) direction = 'right';
-  else {
+  if (first >= 0) {
+    direction = button(first) ? 'up' : button(first + 1) ? 'down' : button(first + 2) ? 'left' : button(first + 3) ? 'right' : null;
+  }
+  direction ??= axisHat(pad) ?? pairedHat(pad);
+  if (!direction) {
     const [x = 0, y = 0] = pad.axes;
     if (Math.abs(x) > Math.abs(y) && Math.abs(x) > 0.65) direction = x < 0 ? 'left' : 'right';
     else if (Math.abs(y) > 0.65) direction = y < 0 ? 'up' : 'down';
@@ -181,6 +224,17 @@ function padInput(pad: Gamepad) {
   const y = pad.axes[3] ?? 0;
   const scroll = Math.abs(y) > 0.65 ? Math.sign(y) : 0;
   return { direction, scroll, accept: button(0), back: button(1), previous: button(4), next: button(5), start: button(9) };
+}
+
+function padInfo(pad: Gamepad) {
+  return { id: pad.id, mapping: pad.mapping || 'none', buttons: pad.buttons.length, axes: pad.axes.length,
+    layout: padLayout(pad) };
+}
+
+function padActivity(pad: Gamepad) {
+  const pressed = pad.buttons.flatMap((b, index) => (b.pressed ? [index] : []));
+  const moved = pad.axes.flatMap((v, index) => (Math.abs(v) > 0.5 && Math.abs(v) <= 1.05 ? [`${index}:${v.toFixed(2)}`] : []));
+  return { buttons: pressed.join('+') || 'none', axes: moved.join('+') || 'none' };
 }
 
 function scrollableFrom(element: Element | null) {
@@ -208,9 +262,15 @@ let padNextHeld = false;
 let padStartHeld = false;
 let padNeedsNeutral = false;
 let padLogged = false;
+let padActivityLogged = 0;
+let lastPadActivity = '';
 
 function pollLauncherPad(now: number) {
-  requestAnimationFrame(pollLauncherPad);
+  window.addEventListener('gamepadconnected', event => {
+  window.launcher.controllerConnected(padInfo((event as GamepadEvent).gamepad));
+});
+
+requestAnimationFrame(pollLauncherPad);
   if (!document.hasFocus() || document.visibilityState !== 'visible') {
     padNeedsNeutral = true;
     lastPadDirection = null;
@@ -218,7 +278,7 @@ function pollLauncherPad(now: number) {
     return;
   }
   let pad: Gamepad | null | undefined;
-  try { pad = Array.from(navigator.getGamepads()).find(pad => pad?.connected && pad.mapping === 'standard'); }
+  try { pad = choosePad(Array.from(navigator.getGamepads())); }
   catch { return; }
   if (!pad) {
     padNeedsNeutral = false;
@@ -231,8 +291,17 @@ function pollLauncherPad(now: number) {
   if (!any) padNeedsNeutral = false;
   if (padNeedsNeutral) return;
   if (any && !padLogged) {
-    window.launcher.controllerUsed();
+    window.launcher.controllerUsed(padInfo(pad));
     padLogged = true;
+  }
+  if (any && padActivityLogged < 12) {
+    const activity = padActivity(pad);
+    const key = `${activity.buttons}|${activity.axes}`;
+    if (key !== lastPadActivity) {
+      lastPadActivity = key;
+      padActivityLogged += 1;
+      window.launcher.controllerInput(activity);
+    }
   }
   if (input.back && !padBackHeld) returnFromLauncherPanel('pad');
   else if (input.accept && !padAcceptHeld) activateLauncherControl();
@@ -254,5 +323,9 @@ function pollLauncherPad(now: number) {
   padNextHeld = input.next;
   padStartHeld = input.start;
 }
+
+window.addEventListener('gamepadconnected', event => {
+  window.launcher.controllerConnected(padInfo((event as GamepadEvent).gamepad));
+});
 
 requestAnimationFrame(pollLauncherPad);

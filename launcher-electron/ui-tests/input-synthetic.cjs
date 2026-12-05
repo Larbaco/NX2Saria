@@ -33,9 +33,9 @@ async function main() {
     await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'appearance-button');
     await page.evaluate(() => {
-      window.testPad = { mapping: 'standard', connected: true,
+      window.testPad = { id: 'Synthetic standard pad', mapping: 'standard', connected: true,
         buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })), axes: [0, 0, 0, 0] };
-      Object.defineProperty(navigator, 'getGamepads', { value: () => [window.testPad, null, null, null] });
+      Object.defineProperty(navigator, 'getGamepads', { value: () => window.testPads ?? [window.testPad, null, null, null] });
     });
     const press = async index => {
       await page.evaluate(async index => {
@@ -150,7 +150,40 @@ async function main() {
     assert.equal(await page.evaluate(() => Boolean(document.activeElement.closest('#view-home'))), true, 'down leaves the strip for the view');
     await press(12);
     assert.equal(await page.evaluate(() => document.activeElement.id), 'home-button', 'up from the first row returns to the strip');
+    const step = async (change, reset) => {
+      await page.evaluate(async ([change, reset]) => {
+        const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+        const pad = window.testPads.find(candidate => candidate.buttons.length);
+        for (const [index, value] of change) pad.axes[index] = value;
+        await frame();
+        await frame();
+        for (const [index, value] of reset) pad.axes[index] = value;
+        await frame();
+        await frame();
+      }, [change, reset]);
+    };
+    await page.evaluate(() => {
+      const pad = (mapping, buttons, axes, id) => ({ id, mapping, connected: true,
+        buttons: Array.from({ length: buttons }, () => ({ pressed: false, value: 0 })), axes: Array(axes).fill(0) });
+      window.testPads = [pad('', 0, 6, 'Nintendo Switch Pro Controller IMU'), pad('', 13, 6, 'Nintendo Switch Pro Controller'), null];
+    });
+    await step([[4, 1]], [[4, 0]]);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'saves-button', 'a raw pad moves with its hat axes, past a pad without buttons');
+    await step([[4, -1]], [[4, 0]]);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'home-button', 'the raw hat moves back');
+    await page.evaluate(() => {
+      const pad = { id: 'Generic hat pad', mapping: 'standard', connected: true,
+        buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })), axes: Array(10).fill(0) };
+      pad.axes[9] = 3.28;
+      window.testPads = [pad];
+    });
+    await step([[9, -0.428]], [[9, 3.28]]);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'saves-button', 'a hat on axis 9 moves right');
+    await step([[9, 0.714]], [[9, 3.28]]);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'home-button', 'a hat on axis 9 moves left');
     const log = await fs.readFile(path.join(root, 'data', 'logs', 'launcher-electron.log'), 'utf8');
+    assert.match(log, /electron: input controller=standard id=\S.* mapping=standard buttons=17 axes=4 layout=standard/);
+    assert.match(log, /electron: input pad buttons=\S+ axes=\S+/);
     assert.match(log, /electron: input controller=standard/);
     assert.match(log, /electron: window layout=views/);
     assert.match(log, /electron: view open=appearance input=pad/);

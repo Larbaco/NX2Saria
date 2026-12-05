@@ -19,6 +19,7 @@ import { InstallationRuntimeError, packageKind, runtimePaths } from './runtime-p
 import { appUserModelId, windowIcon } from './window-identity';
 import { createDevelopmentLog, type DevelopmentLog } from './dev-log';
 
+const STEAM_REUSE_MS = 10_000;
 const buildActions = ['install', 'rebuild'] as const;
 type BuildAction = typeof buildActions[number];
 
@@ -913,12 +914,17 @@ app.whenReady().then(() => {
     }
     return { status: result.status, running: result.running, linux: process.platform === 'linux' };
   }
+  let steamSeen: { at: number; worker: WorkerClient; result: Awaited<ReturnType<typeof steamStatus>> } | null = null;
   ipcMain.handle('steam-info', async event => {
-    const result = await steamStatus(gameWorker(event, 'steam'));
+    const active = gameWorker(event, 'steam');
+    if (steamSeen && steamSeen.worker === active && Date.now() - steamSeen.at < STEAM_REUSE_MS) return steamSeen.result;
+    const result = await steamStatus(active);
+    steamSeen = { at: Date.now(), worker: active, result };
     log?.write('steam', `detection=${result.status} running=${result.running}`);
     return result;
   });
   ipcMain.handle('steam-add', async event => {
+    steamSeen = null;
     const active = gameWorker(event, 'steam');
     let result = await active.request('steam_add');
     while (worker === active && result?.status === 'adding') {
@@ -1268,11 +1274,40 @@ app.whenReady().then(() => {
       throw new Error('Save unsuccessful');
     }
   });
-  ipcMain.on('controller-used', event => {
-    if (event.sender === window.webContents && window.isFocused()) log?.write('input', 'controller=standard');
+  const padText = (info: unknown) => {
+    const pad = info as { id?: unknown; mapping?: unknown; buttons?: unknown; axes?: unknown; layout?: unknown } | null;
+    if (!pad || typeof pad.id !== 'string' || !['standard', 'none', ''].includes(String(pad.mapping)) ||
+        !Number.isSafeInteger(pad.buttons) || !Number.isSafeInteger(pad.axes) || !['standard', 'raw'].includes(String(pad.layout))) {
+      return null;
+    }
+    const id = pad.id.replace(/[^A-Za-z0-9 _.+=-]/g, '_').slice(0, 60);
+    return `id=${id} mapping=${pad.mapping || 'none'} buttons=${pad.buttons} axes=${pad.axes} layout=${pad.layout}`;
+  };
+  let padConnections = 0;
+  let padInputs = 0;
+  ipcMain.on('controller-used', (event, info) => {
+    if (event.sender !== window.webContents || !window.isFocused()) return;
+    const text = padText(info);
+    log?.write('input', text ? `controller=${String((info as { layout: string }).layout)} ${text}` : 'controller=unknown');
+  });
+  ipcMain.on('controller-connected', (event, info) => {
+    if (event.sender !== window.webContents || padConnections >= 8) return;
+    const text = padText(info);
+    if (!text) return;
+    padConnections += 1;
+    log?.write('input', `connected ${text}`);
+  });
+  ipcMain.on('controller-input', (event, activity) => {
+    const pad = activity as { buttons?: unknown; axes?: unknown } | null;
+    if (event.sender !== window.webContents || padInputs >= 12 || !pad || typeof pad.buttons !== 'string' ||
+        typeof pad.axes !== 'string' || !/^(none|[0-9+]{1,60})$/.test(pad.buttons) ||
+        !/^(none|[0-9:+.-]{1,90})$/.test(pad.axes)) return;
+    padInputs += 1;
+    log?.write('input', `pad buttons=${pad.buttons} axes=${pad.axes}`);
   });
   ipcMain.on('view-opened', (event, name, source) => {
     if (event.sender !== window.webContents || !viewNames.includes(name) || !viewSources.includes(source)) return;
+    if (name !== 'steam') steamSeen = null;
     if (!log) return;
     if (viewLines < viewLineLimit) {
       viewLines++;
