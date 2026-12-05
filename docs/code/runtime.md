@@ -3177,6 +3177,13 @@ not flip the level at every sample. Below `MEM_FLOOR_MB` free a side is critical
 - `MEM_HYST_PM`, 50: a level is left for a better one 5 points above the line it fell through.
 - `MEM_FLOOR_MB`, 256: less free than this is critical at any share.
 - `MemRoom`: `free_pm` is the free share of the limit, per mille; `free_mb` the free MiB.
+- `mem_notice_route()`: which notice a critical level feeds. Video memory critical at the driver's budget feeds the
+  video memory notice, as before. At the UMA budget (`runtime/vk/vk_memory.c` `vk_mem_vram()` on a GPU that shares the
+  system's memory, when that budget is the lower) it feeds the system memory notice instead (`MEM_NOTICE_UMA`): what is
+  short there is the RAM, and the video memory notice would send the player to the resolution and the upscaler when
+  closing programs is what makes room. The commit critical feeds the system memory notice as before.
+- `MEM_UMA_NOTICE_LINES`, 8: the `mem_budget:` lines a session writes when a stretch of video memory critical at the UMA
+  budget begins.
 
 The declarations of `runtime/mem_budget.c`: the levels, sampled every `MEM_BUDGET_PERIOD_MS` (2000) on a thread of their
 own, off the drawing threads. Each change of a side's level is logged with its figures. `MEM_BUDGET_TEST_VRAM_MB` and
@@ -3749,8 +3756,10 @@ figures the notice logs are the ones the level was made from, `NX2SARIA_MEM_BUDG
 
 The video memory's room is the budget `vk_mem_vram()` gives (at most `MEM_BUDGET_TEST_VRAM_MB`) less this process's
 use. On a GPU that shares the system's memory that is the UMA budget when it is lower than the driver's
-(`runtime/vk/vk_memory.c` `vk_mem_vram_driver()`), and the line says so ("the UMA budget: within the system's free memory"); the level, the menu's
-figures and the video memory notice (`runtime/vram_warn.c`) go by it too. It returns 0 while the device is not up or
+(`runtime/vk/vk_memory.c` `vk_mem_vram_driver()`), and the line says so ("the UMA budget: within the system's free memory"); the level and the
+menu's figures go by it too, and `budget_main()` sends a critical level there to the system memory notice, not the video
+memory one. It also gives the driver's budget in MiB when the UMA budget is the lower (0 otherwise, and with
+`MEM_BUDGET_TEST_VRAM_MB`). It returns 0 while the device is not up or
 the driver gives no figure.
 
 ### `sample_ram()`
@@ -3762,7 +3771,15 @@ this process's commit and the test's limit with `MEM_BUDGET_TEST_RAM_MB`) for `r
 ### `budget_main()`
 
 After each video memory sample the level goes to `vram_warn_sample()`: critical or not, with the sample's figures. After
-each system memory sample `commit_level` steps on the commit's room alone and goes to `ram_warn_sample()`.
+each system memory sample `commit_level` steps on the commit's room alone and goes to `ram_warn_sample()`. Which one
+counts a critical level is `mem_notice_route()`'s: when the video memory is critical at the UMA budget, the video
+memory notice gets a sample that is not critical, and the next system memory sample goes to `ram_warn_sample()` as
+critical, its text followed by "video memory U of L MiB at the UMA budget", which the `ram_warn:` lines then carry. The
+first sample of such a stretch writes `mem_budget: video memory critical at the UMA budget (... the driver's budget D
+MiB): the system memory is what is short, so the system memory notice (ram_warning) counts it, not the video memory
+one`, at most `MEM_UMA_NOTICE_LINES` a session. The system memory notice goes on screen on Windows only
+(`runtime/ram_warn.c` `RAM_WARN_SCREEN`); on Linux, the Steam Deck included, it is the `ram_warn:` line alone, and no
+notice comes on screen for it.
 
 The first sample of a side gives its level as it is, without the hysteresis: `mem_level_next()` starts from `MEM_ROOMY`.
 

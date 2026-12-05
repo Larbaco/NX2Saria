@@ -3511,6 +3511,9 @@ can be given back. No GPU, no game files, any Python.
   critical, since less than `MEM_FLOOR_MB` free is critical at any share.
 - Down at once, up only past the line by `MEM_HYST_PM`; a share that hovers around the 20% line (18.5% to 21.5%)
   changes the level once, not at every sample.
+- `mem_notice_route()`: video memory critical at the driver's budget feeds the video memory notice; at the UMA budget,
+  the system memory notice and not the video memory one; with the commit critical too, the system memory notice for the
+  commit; the commit alone and both at the driver's budget as before; nothing critical, no notice.
 
 ## `tests/mem_commit_launcher_test.py`
 
