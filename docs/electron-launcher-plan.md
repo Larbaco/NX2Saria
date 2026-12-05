@@ -141,6 +141,14 @@ with local release metadata, plus Play, visibility, saves, mods and crash previe
 with sending disabled. The local worker, Node and Electron UI suites passed.
 Hosted Windows and Linux CI for this head awaits the review push.
 
+Rule for every package proof: no test writes to the owner's installation, bytecode caches included. The proof runs
+against copies of the published app and runtime in a temporary folder with `PYTHONDONTWRITEBYTECODE=1`, and checks
+that both published folders are unchanged afterwards. The proof of package `c5ff8a27` ran first against the real
+runtime and left nine standard-library bytecode files in its `__pycache__`; they are harmless and were left in place.
+
+To observe: one long run of `tests/launcher_test.py` on `f7759b8e` ended with two errors whose text was not kept; three
+repeats passed. If it comes back, in CI or locally, keep the output and investigate.
+
 ### Rebuild after an interrupted app update
 
 Match the Tk home screen for a completed build made with a different kit.

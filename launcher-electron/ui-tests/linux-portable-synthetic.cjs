@@ -7,6 +7,20 @@ const { once } = require('node:events');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
 
+async function snapshot(folders) {
+  const seen = [];
+  const walk = async folder => {
+    for (const entry of await fs.readdir(folder, { withFileTypes: true })) {
+      const full = path.join(folder, entry.name);
+      const stat = await fs.lstat(full);
+      seen.push(`${full} ${stat.size} ${stat.mtimeMs}`);
+      if (entry.isDirectory()) await walk(full);
+    }
+  };
+  for (const folder of folders) await walk(path.resolve(folder));
+  return seen.sort();
+}
+
 async function main() {
   assert.equal(process.platform, 'linux');
   const [executable, publishedApp, publishedRuntime, version] = process.argv.slice(2);
@@ -34,6 +48,7 @@ async function main() {
     response.end(JSON.stringify(body));
   });
   let app;
+  let published;
   try {
     assert.ok(((await fs.stat(path.join(path.dirname(executable), 'chrome-sandbox'))).mode & 0o4000) === 0);
     server.listen(0, '127.0.0.1');
@@ -43,8 +58,9 @@ async function main() {
     await fs.mkdir(path.join(root, 'data'));
     await fs.mkdir(path.join(root, 'app'));
     await fs.writeFile(path.join(root, 'nx2saria-launcher'), '');
+    published = await snapshot([publishedApp, publishedRuntime]);
     await fs.cp(publishedApp, path.join(root, 'app', version), { recursive: true, verbatimSymlinks: true });
-    await fs.symlink(path.resolve(publishedRuntime), path.join(root, 'python'), 'dir');
+    await fs.cp(publishedRuntime, path.join(root, 'python'), { recursive: true, verbatimSymlinks: true });
     await fs.writeFile(path.join(root, 'app', version, 'feed.json'), JSON.stringify({
       type: 'github', repo: 'synthetic/launcher', api: `http://127.0.0.1:${server.address().port}`
     }));
@@ -56,7 +72,7 @@ async function main() {
     await fs.writeFile(path.join(game, 'build-cache', 'state.json'), JSON.stringify({ kit: version, steps: { compile: {} } }));
     await fs.writeFile(path.join(game, 'ocarina'), "#!/bin/sh\nprintf '%s\\n' '[host] gfx: window gained the focus at synthetic time' > logs/nx2saria.log\nsleep 2\nprintf '%s\\n' 'FATAL: portable synthetic failure' >> logs/nx2saria.log\nexit 71\n", { mode: 0o755 });
 
-    const env = { ...process.env, HOME: base, XDG_DATA_HOME: base, GSETTINGS_BACKEND: 'memory',
+    const env = { ...process.env, HOME: base, XDG_DATA_HOME: base, GSETTINGS_BACKEND: 'memory', PYTHONDONTWRITEBYTECODE: '1',
       NX2SARIA_TELEMETRY_URL: 'http://127.0.0.1:1', NX2SARIA_ELECTRON_TEST_SEND_REPORTS: '1' };
     delete env.ELECTRON_DISABLE_SANDBOX;
     const launch = () => _electron.launch({
@@ -215,7 +231,7 @@ async function main() {
     const dump = path.join(base, 'valid-synthetic.nup');
     const repository = path.resolve(__dirname, '../..');
     execFileSync('python3', [path.join(repository, 'tests', 'fixtures', 'worker_install_dump.py'), dump],
-      { cwd: repository, env: { ...process.env, PYTHONPATH: repository } });
+      { cwd: repository, env: { ...process.env, PYTHONPATH: repository, PYTHONDONTWRITEBYTECODE: '1' } });
     const firstRun = { telemetry: 'off', dump };
     await fs.writeFile(settingsFile, JSON.stringify(firstRun));
     app = await launch();
@@ -225,6 +241,7 @@ async function main() {
     assert.ok(path.isAbsolute(await reopened.locator('#game-folder-proposal').textContent()));
     assert.equal(await reopened.getByRole('button', { name: 'Iniciar instalação' }).isEnabled(), true);
     assert.deepEqual(JSON.parse(await fs.readFile(settingsFile, 'utf8')), firstRun);
+    assert.deepEqual(await snapshot([publishedApp, publishedRuntime]), published, 'the published app and runtime stay untouched');
     console.log('Packaged Linux Electron: published runtime, Saves, Mods, appearance, Play, crash offer and preview, marker recovery, both update channels and first run passed');
   } finally {
     if (app) await app.close().catch(() => {});
