@@ -1262,14 +1262,26 @@ Slices 1 to 4 come first, one at a time for review; 5 onwards later.
    content for a refused handshake, `electron: launcher confirmed ...`), `src/runtime-paths.ts` and `src/worker-client.ts`
    (code from `app/<version>` when it carries the launcher and `electron/shell-accepts.txt`, else `resources`),
    `src/command-line.ts` (`--continue-update`, `--rolled-back`) and `shell-entry/` (the shell's `resources/app`, which
-   requires `app/<version>/electron/main.js`; the Windows program passes no app folder). The worker takes the two flags
-   in `hello` and applies `--rolled-back`; running the `ContinueUpdateJob` is slice 8. Putting the compiled Electron files
-   and `shell-entry/` into the app ZIP and the shell is slice 10 (`tools/make_shell.py` does not add `resources/app` yet).
+   requires `app/<version>/electron/main.js`; the Windows program passes no app folder). The window sends the two flags
+   as the `hello` fields of slice 8. Putting the compiled Electron files and `shell-entry/` into the app ZIP and the
+   shell is slice 10 (`tools/make_shell.py` does not add `resources/app` yet).
    Both the Linux start script and the Windows program read `busy` content as "up, nothing committed".
 8. Worker apply, `update_applied`, automatic install; Electron relaunch. Worker part done
    (`launcher/worker_update.py`, `launcher/updater.py` `install_staged(defer_runtime=True)`, background staging in the
-   worker, `hello` fields `continue_update`/`rolled_back`, the start script's runtime swap), tested with synthetic
-   installs and a loopback feed. The Electron relaunch through `NX2SARIA_ENTRY` is a separate change.
+   worker, the start script's runtime swap), tested with synthetic installs and a loopback feed. The window accepts the
+   two apply events and does not act on them; the Electron relaunch through `NX2SARIA_ENTRY` is a separate change.
+
+   The start fields of `hello`, both optional, also given as the arguments `--continue-update` and `--rolled-back`:
+   - `continue_update`: the version the update came from. The worker runs `ContinueUpdateJob` after the lock. It is
+     not run next to a `rolled_back`, without the lock, in a checkout or over an unresolved build marker.
+   - `rolled_back`: the version the stub or start script reverted from. The worker keeps it in the `rolled_back`
+     setting, as Tk does, and Home shows the notice. It is written only with the lock held.
+   - Validation: a version as `activation.APP_VERSION`, at most 64 characters; anything else is ignored.
+   - Precedence: a field of the request wins over the argument of the same name.
+   - Either field, valid or not, makes the worker wait up to 20 s for the lock.
+   - Log: `worker: restart continue_update=<v|none> rolled_back=<v|none> lock_wait_ms=<n>` (` ignored=<keys>` for a
+     dropped value), `worker: the stub went back from <a> to <b>`, `worker: update continue from=<a> to=<b> started` or
+     `... not started: <reason>`; the window's own line is `electron: args continue_update=... rolled_back=...`.
 9. Updates card, states, four-language messages, UI test.
 10. Provisioning: Setup with shell, AppImage, stub bridge, Tk-to-Electron migration in a scenario install.
 

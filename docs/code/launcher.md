@@ -3640,7 +3640,7 @@ to say; with all three Home scrolls inside itself.
   `updateNotices()` writes the text in the window's language into `#kernel-notice` and points `#play`'s
   `aria-describedby` at it. Tk's English sentences stay the source of what it says.
 - **Rolled back.** `rolled_back_view()` offers `rolled_back` when the saved `rolled_back` version (written by Tk from
-  `--rolled-back`, or by the worker from the `hello` of an Electron start with that flag) is newer than the installed one, so a later update retires it, and never in a checkout. The window
+  `--rolled-back`, or by the worker's `record_rollback()` from that start field) is newer than the installed one, so a later update retires it, and never in a checkout. The window
   shows `#rolled-back-notice` and sends `rolled_back_seen`; `launcher/worker_preferences.py`
   `set_rolled_back_noticed()` records the version in `data/electron-preferences.json`, where an installed Tk release
   does not rewrite it. The card stays while that worker runs and is not offered by the next one. Tk's own notice does
@@ -3730,11 +3730,9 @@ The command line: `launcher-electron/src/command-line.ts` `updateArguments()` re
 reads one; anything else is `invalid` and is passed on as nothing. `--offer-electron` is for Tk and is ignored. The main
 process puts the accepted values in the `hello` request (`worker-client.ts` `helloRequest()`: `continue_update` and
 `rolled_back`) of the first worker that answers, and of no later one, so choosing another installation does not
-continue an update twice. `launcher/worker.py` `hello_versions()` and `apply_hello_versions()` check them again: a
-`rolled_back` is saved as the `rolled_back` setting as Tk does with its flag (only with the lock held) and logged
-(`worker: the stub went back from <a> to <b>`), which is what `rolled_back_view()` reads; a `continue_update` is kept as
-`ctx.continue_update` and does nothing yet (the worker's `ContinueUpdateJob` is the next slice). The worker logs
-`worker: start flags continue_update=<v|absent|invalid> rolled_back=<v|absent|invalid>` when either was sent.
+continue an update twice. A hello with either field has 30 s to be answered instead of 15 (`worker-client.ts`
+`helloTimeout()`), since the worker may wait 20 s for the lock. What the worker does with the two fields is under
+"Starts after a restart" of `launcher/worker_update.py` below.
 `electron: args continue_update=<v|absent|invalid> rolled_back=<v|absent|invalid>` is the main process's line, once per
 log, when either flag was given.
 
@@ -5122,16 +5120,30 @@ the handshake lists no `apply_update` capability.
 | event `update_apply_failed` | `sequence`, `session` 0, `version`, `reason` (`stage_failed` or `apply_failed`); only after a request answered `waiting`, and `stage_failed` can come while a game or a job runs |
 
 The window relaunches through `NX2SARIA_ENTRY` with `--continue-update <old>`; the worker does not relaunch anything.
+`launcher-electron/src/worker-client.ts` accepts the two events with session 0, also while a job or a game runs; the
+window does not act on them yet, so after `update_applied` it sees only that the worker went away.
 
 ### Starts after a restart
 
-A start with `continue_update` or `rolled_back` waits up to `LOCK_WAIT` (20 s) for the lock, as Tk's
-`single_instance()` does, so its `hello` can take that long to answer. `rolled_back` is stored in the settings as Tk
-stores it, before the waiting update is read, and runs no job. `continue_update` alone starts `launcher/jobs.py`
-`ContinueUpdateJob` through the worker's job path: `job_started` (session 1) follows the `hello` result at once,
-possibly in the same read, `play` answers `job_running` until it ends, and a failure or a cancel reverts nothing. It is
-not started without the lock, in a checkout or over an unresolved build marker. Neither start installs anything
-automatically at startup.
+`start_arguments()` is the one reader of the two start fields, from the `hello` request and from the arguments of the
+same name; a field of the request wins over the argument. A value is a version only as `launcher/activation.py`
+`APP_VERSION` reads one, at most 64 characters. Anything else is dropped and named in `ignored=`; when the request's
+value is not a version, the argument is not used in its place.
+
+A start where either field was given, valid or not, waits up to `LOCK_WAIT` (20 s) for the lock, as Tk's
+`single_instance()` does, so its `hello` can take that long to answer. It logs `worker: restart
+continue_update=<v|none> rolled_back=<v|none> lock_wait_ms=<n>`, with ` ignored=<keys>` for a dropped value.
+
+`rolled_back` is the version that did not start, which the stub or start script reverted from. `launcher/worker.py`
+`record_rollback()` logs `worker: the stub went back from <a> to <b>` and stores it as the `rolled_back` setting
+before the waiting update is read, so it is never installed again by itself and `rolled_back_view()` offers the notice.
+It writes the file only with the lock held, as Tk does; without it the value holds for this process only, and a write
+that fails logs `worker: the rolled back version could not be saved`. A `rolled_back` start runs no job.
+
+`continue_update` is the version the update came from. Alone, it starts `launcher/jobs.py` `ContinueUpdateJob` through
+the worker's job path: `job_started` (session 1) follows the `hello` result at once, possibly in the same read, `play`
+answers `job_running` until it ends, and a failure or a cancel reverts nothing. It is not started without the lock, in a
+checkout or over an unresolved build marker. Neither start installs anything automatically at startup.
 
 ### Background staging
 

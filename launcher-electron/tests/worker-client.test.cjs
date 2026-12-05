@@ -203,3 +203,35 @@ test('the installed bootstrap imports from the app alone when the app is the sou
   assert.deepEqual(run(resources)[0], [resources, app, tools]);
   assert.equal(run(resources)[2], 'resources');
 });
+
+test('gives the hello with a start field the time of the lock wait', () => {
+  const { helloRequest, helloTimeout } = require('../dist/worker-client.js');
+  assert.equal(helloTimeout(helloRequest()), undefined);
+  assert.equal(helloTimeout(helloRequest({ continueUpdate: '0.29.1' })), 30000);
+  assert.equal(helloTimeout(helloRequest({ rolledBack: '0.30.0' })), 30000);
+});
+
+test('keeps the connection for the events of an update apply, which belong to no session', async () => {
+  const { spawn } = require('node:child_process');
+  const { once } = require('node:events');
+  const { WorkerClient } = require('../dist/worker-client.js');
+  const frames = [
+    { event: 'job_started', sequence: 1, session: 1 },
+    { event: 'update_apply_failed', sequence: 2, session: 0, version: '0.31.0', reason: 'stage_failed' },
+    { event: 'job_ended', sequence: 3, session: 1, result: 'ok', outcome: 'complete' },
+    { event: 'update_applied', sequence: 4, session: 0, version: '0.31.0', old: '0.30.0', nonce: '0'.repeat(32) }
+  ];
+  const script = `setTimeout(() => process.stdout.write(${JSON.stringify(frames.map(frame => JSON.stringify(frame) + '\n').join(''))}), 20); process.stdin.resume()`;
+  const worker = new WorkerClient(spawn(process.execPath, ['-e', script]));
+  const seen = [];
+  await new Promise((resolve, reject) => {
+    worker.on('event', frame => { seen.push(frame.event); if (seen.length === frames.length) resolve(); });
+    worker.once('disconnect', () => reject(new Error('disconnected')));
+  });
+  assert.deepEqual(seen, frames.map(frame => frame.event));
+  await worker.close();
+  const wrong = new WorkerClient(spawn(process.execPath, ['-e',
+    "setTimeout(() => process.stdout.write(JSON.stringify({event:'update_applied',sequence:1,session:1})+'\\n'), 20); process.stdin.resume()"]));
+  await once(wrong, 'disconnect');
+  await wrong.close();
+});

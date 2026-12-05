@@ -93,29 +93,64 @@ class WorkerTest(unittest.TestCase):
         log = (self.root / 'data' / 'logs' / 'launcher.log').read_text().splitlines()
         self.assertIn('--- NX2Saria launcher 0.0.1 (AppImage install, started by Electron)', log[0])
 
-    def test_hello_flags_record_the_rollback_and_the_continued_update(self):
+    def test_hello_fields_record_the_rollback_and_the_restart(self):
         result = self.run_worker({'id': 1, 'method': 'hello', 'protocol': 1,
                                   'rolled_back': '9.0.0+x', 'continue_update': '0.0.0'})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads((self.root / 'data' / 'launcher.json').read_text())['rolled_back'], '9.0.0')
         log = (self.root / 'data' / 'logs' / 'launcher.log').read_text()
-        self.assertRegex(log, r'worker: the stub went back from 9\.0\.0\+x to \S+')
-        self.assertIn('worker: start flags continue_update=0.0.0 rolled_back=9.0.0+x', log)
+        self.assertEqual(len(re.findall(r'worker: the stub went back from 9\.0\.0\+x to \S+', log)), 1)
+        self.assertRegex(log, r'worker: restart continue_update=0\.0\.0 rolled_back=9\.0\.0\+x lock_wait_ms=\d+\n')
+        self.assertNotIn('start flags', log)
 
-    def test_hello_flags_that_are_not_versions_change_nothing(self):
+    def test_hello_fields_that_are_not_versions_change_nothing(self):
         before = (self.root / 'data' / 'launcher.json').read_text()
         result = self.run_worker({'id': 1, 'method': 'hello', 'protocol': 1,
                                   'rolled_back': '../9.0', 'continue_update': 7})
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('continue_update', json.loads(result.stdout.splitlines()[0])['result'])
         self.assertEqual((self.root / 'data' / 'launcher.json').read_text(), before)
         log = (self.root / 'data' / 'logs' / 'launcher.log').read_text()
-        self.assertIn('worker: start flags continue_update=invalid rolled_back=invalid', log)
+        self.assertRegex(log, r'worker: restart continue_update=none rolled_back=none lock_wait_ms=\d+ '
+                              r'ignored=continue_update,rolled_back\n')
         self.assertNotIn('the stub went back', log)
 
-    def test_hello_without_flags_logs_no_flags_line(self):
+    def test_hello_without_fields_logs_no_restart_line(self):
         result = self.run_worker({'id': 1, 'method': 'hello', 'protocol': 1})
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn('start flags', (self.root / 'data' / 'logs' / 'launcher.log').read_text())
+        log = (self.root / 'data' / 'logs' / 'launcher.log').read_text()
+        self.assertNotIn('worker: restart', log)
+        self.assertNotIn('the stub went back', log)
+
+    def test_a_hello_field_wins_over_the_argument(self):
+        result = subprocess.run([sys.executable, '-m', 'launcher.worker', '--root', str(self.root),
+                                 '--rolled-back', '8.0.0', '--continue-update', '0.0.0'],
+                                input='{"id":1,"method":"hello","protocol":1,"rolled_back":"9.0.0"}\n',
+                                text=True, capture_output=True, cwd=ROOT, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads((self.root / 'data' / 'launcher.json').read_text())['rolled_back'], '9.0.0')
+        log = (self.root / 'data' / 'logs' / 'launcher.log').read_text()
+        self.assertIn('worker: restart continue_update=0.0.0 rolled_back=9.0.0 lock_wait_ms=', log)
+        self.assertNotIn('8.0.0', log)
+
+    def test_a_rollback_without_the_lock_is_not_saved(self):
+        script = ("import builtins,runpy,sys\n"
+                  "original=builtins.open\n"
+                  "def deny(path,*a,**kw):\n"
+                  " if str(path).endswith('launcher.lock'): raise PermissionError('synthetic')\n"
+                  " return original(path,*a,**kw)\n"
+                  "builtins.open=deny\n"
+                  "sys.argv=['launcher.worker','--root',sys.argv[1]]\n"
+                  "runpy.run_module('launcher.worker',run_name='__main__')\n")
+        before = (self.root / 'data' / 'launcher.json').read_text()
+        result = subprocess.run([sys.executable, '-c', script, str(self.root)],
+                                input='{"id":1,"method":"hello","protocol":1,"rolled_back":"9.0.0"}\n',
+                                text=True, capture_output=True, cwd=ROOT, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout.splitlines()[0])['result']['lock'], 'unavailable')
+        self.assertEqual((self.root / 'data' / 'launcher.json').read_text(), before)
+        self.assertIn('worker: the stub went back from 9.0.0 to ',
+                      (self.root / 'data' / 'logs' / 'launcher.log').read_text())
 
     def test_invalid_parent_does_not_open_installation(self):
         before = self.tree()
@@ -5070,7 +5105,7 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(worker.events, [])
         self.assertEqual(json.loads((self.root / 'data' / 'launcher.json').read_text())['rolled_back'], '999.0.0')
         self.assertEqual(self.current_app(), '0.0.1')
-        self.assertIn('worker: the launcher program went back from 999.0.0 to 0.0.1', self.launcher_log())
+        self.assertIn('worker: the stub went back from 999.0.0 to 0.0.1', self.launcher_log())
 
     def test_a_restart_waits_for_the_lock_of_the_process_before_it(self):
         self.apply_install()

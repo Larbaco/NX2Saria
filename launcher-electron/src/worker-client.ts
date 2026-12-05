@@ -70,9 +70,10 @@ export class WorkerClient extends EventEmitter {
           const recovery = frame.event === 'recovery_changed';
           const update = frame.event === 'update_checked';
           const mods = frame.event === 'mod_updates_checked';
-          if (!['game_started', 'game_window_ready', 'game_ended', 'job_started', 'job_progress', 'job_ended', 'memory_required', 'play_failed', 'recovery_changed', 'update_checked', 'mod_updates_checked'].includes(frame.event) ||
+          const apply = frame.event === 'update_applied' || frame.event === 'update_apply_failed';
+          if (!['game_started', 'game_window_ready', 'game_ended', 'job_started', 'job_progress', 'job_ended', 'memory_required', 'play_failed', 'recovery_changed', 'update_checked', 'mod_updates_checked', 'update_applied', 'update_apply_failed'].includes(frame.event) ||
               !Number.isSafeInteger(frame.sequence) || frame.sequence !== this.lastSequence + 1 ||
-              !Number.isSafeInteger(frame.session) || ((recovery || update || mods) ? frame.session !== 0 : frame.session < 1)) throw new Error();
+              !Number.isSafeInteger(frame.session) || ((recovery || update || mods || apply) ? frame.session !== 0 : frame.session < 1)) throw new Error();
           if (mods) {
             if (!Number.isSafeInteger(frame.count) || frame.count < 0) throw new Error();
           } else if (update) {
@@ -104,7 +105,7 @@ export class WorkerClient extends EventEmitter {
                 typeof frame.alarm !== 'boolean' || !(frame.code === null || Number.isSafeInteger(frame.code)) ||
                 (frame.message !== undefined && (typeof frame.message !== 'string' || frame.message.length > 1024))) throw new Error();
             this.activeSession = null;
-          } else if (this.activeJob !== null || this.activeSession !== null) throw new Error();
+          } else if (!apply && (this.activeJob !== null || this.activeSession !== null)) throw new Error();
           this.lastSequence = frame.sequence;
           this.emit('event', frame);
         }
@@ -155,6 +156,10 @@ export function helloRequest(startup: WorkerStartup = {}): Record<string, unknow
   };
 }
 
+export function helloTimeout(request: Record<string, unknown>): number | undefined {
+  return 'continue_update' in request || 'rolled_back' in request ? 30000 : undefined;
+}
+
 export async function openWorker(root: string, python: string, source: string, installed?: { version: string; app: string }, suppressReports = false, startup: WorkerStartup = {}): Promise<WorkerClient> {
   const windows = process.platform === 'win32';
   const args = installed
@@ -165,7 +170,8 @@ export async function openWorker(root: string, python: string, source: string, i
   const env = suppressReports ? { ...process.env, NX2SARIA_ELECTRON_TEST_SEND_REPORTS: '0' } : process.env;
   const worker = new WorkerClient(spawn(python, args, { cwd: source, detached: windows, env }));
   try {
-    worker.handshake = parseHandshake(await worker.request('hello', helloRequest(startup)));
+    const hello = helloRequest(startup);
+    worker.handshake = parseHandshake(await worker.request('hello', hello, helloTimeout(hello)));
     return worker;
   } catch (error) {
     await worker.close();
