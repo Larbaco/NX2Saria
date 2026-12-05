@@ -320,7 +320,15 @@ describe("replay_pipe and mesh", () => {
     for (const path of ["native", "fallback", "emulation", "none"]) {
       expect((await postJson("/v1/session", withSummary((s) => (s.mesh = { path, reason: "default" })))).status).toBe(201);
     }
-    for (const reason of ["default", "setting", "no_mesh_shaders", "amd_rdna12", "intel_fog", "radv_task_regression"]) {
+    for (const reason of [
+      "default",
+      "setting",
+      "no_mesh_shaders",
+      "amd_rdna12",
+      "intel_fog",
+      "radv_task_regression",
+      "radv_rdna2_hang",
+    ]) {
       expect((await postJson("/v1/session", withSummary((s) => (s.mesh = { path: "native", reason })))).status).toBe(201);
     }
   });

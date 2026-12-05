@@ -3754,6 +3754,10 @@ all, for each device kind and setting. No GPU, no game files, any Python.
   number. In the game's own table 26.2.7 is inside and 26.2.8 and 26.2.9 are outside (26.2.8 holds the fix, mesa!46471),
   26.3.0 and 26.3.1 inside. A version past its series' fix still gives the fixed patch (8 for 26.2.8), which the start
   line names. A card without mesh shaders is drawn for as before, and its reason does not name the regression.
+- RADV on discrete RDNA 2 (`mesh_radv_rdna2()`: device names with `NAVI21`–`NAVI24`) takes the fallback by default on
+  every Mesa. `mesh_fallback` = 0 still draws natively. The names check NAVI21–24 against NAVI10, NAVI31, VANGOGH,
+  REMBRANDT, Polaris and AMD's own driver id. When both the task-shader regression and the RDNA 2 case apply, the
+  regression's reason is the one named.
 
 ## `tests/mesh_pipeline_check.c`
 

@@ -49,9 +49,10 @@ What to check:
    turns the notice off).
 2. **The graphics device was lost (code 72).** Update the graphics driver first. On Linux, read the Radeon items of
    [Known issues](known-issues.md#graphics): on RX 400 and RX 500 cards, *Frame rate limit* at 30 makes the crash
-   rarer. `mesh_fallback = 1` makes the game draw its mesh programs as compute passes, as it does by itself on Intel
-   cards and on the Mesa releases of Known issues; the log then has a `vk: mesh fallback:` line. Whether that helps is
-   worth saying in your issue.
+   rarer. On RX 6000 with RADV the game already takes the mesh fallback by itself. `mesh_fallback = 1` makes the game
+   draw its mesh programs as compute passes, as it does by itself on Intel cards, on RX 6000 with RADV, and on the Mesa
+   releases of Known issues; the log then has a `vk: mesh fallback:` line. Whether that helps is worth saying in your
+   issue.
 3. **A program that is not part of the game.** When the crash report names a file of another program, the log says
    `... is not part of the game: a recording, overlay or capture program put it into the game. Close that program or
    turn off its Vulkan capture, then start the game again`. For the Vulkan layers of Bandicam and Mirillis Action!

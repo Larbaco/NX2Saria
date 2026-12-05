@@ -1749,12 +1749,12 @@ guest shaders index constant buffers freely and out-of-range reads must stay har
 - The device fault extension counts only with its feature: vkGetDeviceFaultInfoEXT needs the feature, not just the
   extension.
 - `mesh_fallback`: auto, 1 (on every device) or 0 (`runtime/vk/vk_mesh_path.h` says when auto takes it, and why on
-  AMD's driver for RDNA 1 and 2 and on Intel's; the RADV releases it takes it on, and the `vk: mesh path:` lines this
-  function writes for them, are on [vk-pipeline.md](vk-pipeline.md)). Without mesh shaders the mesh emulation
-  (`mesh_emulation` = 1) draws them instead. `has_mesh_shader` keeps saying what the hardware has: the recorder thread
-  (`runtime/vk/vk_rec.c`) goes by it, not by how mesh programs are drawn. `vk_exec_mfb_batch_start()` says
-  `NX2SARIA_MESH_FALLBACK_BATCH`'s value and whether it is active here (`runtime/vk/vk_exec_draw.c`); `vk_ctx()` is not
-  ready yet, so the path and the device's default go as arguments.
+  AMD's driver for RDNA 1 and 2 and on Intel's; the RADV releases and the RDNA 2 discrete cards it takes it on, and
+  the `vk: mesh path:` lines this function writes for them, are on [vk-pipeline.md](vk-pipeline.md)). Without mesh
+  shaders the mesh emulation (`mesh_emulation` = 1) draws them instead. `has_mesh_shader` keeps saying what the
+  hardware has: the recorder thread (`runtime/vk/vk_rec.c`) goes by it, not by how mesh programs are drawn.
+  `vk_exec_mfb_batch_start()` says `NX2SARIA_MESH_FALLBACK_BATCH`'s value and whether it is active here
+  (`runtime/vk/vk_exec_draw.c`); `vk_ctx()` is not ready yet, so the path and the device's default go as arguments.
 - The chain enables what the driver reported: a present carries a frame's number only with `presentId`, and
   vkAntiLagUpdateAMD may be called only with `antiLag` (the extension alone stays enabled and unused without it).
 
@@ -5302,8 +5302,9 @@ The switch, read once: at the device's start with the mesh fallback (`runtime/vk
 
 `NX2SARIA_MESH_FALLBACK_BATCH`: 1 (the default), 0 (off, false, no: every draw one by one), or auto (on where the
 fallback is the device's default: `runtime/vk/vk_mesh_path.h` `mesh_path_fallback_default()`, AMD's Windows driver for
-RDNA 1 and 2, Intel, a device without mesh shaders; off where `mesh_fallback` = 1 forces it on a device that draws them
-natively). On by default: on the Linux bench (RX 6700, RADV, the CPU sets the frame rate, the fallback forced), two A/Bs
+RDNA 1 and 2, Intel, RADV's task-shader regression, RADV on discrete RDNA 2, a device without mesh shaders; off where
+`mesh_fallback` = 1 forces it on a device that draws them natively). On by default: on the Linux bench (RX 6700, RADV,
+the CPU sets the frame rate, the fallback forced), two A/Bs
 of six interleaved pairs each gave Hyrule Field +1.9 and +3.3 fps, Kokiri Forest +0.3 and +1.6 (medians of the pairs'
 differences), the GPU's time per frame 0.4 to 1.4 ms less (2026-11-22), and the pictures as main draws them.
 

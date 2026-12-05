@@ -32,8 +32,14 @@ static inline int mesh_radv_task_regression(unsigned driver_id, unsigned version
                              driver_id, version, fixed);
 }
 
-static inline int mesh_path_decide(int has_mesh, int amd_sc, unsigned vendor, int radv_task_bug, const char *fallback,
-                                   const char *emulation, const char **why) {
+static inline int mesh_radv_rdna2(unsigned driver_id, const char *device_name) {
+    if (driver_id != MESH_DRIVER_RADV || !device_name) return 0;
+    return strstr(device_name, "NAVI21") || strstr(device_name, "NAVI22") || strstr(device_name, "NAVI23") ||
+           strstr(device_name, "NAVI24") ? 1 : 0;
+}
+
+static inline int mesh_path_decide(int has_mesh, int amd_sc, unsigned vendor, int radv_task_bug, int radv_rdna2,
+                                   const char *fallback, const char *emulation, const char **why) {
     const int nvidia = vendor == MESH_VENDOR_NVIDIA, intel = vendor == MESH_VENDOR_INTEL;
     const char *w;
     int path;
@@ -57,6 +63,9 @@ static inline int mesh_path_decide(int has_mesh, int amd_sc, unsigned vendor, in
     else if (radv_task_bug)
         path = MESH_PATH_FALLBACK, w = "the default on the RADV releases whose task shaders lose the device, Mesa 26.2.0 "
                                        "and later until a release with the fix; mesh_fallback = 0 draws them natively";
+    else if (radv_rdna2)
+        path = MESH_PATH_FALLBACK, w = "the default on RADV for RDNA 2, where native mesh draws lost the device in "
+                                       "play; mesh_fallback = 0 draws them natively";
     else
         path = MESH_PATH_NATIVE, w = "VK_EXT_mesh_shader";
     if (why) *why = w;
@@ -64,7 +73,8 @@ static inline int mesh_path_decide(int has_mesh, int amd_sc, unsigned vendor, in
 }
 
 static inline int mesh_path_fallback_default(int path, int has_mesh, int amd_sc, unsigned vendor, int radv_task_bug,
-                                             const char *emulation) {
+                                             int radv_rdna2, const char *emulation) {
     return path == MESH_PATH_FALLBACK &&
-           mesh_path_decide(has_mesh, amd_sc, vendor, radv_task_bug, "auto", emulation, NULL) == MESH_PATH_FALLBACK;
+           mesh_path_decide(has_mesh, amd_sc, vendor, radv_task_bug, radv_rdna2, "auto", emulation, NULL) ==
+               MESH_PATH_FALLBACK;
 }
