@@ -1803,8 +1803,9 @@ pipeline was left. `NX2SARIA_PIPE_RELEASE=0` keeps every pipeline for the run, a
 (`runtime/vk/vk_texture.c` `sweep_pressure()`), turns the pipelines' giving way for it off too, but not the two rules
 below.
 
-The same pipelines also go when the video memory has room (`unused_min_cfg()`, `NX2SARIA_PIPE_UNUSED_MIN`, default 10;
-0 = only for video memory, as before):
+The same pipelines can also go when the video memory has room (`unused_min_cfg()`, `NX2SARIA_PIPE_UNUSED_MIN`: minutes,
+default 0 = only for video memory, as before; off by default because of the RADV bench below, a setting to measure
+on Windows drivers):
 
 - after that many minutes of play (from the first frame of a save, `frame_step_world_us()`), one batch every
   `RELEASE_EVERY_MS`;
@@ -1824,7 +1825,8 @@ giving back what play never drew keeps the boot as it is. On RADV, though, it ga
 pipelines given back after the first minute left this process's commit and the C runtime heap where they were (914 MB
 before and after; the heap handed out 659 MiB against 654 without the rule at the same frame), as the driver keeps the
 compiled shaders after the pipeline goes. 898 of them were drawn again, 44 ms each on average and 197 ms at the
-longest. What Windows' drivers keep has not been measured.
+longest. What Windows' drivers keep has not been measured, and that is what the setting is for: the
+same route with it at 10 and at 0, compared by the lines below.
 
 A pipeline given back this way and then drawn is a miss like any other (`pipe_miss()`). Its key goes into `BK`
 (`runtime/vk/vk_pipe_back.h`) when it goes. At the miss, the time from the miss until a draw can use it is noted
