@@ -61,7 +61,7 @@ The pure rule, in this order; the first that applies wins. It returns the UI, a 
 `ui`, `shell`, `interface`, `accepts`, `failed`, then `want`, `reason`, `args`), for the stub's and the wrapper's
 tests too.
 
-The owner decided that a player on Tk is asked once. `DEFAULT_UI` is `ask`: the value of a missing or invalid
+A player on Tk is asked once. `DEFAULT_UI` is `ask`: the value of a missing or invalid
 `launcher-ui.json`, so the first start after the update that brings the shell offers to try the new launcher and
 stores the answer in that file; the Settings of both launchers change it later. A new installation that has no file
 is asked too, unless whatever installs it writes `auto`. If the new launcher does not come up, the journal revert of
@@ -3527,8 +3527,7 @@ bar.
 - **Directions.** `padInput()` takes the D-pad from standard buttons 12 to 15 (raw: 13 to 16), then from a hat on
   axis 9 (`axisHat()`: values near -1, -0.714 ... 1, more than 1 at rest), then from a pair of hat axes from index 4
   whose values are -1, 0 or 1 (`pairedHat()`), then from the left stick. A Switch Pro Controller under `hid-nintendo`
-  moved nothing but LB and RB in the owner's first test of package `c5ff8a27`: its D-pad does not arrive as standard
-  buttons 12 to 15 there.
+  can report its D-pad as hat axes rather than standard buttons 12 to 15.
 - **Diagnostics.** The first use logs `input controller=<layout> id=<id> mapping=<standard|none> buttons=<n> axes=<n>
   layout=<standard|raw>`; `gamepadconnected` logs `input connected ...` (at most eight); the first twelve distinct
   input states log `input pad buttons=<indices or none> axes=<index:value or none>`, so the next report says which

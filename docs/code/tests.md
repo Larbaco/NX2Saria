@@ -6922,5 +6922,5 @@ It supplies an inherited report opt-in and expects the package guard to disable 
 A loopback feed verifies both channels, including an installed preview ahead of the stable release,
 and checks that only release lists and manifests were fetched.
 It copies the published app and runtime into its temporary installation and runs with
-`PYTHONDONTWRITEBYTECODE=1`, so it never writes to the owner's installation, not even bytecode caches; it compares a
+`PYTHONDONTWRITEBYTECODE=1`, so it never writes to the installation it borrows them from, not even bytecode caches; it compares a
 listing of both published folders (paths, sizes and modification times) before and after the run.

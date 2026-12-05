@@ -141,10 +141,10 @@ with local release metadata, plus Play, visibility, saves, mods and crash previe
 with sending disabled. The local worker, Node and Electron UI suites passed.
 Hosted Windows and Linux CI for this head awaits the review push.
 
-Rule for every package proof: no test writes to the owner's installation, bytecode caches included. The proof runs
+Rule for every package proof: no test writes to a real installation, bytecode caches included. The proof runs
 against copies of the published app and runtime in a temporary folder with `PYTHONDONTWRITEBYTECODE=1`, and checks
-that both published folders are unchanged afterwards. The proof of package `c5ff8a27` ran first against the real
-runtime and left nine standard-library bytecode files in its `__pycache__`; they are harmless and were left in place.
+that both published folders are unchanged afterwards. An earlier proof ran against the real runtime and left nine standard-library bytecode files in its `__pycache__`;
+they are harmless and were left in place.
 
 To observe: one long run of `tests/launcher_test.py` on `f7759b8e` ended with two errors whose text was not kept; three
 repeats passed. If it comes back, in CI or locally, keep the output and investigate.
@@ -183,7 +183,7 @@ Update decisions of the release reviewer. Electron still cannot apply updates; t
 - **(a) Shell by digest.** The approved design takes as a premise that the Electron shell ships in the feed as a third
   artefact addressed by digest.
 
-The approved design for the whole handover, with the reviewer's and the owner's decisions, is
+The approved design for the whole handover, with its recorded decisions, is
 in [Applying updates from Electron](#applying-updates-from-electron-approved-design). It is not implemented yet.
 
 ## Replacement gate
@@ -204,8 +204,8 @@ and a verified transition from existing Tk installations.
   launcher with a game still running. The current private package
   `4bbd8059` is available for the native Windows startup and Play check.
   Hardware controller use, Game Mode and real rebuild remain pending.
-- **Migration and rollback.** The design is approved and unimplemented;
-  one choice, switching a Tk player automatically or asking once, awaits the owner. The current
+- **Migration and rollback.** The design is approved and being implemented in slices;
+  a Tk player is asked once before switching. The current
   updater, staged files, app activation and rollback remain with Tk.
   Prove the current and legacy transition and interrupted rollback with a
   scratch install and local feed on Linux and Windows before requesting
@@ -1236,7 +1236,7 @@ against the 45 s deadline with antivirus, a real rebuild, Steam Deck, Flatpak St
 
 ### Reviewer decisions
 
-- (1) **Decided by the owner: ask once.** At the first start after the update that brings the shell, the current
+- (1) **Decided: ask once.** At the first start after the update that brings the shell, the current
   launcher offers "Try the new launcher". The answer is stored in `launcher-ui.json` and can be changed later in the
   Settings of both launchers. If the new launcher does not come up, the trial's journal revert returns to the current
   one, as designed. `launcher/activation.py` `DEFAULT_UI` is `"ask"`.

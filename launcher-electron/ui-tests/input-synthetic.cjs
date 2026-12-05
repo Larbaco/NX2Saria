@@ -181,7 +181,22 @@ async function main() {
     assert.equal(await page.evaluate(() => document.activeElement.id), 'saves-button', 'a hat on axis 9 moves right');
     await step([[9, 0.714]], [[9, 3.28]]);
     assert.equal(await page.evaluate(() => document.activeElement.id), 'home-button', 'a hat on axis 9 moves left');
-    const log = await fs.readFile(path.join(root, 'data', 'logs', 'launcher-electron.log'), 'utf8');
+    await page.evaluate(async () => {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      const event = new Event('gamepadconnected');
+      Object.defineProperty(event, 'gamepad', { value: { id: 'Late pad', mapping: 'standard', connected: true,
+        buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })), axes: [0, 0, 0, 0] } });
+      window.dispatchEvent(event);
+    });
+    const logFile = path.join(root, 'data', 'logs', 'launcher-electron.log');
+    const deadline = Date.now() + 5000;
+    while (!/input connected id=Late pad/.test(await fs.readFile(logFile, 'utf8')) && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    await new Promise(resolve => setTimeout(resolve, 500));
+    const log = await fs.readFile(logFile, 'utf8');
+    assert.equal((log.match(/electron: input connected /g) || []).length, 1, 'one controller connection logs one line');
+    assert.match(log, /electron: input connected id=Late pad mapping=standard buttons=17 axes=4 layout=standard/);
     assert.match(log, /electron: input controller=standard id=\S.* mapping=standard buttons=17 axes=4 layout=standard/);
     assert.match(log, /electron: input pad buttons=\S+ axes=\S+/);
     assert.match(log, /electron: input controller=standard/);

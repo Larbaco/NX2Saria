@@ -266,11 +266,7 @@ let padActivityLogged = 0;
 let lastPadActivity = '';
 
 function pollLauncherPad(now: number) {
-  window.addEventListener('gamepadconnected', event => {
-  window.launcher.controllerConnected(padInfo((event as GamepadEvent).gamepad));
-});
-
-requestAnimationFrame(pollLauncherPad);
+  requestAnimationFrame(pollLauncherPad);
   if (!document.hasFocus() || document.visibilityState !== 'visible') {
     padNeedsNeutral = true;
     lastPadDirection = null;
