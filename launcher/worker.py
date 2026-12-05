@@ -243,14 +243,14 @@ def rolled_back_view(ctx):
 
 
 def drop_old_runtimes(ctx, lock_state):
+    if lock_state != 'held':
+        return
     root = ctx.layout.root
     found = sorted(path for pattern in ('python.old*', 'python.failed*') for path in root.glob(pattern))
     reason = ''
     if found:
         game = ctx.settings.get('game_dir')
-        if lock_state != 'held':
-            reason = 'lock_unavailable'
-        elif build_recovery.blocked(ctx.layout):
+        if build_recovery.blocked(ctx.layout):
             reason = 'build_marker'
         elif game and saves.game_running(game):
             reason = 'game_running'
@@ -1146,6 +1146,8 @@ def main(argv=None):
                     continue
                 ctx.log(f'worker: {reason} idle')
                 settle_network(ctx, [check and check.thread, gamebanana_bench.thread])
+                if check and check.finished is not None:
+                    checked_update(ctx, check, counts, check_channel)
                 return 0
             if request.get('method') == 'job_report':
                 if job or job_report is None:

@@ -1416,12 +1416,12 @@ class FeedShellTest(Tmp):
             self.release().shell('win32', 'arm64')
         with self.assertRaisesRegex(feed.FeedError, 'this is'):
             self.release().shell('win32', 'ia32')
-        with mock.patch.object(feed.sys, 'platform', 'linux'), mock.patch.object(feed.host, 'machine',
+        with mock.patch.object(feed.sys, 'platform', 'linux'), mock.patch.object(feed, '_machine',
                                                                                   return_value='x86_64'):
             self.assertEqual(self.release(on='linux').shell()['platform'], 'linux')
             with self.assertRaises(feed.FeedError):
                 self.release().shell()
-        with mock.patch.object(feed.sys, 'platform', 'win32'), mock.patch.object(feed.host, 'machine',
+        with mock.patch.object(feed.sys, 'platform', 'win32'), mock.patch.object(feed, '_machine',
                                                                                   return_value='AMD64'):
             self.assertEqual(self.release().shell()['platform'], 'win32')
 
@@ -1468,7 +1468,7 @@ class FeedShellTest(Tmp):
     def test_the_update_check_logs_the_shell(self):
         from launcher import worker
         self.assertEqual(worker.shell_note(self.release(shell=None)), 'shell=none')
-        with mock.patch.object(feed.sys, 'platform', 'win32'), mock.patch.object(feed.host, 'machine',
+        with mock.patch.object(feed.sys, 'platform', 'win32'), mock.patch.object(feed, '_machine',
                                                                                   return_value='AMD64'):
             note = worker.shell_note(self.release())
             self.assertEqual(note, f'shell={shell_entry()["id"]} electron=45.4.1 interface=1')

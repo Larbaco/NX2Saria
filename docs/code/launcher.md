@@ -632,6 +632,8 @@ a feed that gets one wrong is never half-used:
   arch, Electron version and format it spells are the entry's `platform`, `arch`, `electron` and `format`.
 - `platform` and `arch` are the running ones: `platform` argument or `running_platform()` (`win32` or `linux`), and
   `arch` or `running_arch()`, where `SHELL_ARCHES` turns what the system says (`AMD64`, `x86_64`) into `x64` or `arm64`.
+  The machine comes from `PROCESSOR_ARCHITEW6432` or `PROCESSOR_ARCHITECTURE` on Windows and `os.uname()` elsewhere, not
+  from the standard `platform` module: `launcher/platform/` shadows that name when a launcher script runs from its folder.
   A shell for another system is refused, not skipped: a feed that offers one to the wrong platform is a broken feed.
 - `format` is `zip` on Windows and `tar.gz` on Linux (`SHELL_FORMATS`).
 - `id` is the first 16 characters of the `sha256`, compared without regard to case. The digest names the shell:
@@ -3486,8 +3488,9 @@ to say; with all three Home scrolls inside itself.
   next Play or build, or another installation; changing the language keeps it. The message is the core's English text,
   as Tk shows it.
 - **Old runtimes.** After the handshake `drop_old_runtimes()` removes `python.old*` and `python.failed*` from the
-  launcher folder, as Tk does at start. It keeps them without the lock, with a build marker, with a game running or when
-  there is no `python` folder, because the leftover may then be the only runtime.
+  launcher folder, as Tk does at start. A worker that did not get the lock neither looks nor logs: a refused worker
+  leaves the installation untouched. With the lock it keeps them with a build marker, with a game running or when there
+  is no `python` folder, because the leftover may then be the only runtime.
 - **Command line.** `launcher-electron/src/command-line.ts` `startupArguments()` reads `--uninstall` (a bare flag) and
   `--from <folder>` or `--from=<folder>` (one absolute folder; `launcher-electron/src/main.ts` also requires it to
   exist). A malformed or repeated value is ignored and logged. `--from` goes with `search_install_dump`, and
@@ -5026,7 +5029,9 @@ Session sending and crash-offer display remain with the installed launcher.
 
 An update check (`jobs.CheckJob`) and a GameBanana lookup (`worker_gamebanana.Bench.run()`) run on daemon threads. When
 the worker leaves after idle EOF or a lost output, `main()` gives those threads up to `EXIT_WAIT` seconds to finish and
-logs how long it waited and how many were still running. Without it, the interpreter's exit tore down OpenSSL while such
+logs how long it waited and how many were still running. An update check that finished in that wait is recorded
+(`checked_update()`: `last_check`, `last_seen` and the `update check:` line) before the worker leaves, so a check asked
+right before the window closed is not lost. Without it, the interpreter's exit tore down OpenSSL while such
 a thread was still loading the system certificates, and the worker ended with SIGSEGV instead of code 0 (about one exit
 in four in `tests/launcher_worker_test.py` when a check was answered right before EOF). The threads keep their handles
 in `jobs.Job.thread` and `worker_gamebanana.Bench.thread`.

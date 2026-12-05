@@ -1,5 +1,5 @@
 import json
-import platform as host
+import os
 import re
 import sys
 import time
@@ -27,8 +27,15 @@ def running_platform():
     return 'linux' if sys.platform.startswith('linux') else sys.platform
 
 
+def _machine():
+    if sys.platform == 'win32':
+        return os.environ.get('PROCESSOR_ARCHITEW6432') or os.environ.get('PROCESSOR_ARCHITECTURE', '')
+    return os.uname().machine
+
+
 def running_arch():
-    return SHELL_ARCHES.get(host.machine().lower(), host.machine().lower())
+    machine = _machine()
+    return SHELL_ARCHES.get(machine.lower(), machine.lower())
 
 
 class Release:
