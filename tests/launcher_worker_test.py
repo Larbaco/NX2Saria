@@ -516,13 +516,20 @@ class WorkerTest(unittest.TestCase):
         (self.root / 'data' / 'launcher.json').write_text(json.dumps(
             {'game_dir': str(game), 'telemetry': 'off', **settings}))
 
-    def run_update_frames(self, frames):
+    def run_update_frames(self, frames, routes=None):
         requests = []
+        routes = routes or {}
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 requests.append(self.path)
-                self.send_error(404)
+                if self.path not in routes:
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(routes[self.path])))
+                self.end_headers()
+                self.wfile.write(routes[self.path])
 
             def log_message(self, *_args):
                 pass
@@ -577,6 +584,54 @@ class WorkerTest(unittest.TestCase):
         self.update_state_fixture()
         answers, _, _ = self.run_update_frames([{'method': 'hello', 'protocol': 1}, {'method': 'inspect'}])
         self.assertEqual(answers[2]['update_info']['last'], None)
+
+    def staged_release(self, shell):
+        staged = self.root / 'app' / '999.0.0'
+        (staged / 'launcher').mkdir(parents=True)
+        (staged / 'launcher' / 'start.pyw').write_text('synthetic')
+        (staged / 'VERSION').write_text('999.0.0')
+        (staged / 'staged.json').write_text(json.dumps({'version': '999.0.0', 'runtime': '', 'shell': shell}))
+
+    def test_a_waiting_update_is_reported_only_with_its_shell_whole(self):
+        sid = 'ab' * 8
+        self.update_state_fixture(last_check=time.time() - 7200, last_seen='999.0.0')
+        self.staged_release({'id': sid, 'interface': 1})
+        frames = [{'method': 'hello', 'protocol': 1}, {'method': 'inspect'}]
+        answers, _, _ = self.run_update_frames(frames)
+        self.assertIsNone(answers[2]['update_info']['staged'])
+        shell = self.root / 'shell' / sid
+        shell.mkdir(parents=True)
+        (shell / 'shell.json').write_text('{}')
+        (shell / 'interface.txt').write_text('1\n')
+        answers, _, _ = self.run_update_frames(frames)
+        self.assertEqual(answers[2]['update_info']['staged'], '999.0.0')
+        (shell / 'interface.txt').write_text('2\n')
+        answers, _, _ = self.run_update_frames(frames)
+        self.assertIsNone(answers[2]['update_info']['staged'])
+        self.assertTrue((shell / 'shell.json').is_file())
+
+    def test_a_check_against_a_feed_with_a_shell_downloads_only_the_manifest(self):
+        from launcher import feed
+
+        platform, arch = feed.running_platform(), feed.running_arch()
+        fmt = 'zip' if platform == 'win32' else 'tar.gz'
+        digest = 'c' * 64
+        name = f'NX2Saria-shell-{platform}-{arch}-electron45.4.1-r1.{fmt}'
+        manifest = {'format': 1, 'version': '999.0.0', 'app': {'name': 'a.zip', 'size': 1, 'sha256': '0' * 64},
+                    'shell': {'name': name, 'size': 146480725, 'sha256': digest, 'id': digest[:16],
+                              'electron': '45.4.1', 'platform': platform, 'arch': arch, 'interface': 1,
+                              'format': fmt}}
+        self.update_state_fixture()
+        answers, requests, log = self.run_update_frames(
+            [{'method': 'hello', 'protocol': 1}, {'method': 'check_updates'}, {'method': 'inspect'}],
+            routes={'/manifest.json': json.dumps(manifest).encode()})
+        self.assertEqual(answers[2]['status'], 'checking')
+        self.assertEqual(requests, ['/manifest.json'])
+        self.assertIn(f'update check: 999.0.0 shell={digest[:16]} electron=45.4.1 interface=1', log)
+        self.assertFalse((self.root / 'shell').exists())
+        self.assertFalse((self.root / 'data' / 'downloads' / name).exists())
+        self.assertFalse((self.root / 'app' / '999.0.0').exists())
+        self.assertEqual((self.root / 'app' / 'current.txt').read_text(), '0.0.1')
 
     def test_startup_check_is_skipped_when_the_last_check_is_recent_and_a_release_is_cached(self):
         self.update_state_fixture(last_check=time.time() - 300, last_seen='999.0.0')

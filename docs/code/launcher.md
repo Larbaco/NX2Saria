@@ -639,7 +639,7 @@ a feed that gets one wrong is never half-used:
 - `interface` is a whole number from 1 (not a boolean): the contract between the shell and the app, which the app's
   `electron/shell-accepts.txt` lists.
 
-Nothing downloads the shell yet; staging it is the updater's next step. `tools/release_files.py` `shell_entry()` checks
+`launcher/updater.py` `stage_shell()` and `stage_shell_only()` download it. `tools/release_files.py` `shell_entry()` checks
 the same rules at release time and cannot import this module (the release job has only that file), so
 `tests/release_files_test.py` `Shell.test_manifest_names_agree_with_the_launcher` holds the two name patterns together.
 
@@ -4410,20 +4410,103 @@ Downloads, checks and unpacks the release's app archive into `app/<version>`; re
 Unpacks a new Python into `dest` (`python.next`, for the stub to swap in at the next start); false when the running
 one is current.
 
+### The Electron shell: `shell/`
+
+The shell of a release (`Release.shell()`, [feed.py](#launcherfeedpy)) is staged beside the app, never inside it, and
+keeps its own pointers under `shell/` (`Layout.shell`). This module reads the pointers and never writes them: the
+activation module that owns the journal, `launcher-ui.json` and the selection rule moves them
+(`docs/electron-launcher-plan.md`, "Applying updates from Electron").
+
+| Path | What it is |
+|---|---|
+| `shell/<id>/` | the verified distribution, with `shell.json` and `interface.txt`; appears by one rename of `shell/<id>.part` |
+| `shell/current.txt`, `previous.txt` | the ids in use and before it (`shell_current()`, `shell_previous()`) |
+| `shell/failed.txt` | ids that failed to start, one per line (`shell_failed()`) |
+
+- A shell id is 16 lowercase hex digits (`SHELL_ID`); anything else read from a file (`staged.json` included) is never
+  joined to a path.
+- `shell/<id>/` is complete (`shell_complete()`) when `shell.json` is a JSON object and `interface.txt` holds a whole
+  number (`shell_interface()`, which gives it or `None`), and the number is the one asked for.
+- The archive's `shell.json` must say the manifest entry's `electron`, `platform`, `arch` and `interface` (a boolean is
+  not a number), and `interface.txt` the same interface (`_verify_shell()`). The entry's `id` cannot be inside it: the
+  id is the digest of the archive. The shell packaging tool writes these two files to this contract.
+- `ui_is_tk()` reads `data/launcher-ui.json` for `{"ui": "tk"}` and nothing else; the player who chose Tk downloads no
+  shell. Any other content, a missing file included, is not Tk.
+- `shell_accepts()`: the integers in `app/<v>/electron/shell-accepts.txt`, one per line (`SHELL_ACCEPTS`), or `None`
+  when the app has no such file (an app from before the bridge accepts nothing and declares nothing).
+
+### `_tar_plan()`, `safe_extract_tar()`
+
+The Linux shell is a `tar.gz`. `_tar_plan()` reads every member before anything is written and `safe_extract_tar()`
+writes them itself rather than with `extractall`, so the result does not depend on the Python's tar filters. A member
+is refused for:
+
+- an absolute name, a `..` component or a NUL;
+- being anything but a directory, a regular file or a symbolic link: devices, pipes and **hard links** are refused (a
+  shell archive does not need them; the packer must not emit any);
+- a setuid or setgid bit (`0o6000`). Modes are otherwise kept as `mode & 0o777`, with the owner able to read and write
+  (`|0o600`, directories `|0o700`), so nothing gains setuid: `chrome-sandbox` is extracted as the archive's `0755`;
+- appearing twice (two directories are one), or having a symbolic link among the folders above it;
+- a symbolic link whose target is absolute or that leaves the shell. The target is followed through the archive's own
+  other links (`_tar_inside()`, at most 40 hops, so a loop is refused too) once all members are known, because a link
+  placed later (`a -> .`) can change where an earlier one (`l -> a/..`) goes.
+
+After the files are written each link is resolved on the disk as well. The free space is asked for the sum of the
+files before the first write, as `safe_extract()` does. The Windows `zip` goes through `safe_extract()`.
+
+### `_download_shell()`, `stage_shell()`, `stage_shell_only()`
+
+`_download_shell()` does nothing when `shell/<id>` is complete. Otherwise it asks for room (`_shell_space()`: the
+download still to fetch, as `_fetch()` leaves it, plus the unpacked size estimated as `SHELL_UNPACKED_RATIO` 2.3 times
+the download, from the plan's measured 2.23 for the Windows zip and 2.29 for the Linux tar; the exact total is checked
+again when unpacking), downloads the archive with `_fetch()` (resume, size and sha256), unpacks it into
+`shell/<id>.part`, verifies it and renames it to `shell/<id>`, then sets its modification time (`prune_shells()` orders
+by it) and removes the archive. A failure of any step removes the `.part` folder and leaves the sha256-checked archive
+in `data/downloads` for the next try; a failed sha256 leaves neither.
+
+`stage_shell()` runs inside `stage()` after the app and the runtime, and in `jobs.UpdateDownloadJob`, there before the
+runtime so that a shell that fails never leaves a `python.next` behind. It returns `(info, note)`:
+
+| `note` | When | `info` |
+|---|---|---|
+| `none` | a checkout, or the release has no `shell` | `None` |
+| `skipped` | `launcher-ui.json` says `tk` | `None` |
+| `same` | the id is `shell/current.txt` and complete | `{'id', 'interface'}` |
+| `<id>` | downloaded now, or already complete | `{'id', 'interface'}` |
+
+A shell the release names that this platform cannot use (`FeedError`) and an app whose `shell-accepts.txt` does not
+list the shell's interface both raise `UpdateError`, as does any download failure: the release is then not offered and
+the next check tries again. `info` goes into `staged.json` as `shell`.
+
+`stage_shell_only()` is the migration step of an install still on Tk: it downloads the shell of the release (any
+version, the current one included) when the **current** app accepts its interface, and touches neither `app/` nor
+`python/`. It returns the id, or `''` when there is nothing to do: no shell, a checkout, `tk`, an app that accepts
+nothing or not this interface, an id in `failed.txt`, or the shell is already the current one. The first two refusals
+that repeat on every check are logged once per reason.
+
+### `_once()`
+
+Lines that a check would repeat (a refusal that does not change, a failure with the same reason) are written once per
+session per key, and at most `LOG_ONCE` keys are kept, so the log stays bounded when the feed stays broken. Reasons
+are cut at `LOG_REASON` characters.
+
 ### `prerelease()`
 
 True for a GitHub pre-release or a version with a pre-release tag (`0.5.0-rc1`): only the Preview channel installs it.
 
 ### `stage()`
 
-Downloads, checks and unpacks a release into `app/<version>`, with the Python it brings in `python.staged` there,
-without switching to it; `staged.json`, written last, marks it complete. Earlier staged releases it supersedes are
-removed. Returns the folder.
+Downloads, checks and unpacks a release into `app/<version>`, with the Python it brings in `python.staged` there and
+its shell in `shell/<id>` (`stage_shell()`), without switching to it; `staged.json`, written last, marks it complete.
+Earlier staged releases it supersedes are removed. Returns the folder. A shell that cannot be staged fails the whole
+staging: the app is not offered. It writes
+`update: staged <version> app=ok runtime=same|ok shell=<id>|same|none|skipped`.
 
 ### `staged_info()`
 
-What `staged.json` says about `app/<ver>` (`{'version', 'runtime', 'prerelease', 'notes'}`) when `stage()` finished it
-and it is still whole (its launcher, its `VERSION`, the Python it needs), else `None`.
+What `staged.json` says about `app/<ver>` (`{'version', 'runtime', 'prerelease', 'notes', 'shell'}`, `shell` being
+`{'id', 'interface'}` or `None`) when `stage()` finished it and it is still whole (its launcher, its `VERSION`, the
+Python it needs, and the shell it names: `shell/<id>` complete for that interface), else `None`.
 
 ### `staged()`
 
@@ -4453,7 +4536,16 @@ Back to the version of `previous.txt`; false when there is none to go back to.
 ### `prune()`
 
 Removes every app version but the current and the previous one and a staged release newer than the current one
-(`_waiting()`), and stale downloads (`.part`, `.zip` and `.of` files).
+(`_waiting()`), and stale downloads (`.part`, `.zip`, `.gz` and `.of` files). `prune_shells()` does the same for
+`shell/`.
+
+### `prune_shells()`
+
+Keeps `shell/current.txt`, `previous.txt`, the shell a waiting staged release names (`_waiting()`) and, besides those,
+the newest complete shell that is not in `failed.txt` (the candidate `stage_shell_only()` downloaded and nothing
+points at yet, ordered by the folder's modification time). Every other folder goes: older candidates, failed ones,
+`<id>.part` and folders that are not complete. On Windows an executable in use makes `rmtree` fail and the folder
+stays for the next prune. The pointer files stay.
 
 It leaves the Python an update replaced: `python.old` on Linux (`install_staged()`), `python.old-<n>` on Windows
 (`launcher/native/nx2saria.c` `swap_python()`). On Linux the installed wrapper puts `python.old` back when the new

@@ -593,6 +593,8 @@ class UpdateDownloadJob(Job):
         else:
             folder = updater.stage_app(layout, self.release, progress=prog, cancel=self.cancelled,
                                        version=self.ctx.version, log=self.log)
+            updater.stage_shell(layout, self.release, progress=prog, cancel=self.cancelled,
+                                version=self.ctx.version, log=self.log, app_folder=folder)
             if updater.runtime_needed(layout, self.release):
                 updater.stage_runtime(layout, self.release, progress=prog, cancel=self.cancelled,
                                       version=self.ctx.version, log=self.log)

@@ -2230,6 +2230,38 @@ What it covers, in the order of the file:
   object, and the file's size and sha256 checked like the app's. `PreviousRelease` is the earlier parsing (it reads
   `app`, `runtime` and nothing else) and reads a manifest with a shell, also a broken one, as it did before. A URL feed
   offers the shell file beside the manifest. The update check's `shell=` text (`worker.shell_note()`).
+- `ShellStageTest`: staging the Electron shell with the update (`updater.stage_shell()`, `stage_shell_only()`,
+  `safe_extract_tar()`, `prune_shells()`), from the local server through a URL feed on an installed layout. `publish()`
+  writes a fake shell, a zip or a tar.gz that `shell_members()` and `write_shell()` build member by member (name, data,
+  mode, and for a tar a kind: directory, link, hard link, device, pipe), and the manifest entry for it; `feed.running_platform`
+  and `running_arch` are patched so the Linux host can take a Windows entry.
+  - Downloaded only for a new id, in each format: the folder holds the archive's files with their modes (`chrome-sandbox`
+    stays `0755`), `staged.json` names `{id, interface}`, nothing stays in `data/downloads`, the log has the two
+    `update:` lines; with the id in `shell/current.txt` the next release downloads nothing and logs `shell=same`; a new
+    id downloads again and both folders stay. A feed without a shell stages as before (`shell=none`, no `shell/`
+    folder). `launcher-ui.json` saying `tk` and a checkout download none (`shell=skipped`).
+  - A sha256 mismatch leaves no `.part`, no folder and no archive, and the release is not offered; through
+    `jobs.BackgroundUpdate` it ends `failed` and the next check stages it once the file is right; `UpdateDownloadJob`
+    fails before switching and leaves no `python.next`.
+  - Every hostile tar is refused before a byte is written (`safe_extract_tar()` leaves an empty folder): a link out of the
+    shell, an absolute link, absolute and `..` names, a device, a pipe, setuid and setgid, a hard link, a file or link
+    through a link, a link that a later link redirects, a repeated name and a link loop. Links inside the shell and
+    `0600`/`0755` files are kept. A tar that does not fit the disk is refused. Through `stage()` such a shell leaves
+    no `.part` and logs its failure once however many checks repeat it.
+  - A shell that disagrees with its manifest entry (interface, Electron, platform, arch, a `shell.json` that is
+    missing, not JSON, not an object or says `true`, an `interface.txt` that differs or is missing) is refused and
+    leaves nothing. An app whose `shell-accepts.txt` lacks the interface cannot stage it.
+  - `staged_info()` is incomplete when `shell/<id>` is gone, when `interface.txt` or `shell.json` changed, and for a
+    `shell` that is not `{id, interface}` (a boolean, a string, an id that climbs out of `shell/`, upper case).
+  - `prune()` keeps the current, the previous, a waiting release's shell and the newest candidate; it removes older
+    candidates, failed shells, `.part` folders, incomplete folders and `.gz` downloads, and the waiting release's
+    shell only while `staged.json` still names it.
+  - `stage_shell_only()` downloads the shell of a release without touching `app/`, `python/` or the app archive, once;
+    nothing for an app that accepts other interfaces or none (one log line per different accept list), for an id in
+    `failed.txt`, a shell that is already current, a feed without a shell or `tk`; a shell for another platform
+    raises.
+  - The free-space check asks for the download plus 2.3 times its size: refused just under it with the
+    `no room for the Electron shell` text before any request, passing above it.
 - `BackgroundUpdateTest`: an update fetched while the launcher runs (`updater.stage`, `jobs.StageJob`,
   `jobs.BackgroundUpdate`): staged beside the running version without switching to it, and installed only when the
   game is not running, by itself only with Install Updates Automatically on. The releases come from the local server
@@ -6717,6 +6749,12 @@ inspection available and prevents a retry at successive pulses. The Linux window
 an installed root with automatic checks enabled, sees the notice and opens the existing
 release notes without fetching again. Other synthetic windows disable automatic checks in
 their scratch settings to avoid reaching the public feed.
+
+The shell worker tests: a check against a loopback feed whose manifest carries a shell
+requests only the manifest, logs the shell's id, Electron version and interface, and leaves
+no `shell/` folder, shell download or staged app. A waiting update that `staged.json` ties to
+a shell is reported by `inspect` only while `shell/<id>` is complete for that interface: not
+without the folder, not with another `interface.txt`.
 
 The first-run preference case switches the channel and update check, rejects an invalid
 channel and keeps existing fields including telemetry and an unrelated key. On Windows

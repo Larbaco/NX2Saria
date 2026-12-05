@@ -93,6 +93,7 @@ class Layout:
             self.root = self.app / 'build' / 'launcher-dev'
         self.apps = self.root / 'app'
         self.python = self.root / 'python'
+        self.shell = self.root / 'shell'
         self.stub = self.root / 'NX2Saria.exe'
         legacy_stub = self.root / 'NX2navi.exe'
         if not self.stub.is_file() and legacy_stub.is_file():

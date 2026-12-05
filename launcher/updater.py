@@ -1,13 +1,23 @@
 import json
 import os
+import re
 import shutil
+import tarfile
 import zipfile
 from pathlib import Path
 
-from . import net, versions
+from . import feed, net, versions
 
 STAGED = 'staged.json'
 STAGED_PYTHON = 'python.staged'
+SHELL_ACCEPTS = ('electron', 'shell-accepts.txt')
+SHELL_META = ('electron', 'platform', 'arch', 'interface')
+SHELL_UNPACKED_RATIO = 2.3
+SHELL_ID = re.compile(r'[0-9a-f]{16}')
+UI_FILE = 'launcher-ui.json'
+LOG_REASON = 200
+LOG_ONCE = 64
+_logged = set()
 
 
 class UpdateError(Exception):
@@ -69,6 +79,107 @@ def safe_extract(zip_path, dest):
                         target.chmod(mode)
 
 
+def _tar_name(label, member):
+    raw = member.name
+    parts = [p for p in raw.split('/') if p not in ('', '.')]
+    if raw.startswith('/') or '..' in parts or '\x00' in raw:
+        raise UpdateError(f'{label}: unsafe path {raw}')
+    return tuple(parts)
+
+
+def _tar_inside(symlinks, parts):
+    stack = []
+    todo = list(reversed(parts))
+    hops = 0
+    while todo:
+        part = todo.pop()
+        if part in ('', '.'):
+            continue
+        if part == '..':
+            if not stack:
+                return False
+            stack.pop()
+            continue
+        stack.append(part)
+        target = symlinks.get(tuple(stack))
+        if target is not None:
+            hops += 1
+            if hops > 40:
+                return False
+            stack.pop()
+            todo.extend(reversed(target))
+    return True
+
+
+def _tar_plan(label, members):
+    kinds, symlinks, plan = {}, {}, []
+    for m in members:
+        parts = _tar_name(label, m)
+        if not parts:
+            if m.isdir():
+                continue
+            raise UpdateError(f'{label}: unsafe path {m.name!r}')
+        if m.isdir():
+            kind = 'dir'
+        elif m.isreg():
+            kind = 'file'
+        elif m.issym():
+            kind = 'link'
+        elif m.islnk():
+            raise UpdateError(f'{label}: {m.name} is a hard link, which a shell does not use')
+        else:
+            raise UpdateError(f'{label}: {m.name} is a device, a pipe or another special file')
+        if m.mode & 0o6000:
+            raise UpdateError(f'{label}: {m.name} has the setuid or setgid bit')
+        if parts in kinds and not (kind == 'dir' and kinds[parts] == 'dir'):
+            raise UpdateError(f'{label}: {m.name} is in the archive twice')
+        kinds[parts] = kind
+        if kind == 'link':
+            target = m.linkname
+            if not target or target.startswith('/') or '\x00' in target:
+                raise UpdateError(f'{label}: {m.name} is a link to {target!r}, outside the shell')
+            symlinks[parts] = target.split('/')
+        plan.append((m, parts, kind))
+    for m, parts, kind in plan:
+        if any(kinds.get(parts[:i]) == 'link' for i in range(1, len(parts))):
+            raise UpdateError(f'{label}: {m.name} goes through a link')
+        if kind == 'link' and not _tar_inside(symlinks, list(parts[:-1]) + symlinks[parts]):
+            raise UpdateError(f'{label}: {m.name} is a link to {m.linkname}, outside the shell')
+    return plan
+
+
+def safe_extract_tar(tar_path, dest):
+    dest = Path(dest)
+    root = dest.resolve()
+    label = Path(tar_path).name
+    with tarfile.open(tar_path, 'r:gz') as t:
+        plan = _tar_plan(label, t.getmembers())
+        full = net.space_problem(dest, sum(m.size for m, _, kind in plan if kind == 'file'),
+                                 f'the files of {label}')
+        if full:
+            raise UpdateError(full)
+        for m, parts, kind in plan:
+            target = dest.joinpath(*parts)
+            real = Path(os.path.realpath(target.parent))
+            if real != root and root not in real.parents:
+                raise UpdateError(f'{label}: unsafe path {m.name}')
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if kind == 'dir':
+                target.mkdir(exist_ok=True)
+                target.chmod((m.mode & 0o777) | 0o700)
+            elif kind == 'file':
+                with t.extractfile(m) as src, open(target, 'wb') as out:
+                    shutil.copyfileobj(src, out)
+                target.chmod((m.mode & 0o777) | 0o600)
+            else:
+                os.symlink(m.linkname, target)
+        for m, parts, kind in plan:
+            if kind == 'link':
+                real = Path(os.path.realpath(dest.joinpath(*parts)))
+                if real != root and root not in real.parents:
+                    raise UpdateError(f'{label}: {m.name} is a link to {m.linkname}, outside the shell')
+
+
 def _fetch(release, key, layout, progress, cancel, version, log=None):
     url, headers, size, sha = release.asset(key)
     entry = release.manifest[key]
@@ -126,6 +237,170 @@ def stage_runtime(layout, release, progress=None, cancel=None, version='dev', de
     return True
 
 
+def _once(log, key, line):
+    if log and key not in _logged and len(_logged) < LOG_ONCE:
+        _logged.add(key)
+        log(line)
+
+
+def shell_current(layout):
+    return read_text(layout.shell / 'current.txt')
+
+
+def shell_previous(layout):
+    return read_text(layout.shell / 'previous.txt')
+
+
+def shell_failed(layout):
+    return set(read_text(layout.shell / 'failed.txt').split())
+
+
+def shell_interface(layout, shell_id):
+    if not isinstance(shell_id, str) or not SHELL_ID.fullmatch(shell_id):
+        return None
+    folder = layout.shell / shell_id
+    try:
+        meta = json.loads((folder / 'shell.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    text = read_text(folder / 'interface.txt')
+    if not isinstance(meta, dict) or not re.fullmatch(r'[0-9]{1,6}', text):
+        return None
+    return int(text)
+
+
+def shell_complete(layout, shell_id, interface=None):
+    found = shell_interface(layout, shell_id)
+    return found is not None and (interface is None or found == interface)
+
+
+def shell_accepts(app_folder):
+    try:
+        text = (Path(app_folder).joinpath(*SHELL_ACCEPTS)).read_text(encoding='utf-8')
+    except OSError:
+        return None
+    return {int(line) for line in map(str.strip, text.splitlines()) if re.fullmatch(r'[0-9]{1,6}', line)}
+
+
+def ui_is_tk(layout):
+    try:
+        data = json.loads((layout.data / UI_FILE).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and data.get('ui') == 'tk'
+
+
+def _release_shell(release):
+    try:
+        return release.shell()
+    except feed.FeedError as e:
+        raise UpdateError(str(e)) from e
+
+
+def _verify_shell(part, label, entry):
+    try:
+        meta = json.loads((part / 'shell.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError) as e:
+        raise UpdateError(f'{label} holds no readable shell.json') from e
+    if not isinstance(meta, dict):
+        raise UpdateError(f'{label}: shell.json is not an object')
+    for key in SHELL_META:
+        got = meta.get(key)
+        if got != entry[key] or isinstance(got, bool):
+            raise UpdateError(f'{label}: shell.json says {key} {got!r}, the manifest {entry[key]!r}')
+    if read_text(part / 'interface.txt') != str(entry['interface']):
+        raise UpdateError(f'{label}: interface.txt does not say interface {entry["interface"]}')
+
+
+def _shell_space(layout, entry):
+    have = 0
+    for f in (layout.downloads / entry['name'], layout.downloads / (entry['name'] + '.part')):
+        try:
+            have += f.stat().st_size
+        except OSError:
+            pass
+    need = max(0, entry['size'] - have) + int(entry['size'] * SHELL_UNPACKED_RATIO)
+    return net.space_problem(layout.root, need, 'the Electron shell')
+
+
+def _download_shell(layout, release, entry, progress, cancel, version, log):
+    shell_id = entry['id']
+    if shell_complete(layout, shell_id, entry['interface']):
+        return False
+    try:
+        full = _shell_space(layout, entry)
+        if full:
+            raise UpdateError(full)
+        archive = _fetch(release, 'shell', layout, progress, cancel, version, log)
+        layout.shell.mkdir(parents=True, exist_ok=True)
+        part = layout.shell / f'{shell_id}.part'
+        shutil.rmtree(part, ignore_errors=True)
+        part.mkdir()
+        try:
+            (safe_extract if entry['format'] == 'zip' else safe_extract_tar)(archive, part)
+            _verify_shell(part, archive.name, entry)
+            final = layout.shell / shell_id
+            shutil.rmtree(final, ignore_errors=True)
+            os.replace(part, final)
+            os.utime(final)
+        except BaseException:
+            shutil.rmtree(part, ignore_errors=True)
+            raise
+    except net.Cancelled:
+        raise
+    except (OSError, tarfile.TarError, zipfile.BadZipFile, EOFError, net.DownloadError, UpdateError) as e:
+        reason = ' '.join(str(e).split())[:LOG_REASON]
+        _once(log, ('shell failed', shell_id, reason), f'update: shell {shell_id} failed: {reason}')
+        if isinstance(e, (tarfile.TarError, zipfile.BadZipFile, EOFError)):
+            raise UpdateError(f'{entry["name"]} is not a usable archive: {reason}') from e
+        raise
+    archive.unlink(missing_ok=True)
+    if log:
+        log(f'update: shell {shell_id} downloaded {entry["size"]} B sha256 ok')
+    return True
+
+
+def stage_shell(layout, release, progress=None, cancel=None, version='dev', log=None, app_folder=None):
+    if layout.dev:
+        return None, 'none'
+    if ui_is_tk(layout):
+        return None, 'skipped'
+    entry = _release_shell(release)
+    if entry is None:
+        return None, 'none'
+    accepts = shell_accepts(app_folder) if app_folder else None
+    if accepts is not None and entry['interface'] not in accepts:
+        raise UpdateError(f'the {versions.display(release.version)} app does not accept shell interface '
+                          f'{entry["interface"]}')
+    shell_id = entry['id']
+    same = shell_id == shell_current(layout) and shell_complete(layout, shell_id, entry['interface'])
+    if not same:
+        _download_shell(layout, release, entry, progress, cancel, version, log)
+    return {'id': shell_id, 'interface': entry['interface']}, 'same' if same else shell_id
+
+
+def stage_shell_only(layout, release, progress=None, cancel=None, version='dev', log=None):
+    if layout.dev or ui_is_tk(layout):
+        return ''
+    entry = _release_shell(release)
+    if entry is None:
+        return ''
+    shell_id = entry['id']
+    accepts = shell_accepts(layout.apps / current(layout))
+    if accepts is None or entry['interface'] not in accepts:
+        _once(log, ('shell not accepted', shell_id, tuple(sorted(accepts or ()))),
+              f'update: shell {shell_id} not staged: the app accepts interfaces '
+              f'{",".join(map(str, sorted(accepts))) if accepts else "none"}, not {entry["interface"]}')
+        return ''
+    if shell_id in shell_failed(layout):
+        _once(log, ('shell refused', shell_id), f'update: shell {shell_id} not staged: it failed to start before')
+        return ''
+    if shell_id == shell_current(layout) and shell_complete(layout, shell_id, entry['interface']):
+        return ''
+    _download_shell(layout, release, entry, progress, cancel, version, log)
+    return shell_id
+
+
 def prerelease(release):
     try:
         return bool(release.prerelease) or versions.parse(release.version)[1] != (1,)
@@ -141,8 +416,12 @@ def stage(layout, release, progress=None, cancel=None, version='dev', log=None):
         stage_runtime(layout, release, progress=progress, cancel=cancel, version=version,
                       dest=folder / STAGED_PYTHON, log=log)
         runtime = release.manifest['runtime']['id']
+    shell, shell_note = stage_shell(layout, release, progress=progress, cancel=cancel, version=version, log=log,
+                                    app_folder=folder)
     write_text(folder / STAGED, json.dumps({'version': ver, 'runtime': runtime, 'prerelease': prerelease(release),
-                                            'notes': release.notes}))
+                                            'notes': release.notes, 'shell': shell}))
+    if log:
+        log(f'update: staged {ver} app=ok runtime={"ok" if runtime else "same"} shell={shell_note}')
     keep = {ver, current(layout), previous(layout)}
     for d in layout.apps.iterdir():
         if (d.is_dir() and d.name not in keep and (d / STAGED).is_file()
@@ -164,6 +443,11 @@ def staged_info(layout, ver):
     rt = m.get('runtime') or ''
     if rt and rt != runtime_id(layout) and read_text(folder / STAGED_PYTHON / 'runtime-id.txt') != rt:
         return None
+    shell = m.get('shell')
+    if shell is not None:
+        iface = shell.get('interface') if isinstance(shell, dict) else None
+        if not isinstance(iface, int) or isinstance(iface, bool) or not shell_complete(layout, shell.get('id'), iface):
+            return None
     return m
 
 
@@ -249,10 +533,32 @@ def prune(layout):
         for d in layout.apps.iterdir():
             if d.is_dir() and d.name not in keep and not _waiting(layout, d.name, now):
                 shutil.rmtree(d, ignore_errors=True)
+    prune_shells(layout, now)
     if layout.downloads.is_dir():
         for f in layout.downloads.iterdir():
-            if f.suffix in ('.part', '.zip', net.PART_OF):
+            if f.suffix in ('.part', '.zip', '.gz', net.PART_OF):
                 f.unlink(missing_ok=True)
+
+
+def prune_shells(layout, now=None):
+    if not layout.shell.is_dir():
+        return
+    now = current(layout) if now is None else now
+    keep = {shell_current(layout), shell_previous(layout)}
+    if layout.apps.is_dir():
+        for d in layout.apps.iterdir():
+            if d.is_dir() and _waiting(layout, d.name, now):
+                shell = (staged_info(layout, d.name) or {}).get('shell')
+                if shell:
+                    keep.add(shell['id'])
+    failed = shell_failed(layout)
+    candidates = [d for d in layout.shell.iterdir()
+                  if d.is_dir() and d.name not in keep | failed and shell_complete(layout, d.name)]
+    if candidates:
+        keep.add(max(candidates, key=lambda d: d.stat().st_mtime_ns).name)
+    for d in layout.shell.iterdir():
+        if d.is_dir() and d.name not in keep:
+            shutil.rmtree(d, ignore_errors=True)
 
 
 def _waiting(layout, name, now):

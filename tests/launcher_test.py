@@ -1674,6 +1674,451 @@ class BackgroundUpdateTest(Tmp):
         self.assertEqual(self.state(), ('0.4.0', '', []))
 
 
+def shell_members(interface=1, on='win32', drop=(), raw_meta=None, text=None, **meta):
+    info = {'electron': '45.4.1', 'platform': on, 'arch': 'x64', 'interface': interface}
+    info.update(meta)
+    members = [('shell.json', (raw_meta if raw_meta is not None else json.dumps(info)).encode(), 0o644),
+               ('interface.txt', (text if text is not None else f'{interface}\n').encode(), 0o644),
+               ('electron', b'binary', 0o755), ('chrome-sandbox', b'sandbox', 0o755),
+               ('locales/en-US.pak', b'pak', 0o644)]
+    return [m for m in members if m[0] not in drop]
+
+
+def write_shell(path, members):
+    path = Path(path)
+    if path.name.endswith('.zip'):
+        with zipfile.ZipFile(path, 'w') as z:
+            for name, data, mode, *_ in members:
+                info = zipfile.ZipInfo(name)
+                info.external_attr = mode << 16
+                z.writestr(info, data)
+        return path
+    kinds = {'dir': tarfile.DIRTYPE, 'link': tarfile.SYMTYPE, 'hard': tarfile.LNKTYPE, 'dev': tarfile.CHRTYPE,
+             'fifo': tarfile.FIFOTYPE}
+    with tarfile.open(path, 'w:gz') as t:
+        for name, data, mode, *rest in members:
+            info = tarfile.TarInfo(name)
+            info.mode = mode
+            kind = rest[0] if rest else 'file'
+            if kind == 'file':
+                info.size = len(data)
+                t.addfile(info, io.BytesIO(data))
+                continue
+            info.type = kinds[kind]
+            info.linkname = rest[1] if len(rest) > 1 else ''
+            t.addfile(info)
+    return path
+
+
+class ShellStageTest(Tmp):
+    KINDS = (('win32', 'zip'), ('linux', 'tar.gz'))
+
+    def setUp(self):
+        super().setUp()
+        self.srv = Server(self.tmp)
+        self.addCleanup(self.srv.close)
+        self.layout = BackgroundUpdateTest.installed(self, '0.4.0')
+        self.lines = []
+        self.on = 'win32'
+        for name, value in (('running_platform', lambda: self.on), ('running_arch', lambda: 'x64')):
+            patch = mock.patch.object(feed, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        updater._logged.clear()
+
+    def publish(self, ver, members=None, with_shell=True, rev=1, interface=1, app_extra=None, on=None):
+        on = on or self.on
+        fmt = 'zip' if on == 'win32' else 'tar.gz'
+        z = make_app_zip(self.tmp, ver, extra=app_extra)
+        m = manifest_for(z, ver)
+        if with_shell:
+            archive = write_shell(self.tmp / f'NX2Saria-shell-{on}-x64-electron45.4.1-r{rev}.{fmt}',
+                                  members if members is not None else shell_members(interface, on))
+            digest = sha(archive.read_bytes())
+            m['shell'] = shell_entry(on, name=archive.name, size=archive.stat().st_size, sha256=digest,
+                                     id=digest[:16], interface=interface)
+        (self.tmp / f'm-{ver}.json').write_text(json.dumps(m))
+        return feed.latest({'type': 'url', 'url': self.srv.url + f'm-{ver}.json'})
+
+    def hits(self, name):
+        return sum(1 for path, _ in self.srv.hits if path == '/' + name)
+
+    def stage(self, rel):
+        return updater.stage(self.layout, rel, log=self.lines.append)
+
+    def staged_shell(self, ver):
+        return json.loads((self.layout.apps / ver / updater.STAGED).read_text(encoding='utf-8'))['shell']
+
+    def fake_shell(self, sid, age=0):
+        folder = self.layout.shell / sid
+        folder.mkdir(parents=True)
+        (folder / 'shell.json').write_text('{}')
+        (folder / 'interface.txt').write_text('1\n')
+        then = time.time() - age
+        os.utime(folder, (then, then))
+
+    def accept(self, *interfaces):
+        path = self.layout.app / 'electron' / 'shell-accepts.txt'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(''.join(f'{i}\n' for i in interfaces))
+
+    def check_a_new_shell(self, on):
+        self.on = on
+        rel = self.publish('0.5.0')
+        entry = rel.shell()
+        sid = entry['id']
+        folder = self.stage(rel)
+        shell = self.layout.shell / sid
+        self.assertEqual(sorted(p.name for p in shell.iterdir()),
+                         ['chrome-sandbox', 'electron', 'interface.txt', 'locales', 'shell.json'])
+        self.assertEqual(self.staged_shell('0.5.0'), {'id': sid, 'interface': 1})
+        self.assertEqual(self.hits(entry['name']), 1)
+        self.assertEqual([p.name for p in self.layout.shell.iterdir()], [sid])
+        self.assertEqual(list(self.layout.downloads.iterdir()), [])
+        self.assertEqual(updater.staged(self.layout)['version'], '0.5.0')
+        self.assertTrue(folder.is_dir())
+        if os.name != 'nt':
+            for name in ('electron', 'chrome-sandbox'):
+                self.assertEqual(stat.S_IMODE((shell / name).stat().st_mode), 0o755)
+        self.assertIn(f'update: shell {sid} downloaded {entry["size"]} B sha256 ok', self.lines)
+        self.assertIn(f'update: staged 0.5.0 app=ok runtime=same shell={sid}', self.lines)
+        self.assertEqual(updater.shell_interface(self.layout, sid), 1)
+        (self.layout.shell / 'current.txt').write_text(sid + '\n')
+        self.stage(self.publish('0.6.0'))
+        self.assertEqual(self.hits(entry['name']), 1)
+        self.assertEqual(self.staged_shell('0.6.0'), {'id': sid, 'interface': 1})
+        self.assertIn(f'update: staged 0.6.0 app=ok runtime=same shell=same', self.lines)
+        self.assertEqual(len([line for line in self.lines if 'downloaded' in line]), 1)
+        newer = self.publish('0.7.0', members=shell_members(1, on) + [('extra.txt', b'x', 0o644)], rev=2)
+        self.stage(newer)
+        self.assertEqual(self.hits(newer.shell()['name']), 1)
+        self.assertEqual(self.staged_shell('0.7.0')['id'], newer.shell()['id'])
+        self.assertNotEqual(newer.shell()['id'], sid)
+        self.assertEqual(sorted(p.name for p in self.layout.shell.iterdir() if p.is_dir()),
+                         sorted([sid, newer.shell()['id']]))
+
+    def test_a_zip_shell_is_downloaded_only_when_its_id_is_new(self):
+        self.check_a_new_shell('win32')
+
+    def test_a_tar_shell_is_downloaded_only_when_its_id_is_new(self):
+        self.check_a_new_shell('linux')
+
+    def test_a_feed_without_a_shell_downloads_none(self):
+        self.stage(self.publish('0.5.0', with_shell=False))
+        self.assertFalse(self.layout.shell.exists())
+        self.assertIsNone(self.staged_shell('0.5.0'))
+        self.assertEqual(updater.staged(self.layout)['version'], '0.5.0')
+        self.assertIn('update: staged 0.5.0 app=ok runtime=same shell=none', self.lines)
+        self.assertFalse([line for line in self.lines if 'downloaded' in line])
+
+    def test_the_tk_choice_and_a_checkout_stage_no_shell(self):
+        (self.layout.data / updater.UI_FILE).write_text('{"ui": "tk"}')
+        rel = self.publish('0.5.0')
+        self.stage(rel)
+        self.assertEqual(self.hits(rel.shell()['name']), 0)
+        self.assertIsNone(self.staged_shell('0.5.0'))
+        self.assertIn('update: staged 0.5.0 app=ok runtime=same shell=skipped', self.lines)
+        self.assertEqual(updater.stage_shell_only(self.layout, rel), '')
+        (self.layout.data / updater.UI_FILE).write_text('{"ui": "auto"}')
+        self.stage(rel)
+        self.assertEqual(self.hits(rel.shell()['name']), 1)
+        checkout = Layout(root=self.tmp / 'checkout', app=ROOT)
+        self.assertTrue(checkout.dev)
+        self.assertEqual(updater.stage_shell(checkout, rel), (None, 'none'))
+
+    def test_a_download_that_fails_its_sha256_leaves_nothing(self):
+        rel = self.publish('0.5.0')
+        entry = rel.shell()
+        archive = self.tmp / entry['name']
+        archive.write_bytes(b'x' * entry['size'])
+        with self.assertRaises(net.DownloadError):
+            self.stage(rel)
+        self.assertFalse(self.layout.shell.exists() and any(self.layout.shell.iterdir()))
+        self.assertEqual([p.name for p in self.layout.downloads.iterdir() if p.suffix != net.PART_OF], [])
+        self.assertFalse((self.layout.apps / '0.5.0' / updater.STAGED).exists())
+        self.assertIsNone(updater.staged(self.layout))
+        self.assertTrue(any(line.startswith(f'update: shell {entry["id"]} failed: ') for line in self.lines))
+        self.assertFalse([line for line in self.lines if line.startswith('update: staged')])
+
+    def test_a_shell_failure_means_the_update_is_not_offered_and_the_next_check_retries(self):
+        ctx = Context(self.layout)
+        self.addCleanup(lambda: ctx._file and ctx._file.close())
+        bg = jobs.BackgroundUpdate(ctx, lambda args: True)
+        rel = self.publish('0.5.0')
+        entry = rel.shell()
+        good = (self.tmp / entry['name']).read_bytes()
+        (self.tmp / entry['name']).write_bytes(b'x' * len(good))
+
+        def stage():
+            self.assertEqual(bg.poll(rel), 'started')
+            deadline = time.time() + 60
+            while bg.staging() and time.time() < deadline:
+                time.sleep(0.02)
+            return bg.poll(rel)
+
+        self.assertEqual(stage(), 'failed')
+        self.assertIsNone(bg.ready(rel))
+        self.assertIsNone(updater.staged(self.layout))
+        self.assertEqual(updater.current(self.layout), '0.4.0')
+        (self.tmp / entry['name']).write_bytes(good)
+        bg.checked()
+        self.assertEqual(stage(), 'staged')
+        self.assertEqual(bg.ready(rel)['version'], '0.5.0')
+        self.assertTrue(updater.shell_complete(self.layout, entry['id'], 1))
+        log = (self.layout.logs / 'launcher.log').read_text(encoding='utf-8')
+        self.assertIn(f'update: shell {entry["id"]} failed: ', log)
+        self.assertIn(f'update: shell {entry["id"]} downloaded {entry["size"]} B sha256 ok', log)
+        self.assertIn(f'update: staged 0.5.0 app=ok runtime=same shell={entry["id"]}', log)
+
+    def test_the_update_download_job_stages_the_shell_before_switching(self):
+        ctx = Context(self.layout)
+        self.addCleanup(lambda: ctx._file and ctx._file.close())
+        rel = self.publish('0.5.0')
+        job = jobs.UpdateDownloadJob(ctx, rel).run_inline()
+        self.assertEqual((job.result, job.after), ('ok', 'restart'))
+        self.assertTrue(updater.shell_complete(self.layout, rel.shell()['id'], 1))
+        self.assertEqual(updater.current(self.layout), '0.5.0')
+        broken = self.publish('0.6.0', members=shell_members(1, 'win32') + [('extra.txt', b'x', 0o644)], rev=2)
+        (self.tmp / broken.shell()['name']).write_bytes(b'x' * broken.shell()['size'])
+        job = jobs.UpdateDownloadJob(ctx, broken).run_inline()
+        self.assertEqual(job.result, 'failed')
+        self.assertEqual(updater.current(self.layout), '0.5.0')
+        self.assertFalse((self.layout.root / 'python.next').exists())
+
+    def hostile(self, members):
+        self.on = 'linux'
+        return self.publish('0.5.0', members=members)
+
+    def test_hostile_tar_shells_are_refused_before_anything_is_written(self):
+        cases = {
+            'symlink escape': [('lnk', b'', 0o777, 'link', '../../outside')],
+            'absolute link': [('lnk', b'', 0o777, 'link', '/etc')],
+            'absolute path': [('/tmp/nx2-abs', b'x', 0o644)],
+            'parent path': [('../evil', b'x', 0o644)],
+            'nested parent path': [('a/../../evil', b'x', 0o644)],
+            'device': [('dev', b'', 0o644, 'dev')],
+            'pipe': [('fifo', b'', 0o644, 'fifo')],
+            'setuid': [('chrome-sandbox', b'x', 0o4755)],
+            'setgid': [('electron', b'x', 0o2755)],
+            'hard link': [('f', b'x', 0o644), ('h', b'', 0o644, 'hard', 'f')],
+            'link through a link': [('d', b'', 0o755, 'dir'), ('d/up', b'', 0o777, 'link', '..'),
+                                    ('l', b'', 0o777, 'link', 'd/up/..')],
+            'a later link redirects an earlier one': [('l', b'', 0o777, 'link', 'a/..'),
+                                                      ('a', b'', 0o777, 'link', '.')],
+            'file through a link': [('s', b'', 0o777, 'link', 'sub'), ('s/x', b'x', 0o644)],
+            'twice': [('f', b'a', 0o644), ('f', b'b', 0o644)],
+            'loop': [('a', b'', 0o777, 'link', 'b'), ('b', b'', 0o777, 'link', 'a')],
+        }
+        for label, members in cases.items():
+            with self.subTest(label):
+                dest = self.tmp / 'out' / label.replace(' ', '-')
+                dest.mkdir(parents=True)
+                archive = write_shell(self.tmp / 'hostile.tar.gz', members)
+                with self.assertRaises(updater.UpdateError):
+                    updater.safe_extract_tar(archive, dest)
+                self.assertEqual(list(dest.rglob('*')), [])
+                self.assertFalse((self.tmp / 'evil').exists() or (self.tmp.parent / 'evil').exists())
+                self.assertFalse(Path('/tmp/nx2-abs').exists())
+
+    def test_links_inside_the_shell_and_the_normal_modes_are_kept(self):
+        members = [('d', b'', 0o755, 'dir'), ('d/real', b'x', 0o644), ('d/alias', b'', 0o777, 'link', 'real'),
+                   ('top', b'', 0o777, 'link', 'd/real'), ('d/up', b'', 0o777, 'link', '../d/real'),
+                   ('chrome-sandbox', b'x', 0o755), ('private', b'x', 0o600)]
+        dest = self.tmp / 'ok'
+        dest.mkdir()
+        updater.safe_extract_tar(write_shell(self.tmp / 'ok.tar.gz', members), dest)
+        self.assertEqual(os.readlink(dest / 'top'), 'd/real')
+        self.assertEqual((dest / 'top').read_bytes(), b'x')
+        self.assertEqual(stat.S_IMODE((dest / 'chrome-sandbox').stat().st_mode), 0o755)
+        self.assertEqual(stat.S_IMODE((dest / 'private').stat().st_mode), 0o600)
+
+    def test_a_tar_that_does_not_fit_the_disk_is_refused_before_unpacking(self):
+        dest = self.tmp / 'full'
+        dest.mkdir()
+        archive = write_shell(self.tmp / 'full.tar.gz', shell_members(1, 'linux'))
+        with mock.patch.object(net, 'free_bytes', return_value=1):
+            with self.assertRaisesRegex(updater.UpdateError, 'no room for the files of full.tar.gz'):
+                updater.safe_extract_tar(archive, dest)
+        self.assertEqual(list(dest.iterdir()), [])
+
+    def test_a_hostile_shell_leaves_no_part_and_no_offer(self):
+        rel = self.hostile([*shell_members(1, 'linux'), ('x/l', b'', 0o777, 'link', '../../..')])
+        sid = rel.shell()['id']
+        with self.assertRaises(updater.UpdateError):
+            self.stage(rel)
+        self.assertEqual([p.name for p in self.layout.shell.iterdir()], [])
+        self.assertIsNone(updater.staged(self.layout))
+        self.assertTrue(any(line.startswith(f'update: shell {sid} failed: ') and 'outside the shell' in line
+                            for line in self.lines))
+        for _ in range(3):
+            with self.assertRaises(updater.UpdateError):
+                self.stage(rel)
+        self.assertEqual(len([line for line in self.lines if line.startswith(f'update: shell {sid} failed')]), 1)
+
+    def test_a_shell_that_disagrees_with_the_manifest_is_refused(self):
+        self.on = 'linux'
+        cases = {
+            'interface': shell_members(2, 'linux'),
+            'electron': shell_members(1, 'linux', electron='45.4.2'),
+            'platform': shell_members(1, 'win32'),
+            'arch': shell_members(1, 'linux', arch='arm64'),
+            'no shell.json': shell_members(1, 'linux', drop=('shell.json',)),
+            'not an object': shell_members(1, 'linux', raw_meta='[]'),
+            'not json': shell_members(1, 'linux', raw_meta='{'),
+            'boolean interface': shell_members(1, 'linux', raw_meta='{"electron": "45.4.1", "platform": "linux", "arch": "x64", "interface": true}'),
+            'interface.txt': shell_members(1, 'linux', text='2\n'),
+            'no interface.txt': shell_members(1, 'linux', drop=('interface.txt',)),
+        }
+        for rev, (label, members) in enumerate(cases.items(), 1):
+            with self.subTest(label):
+                rel = self.publish(f'0.5.{rev}', members=members, rev=rev)
+                with self.assertRaises(updater.UpdateError):
+                    self.stage(rel)
+                self.assertEqual([p.name for p in self.layout.shell.iterdir()], [])
+                self.assertIsNone(updater.staged(self.layout))
+
+    def test_a_staged_release_is_incomplete_without_its_shell(self):
+        rel = self.publish('0.5.0')
+        sid = rel.shell()['id']
+        self.stage(rel)
+        self.assertIsNotNone(updater.staged_info(self.layout, '0.5.0'))
+        shell = self.layout.shell / sid
+        moved = self.tmp / 'moved'
+        shutil.move(shell, moved)
+        self.assertIsNone(updater.staged_info(self.layout, '0.5.0'))
+        self.assertIsNone(updater.staged(self.layout))
+        with self.assertRaises(updater.UpdateError):
+            updater.install_staged(self.layout, '0.5.0')
+        shutil.move(moved, shell)
+        self.assertIsNotNone(updater.staged(self.layout))
+        (shell / 'interface.txt').write_text('2\n')
+        self.assertIsNone(updater.staged_info(self.layout, '0.5.0'))
+        (shell / 'interface.txt').write_text('1\n')
+        (shell / 'shell.json').unlink()
+        self.assertIsNone(updater.staged_info(self.layout, '0.5.0'))
+        (shell / 'shell.json').write_text('{}')
+        self.assertIsNotNone(updater.staged_info(self.layout, '0.5.0'))
+        path = self.layout.apps / '0.5.0' / updater.STAGED
+        info = json.loads(path.read_text())
+        for bad in ('x', [], {'id': sid}, {'interface': 1}, {'id': sid, 'interface': True},
+                    {'id': sid, 'interface': '1'}, {'id': '../' + sid[3:], 'interface': 1},
+                    {'id': sid.upper(), 'interface': 1}, {'id': 5, 'interface': 1}):
+            with self.subTest(bad=bad):
+                path.write_text(json.dumps({**info, 'shell': bad}))
+                self.assertIsNone(updater.staged_info(self.layout, '0.5.0'))
+        path.write_text(json.dumps({k: v for k, v in info.items() if k != 'shell'}))
+        self.assertIsNotNone(updater.staged_info(self.layout, '0.5.0'))
+
+    def test_prune_keeps_the_current_the_previous_a_staged_and_the_newest_candidate_shell(self):
+        a, b, c, d, e, f, g = (ch * 16 for ch in 'abcdefg')
+        for sid, age in ((a, 500), (b, 400), (c, 300), (d, 10), (e, 100), (f, 1)):
+            self.fake_shell(sid, age)
+        (self.layout.shell / 'current.txt').write_text(a + '\n')
+        (self.layout.shell / 'previous.txt').write_text(b + '\n')
+        (self.layout.shell / 'failed.txt').write_text(f + '\n')
+        (self.layout.shell / (g + '.part')).mkdir()
+        (self.layout.shell / ('0' * 16)).mkdir()
+        waiting = self.layout.apps / '0.5.0'
+        (waiting / 'launcher').mkdir(parents=True)
+        (waiting / 'launcher' / 'start.pyw').write_text('')
+        (waiting / 'VERSION').write_text('0.5.0\n')
+        (waiting / updater.STAGED).write_text(json.dumps({'version': '0.5.0', 'runtime': '', 'shell': {'id': c, 'interface': 1}}))
+        (self.layout.downloads / 'NX2Saria-shell.tar.gz').write_bytes(b'x')
+        updater.prune(self.layout)
+        self.assertEqual(sorted(p.name for p in self.layout.shell.iterdir()),
+                         sorted([a, b, c, d, 'current.txt', 'previous.txt', 'failed.txt']))
+        self.assertTrue(waiting.is_dir())
+        self.assertEqual(list(self.layout.downloads.iterdir()), [])
+        (waiting / updater.STAGED).write_text(json.dumps({'version': '0.5.0', 'runtime': '', 'shell': None}))
+        updater.prune(self.layout)
+        self.assertEqual(sorted(p.name for p in self.layout.shell.iterdir() if p.is_dir()), sorted([a, b, d]))
+        updater.prune(self.layout)
+        self.assertEqual(sorted(p.name for p in self.layout.shell.iterdir() if p.is_dir()), sorted([a, b, d]))
+
+    def test_the_shell_alone_is_staged_without_touching_the_app_or_python(self):
+        self.on = 'linux'
+        self.accept(1, 2)
+        (self.layout.python / 'bin').mkdir(parents=True)
+
+        def tree():
+            return {str(p.relative_to(self.layout.root)): p.read_bytes()
+                    for top in (self.layout.apps, self.layout.python) for p in top.rglob('*') if p.is_file()}
+
+        rel = self.publish('0.5.0', members=shell_members(2, 'linux'), interface=2)
+        before = tree()
+        sid = rel.shell()['id']
+        self.assertEqual(updater.stage_shell_only(self.layout, rel, log=self.lines.append), sid)
+        self.assertTrue(updater.shell_complete(self.layout, sid, 2))
+        self.assertEqual(tree(), before)
+        self.assertEqual(self.hits(rel.manifest['app']['name']), 0)
+        self.assertFalse((self.layout.apps / '0.5.0').exists())
+        self.assertFalse((self.layout.root / 'python.next').exists())
+        self.assertEqual(updater.current(self.layout), '0.4.0')
+        self.assertEqual(self.hits(rel.shell()['name']), 1)
+        self.assertIn(f'update: shell {sid} downloaded {rel.shell()["size"]} B sha256 ok', self.lines)
+        self.assertEqual(updater.stage_shell_only(self.layout, rel, log=self.lines.append), sid)
+        self.assertEqual(self.hits(rel.shell()['name']), 1)
+        (self.layout.shell / 'current.txt').write_text(sid + '\n')
+        self.assertEqual(updater.stage_shell_only(self.layout, rel, log=self.lines.append), '')
+        self.assertEqual(self.hits(rel.shell()['name']), 1)
+        self.assertEqual(updater.stage_shell_only(self.layout, self.publish('0.5.1', with_shell=False)), '')
+
+    def test_the_shell_alone_waits_for_an_app_that_accepts_it(self):
+        self.on = 'linux'
+        rel = self.publish('0.5.0')
+        sid = rel.shell()['id']
+        name = rel.shell()['name']
+        self.assertEqual(updater.stage_shell_only(self.layout, rel, log=self.lines.append), '')
+        self.accept(2, 3)
+        for _ in range(3):
+            self.assertEqual(updater.stage_shell_only(self.layout, rel, log=self.lines.append), '')
+        self.assertEqual(self.hits(name), 0)
+        self.assertEqual(len([line for line in self.lines if line.startswith(f'update: shell {sid} not staged: the app')]), 2)
+        self.assertIn(f'update: shell {sid} not staged: the app accepts interfaces 2,3, not 1', self.lines)
+        self.accept()
+        self.assertEqual(updater.stage_shell_only(self.layout, rel), '')
+        self.accept(1)
+        (self.layout.shell).mkdir(parents=True, exist_ok=True)
+        (self.layout.shell / 'failed.txt').write_text(f'{sid}\n')
+        self.assertEqual(updater.stage_shell_only(self.layout, rel, log=self.lines.append), '')
+        self.assertIn(f'update: shell {sid} not staged: it failed to start before', self.lines)
+        (self.layout.shell / 'failed.txt').write_text('')
+        self.assertEqual(updater.stage_shell_only(self.layout, rel), sid)
+        self.assertEqual(self.hits(name), 1)
+        wrong = self.publish('0.5.1', on='win32')
+        with self.assertRaises(updater.UpdateError):
+            updater.stage_shell_only(self.layout, wrong)
+
+    def test_a_staged_app_must_accept_its_shell(self):
+        self.on = 'linux'
+        refused = self.publish('0.5.0', app_extra={'electron/shell-accepts.txt': '2\n'})
+        with self.assertRaisesRegex(updater.UpdateError, 'does not accept shell interface 1'):
+            self.stage(refused)
+        self.assertEqual(self.hits(refused.shell()['name']), 0)
+        self.assertIsNone(updater.staged(self.layout))
+        accepted = self.publish('0.5.1', app_extra={'electron/shell-accepts.txt': '1\n2\n'})
+        self.stage(accepted)
+        self.assertEqual(updater.staged(self.layout)['version'], '0.5.1')
+
+    def test_the_free_space_check_uses_the_download_and_the_unpacked_size(self):
+        self.on = 'linux'
+        rel = self.publish('0.5.0')
+        entry = rel.shell()
+        size = entry['size']
+        short = net.SPACE_MARGIN + int(size * 2)
+        with mock.patch.object(net, 'free_bytes', return_value=short):
+            with self.assertRaisesRegex(updater.UpdateError, 'no room for the Electron shell'):
+                updater.stage_shell(self.layout, rel, log=self.lines.append)
+        self.assertEqual(self.hits(entry['name']), 0)
+        self.assertFalse(self.layout.shell.exists())
+        self.assertTrue(any(line.startswith(f'update: shell {entry["id"]} failed: there is no room') for line in self.lines))
+        enough = net.SPACE_MARGIN + int(size * 3.4)
+        with mock.patch.object(net, 'free_bytes', return_value=enough):
+            info, note = updater.stage_shell(self.layout, rel, log=self.lines.append)
+        self.assertEqual((info, note), ({'id': entry['id'], 'interface': 1}, entry['id']))
+        self.assertTrue(updater.shell_complete(self.layout, entry['id']))
+
+
 def sarc(files):
     names = b''
     offs = []
