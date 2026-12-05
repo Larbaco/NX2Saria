@@ -1,0 +1,494 @@
+import dataclasses
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from launcher import activation  # noqa: E402
+from launcher.paths import Layout  # noqa: E402
+
+CASES = json.loads((ROOT / 'tests' / 'activation_selection.json').read_text(encoding='utf-8'))
+OLD_APP, NEW_APP = '0.30.0', '0.31.0'
+OLD_SHELL, NEW_SHELL = '0123456789abcdef', 'fedcba9876543210'
+NONCE = 'a' * 32
+
+
+def journal(**change):
+    return activation.Journal(**{'state': 'applied', 'from_app': OLD_APP, 'to_app': NEW_APP, 'from_shell': OLD_SHELL,
+                                 'to_shell': NEW_SHELL, 'python': 'python.old-7', 'nonce': NONCE,
+                                 'from_ui': 'electron', **change})
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.layout = Layout(root=self.root, app=self.root / 'app' / OLD_APP)
+        self.lines = []
+        self.log = self.lines.append
+
+    def put(self, rel, text=''):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode('utf-8'))
+        return path
+
+    def read(self, rel):
+        path = self.root / rel
+        return path.read_text(encoding='utf-8') if path.is_file() else None
+
+    def app(self, version, accepts='1\n'):
+        self.put(f'app/{version}/launcher/start.pyw')
+        if accepts is not None:
+            self.put(f'app/{version}/electron/shell-accepts.txt', accepts)
+
+    def shell(self, shell_id, interface='1\n'):
+        self.put(f'shell/{shell_id}/interface.txt', interface)
+
+    def installed(self, python='python.old-7'):
+        self.app(OLD_APP)
+        self.app(NEW_APP)
+        self.shell(OLD_SHELL)
+        self.shell(NEW_SHELL)
+        self.put('app/current.txt', f'{NEW_APP}\n')
+        self.put('app/previous.txt', f'{OLD_APP}\n')
+        self.put('shell/current.txt', f'{NEW_SHELL}\n')
+        self.put('shell/previous.txt', f'{OLD_SHELL}\n')
+        if python in ('same', 'next'):
+            self.put('python/id', 'old')
+            if python == 'next':
+                self.put('python.next/id', 'new')
+        else:
+            self.put('python/id', 'new')
+            self.put(f'{python}/id', 'old')
+
+    def state(self):
+        return {rel: self.read(rel) for rel in ('app/current.txt', 'app/previous.txt', 'shell/current.txt',
+                                                 'shell/previous.txt', 'shell/failed.txt', 'python/id',
+                                                 'data/update-trial.txt')} | {'next': (self.root / 'python.next').exists()}
+
+    def reverted(self, failed=f'{NEW_SHELL}\n'):
+        return {'app/current.txt': f'{OLD_APP}\n', 'app/previous.txt': None, 'shell/current.txt': f'{OLD_SHELL}\n',
+                'shell/previous.txt': None, 'shell/failed.txt': failed, 'python/id': 'old',
+                'data/update-trial.txt': None, 'next': False}
+
+
+class SelectionTest(Base):
+    def test_table(self):
+        for case in CASES:
+            with self.subTest(case['name']):
+                accepts = None if case['accepts'] is None else tuple(case['accepts'])
+                got = activation.select_ui(case['argv'], case['ui'], case['shell'], case['interface'], accepts,
+                                           tuple(case['failed']))
+                self.assertEqual((got.ui, got.reason, list(got.args)), (case['want'], case['reason'], case['args']))
+
+    def test_table_from_disk(self):
+        for number, case in enumerate(CASES):
+            if case['ui'] not in activation.UI_VALUES:
+                continue
+            with self.subTest(case['name']):
+                layout = Layout(root=self.root / str(number), app=self.root / str(number) / 'app' / OLD_APP)
+                base = f'{number}/'
+                self.put(base + 'data/launcher-ui.json', json.dumps({'ui': case['ui']}))
+                if case['shell']:
+                    self.put(base + 'shell/current.txt', case['shell'] + '\n')
+                    self.put(base + f'shell/{case["shell"]}/interface.txt', f'{case["interface"]}\n')
+                if case['accepts'] is not None:
+                    self.put(base + f'app/{OLD_APP}/electron/shell-accepts.txt',
+                             ''.join(f'{i}\n' for i in case['accepts']))
+                self.put(base + 'shell/failed.txt', ''.join(f'{i}\n' for i in case['failed']))
+                got = activation.choose(layout, case['argv'], OLD_APP, self.log)
+                self.assertEqual((got.ui, got.reason), (case['want'], case['reason']))
+
+    def test_choose_logs_what_it_saw(self):
+        self.app(OLD_APP)
+        self.shell(OLD_SHELL)
+        self.put('shell/current.txt', f'{OLD_SHELL}\n')
+        activation.choose(self.layout, [], OLD_APP, self.log)
+        self.assertEqual(self.lines, [f'activation: start ui=electron reason=selected setting=auto app={OLD_APP} '
+                                      f'shell={OLD_SHELL} interface=1'])
+
+    def test_a_pointer_is_valid_only_with_its_folder_and_interface(self):
+        self.assertEqual(activation.current_shell(self.layout), '')
+        self.put('shell/current.txt', f'{OLD_SHELL}\n')
+        self.assertEqual(activation.current_shell(self.layout), '')
+        for bad in ('', '0\n', '1 2\n', 'one\n', '-1\n'):
+            self.shell(OLD_SHELL, bad)
+            self.assertEqual(activation.current_shell(self.layout), '', bad)
+        self.shell(OLD_SHELL, '3\r\n')
+        self.assertEqual(activation.current_shell(self.layout), OLD_SHELL)
+        self.put('shell/current.txt', f'﻿{OLD_SHELL}\r\n')
+        self.assertEqual(activation.current_shell(self.layout), OLD_SHELL)
+        for bad in ('../x', OLD_SHELL.upper(), OLD_SHELL[:15]):
+            self.put('shell/current.txt', bad)
+            self.assertEqual(activation.current_shell(self.layout), '', bad)
+
+    def test_accepted_interfaces(self):
+        self.assertIsNone(activation.accepted_interfaces(self.layout, OLD_APP))
+        for text, want in (('1\n2\n', (1, 2)), ('\n 1 \r\n\n', (1,)), ('', None), ('1\nx\n', None), ('0\n', None),
+                           ('1 2\n', None)):
+            self.app(OLD_APP, text)
+            self.assertEqual(activation.accepted_interfaces(self.layout, OLD_APP), want, repr(text))
+        self.assertIsNone(activation.accepted_interfaces(self.layout, '..'))
+
+    def test_paths_refuse_what_is_not_an_id(self):
+        for call in (lambda: activation.shell_dir(self.layout, '..'), lambda: activation.shell_part(self.layout, ''),
+                     lambda: activation.ready_file(self.layout, '../a'),
+                     lambda: activation.accepts_file(self.layout, '../a')):
+            self.assertRaises(ValueError, call)
+
+
+class UiFileTest(Base):
+    def test_missing_is_the_default_without_a_line(self):
+        self.assertEqual(activation.read_ui(self.layout, self.log), activation.DEFAULT_UI)
+        self.assertEqual(self.lines, [])
+
+    def test_every_value_round_trips(self):
+        for value in ('auto', 'tk', 'ask'):
+            activation.write_ui(self.layout, value, self.log)
+            self.assertEqual(activation.read_ui(self.layout), value)
+        self.assertRaises(ValueError, activation.write_ui, self.layout, 'electron')
+
+    def test_ask_can_be_the_initial_state(self):
+        with mock.patch.object(activation, 'DEFAULT_UI', 'ask'):
+            self.assertEqual(activation.read_ui(self.layout), 'ask')
+            self.app(OLD_APP)
+            self.shell(OLD_SHELL)
+            self.put('shell/current.txt', f'{OLD_SHELL}\n')
+            self.assertEqual(activation.choose(self.layout, [], OLD_APP).ui, 'ask')
+
+    def test_invalid_gives_the_default_and_a_line(self):
+        for text in ('', '{', '[]', '"tk"', '{}', '{"ui": "gtk"}', '{"ui": 1}', '[' * 100000):
+            self.lines.clear()
+            self.put('data/launcher-ui.json', text)
+            self.assertEqual(activation.read_ui(self.layout, self.log), activation.DEFAULT_UI, text[:20])
+            self.assertEqual(len(self.lines), 1, text[:20])
+            self.assertTrue(self.lines[0].startswith('activation: launcher-ui.json '), self.lines[0])
+
+    def test_unknown_fields_are_kept_and_ui_is_written_first(self):
+        self.put('data/launcher-ui.json', '﻿{"asked": "2026-12-05", "ui": "ask", "x": {"ui": "tk"}}')
+        activation.write_ui(self.layout, 'tk', self.log)
+        text = self.read('data/launcher-ui.json')
+        self.assertEqual(json.loads(text), {'ui': 'tk', 'asked': '2026-12-05', 'x': {'ui': 'tk'}})
+        self.assertEqual(text.splitlines()[1], ' "ui": "tk",')
+        self.assertEqual(self.lines, ['activation: launcher-ui.json written ui=tk other_fields=2'])
+
+    def test_a_broken_file_is_replaced_with_a_line(self):
+        self.put('data/launcher-ui.json', 'nonsense')
+        activation.write_ui(self.layout, 'auto', self.log)
+        self.assertEqual(json.loads(self.read('data/launcher-ui.json')), {'ui': 'auto'})
+        self.assertIn('the file before it is not JSON', self.lines[0])
+
+
+class AtomicTest(Base):
+    def test_a_write_that_fails_keeps_the_old_file_and_no_temporary(self):
+        for name in ('replace', 'fsync'):
+            path = self.put('data/launcher-ui.json', '{"ui": "tk"}')
+            with mock.patch.object(activation.os, name, side_effect=OSError('disk full')):
+                self.assertRaises(OSError, activation.write_ui, self.layout, 'auto')
+            self.assertEqual(path.read_text(encoding='utf-8'), '{"ui": "tk"}', name)
+            self.assertEqual([p.name for p in path.parent.iterdir()], ['launcher-ui.json'], name)
+
+    def test_the_data_is_synced_before_the_rename(self):
+        calls = []
+        fsync, replace = os.fsync, os.replace
+        with mock.patch.object(activation.os, 'fsync', side_effect=lambda fd: calls.append('fsync') or fsync(fd)), \
+                mock.patch.object(activation.os, 'replace',
+                                  side_effect=lambda a, b: calls.append('replace') or replace(a, b)):
+            activation.write_atomic(self.root / 'x' / 'y.txt', b'z\n')
+        self.assertEqual(calls[:2], ['fsync', 'replace'])
+        self.assertEqual((self.root / 'x' / 'y.txt').read_bytes(), b'z\n')
+
+
+class JournalTest(Base):
+    def test_round_trip_and_bytes(self):
+        j = journal()
+        activation.begin_trial(self.layout, j, self.log)
+        self.assertEqual((self.root / 'data' / 'update-trial.txt').read_bytes(),
+                         (f'state=applied\nfrom_app={OLD_APP}\nto_app={NEW_APP}\nfrom_shell={OLD_SHELL}\n'
+                          f'to_shell={NEW_SHELL}\npython=python.old-7\nnonce={NONCE}\nfrom_ui=electron\n').encode())
+        self.assertEqual(activation.read_journal(self.layout), j)
+        self.assertEqual(self.lines, [f'activation: trial {NONCE} state=applied app={OLD_APP}->{NEW_APP} '
+                                      f'shell={OLD_SHELL}->{NEW_SHELL} python=python.old-7 from_ui=electron'])
+
+    def test_variants_round_trip(self):
+        for change in ({'state': 'applying'}, {'from_shell': '', 'from_ui': 'tk'}, {'from_shell': '', 'to_shell': ''},
+                       {'python': 'same'}, {'python': 'next'}, {'python': 'python.old'},
+                       {'to_app': '0.31.0-rc.1+build.5'}, {'extra': (('added', 'later_1'), ('empty', ''))}):
+            j = journal(**change)
+            self.assertEqual(activation.parse_journal(activation.format_journal(j)), j, change)
+
+    def test_the_reader_takes_crlf_blank_lines_and_any_order(self):
+        data = activation.format_journal(journal())
+        lines = data.decode().splitlines()
+        self.assertEqual(activation.parse_journal(('\r\n'.join(reversed(lines)) + '\r\n\r\n').encode()), journal())
+
+    def test_what_the_grammar_refuses(self):
+        good = activation.format_journal(journal()).decode()
+        bad = [good[:-1], '﻿' + good, good + 'x\n', good + 'state=applied\n', good + 'Key=1\n',
+               good + 'a=b c\n', good + 'a="b"\n', good + 'a=$(id)\n', good + 'a=b\\c\n', good + 'a=' + 'x' * 65 + '\n',
+               good + '#comment\n', good.replace('state=applied', 'state=done'),
+               good.replace('from_ui=electron\n', ''), good.replace('python=python.old-7', 'python=../x'),
+               good.replace('python=python.old-7', 'python=python'), good.replace(NONCE, 'a' * 31),
+               good.replace(f'from_app={OLD_APP}', 'from_app=..'), good.replace(f'from_app={OLD_APP}', 'from_app='),
+               good.replace(f'to_shell={NEW_SHELL}', 'to_shell='), '']
+        for text in bad:
+            self.assertRaises(activation.JournalError, activation.parse_journal, text.encode('utf-8'))
+        self.assertRaises(activation.JournalError, activation.format_journal, journal(nonce='x'))
+        self.assertRaises(activation.JournalError, activation.format_journal, journal(extra=(('state', 'x'),)))
+
+    def test_a_pending_trial_is_not_overwritten(self):
+        activation.begin_trial(self.layout, journal())
+        self.assertRaises(activation.JournalError, activation.begin_trial, self.layout, journal(nonce='b' * 32))
+        self.assertEqual(activation.read_journal(self.layout).nonce, NONCE)
+
+    def test_commit_deletes_only_its_own_applied_journal(self):
+        self.assertFalse(activation.commit(self.layout, NONCE, self.log))
+        activation.begin_trial(self.layout, journal(state='applying'))
+        self.assertFalse(activation.commit(self.layout, NONCE, self.log))
+        activation.write_journal(self.layout, journal())
+        self.assertFalse(activation.commit(self.layout, 'b' * 32, self.log))
+        self.assertTrue(activation.commit(self.layout, NONCE, self.log))
+        self.assertIsNone(activation.read_journal(self.layout))
+        self.assertEqual(self.lines[-1], f'activation: trial {NONCE} committed app={NEW_APP} shell={NEW_SHELL}')
+
+    def test_ready_marker(self):
+        nonce = activation.new_nonce()
+        self.assertRegex(nonce, r'^[0-9a-f]{32}$')
+        self.assertFalse(activation.ready_confirmed(self.layout, nonce))
+        self.put(f'data/ready/{nonce}')
+        self.assertTrue(activation.ready_confirmed(self.layout, nonce))
+
+
+class RevertTest(Base):
+    def test_everything_together_and_twice(self):
+        self.installed()
+        activation.begin_trial(self.layout, journal())
+        done = activation.revert(self.layout, 'timeout', self.log)
+        self.assertEqual((done.app, done.python, done.shell, done.failed, done.complete),
+                         ('restored', 'restored', 'restored', NEW_SHELL, True))
+        self.assertEqual(self.state(), self.reverted())
+        self.assertEqual(self.read('python.failed/id'), 'new')
+        self.assertEqual(self.lines[-1], f'activation: trial {NONCE} rolled back reason=timeout app={OLD_APP}<-'
+                                         f'{NEW_APP}:restored python=restored shell={OLD_SHELL}<-{NEW_SHELL}:restored '
+                                         f'failed={NEW_SHELL}')
+        self.assertIsNone(activation.revert(self.layout, 'timeout', self.log))
+        activation.write_journal(self.layout, journal())
+        again = activation.revert(self.layout, 'timeout', self.log)
+        self.assertEqual((again.python, again.complete), ('unchanged', True))
+        self.assertEqual(self.state(), self.reverted())
+
+    def test_app_alone(self):
+        self.installed(python='same')
+        activation.begin_trial(self.layout, journal(from_shell=OLD_SHELL, to_shell=OLD_SHELL, python='same'))
+        done = activation.revert(self.layout, 'exit:1', self.log)
+        self.assertEqual((done.app, done.python, done.shell, done.failed), ('restored', 'kept', 'kept', ''))
+        self.assertEqual(self.read('app/current.txt'), f'{OLD_APP}\n')
+        self.assertIsNone(self.read('app/previous.txt'))
+        self.assertEqual(self.read('shell/current.txt'), f'{NEW_SHELL}\n')
+        self.assertEqual(self.read('shell/previous.txt'), f'{OLD_SHELL}\n')
+        self.assertIsNone(self.read('shell/failed.txt'))
+
+    def test_python_alone(self):
+        self.installed(python='python.old')
+        activation.begin_trial(self.layout, journal(from_app=NEW_APP, to_shell=OLD_SHELL, python='python.old'))
+        done = activation.revert(self.layout, 'exit:1')
+        self.assertEqual((done.app, done.python, done.shell, done.failed), ('kept', 'restored', 'kept', ''))
+        self.assertEqual(self.read('python/id'), 'old')
+        self.assertEqual(self.read('app/previous.txt'), f'{OLD_APP}\n')
+        self.assertFalse((self.root / 'python.old').exists())
+
+    def test_shell_alone(self):
+        self.installed(python='same')
+        activation.begin_trial(self.layout, journal(from_app=NEW_APP, python='same'))
+        done = activation.revert(self.layout, 'exit:0')
+        self.assertEqual((done.app, done.python, done.shell, done.failed), ('kept', 'kept', 'restored', NEW_SHELL))
+        self.assertEqual(self.read('app/current.txt'), f'{NEW_APP}\n')
+        self.assertEqual(self.read('app/previous.txt'), f'{OLD_APP}\n')
+        self.assertEqual(self.read('shell/current.txt'), f'{OLD_SHELL}\n')
+        self.assertIsNone(self.read('shell/previous.txt'))
+
+    def test_a_first_shell_that_fails_leaves_no_shell_and_is_not_chosen_again(self):
+        self.app(OLD_APP)
+        self.shell(NEW_SHELL)
+        self.put('shell/current.txt', f'{NEW_SHELL}\n')
+        self.put('shell/failed.txt', f'{OLD_SHELL}\n')
+        activation.begin_trial(self.layout, journal(to_app=OLD_APP, from_shell='', python='same', from_ui='tk'))
+        done = activation.revert(self.layout, 'timeout')
+        self.assertEqual(done.journal.from_ui, 'tk')
+        self.assertIsNone(self.read('shell/current.txt'))
+        self.assertEqual(self.read('shell/failed.txt'), f'{OLD_SHELL}\n{NEW_SHELL}\n')
+        self.put('shell/current.txt', f'{NEW_SHELL}\n')
+        self.assertEqual(activation.choose(self.layout, [], OLD_APP).reason, 'failed')
+
+    def test_a_failed_id_is_listed_once(self):
+        self.assertTrue(activation.add_failed_shell(self.layout, NEW_SHELL, self.log))
+        self.assertFalse(activation.add_failed_shell(self.layout, NEW_SHELL, self.log))
+        self.assertEqual(self.read('shell/failed.txt'), f'{NEW_SHELL}\n')
+        self.assertEqual(len(self.lines), 1)
+
+    def test_a_missing_old_release_keeps_the_new_one(self):
+        self.installed()
+        (self.root / 'app' / OLD_APP / 'launcher' / 'start.pyw').unlink()
+        activation.begin_trial(self.layout, journal())
+        done = activation.revert(self.layout, 'timeout')
+        self.assertEqual((done.app, done.complete), ('missing', True))
+        self.assertEqual(self.read('app/current.txt'), f'{NEW_APP}\n')
+
+    def test_a_runtime_not_yet_swapped_is_dropped(self):
+        self.installed(python='next')
+        activation.begin_trial(self.layout, journal(python='next'))
+        self.assertEqual(activation.revert(self.layout, 'applying').python, 'dropped')
+        self.assertEqual(self.read('python/id'), 'old')
+        self.assertFalse((self.root / 'python.next').exists())
+
+    def test_a_step_that_fails_keeps_the_journal_for_the_next_start(self):
+        self.installed()
+        activation.begin_trial(self.layout, journal())
+        replace = os.replace
+
+        def locked(src, dst):
+            if Path(src).name == 'python':
+                raise PermissionError('in use')
+            replace(src, dst)
+
+        with mock.patch.object(activation.os, 'replace', side_effect=locked):
+            done = activation.revert(self.layout, 'timeout', self.log)
+        self.assertEqual((done.app, done.python, done.shell, done.complete), ('restored', 'failed', 'restored', False))
+        self.assertEqual(activation.read_journal(self.layout).state, 'applying')
+        self.assertIn('rollback incomplete', self.lines[-1])
+        status, _ = activation.recover_at_start(self.layout, self.log)
+        self.assertEqual(status, 'reverted')
+        self.assertEqual(self.state(), self.reverted())
+
+
+class CrashTest(Base):
+    def test_nothing_pending(self):
+        self.assertEqual(activation.recover_at_start(self.layout, self.log), ('none', None))
+        self.assertEqual(self.lines, [])
+
+    def test_an_applied_journal_is_a_trial_and_changes_nothing(self):
+        self.installed()
+        activation.begin_trial(self.layout, journal())
+        before = self.state()
+        self.assertEqual(activation.recover_at_start(self.layout), ('trial', journal()))
+        self.assertEqual(self.state(), before)
+
+    def test_power_cut_after_each_step_of_an_apply(self):
+        def staged():
+            self.put('python.next/id', 'new')
+
+        def app_previous():
+            self.put('app/previous.txt', f'{OLD_APP}\n')
+
+        def app_current():
+            self.put('app/current.txt', f'{NEW_APP}\n')
+
+        def shell_previous():
+            self.put('shell/previous.txt', f'{OLD_SHELL}\n')
+
+        def shell_current():
+            self.put('shell/current.txt', f'{NEW_SHELL}\n')
+
+        steps = [staged, app_previous, app_current, shell_previous, shell_current]
+        root = self.root
+        for count in range(len(steps) + 1):
+            with self.subTest(steps_done=count):
+                self.root = root / str(count)
+                self.layout = Layout(root=self.root, app=self.root / 'app' / OLD_APP)
+                self.app(OLD_APP)
+                self.app(NEW_APP)
+                self.shell(OLD_SHELL)
+                self.shell(NEW_SHELL)
+                self.put('app/current.txt', f'{OLD_APP}\n')
+                self.put('shell/current.txt', f'{OLD_SHELL}\n')
+                self.put('python/id', 'old')
+                activation.begin_trial(self.layout, journal(state='applying', python='next'))
+                for step in steps[:count]:
+                    step()
+                status, _ = activation.recover_at_start(self.layout, self.log)
+                self.assertEqual(status, 'reverted')
+                self.assertEqual(self.state(), self.reverted(failed=None))
+
+    def test_power_cut_inside_the_runtime_swap(self):
+        root = self.root
+        for count, files in enumerate((('python/id', 'python.next/id'), ('python.old-7/id', 'python.next/id'),
+                                       ('python.old-7/id', 'python/id'))):
+            with self.subTest(count):
+                self.root = root / str(count)
+                self.layout = Layout(root=self.root, app=self.root / 'app' / OLD_APP)
+                self.app(OLD_APP)
+                for rel in files:
+                    old = rel.startswith('python.old') or (rel == 'python/id' and count == 0)
+                    self.put(rel, 'old' if old else 'new')
+                activation.begin_trial(self.layout, journal(from_shell='', to_shell=''))
+                done = activation.revert(self.layout, 'exit:1')
+                self.assertTrue(done.complete)
+                self.assertEqual(self.read('python/id'), 'old')
+                self.assertFalse((self.root / 'python.next').exists())
+
+    def test_power_cut_inside_a_revert_resumes_without_a_new_trial(self):
+        for target in ('_revert_app', '_revert_python', '_revert_shell'):
+            with self.subTest(target):
+                self.installed()
+                self.put('shell/failed.txt', '')
+                activation.write_journal(self.layout, journal())
+                with mock.patch.object(activation, target, side_effect=KeyboardInterrupt):
+                    self.assertRaises(KeyboardInterrupt, activation.revert, self.layout, 'timeout')
+                self.assertEqual(activation.read_journal(self.layout).state, 'applying')
+                self.assertEqual(activation.recover_at_start(self.layout)[0], 'reverted')
+                self.assertEqual(self.state(), self.reverted())
+
+    def test_an_invalid_journal_is_set_aside_and_nothing_moves(self):
+        self.installed()
+        self.put('data/update-trial.txt', 'state=app')
+        before = self.state()
+        self.assertEqual(activation.recover_at_start(self.layout, self.log), ('invalid', None))
+        self.assertEqual(self.state(), before | {'data/update-trial.txt': None})
+        self.assertEqual(self.read('data/update-trial.txt.bad'), 'state=app')
+        self.assertIn('set aside', self.lines[0])
+
+
+class HealthTest(Base):
+    def test_three_confirmed_starts_make_the_previous_shell_prunable(self):
+        self.shell(NEW_SHELL)
+        self.put('shell/current.txt', f'{NEW_SHELL}\n')
+        self.put('shell/previous.txt', f'{OLD_SHELL}\n')
+        for want in (1, 2):
+            self.assertEqual(activation.record_shell_start(self.layout, NEW_SHELL, True), want)
+            self.assertEqual(activation.prunable_previous_shell(self.layout), '')
+        self.assertEqual(activation.record_shell_start(self.layout, NEW_SHELL, True, self.log), 3)
+        self.assertEqual(self.lines, [f'activation: shell {NEW_SHELL} start confirmed=yes streak=3/3'])
+        self.assertEqual(activation.prunable_previous_shell(self.layout), OLD_SHELL)
+        self.assertEqual(activation.record_shell_start(self.layout, NEW_SHELL, True), 3)
+        activation.begin_trial(self.layout, journal())
+        self.assertEqual(activation.prunable_previous_shell(self.layout), '')
+
+    def test_a_failure_or_another_shell_starts_the_streak_again(self):
+        for _ in range(3):
+            activation.record_shell_start(self.layout, OLD_SHELL, True)
+        self.assertEqual(activation.record_shell_start(self.layout, NEW_SHELL, True), 1)
+        self.assertEqual(activation.record_shell_start(self.layout, NEW_SHELL, False), 0)
+        self.assertEqual(activation.read_health(self.layout), (NEW_SHELL, 0))
+
+    def test_a_broken_health_file_counts_as_none(self):
+        for text in ('', '[]', '{"shell": 1, "streak": 3}', f'{{"shell": "{OLD_SHELL}", "streak": "3"}}',
+                     f'{{"shell": "{OLD_SHELL}"}}'):
+            self.lines.clear()
+            self.put('shell/health.json', text)
+            self.assertEqual(activation.read_health(self.layout, self.log), ('', 0), text)
+            self.assertEqual(len(self.lines), 1, text)
+
+    def test_the_journal_is_immutable(self):
+        self.assertRaises(dataclasses.FrozenInstanceError, setattr, journal(), 'state', 'applying')
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -20,6 +20,132 @@ window; everything that does work runs without it (`launcher/cli.py`).
 
 `python -m launcher [--selftest [--shots DIR]]`: the launcher window (`launcher/ui/app.py`).
 
+## `launcher/activation.py`
+
+The files that say which launcher starts (the Electron shell or the Tk window) and that undo an update whose first
+start fails. Standard library only and no `fcntl`, so it imports on Windows and Linux. Nothing but its tests calls it
+yet. It is the reference for the native stub (`launcher/native/nx2saria.c`) and the AppImage's wrapper
+(`tools/appimage_install.py` `_write_wrapper()`), which will do the same in C and `sh`.
+
+| Path under the launcher folder | Holds |
+|---|---|
+| `shell/<id>/` | One unpacked Electron shell, with `interface.txt` (one whole number from 1). `<id>` is 16 lower case hex digits |
+| `shell/<id>.part` | A shell being unpacked |
+| `shell/current.txt`, `shell/previous.txt` | The shell in use and the one before it |
+| `shell/failed.txt` | Ids that failed their trial, one per line |
+| `shell/health.json` | `{"shell": "<id>", "streak": n}`: confirmed starts in a row, up to 3 |
+| `app/<version>/electron/shell-accepts.txt` | The interfaces that app accepts, one per line |
+| `data/launcher-ui.json` | `{"ui": "auto"}`, `"tk"` or `"ask"` |
+| `data/update-trial.txt` | The journal of the update being tried |
+| `data/ready/<nonce>` | The marker the shell writes when it is up; `<nonce>` is 32 lower case hex digits |
+
+### `select_ui()`
+
+The pure rule, in this order; the first that applies wins. It returns the UI, a reason and the arguments to pass on.
+
+| When | UI | Reason |
+|---|---|---|
+| `--tk` is there (it is removed from the arguments) | `tk` | `flag_tk` |
+| `--play` is anywhere | `tk` | `play` |
+| An argument other than `--uninstall`, `--from X`, `--continue-update X`, `--rolled-back X` (also `--from=X` and so on), or one of the last three without a value or with a value starting `--` | `tk` | `argument` |
+| `launcher-ui.json` says `tk` | `tk` | `setting_tk` |
+| No valid `shell/current.txt` (an id whose folder has a readable `interface.txt`) | `tk` | `no_shell` |
+| The app has no readable `shell-accepts.txt` | `tk` | `no_accepts` |
+| The shell's interface is not listed | `tk` | `interface` |
+| The shell's id is in `failed.txt` | `tk` | `failed` |
+| `launcher-ui.json` says `ask` | `ask` | `setting_ask` |
+| Otherwise | `electron` | `selected` |
+
+`ask` only comes out when Electron could start. `tests/activation_selection.json` holds the cases as data (`argv`,
+`ui`, `shell`, `interface`, `accepts`, `failed`, then `want`, `reason`, `args`), for the stub's and the wrapper's
+tests too.
+
+Whether a player on Tk moves to Electron by itself or is asked once is not decided. `DEFAULT_UI` is the one line that
+says which: the value of a missing or invalid `launcher-ui.json`, `auto` now, `ask` to ask. With `ask` a new
+installation that has no file is asked too, unless whatever installs it writes `auto`.
+
+### `choose()`
+
+`select_ui()` with its inputs read from disk, for the app version about to start, and one line saying what it saw.
+
+### `read_ui()`, `write_ui()`
+
+A missing file is `DEFAULT_UI` without a line; an invalid one is `DEFAULT_UI` with one. `write_ui()` keeps the fields
+it does not know and writes `ui` first, with an indent of 1, so line 2 of a file we wrote is ` "ui": "<value>",`:
+`sh` and C can take the first `"ui"` in the file. A file that was not an object is replaced, and the line says so.
+
+### The journal's grammar
+
+ASCII without a byte order mark. No quoting, escapes, spaces or comments, so C reads it with `strchr` and `sh` with
+`while IFS='=' read -r key value`:
+
+```
+journal = { [ key "=" value ] [ CR ] LF }
+key     = [a-z] [a-z0-9_]{0,31}
+value   = [A-Za-z0-9._+-]{0,64}
+```
+
+The last line ends with LF. Blank lines are skipped, a key appears once, keys it does not know are kept. The writer
+uses LF and this order. All eight keys are required:
+
+| Key | Value |
+|---|---|
+| `state` | `applying` (pointers are moving) or `applied` (they hold the new version, on trial) |
+| `from_app`, `to_app` | App versions; equal when the app does not change |
+| `from_shell`, `to_shell` | Shell ids; equal when the shell does not change. `from_shell` is empty for a first shell; `to_shell` is empty only when both are |
+| `python` | `same` (no new runtime), `next` (it waits in `python.next`), or the folder that holds the old one: `python.old` or `python.old-<digits>` |
+| `nonce` | 32 hex digits, the name of the marker under `data/ready/` |
+| `from_ui` | `tk` or `electron`, the UI to return to |
+
+What a writer must do so that a cut at any point can be undone:
+
+- An apply writes `state=applying` before it moves anything (`begin_trial()`, which refuses a second journal), and
+  `state=applied` after the last pointer.
+- A runtime swap picks a name `python.old...` that does not exist, writes it into `python` first, and only then
+  renames `python` to it and `python.next` to `python`.
+
+### `write_atomic()`
+
+A temporary file beside the target, `fsync`, rename, then `fsync` of the folder (not on Windows). LF on both systems.
+
+### `commit()`
+
+Deletes the journal of a confirmed trial. It takes the nonce and refuses another one or an `applying` journal: a new
+apply may have started between the confirmation and the commit.
+
+### `revert()`
+
+Undoes what the journal lists and nothing else, and gives it back so the caller can start `from_ui` with
+`--rolled-back <to_app>`. An `applied` journal whose shell changed puts `to_shell` in `failed.txt`; it is then
+rewritten as `applying`, so a revert cut short resumes at the next start instead of being tried again as an update.
+An `applying` journal marks nothing failed: a crash during the apply says nothing about the shell, which never ran.
+
+- App: `current.txt` gets `from_app`, `previous.txt` goes. Nothing when `from_app` is gone (`app=...:missing`).
+- Runtime: the folder `python` names comes back, the one in place becomes `python.failed`; a `python.next` still
+  waiting is deleted.
+- Shell: `shell/current.txt` gets `from_shell` (removed when empty), `shell/previous.txt` goes.
+
+A step that fails (a folder in use) keeps the journal, so the next start runs the revert again. Every step can run
+twice.
+
+### `recover_at_start()`
+
+What an entry does before it starts anything: no journal (`none`), an `applied` one (`trial`), an `applying` one,
+reverted (`reverted`, or `incomplete`), or an unreadable one, renamed to `update-trial.txt.bad` (`invalid`). The
+journal does not say whether its writer still runs: a caller must not revert an `applying` journal while an apply is
+in progress.
+
+### `record_shell_start()`, `prunable_previous_shell()`
+
+The streak of confirmed starts; a failed start or another shell begins it again. The previous shell may go after 3,
+with no journal pending. Whether a process still runs from it is for the caller to check.
+
+### Log lines
+
+All start with `activation:` and go where the caller's `log` goes (`data/logs/launcher.log`): the choice at a start,
+`launcher-ui.json` written or invalid, each write of the journal, commit or its refusal, one line per rollback with
+what each part did and one more when it is incomplete, a shell marked failed, the streak, an invalid `health.json`.
+
 ## `launcher/build.py`
 
 Running `tools/make_game.py` for the launcher: the command line, its "@@" progress lines (`make_game.py --events`) and

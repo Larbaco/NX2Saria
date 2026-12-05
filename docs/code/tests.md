@@ -2035,6 +2035,13 @@ hoisted base is not verified, or a PLT stub counts as computed.
 - `plt_stubs()` gives the addresses of `br x17` in `adrp x16; ldr x17, [x16, #o]; add x16, x16, #o; br x17` stubs.
   `window()` is the code before the br, and the bounds check that branches into its block if it sits elsewhere.
 
+## `tests/launcher_activation_test.py`
+
+`launcher/activation.py` against temporary folders, no game files, GPU or network: the selection table of
+`tests/activation_selection.json` through the pure rule and again from files on disk; `launcher-ui.json`; atomic
+writes that fail; the journal's grammar; the revert of the app, the runtime and the shell alone and together, twice;
+a cut after each step of an apply, inside the runtime swap and inside a revert; `failed.txt` and the streak.
+
 ## `tests/launcher_game_end_characterization_test.py`
 
 Exercises the existing Tk `watch_game()` adapter with a synthetic session, a temporary game log and stubbed collaborators. The tests preserve

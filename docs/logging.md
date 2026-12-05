@@ -137,6 +137,7 @@ Files are under `runtime/` unless stated otherwise; the first three by number of
 | `aa:` | Anti-aliasing choice: SMAA, TAA and how they pair with the upscalers | `vk_aa.c`, `vk_exec_draw.c` |
 | `account:` | The local user account the game is given (ov_system) | `ov_system.c` |
 | `action prompt:` | Action button prompts: face button layout | `action_prompt.c` |
+| `activation:` | Which launcher starts and the trial of an update, in `launcher.log`: the choice and its reason, `launcher-ui.json` written or invalid, each journal write, commit, rollback with what each part did, a shell marked failed and its streak of confirmed starts ([code/launcher.md](code/launcher.md)); nothing calls it yet | `launcher/activation.py` (outside `runtime/`) |
 | `AllocateAddressRegion` | Trace of a system memory call (ov_system), no colon | `ov_system.c` |
 | `AllocateMemoryPages` | Trace of a system memory call (ov_system), no colon | `ov_system.c` |
 | `amiibo:` | amiibo figures: keys, drops, the daily limit | `amiibo.c`, `amiibo_crypto.c`, `amiibo_daily.c` |
