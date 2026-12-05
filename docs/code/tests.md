@@ -6924,3 +6924,33 @@ and checks that only release lists and manifests were fetched.
 It copies the published app and runtime into its temporary installation and runs with
 `PYTHONDONTWRITEBYTECODE=1`, so it never writes to the installation it borrows them from, not even bytecode caches; it compares a
 listing of both published folders (paths, sizes and modification times) before and after the run.
+
+## `launcher-electron/ui-tests/update-e2e-synthetic.cjs`
+
+The launcher applying an update from end to end on Linux, with the real parts: the start script that
+`tools/appimage_install.py` `_write_wrapper()` writes into a temporary root, an Electron shell made from the local Electron
+binary with `launcher-electron/shell-entry/` as its `resources/app`, an app with this checkout's `launcher`, `tools` and
+built `dist`, and a release (app ZIP, runtime ZIP, a second shell as tar.gz, manifest) on a loopback feed. Run it after
+`npm run build` as `xvfb-run -a node ui-tests/update-e2e-synthetic.cjs [success] [rollback]`. It needs Linux, a Python
+3.14 (`NX2SARIA_PYTHON`, else `python3.14`: the installed bootstrap accepts no other version) and about 800 MB of
+temporary space. It takes about a minute, 20 s of it the deadline of the forced failure, so `test:ui` does not run it.
+
+Each scenario starts the start script twice. The first start, with `auto_install` off, stages the release and closes.
+The second, with it on, applies at the confirmed start, and everything after that happens by itself.
+
+- **success**: the journal goes `applying` then `applied`, the app and shell pointers switch, the worker leaves, the
+  window relaunches the start script with `--continue-update`, the script swaps the runtime, starts the new shell as a
+  trial and commits it, and the new worker runs the update job.
+- **rollback**: the release's `electron/main.js` throws, so Electron stays on its error dialog with no ready marker. At
+  the deadline (`NX2SARIA_CONFIRM_MS`, 20000 here, `NX2_E2E_CONFIRM_MS` to change it) the script reverts app, runtime and
+  shell, records the shell as failed and starts the previous one with `--rolled-back`; the worker keeps the version, the
+  window shows the notice and the Updates card does not say it is preparing that version.
+
+It checks the order of the log lines, the pointers, the journal and that Tk never started. The lines it prints are the
+evidence of a run; `NX2_E2E_KEEP=1` keeps the temporary root.
+
+The stand-ins, all inside the temporary root: the runtime is a shell script that starts the Python 3.14 found; the
+release's `ensure_toolchain()` is replaced, so the update job checks and downloads nothing (the game folder has no
+earlier build to compile); `start.pyw` only records that Tk was asked for; `systemd-inhibit` is a command that sleeps;
+the game executable is never run. `HOME`, the XDG folders and the D-Bus address point away from the user's session, and
+a proxy that refuses connections leaves only the loopback feed.

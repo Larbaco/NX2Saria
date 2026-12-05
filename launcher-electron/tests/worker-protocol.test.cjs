@@ -56,6 +56,11 @@ test('accepts only the update summary fields exposed to the window', () => {
   assert.deepEqual(parseUpdateCheck({
     status: 'available', version: '1.2.3-rc.1', notes: ['One change'], headers: { Authorization: 'unused' },
   }), { status: 'available', version: '1.2.3-rc.1', notes: ['One change'] });
+  assert.deepEqual(parseUpdateCheck({ status: 'available', version: '1.2.3', notes: [], held: true }),
+    { status: 'available', version: '1.2.3', notes: [], held: true });
+  for (const bad of [{ status: 'available', held: false }, { status: 'up_to_date', held: true }, { status: 'available', held: 1 }]) {
+    assert.throws(() => parseUpdateCheck({ version: '1.2.3', notes: [], ...bad }));
+  }
   assert.throws(() => parseUpdateCheck({ status: 'available', version: '/outside', notes: [] }));
   assert.throws(() => parseUpdateCheck({ status: 'up_to_date', version: '1', notes: ['x'.repeat(513)] }));
 });

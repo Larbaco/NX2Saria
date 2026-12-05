@@ -52,7 +52,7 @@ export function parsePlayResult(input: unknown): PlayResult {
   return { status: 'memory', attempt: value.attempt as number, memory: { ...view, ram: memory.ram, commit: memory.commit } };
 }
 
-export type UpdateCheck = { status: 'available' | 'up_to_date'; version: string; notes: string[] } |
+export type UpdateCheck = { status: 'available' | 'up_to_date'; version: string; notes: string[]; held?: true } |
   { status: 'no_release' | 'failed' | 'superseded' };
 
 export function parseUpdateCheck(value: unknown): UpdateCheck {
@@ -63,8 +63,9 @@ export function parseUpdateCheck(value: unknown): UpdateCheck {
   if ((status !== 'available' && status !== 'up_to_date') || typeof result.version !== 'string' ||
       result.version.length > 64 || !/^v?[0-9]+(?:\.[0-9]+)*(?:-[0-9A-Za-z.-]+)?$/.test(result.version) ||
       !Array.isArray(result.notes) || result.notes.length > 20 ||
-      !result.notes.every(line => typeof line === 'string' && line.length <= 512)) throw new Error('Invalid update result');
-  return { status, version: result.version, notes: result.notes };
+      !result.notes.every(line => typeof line === 'string' && line.length <= 512) ||
+      (result.held !== undefined && (result.held !== true || status !== 'available'))) throw new Error('Invalid update result');
+  return { status, version: result.version, notes: result.notes, ...(result.held ? { held: true as const } : {}) };
 }
 
 export type UpdateInfo = { staged: string | null; last: { update: UpdateCheck; age: number; channel: 'stable' | 'preview' } | null };

@@ -3786,8 +3786,8 @@ shows and the card, the dialogs and the relaunch stay as before; a worker withou
   did not, the window stays and `update-relaunch-retry` (the retry button) runs the same try again. The pointers are
   already switched, so a later normal start continues the update as well.
 - **The card.** `launcher-electron/src/updates-view.ts` adds the states to the text, joined by " · " as before:
-  "Preparando a atualização X…" while an update was found and nothing is staged (the worker reports no download
-  progress, so there is no percentage); "Pronta para instalar: X" with `#apply-update` ("Instalar e reiniciar", the
+  "Preparando a atualização X…" while an update was found, is not `held` and nothing is staged (the worker reports no
+  download progress, so there is no percentage); "Pronta para instalar: X" with `#apply-update` ("Instalar e reiniciar", the
   primary button), disabled with "Feche o jogo para instalar" in the text while a game runs (`installation.game_running`
   or the window of the game this window started) and whenever any other task holds the window; "Instalando…" from the
   click until the answer ("Aguardando o download terminar…" for `waiting`); "Reiniciando…" after `applied`;
@@ -5378,6 +5378,14 @@ automatic `home` check is skipped, as Tk's `check_now()` skips it, when the sett
 `RECENT_CHECK` (600) seconds old and a release is cached (`last_check` is set); it answers `idle`, marks the home check as
 done and logs once `worker: check startup skipped: last check 300s ago is under 600s, cached release 999.0.0`. A manual
 check is never skipped.
+
+A release the start script or stub went back from is saved as `rolled_back`, and `launcher/jobs.py`
+`BackgroundUpdate.poll()` never stages it again. `launcher/worker.py` `held_back()` marks an `available` answer for that
+version with `held: true`, both in `checked_update()` and in `cached_check()`. Without the mark the card of a worker with
+`apply_update` showed "Preparando a atualização X…" and asked `update-info` every 5 s with nothing that would ever
+stage it. A held release reads as plain "Versão X disponível", with no card state and no polling. Log lines:
+` held=rolled_back` at the end of `worker: check result=available ...`, and `update: <v> is not prepared again: it was
+rolled back` once per worker start when the kept last check is that release.
 
 `launcher-electron/src/updates-view.ts` (a classic script loaded before `renderer.js`; it reads `installation`, `selecting`,
 `activeDialog()` and `updateControls()` from the other scripts at call time) owns the card. `applyUpdateInfo()` fills it

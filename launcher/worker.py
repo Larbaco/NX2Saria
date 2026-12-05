@@ -344,6 +344,10 @@ def shell_note(release):
     return f'shell={entry["id"]} electron={entry["electron"]} interface={entry["interface"]}'
 
 
+def held_back(ctx, version):
+    return version == ctx.settings.get('rolled_back')
+
+
 def checked_update(ctx, check, counts, channel):
     if channel != ctx.settings.get('channel'):
         result = {'status': 'superseded'}
@@ -360,6 +364,8 @@ def checked_update(ctx, check, counts, channel):
                 new = jobs.update_available(ctx, release)
                 notes = [bounded_text(line, 512) for line in feed.plain_notes(release.notes, limit=20)]
                 result = {'status': 'available' if new else 'up_to_date', 'version': version, 'notes': notes}
+                if new and held_back(ctx, version):
+                    result['held'] = True
             else:
                 result = {'status': 'no_release'}
             ctx.settings.record_update_check(time.time(), release.version if release else None)
@@ -370,6 +376,8 @@ def checked_update(ctx, check, counts, channel):
     detail = f'result={result["status"]}'
     if 'version' in result:
         detail += f' version={result["version"]} notes={len(result["notes"])}'
+    if result.get('held'):
+        detail += ' held=rolled_back'
     action_log(ctx, counts, 'check', detail)
     return result
 
@@ -386,8 +394,11 @@ def cached_check(ctx, now):
         status = 'available' if versions.newer(seen, ctx.layout.version) else 'up_to_date'
     except (ValueError, TypeError):
         return None
-    return ({'status': status, 'version': version, 'notes': []}, time.monotonic() - max(0.0, now - checked),
-            settings['channel'])
+    result = {'status': status, 'version': version, 'notes': []}
+    if status == 'available' and held_back(ctx, version):
+        result['held'] = True
+        ctx.log(f'update: {version} is not prepared again: it was rolled back')
+    return result, time.monotonic() - max(0.0, now - checked), settings['channel']
 
 
 def update_info(ctx, last_check):

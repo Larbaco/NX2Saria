@@ -1,5 +1,5 @@
 type AutomaticUpdateCheck = 'home' | 'installed' | 'minute';
-type UpdateView = { status: string; version?: string; notes?: string[]; age?: number; channel?: string };
+type UpdateView = { status: string; version?: string; notes?: string[]; held?: true; age?: number; channel?: string };
 type UpdateInfoView = { staged: string | null; last: { update: UpdateView; age: number; channel: string } | null };
 type ShownUpdate = { view: UpdateView; age: number; at: number; channel: string };
 type UpdateFlow = { phase: 'installing' | 'waiting' | 'restarting' | 'restart_failed'; version: string };
@@ -78,7 +78,7 @@ function applyCardState(): { state: string; version: string } | null {
   if (updateFlow) return { state: updateFlow.phase, version: updateFlow.version };
   if (applyError) return { state: 'failed', version: stagedUpdate ?? '' };
   if (stagedUpdate) return { state: 'ready', version: stagedUpdate };
-  if (availableUpdate?.version) return { state: 'preparing', version: availableUpdate.version };
+  if (availableUpdate?.version && !availableUpdate.held) return { state: 'preparing', version: availableUpdate.version };
   return null;
 }
 
@@ -98,7 +98,7 @@ function updateCardText() {
     parts.push(tr(updateMessage));
   } else if (shownUpdate) {
     const view = shownUpdate.view;
-    if (capable && !stagedUpdate && view.status === 'available') {
+    if (capable && !stagedUpdate && view.status === 'available' && !view.held) {
       parts.push(tr("Preparando a atualização {value1}…", { value1: view.version }));
     } else if (!(stagedUpdate && view.status === 'available' && view.version === stagedUpdate)) {
       parts.push(updateStateText(view));
@@ -160,7 +160,7 @@ function applyUpdateInfo(info: UpdateInfoView | undefined) {
   stagedUpdate = info?.staged ?? null;
   const last = info?.last;
   if (last) {
-    availableUpdate = last.update.status === 'available' ? { status: last.update.status, version: last.update.version, notes: last.update.notes } : null;
+    availableUpdate = last.update.status === 'available' ? { status: last.update.status, version: last.update.version, notes: last.update.notes, held: last.update.held } : null;
     shownUpdate = { view: last.update, age: last.age, at: Date.now(), channel: last.channel };
   }
   updateControls();
@@ -173,7 +173,7 @@ function syncStaged(info: UpdateInfoView | null | undefined) {
 }
 
 function preparingUpdate() {
-  return updateApplyCapable() && !stagedUpdate && availableUpdate?.status === 'available' && !updateControl.hidden &&
+  return updateApplyCapable() && !stagedUpdate && availableUpdate?.status === 'available' && !availableUpdate.held && !updateControl.hidden &&
     updateFlow === null && !playing && installation?.update_job !== true;
 }
 
@@ -271,7 +271,7 @@ checkUpdatesButton.onclick = async () => {
 };
 
 function showUpdate(update: UpdateView) {
-  availableUpdate = update.status === 'available' ? { status: update.status, version: update.version, notes: update.notes } : null;
+  availableUpdate = update.status === 'available' ? { status: update.status, version: update.version, notes: update.notes, held: update.held } : null;
   shownUpdate = { view: update, age: update.age ?? 0, at: Date.now(), channel: update.channel ?? 'stable' };
   updateControls();
 }

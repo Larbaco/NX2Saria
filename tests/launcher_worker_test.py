@@ -644,6 +644,32 @@ class WorkerTest(unittest.TestCase):
         answers, _, _ = self.run_update_frames([{'method': 'hello', 'protocol': 1}, {'method': 'inspect'}])
         self.assertEqual(answers[2]['update_info']['last'], None)
 
+    def test_a_rolled_back_release_is_reported_as_held(self):
+        self.update_state_fixture(last_check=time.time() - 300, last_seen='999.0.0', rolled_back='999.0.0')
+        answers, _, log = self.run_update_frames([{'method': 'hello', 'protocol': 1}, {'method': 'inspect'}])
+        info = answers[2]['update_info']
+        self.assertEqual(info['last']['update'],
+                         {'status': 'available', 'version': '999.0.0', 'notes': [], 'held': True})
+        self.assertIsNone(info['staged'])
+        self.assertEqual(log.count('update: 999.0.0 is not prepared again: it was rolled back'), 1)
+
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        from launcher import worker
+
+        lines = []
+        settings = MagicMock()
+        settings.get.side_effect = {'channel': 'stable', 'rolled_back': '999.0.0'}.get
+        ctx = SimpleNamespace(settings=settings, log=lines.append, layout=SimpleNamespace(version='0.0.1'))
+        for version, held in (('999.0.0', True), ('999.0.1', False)):
+            release = SimpleNamespace(version=version, notes='', manifest={}, shell=lambda: None)
+            result = worker.checked_update(ctx, SimpleNamespace(result='ok', release=release), {}, 'stable')
+            self.assertEqual(result.get('held', False), held)
+            self.assertEqual(result['status'], 'available')
+        self.assertEqual([line.endswith(' held=rolled_back') for line in lines if 'result=available' in line],
+                         [True, False])
+
     def staged_release(self, shell):
         staged = self.root / 'app' / '999.0.0'
         (staged / 'launcher').mkdir(parents=True)
