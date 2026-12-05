@@ -192,7 +192,7 @@ async function main() {
     app = await launch();
     reopened = await app.firstWindow();
     await reopened.getByRole('button', { name: 'Buscar atualizações' }).click();
-    await reopened.getByText('O launcher está atualizado.', { exact: true }).waitFor({ timeout: 15000 });
+    await reopened.locator('#update-result').getByText(/^Atualizado · .* · Estável$/).waitFor({ timeout: 15000 });
     assert.equal(JSON.parse(await fs.readFile(settingsFile, 'utf8')).last_seen, releases.stable);
     await reopened.getByRole('button', { name: 'Configurações', exact: true }).click();
     await reopened.locator('#settings-panel').getByLabel('Canal de atualizações').selectOption('preview');
@@ -204,7 +204,8 @@ async function main() {
     app = await launch();
     reopened = await app.firstWindow();
     await reopened.getByRole('button', { name: 'Buscar atualizações' }).click();
-    await reopened.getByText(`Versão ${releases.preview} disponível`, { exact: true }).waitFor({ timeout: 15000 });
+    await reopened.locator('#update-result').getByText(new RegExp(`^Versão ${releases.preview.replace(/\./g, '\\.')} disponível · .* · Prévia$`))
+      .waitFor({ timeout: 15000 });
     assert.equal(JSON.parse(await fs.readFile(settingsFile, 'utf8')).last_seen, releases.preview);
     assert.deepEqual(requests, [api, '/stable.json', api, '/preview.json']);
     assert.equal((await fs.readFile(path.join(root, 'app', 'current.txt'), 'utf8')).trim(), version);
