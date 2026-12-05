@@ -1,6 +1,6 @@
 # Electron launcher replacement plan
 
-Status: the overall plan is approved. The Electron branch has synthetic coverage for Play, first-run operations, installed-game settings, mod removal and Add from GameBanana, the job card and the startup parity items on both platforms (CI run ids for the newest slices are not yet recorded). The design for applying updates from Electron is approved; slices 1 to 7 are implemented, 8 to 10 are not (see Applying updates from Electron).
+Status: the overall plan is approved. The Electron branch has synthetic coverage for Play, first-run operations, installed-game settings, mod removal and Add from GameBanana, the job card and the startup parity items on both platforms (CI run ids for the newest slices are not yet recorded). The design for applying updates from Electron is approved; slices 1 to 9 are implemented, 10 is not (see Applying updates from Electron).
 
 Maintain `docs/electron-launcher-plan-visual.html` alongside this plan: update the visual page whenever this plan changes, preserving decisions, open questions and validation limits.
 
@@ -184,7 +184,8 @@ Update decisions of the release reviewer. Electron still cannot apply updates; t
   artefact addressed by digest.
 
 The approved design for the whole handover, with its recorded decisions, is
-in [Applying updates from Electron](#applying-updates-from-electron-approved-design). It is not implemented yet.
+in [Applying updates from Electron](#applying-updates-from-electron-approved-design). Slices 1 to 9 are implemented; the
+provisioning slice 10 is not.
 
 ## Replacement gate
 
@@ -1269,7 +1270,14 @@ Slices 1 to 4 come first, one at a time for review; 5 onwards later.
 8. Worker apply, `update_applied`, automatic install; Electron relaunch. Worker part done
    (`launcher/worker_update.py`, `launcher/updater.py` `install_staged(defer_runtime=True)`, background staging in the
    worker, the start script's runtime swap), tested with synthetic installs and a loopback feed. The window accepts the
-   two apply events and does not act on them; the Electron relaunch through `NX2SARIA_ENTRY` is a separate change.
+   two apply events; the Electron side is `launcher-electron/src/main.ts` `beginRelaunch()`: on `update_applied` (from a
+   request or from `auto_install`) it waits for the worker to leave (10 s, then kills it), checks `NX2SARIA_ENTRY`
+   (`launcher-electron/src/update-relaunch.ts` `relaunchPlan()`: absolute, the stub or wrapper directly in the selected
+   installation root), starts it detached with `--continue-update <old>` and quits, and on a spawn error keeps the window
+   with "Não foi possível reiniciar" and a retry button (the pointers are switched, so the next normal start continues
+   too). It never relaunches without `NX2SARIA_ENTRY`. `launcher-electron/src/worker-client.ts` keeps the events that
+   arrive before the first listener, so the `job_started` that follows the `hello` of a continued update reaches the
+   window, which labels it the update job and refuses Play while it runs.
 
    The start fields of `hello`, both optional, also given as the arguments `--continue-update` and `--rolled-back`:
    - `continue_update`: the version the update came from. The worker runs `ContinueUpdateJob` after the lock. It is
@@ -1283,6 +1291,12 @@ Slices 1 to 4 come first, one at a time for review; 5 onwards later.
      dropped value), `worker: the stub went back from <a> to <b>`, `worker: update continue from=<a> to=<b> started` or
      `... not started: <reason>`; the window's own line is `electron: args continue_update=... rolled_back=...`.
 9. Updates card, states, four-language messages, UI test.
+   Done in `launcher-electron/src/updates-view.ts`, `src/index.html`, `src/messages.ts` and `ui-tests/update-apply-synthetic.cjs`,
+   shown only when the worker has the `apply_update` capability: Preparing (the worker reports no download progress, so
+   no percentage; the window asks `update-info` every 5 s to see the release become staged), Ready with the primary
+   "Instalar e reiniciar" (disabled with "Feche o jogo para instalar" while a game runs), Installing, Restarting, the
+   update job as Rebuilding (decision (d): no Play, Try Again is a rebuild), the rolled-back notice as Reverted, and
+   "Não foi possível instalar" with its reason. Without the capability the card and the dialogs read as before.
 10. Provisioning: Setup with shell, AppImage, stub bridge, Tk-to-Electron migration in a scenario install.
 
 ## Open design questions

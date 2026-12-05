@@ -3571,7 +3571,7 @@ action bar and its result reaches the panel; Try Again on the card only ever res
   step list, the limits of every string, the states, the fraction and the ETA) and
   `launcher-electron/src/worker-client.ts` drops the worker on a frame that fails it. The card's title comes from the
   action the main process names (`install`, `rebuild`, `mods` for the rebuild before Play), and any other action takes the
-  title of the frame; a step's label comes from its id (`jobStepLabels`, which also holds the ids of the mod, update and
+  title of the frame (`update` is the update job of a continued start); a step's label comes from its id (`jobStepLabels`, which also holds the ids of the mod, update and
   verify steps) and falls back to the frame's English title. A new job kind needs only its steps in
   `launcher/jobs.py` `STEPS` and `WEIGHTS`, and its translations if it is to read in the player's language.
 - **The card.** The title, the overall progress bar (`role="progressbar"`, `aria-valuenow` and `aria-valuetext` kept in
@@ -3743,6 +3743,84 @@ before the three conditions in every order, once only, an invalid path), `launch
 `launcher-electron/ui-tests/ready-marker-synthetic.cjs` runs the window against a fake `NX2SARIA_READY_FILE`: no marker
 while the worker is slow to answer, `ready`, `busy` for a second start, `trial=present`, an invalid path, and the flags
 in the logs.
+
+### Electron update apply and relaunch
+
+A worker that offers `apply_update` (an installed launcher started by the stub or start script, which set
+`NX2SARIA_ENTRY`) lets the window install a staged update and start the new version. `launcher-electron/src/main.ts`
+adds `update_apply` to the inspection it hands the window when the worker has the capability, and `update_job` while
+the update job of a continued start runs (neither is parsed from the worker). Without the capability nothing below
+shows and the card, the dialogs and the relaunch stay as before; a worker without `NX2SARIA_ENTRY` is never relaunched.
+
+- **Buffered events.** `launcher-electron/src/worker-client.ts` `WorkerClient` keeps every event that arrives before the
+  first `event` listener (`on()`, at most 256) and gives them to that listener in order, in a microtask after `on()`
+  returns. A start with `continue_update` has `job_started` (session 1) right behind the `hello` result, often in the
+  same read, and `main.ts` attaches its listener only after `openWorker()` returned, so without this the window never
+  heard of the job. `parseHandshake()` keeps the `hello` field `continue_update` as `continueUpdate` (a version, else the
+  handshake is refused) and `main.ts` takes a first `job_started` of session 1 for the update job only with it, with no
+  other task running: it sets `buildAction` to `update`, so the job travels the same frames, the same
+  `finishBuild()` and the same `build-ended` as a rebuild, and `playing`, so Play, Rebuild, selecting another
+  installation and every other worker request stay refused until it ends. The card is titled "Atualizando o NX2Saria"
+  and shows the frame's steps; Cancel reads "Cancelar atualização". A failed or cancelled job reverts nothing (the
+  worker's decision (d)): Try Again on its card asks for a rebuild, and the detail line says to use Rebuild.
+  `showResult()` writes the same status line when the first inspection arrives while the job runs, since
+  `loadLanguage()` has by then put the static labels back. A job that fails before the window shows its first
+  inspection still shows its card, but the status line then says only that the installation was found.
+- **Apply.** The `update-apply` handler (`updateApply(version)` in the preload) checks the sender, takes the version only
+  as `update-apply.ts` `applyRequestVersion()` reads one, and requires the capability, the lock, a ready installation and
+  no apply in progress. While a game, a build or a rebuild runs (`playing`) it answers `game_running` or `busy` itself,
+  without asking the worker; otherwise it sends `apply_update` (60 s, since it moves folders) and returns only the
+  status. `parseApplyResult()` allows `applied` (with `version`, `old` and a 32-digit hex `nonce`), `waiting` and the
+  refusals the worker lists; anything else counts as `unavailable`. `playing` stays set while the request waits and is
+  cleared again on a refusal or on `update_apply_failed` (`stage_failed`, `apply_failed`).
+- **Relaunch.** `beginRelaunch()` runs once, for the `applied` answer and for the `update_applied` event (an automatic
+  install has only the event); the worker's disconnect that follows is not a lost worker then. It sets `playing`, tells the window
+  `restarting`, waits for the worker to leave (`update-relaunch.ts` `waitForWorkerExit()`: 10 s, then a kill and at most
+  2 s more) and calls `spawnRelaunch()`. `relaunchPlan()` accepts `NX2SARIA_ENTRY` only as an absolute path of at most
+  4096 characters that is a regular file named `NX2Saria.exe` or `NX2navi.exe` (Windows, without case) or
+  `nx2saria-launcher` (Linux), directly inside the installation root that was selected, and the old version only as a
+  version; otherwise it names the reason (`no_entry`, `bad_entry`, `bad_version`). `startEntry()` starts it detached,
+  with no stdio, from the root, with the arguments `--continue-update <old>` and an environment without
+  `NX2SARIA_READY_FILE` and `NX2SARIA_ENTRY`, which the new start's stub sets again, and counts the start only when
+  Node reports the process spawned. When it did, `app.quit()` ends this window without a worker of its own; when it
+  did not, the window stays and `update-relaunch-retry` (the retry button) runs the same try again. The pointers are
+  already switched, so a later normal start continues the update as well.
+- **The card.** `launcher-electron/src/updates-view.ts` adds the states to the text, joined by " · " as before:
+  "Preparando a atualização X…" while an update was found and nothing is staged (the worker reports no download
+  progress, so there is no percentage); "Pronta para instalar: X" with `#apply-update` ("Instalar e reiniciar", the
+  primary button), disabled with "Feche o jogo para instalar" in the text while a game runs (`installation.game_running`
+  or the window of the game this window started) and whenever any other task holds the window; "Instalando…" from the
+  click until the answer ("Aguardando o download terminar…" for `waiting`); "Reiniciando…" after `applied`;
+  "Não foi possível reiniciar" with `#retry-relaunch` ("Tentar reiniciar de novo") when the relaunch failed, and the
+  card then stays the only enabled control; and, after a refusal or `update_apply_failed`, "Não foi possível instalar: "
+  with the reason, the button still there. Every blocking state sets `updateBusy()`, which `updateControls()` counts
+  as busy for Play, Rebuild, the update check and the rest. The job card (above) is the Rebuilding state and replaces
+  the whole card, which `[data-job]` hides; the existing rolled-back notice is the Reverted state. Because the
+  worker has no event for a finished download, the card asks `update-info` (an `inspect`, answered with its
+  `update_info` only) every 5 s while it shows Preparing, outside a game or a job, and takes the staged version from it;
+  after a game ends it takes it from the inspection that came with the end. The texts are in the four languages of
+  `launcher-electron/src/messages.ts`.
+
+The log (`launcher-electron/src/main.ts`, `logging.md` "electron"): `electron: update apply=<on|off> entry=<set|unset>
+continue=<yes|no>` once per worker, `update card state=<state> version=<v>` once per state and version (24 at most per
+log), `update apply requested version=<v> result=<status>`, `update apply failed version=<v> reason=<reason>`,
+`update job started from=<old>` and `update job ended outcome=<outcome>`, `update applied old=<old> new=<new>
+worker=<exited|killed> ms=<n>` and `update relaunch result=<spawned|failed> old=<old> new=<new>` (` reason=<...>` on a
+failure) for each try.
+
+Tests: `launcher-electron/tests/update-apply.test.cjs` (the version of a request, the apply result, the two events and
+the card names), `launcher-electron/tests/update-relaunch.test.cjs` (the entry on both platforms and every path that is
+refused, the old version, the environment, a spawn that errors or throws, the wait and the kill),
+`launcher-electron/tests/worker-client.test.cjs` (events in the same read as the `hello` reach a late listener and
+the test fails without the buffer; the fields of the two events) and `launcher-electron/tests/worker-protocol.test.cjs`.
+`launcher-electron/ui-tests/update-apply-synthetic.cjs` runs the real worker with its apply, its update job and
+its rollback notice standing in (a mocked `install_staged()`, `continue_job()` and `rolled_back_view()`, and gates that hold the apply and the
+worker's exit) and a fake `NX2SARIA_ENTRY` script that records its arguments and environment: Preparing becomes Ready when
+the release is staged, Install and restart shows Installing and Restarting, the entry receives `--continue-update 0.0.1`
+with no marker or entry in its environment and the window leaves with code 0; a refusal while the game runs (the button, the text and the IPC answer `game_running`, and `unavailable` for a malformed version); a refused install
+(`not_staged`) and a spawn error with the retry button; an automatic install at startup; the update job with no Play,
+its failure and the rebuild from its card, its end; the rolled-back notice; and no document scroll and no Home overflow
+at 1280x800 and 1040x720 and at 720x500 and 140% zoom.
 
 ### Build compatibility before Electron Play
 
@@ -5120,8 +5198,9 @@ the handshake lists no `apply_update` capability.
 | event `update_apply_failed` | `sequence`, `session` 0, `version`, `reason` (`stage_failed` or `apply_failed`); only after a request answered `waiting`, and `stage_failed` can come while a game or a job runs |
 
 The window relaunches through `NX2SARIA_ENTRY` with `--continue-update <old>`; the worker does not relaunch anything.
-`launcher-electron/src/worker-client.ts` accepts the two events with session 0, also while a job or a game runs; the
-window does not act on them yet, so after `update_applied` it sees only that the worker went away.
+`launcher-electron/src/worker-client.ts` accepts the two events with session 0, also while a job or a game runs, and
+checks their fields (`launcher-electron/src/update-apply.ts` `parseUpdateApplied()`, `parseApplyFailure()`); the window
+acts on them as "Electron update apply and relaunch" says.
 
 ### Starts after a restart
 
@@ -5287,8 +5366,9 @@ result=available`. `launcher-electron/src/renderer.ts` `showUpdate()` appends th
 age ("Last result: Preview channel, 9 s ago.") only when the event has an age, and keeps the
 stored available update without it.
 
-The Updates card of the Electron Home shows what the Tk Updates row shows, without applying anything (applying stays with
-the installed launcher). `launcher/worker.py` `cached_check()` seeds the kept last result at start from the settings'
+The Updates card of the Electron Home shows what the Tk Updates row shows. It applies an update only when the worker offers
+`apply_update` ("Electron update apply and relaunch" below); otherwise applying stays with the installed launcher, as the
+text of the waiting-update dialog says. `launcher/worker.py` `cached_check()` seeds the kept last result at start from the settings'
 `last_check` and `last_seen` (no notes, the status from `last_seen` against the running version, the channel from the
 settings; none when `last_seen` is empty), and `update_info()` adds `update_info` to every `inspect` of a ready
 installation: `last` (that result, its age in whole seconds and its channel; only for the current channel) and `staged` (the

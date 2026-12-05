@@ -14,6 +14,8 @@ import { parseInspection, type Inspection } from './inspection';
 import { parseJobReport, type JobView } from './job-protocol';
 import { openWorker, WorkerRequestError, type WorkerClient, type WorkerStartup } from './worker-client';
 import { parsePlayResult, parseUpdateCheck, type PlayResult } from './worker-protocol';
+import { applyRequestVersion, cardShown, parseApplyResult, type UpdateApplied } from './update-apply';
+import { relaunchPlan, startEntry, waitForWorkerExit, WORKER_EXIT_MS } from './update-relaunch';
 import { defaultRoots, discoverRoot, explicitLauncherRoot, findDefaultRoot, queryWindowsRoots, type DiscoverySource } from './discovery';
 import { InstallationRuntimeError, packageKind, runtimePaths } from './runtime-paths';
 import { appUserModelId, windowIcon } from './window-identity';
@@ -22,6 +24,8 @@ import { createDevelopmentLog, type DevelopmentLog } from './dev-log';
 const STEAM_REUSE_MS = 10_000;
 const buildActions = ['install', 'rebuild'] as const;
 type BuildAction = typeof buildActions[number];
+type RunningTask = BuildAction | 'update';
+const CARD_LINE_LIMIT = 24;
 
 const startedAt = new Date();
 let build = 'unknown';
@@ -43,7 +47,12 @@ app.whenReady().then(() => {
   let state: Inspection | null = null;
   let playing = false;
   let uninstalling = false;
-  let buildAction: BuildAction | null = null;
+  let buildAction: RunningTask | null = null;
+  let selectedRoot: string | null = null;
+  let updateJobOwner: WorkerClient | null = null;
+  let applying: { version: string; old: string; root: string | null; trying: boolean } | null = null;
+  let applyPending = false;
+  const cardLogged = new Set<string>();
   let modTask: 'mod_install' | 'mod_update' | null = null;
   let modOffers: { owner: WorkerClient; files: Map<string, Set<number>> } | null = null;
   let gbLookedUp: { owner: WorkerClient; modId: number; fileIds: Set<number>; roots: Map<number, Set<string>> } | null = null;
@@ -177,7 +186,7 @@ app.whenReady().then(() => {
       if (worker !== active) return;
       state = refreshed;
     }
-    log?.write(action, `ended outcome=${outcome}`);
+    log?.write(action === 'update' ? 'update' : action, `${action === 'update' ? 'job ' : ''}ended outcome=${outcome}`);
     buildAction = null;
     playing = false;
     if (!window.isDestroyed()) window.webContents.send('build-ended', { action, outcome, state: settingsView(state) });
@@ -206,7 +215,9 @@ app.whenReady().then(() => {
     if (!result) return null;
     const editable = worker?.handshake.lock === 'held' && !result.job_marker_present;
     return { ...result, hide_while_playing: editable ? result.hide_while_playing : null,
-      first_run_preferences: editable ? result.first_run_preferences : undefined };
+      first_run_preferences: editable ? result.first_run_preferences : undefined,
+      ...(worker?.handshake.capabilities.includes('apply_update') ? { update_apply: true as const } : {}),
+      ...(buildAction === 'update' ? { update_job: true as const } : {}) };
   }
   function playRefused(error: string) {
     return { error, messageId: expectPlayMessage() };
@@ -233,9 +244,42 @@ app.whenReady().then(() => {
     } catch { answer = { dialog_error: true }; }
     return parsePlayResult(await active.request('memory_response', { attempt: result.attempt, ...answer }));
   }
+  function applyCapable(active: WorkerClient | null) {
+    return Boolean(active?.handshake.capabilities.includes('apply_update'));
+  }
+  async function spawnRelaunch(): Promise<'spawned' | 'failed'> {
+    const pending = applying;
+    if (!pending || pending.trying) return 'failed';
+    pending.trying = true;
+    const plan = relaunchPlan({ entry: process.env.NX2SARIA_ENTRY, root: pending.root, platform: process.platform, old: pending.old });
+    let result: 'spawned' | 'failed' = 'failed';
+    let reason = plan.ok ? '' : plan.reason;
+    if (plan.ok) {
+      result = await startEntry(plan, process.env);
+      if (result === 'failed') reason = 'spawn_error';
+    }
+    pending.trying = false;
+    log?.write('update', `relaunch result=${result} old=${pending.old} new=${pending.version}${reason ? ` reason=${reason}` : ''}`);
+    if (result === 'spawned') app.quit();
+    else if (!window.isDestroyed()) window.webContents.send('update-restart', { phase: 'failed', version: pending.version });
+    return result;
+  }
+  async function beginRelaunch(active: WorkerClient, info: UpdateApplied) {
+    if (applying) return;
+    applying = { version: info.version, old: info.old, root: selectedRoot, trying: false };
+    applyPending = false;
+    playing = true;
+    const { version, old } = applying;
+    if (!window.isDestroyed()) window.webContents.send('update-restart', { phase: 'restarting', version });
+    const began = Date.now();
+    const ended = await waitForWorkerExit(active, WORKER_EXIT_MS);
+    log?.write('update', `applied old=${old} new=${version} worker=${ended} ms=${Date.now() - began}`);
+    await spawnRelaunch();
+  }
   async function selectRoot(root: string, origin: DiscoverySource | 'manual'): Promise<Inspection> {
     const previous = worker;
     worker = null;
+    selectedRoot = root;
     state = null;
     pendingPlayMessage = null;
     screen = 'home';
@@ -252,6 +296,10 @@ app.whenReady().then(() => {
       const installedVersion = /^v?\d+(?:\.\d+)+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version) && version.length <= 40
         ? version : 'unknown';
       log?.write('root', `picked origin=${origin} brand=${brand} installed_version=${installedVersion}`);
+      if (current && !current.updateLogged) {
+        current.updateLogged = true;
+        log?.write('update', `apply=${applyCapable(current) ? 'on' : 'off'} entry=${process.env.NX2SARIA_ENTRY ? 'set' : 'unset'} continue=${current.handshake.continueUpdate ? 'yes' : 'no'}`);
+      }
       log?.write('inspection', `${outcome} source=${origin === 'manual' ? 'picked' : origin}`);
       return result;
     }
@@ -269,6 +317,8 @@ app.whenReady().then(() => {
       active.on('disconnect', () => {
         if (worker !== active) return;
         worker = null;
+        if (applying) return;
+        applyPending = false;
         if (uninstalling) return;
         if (buildAction) {
           state = null;
@@ -299,7 +349,23 @@ app.whenReady().then(() => {
           state = frame.inspection;
           log?.write('recovery', `state=${state?.recovery?.state ?? 'none'}`);
           if (!window.isDestroyed()) window.webContents.send('recovery-changed', settingsView(state));
+        } else if (frame.event === 'update_applied') {
+          void beginRelaunch(active, frame.applied);
+        } else if (frame.event === 'update_apply_failed') {
+          const failure = frame.failure as { version: string; reason: string };
+          log?.write('update', `apply failed version=${failure.version} reason=${failure.reason}`);
+          if (applyPending) {
+            applyPending = false;
+            playing = false;
+          }
+          if (!window.isDestroyed()) window.webContents.send('update-apply-failed', failure);
         } else if (frame.event === 'job_started') {
+          if (!buildAction && !modTask && frame.session === 1 && active.handshake.continueUpdate && updateJobOwner !== active) {
+            updateJobOwner = active;
+            buildAction = 'update';
+            playing = true;
+            log?.write('update', `job started from=${active.handshake.continueUpdate}`);
+          }
           modsJob = !buildAction;
           lastJob = { task: buildAction ?? modTask ?? 'mods', failed: false, shown: false };
           if (!window.isDestroyed()) window.webContents.send('job-status', { status: 'running', task: lastJob.task });
@@ -371,12 +437,12 @@ app.whenReady().then(() => {
           log?.write('play', `game_ended code=${frame.code ?? 'unknown'} alarm=${Boolean(frame.alarm)}`);
           try { state = parseInspection(await active.request('inspect')); } catch { state = null; }
           notifyPlayEnded({ state: settingsView(state), code: frame.code, alarm: frame.alarm, message: frame.message, outcome: 'game_ended' });
-          if (frame.update_waiting && !window.isDestroyed()) void dialog.showMessageBox(window, { type: 'info', message: tr("Há uma atualização esperando. Abra o launcher instalado para aplicá-la.") });
+          if (frame.update_waiting && !applyCapable(active) && !window.isDestroyed()) void dialog.showMessageBox(window, { type: 'info', message: tr("Há uma atualização esperando. Abra o launcher instalado para aplicá-la.") });
         }
       });
       state = parseInspection(await active.request('inspect'));
       if (active.handshake.lock === 'unavailable' && !window.isDestroyed()) void dialog.showMessageBox(window, { type: 'warning', message: tr("Não foi possível bloquear a instalação. Evite abrir outro launcher ao mesmo tempo.") });
-      if (active.handshake.update_waiting && !window.isDestroyed()) void dialog.showMessageBox(window, { type: 'info', message: tr("Há uma atualização esperando. Abra o launcher instalado para aplicá-la.") });
+      if (active.handshake.update_waiting && !applyCapable(active) && !window.isDestroyed()) void dialog.showMessageBox(window, { type: 'info', message: tr("Há uma atualização esperando. Abra o launcher instalado para aplicá-la.") });
       return inspected(settingsView(state)!, `result=${state.rebuild_required ? "rebuild_required" : state.status}`);
     } catch (error) {
       if (current) await current.close();
@@ -1215,6 +1281,52 @@ app.whenReady().then(() => {
     } catch {}
     if (!automatic || status === 'checking') log?.write('update', `check request=${status}${detail}`);
     return status;
+  });
+  ipcMain.handle('update-apply', async (event, version) => {
+    const requested = applyRequestVersion(version);
+    const active = worker;
+    if (event.sender !== window.webContents || !requested || !active || !applyCapable(active) ||
+        active.handshake.lock !== 'held' || state?.status !== 'ready' || applying || applyPending) return { status: 'unavailable' };
+    let status: string = 'unavailable';
+    if (playing || state.job_marker_present) {
+      status = gameSpawned || state.game_running ? 'game_running' : 'busy';
+      log?.write('update', `apply requested version=${requested} result=${status}`);
+      return { status };
+    }
+    applyPending = true;
+    playing = true;
+    let result: ReturnType<typeof parseApplyResult> | null = null;
+    try { result = parseApplyResult(await active.request('apply_update', { version: requested }, 60_000)); } catch {}
+    status = result?.status ?? 'unavailable';
+    log?.write('update', `apply requested version=${requested} result=${status}`);
+    if (result?.status === 'applied') {
+      void beginRelaunch(active, result);
+    } else if (status !== 'waiting' && applyPending) {
+      applyPending = false;
+      playing = false;
+    }
+    return { status };
+  });
+  ipcMain.handle('update-relaunch-retry', async event => {
+    if (event.sender !== window.webContents || !applying || applying.trying) return 'unavailable';
+    return spawnRelaunch();
+  });
+  ipcMain.handle('update-info', async event => {
+    const active = worker;
+    if (event.sender !== window.webContents || !active || !applyCapable(active) || playing || applying || state?.status !== 'ready') return null;
+    try {
+      const next = parseInspection(await active.request('inspect'));
+      if (worker !== active || playing || applying) return null;
+      state = next;
+      return next.update_info ?? null;
+    } catch { return null; }
+  });
+  ipcMain.on('update-card-shown', (event, name, version) => {
+    const shown = cardShown(name, version);
+    const key = shown ? `${shown.state} ${shown.version}` : '';
+    if (event.sender !== window.webContents || !shown || cardLogged.has(key) || cardLogged.size >= CARD_LINE_LIMIT) return;
+    cardLogged.add(key);
+    log?.write('update', `card state=${shown.state}${shown.version ? ` version=${shown.version}` : ''}`);
   });
   ipcMain.handle('play', async event => {
     if (event.sender !== window.webContents) return { error: 'unavailable' };

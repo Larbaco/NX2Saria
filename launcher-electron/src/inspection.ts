@@ -4,7 +4,7 @@ type FirstRunPreferences = { channel: 'stable' | 'preview'; auto_check: boolean;
 type FirstRunRequirements = { status: string; message?: string };
 type WriteWatch = { verdict: 'old' | 'refused'; release: string; required: string; reason: string };
 type RolledBack = { version: string; current: string };
-export type Inspection = { write_watch?: WriteWatch; rolled_back?: RolledBack; status: string; reason?: string; rebuild_required?: true; build_version?: string; app_version?: string; root?: string; game_dir?: string | null; job_marker_present?: boolean; game_running?: true | null; hide_while_playing?: boolean | null; recovery?: Recovery; first_run_preferences?: FirstRunPreferences; first_run_requirements?: FirstRunRequirements; update_info?: UpdateInfo };
+export type Inspection = { write_watch?: WriteWatch; rolled_back?: RolledBack; status: string; reason?: string; rebuild_required?: true; build_version?: string; app_version?: string; root?: string; game_dir?: string | null; job_marker_present?: boolean; game_running?: true | null; hide_while_playing?: boolean | null; recovery?: Recovery; first_run_preferences?: FirstRunPreferences; first_run_requirements?: FirstRunRequirements; update_info?: UpdateInfo; update_apply?: true; update_job?: true };
 const statuses = new Set(['ready', 'not_ready', 'not_configured', 'inspection_error']);
 export function parseInspection(data: unknown): Inspection {
   if (!data || typeof data !== 'object') throw new Error();

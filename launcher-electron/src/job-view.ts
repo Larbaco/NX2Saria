@@ -22,6 +22,7 @@ const copyJobReportButton = document.querySelector<HTMLButtonElement>('#copy-job
 const jobTitles: Record<string, string> = {
   install: 'Instalando o jogo',
   rebuild: 'Recompilando o jogo',
+  update: 'Atualizando o NX2Saria',
   mods: 'Preparando os mods para jogar',
 };
 const jobStepLabels: Record<string, string> = {
@@ -222,7 +223,7 @@ function updateJobControls() {
   const failed = jobCard?.phase === 'failed';
   retryJobButton.hidden = copyJobReportButton.hidden = !failed;
   if (!failed) return;
-  const gate = jobCard!.task === 'install' ? installButton : jobCard!.task === 'rebuild' ? rebuildButton : playButton;
+  const gate = jobCard!.task === 'install' ? installButton : jobCard!.task === 'rebuild' || jobCard!.task === 'update' ? rebuildButton : playButton;
   retryJobButton.disabled = gate.disabled;
   copyJobReportButton.disabled = jobReportBusy || selecting;
   if (jobFocusRetry && !retryJobButton.disabled) {
@@ -235,6 +236,7 @@ retryJobButton.onclick = () => {
   if (jobCard?.phase !== 'failed') return;
   const task = jobCard.task;
   if (task === 'install' || task === 'rebuild') void startBuild(task);
+  else if (task === 'update') void startBuild('rebuild');
   else void startPlay();
 };
 

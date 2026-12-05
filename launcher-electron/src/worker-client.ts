@@ -2,9 +2,11 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { parseInspection } from './inspection';
 import { parseJobView } from './job-protocol';
+import { parseApplyFailure, parseUpdateApplied } from './update-apply';
 import { parseHandshake, parseUpdateCheck, PROTOCOL_VERSION, type WorkerHandshake } from './worker-protocol';
 
 const MAX_FRAME_BYTES = 65536;
+const MAX_EARLY_EVENTS = 256;
 
 export class WorkerRequestError extends Error {
   constructor(readonly code: 'busy' | 'request_failed' | 'runtime_incompatible') { super('Worker request failed'); }
@@ -14,6 +16,7 @@ type Pending = { resolve: (value: any) => void; reject: (error: Error) => void; 
 
 export class WorkerClient extends EventEmitter {
   handshake!: WorkerHandshake;
+  updateLogged = false;
   private nextId = 1;
   private lastSequence = 0;
   private activeSession: number | null = null;
@@ -23,6 +26,7 @@ export class WorkerClient extends EventEmitter {
   private pending = new Map<number, Pending>();
   private ended = false;
   private done: Promise<void>;
+  private early: Record<string, unknown>[] | null = [];
 
   constructor(private child: ChildProcessWithoutNullStreams, private timeoutMs = 15000) {
     super();
@@ -34,6 +38,24 @@ export class WorkerClient extends EventEmitter {
     child.stderr.resume();
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (data: string) => this.receive(data));
+  }
+
+  on(event: string | symbol, listener: (...args: any[]) => void): this {
+    super.on(event, listener);
+    if (event === 'event' && this.early) {
+      const held = this.early;
+      this.early = null;
+      queueMicrotask(() => { for (const frame of held) this.emit('event', frame); });
+    }
+    return this;
+  }
+
+  private deliver(frame: Record<string, unknown>) {
+    if (!this.early) {
+      this.emit('event', frame);
+    } else if (this.early.length < MAX_EARLY_EVENTS) {
+      this.early.push(frame);
+    }
   }
 
   private fail(error = new Error('Worker disconnected')) {
@@ -74,7 +96,11 @@ export class WorkerClient extends EventEmitter {
           if (!['game_started', 'game_window_ready', 'game_ended', 'job_started', 'job_progress', 'job_ended', 'memory_required', 'play_failed', 'recovery_changed', 'update_checked', 'mod_updates_checked', 'update_applied', 'update_apply_failed'].includes(frame.event) ||
               !Number.isSafeInteger(frame.sequence) || frame.sequence !== this.lastSequence + 1 ||
               !Number.isSafeInteger(frame.session) || ((recovery || update || mods || apply) ? frame.session !== 0 : frame.session < 1)) throw new Error();
-          if (mods) {
+          if (frame.event === 'update_applied') {
+            frame.applied = parseUpdateApplied(frame);
+          } else if (frame.event === 'update_apply_failed') {
+            frame.failure = parseApplyFailure(frame);
+          } else if (mods) {
             if (!Number.isSafeInteger(frame.count) || frame.count < 0) throw new Error();
           } else if (update) {
             frame.update = parseUpdateCheck(frame.update);
@@ -107,7 +133,7 @@ export class WorkerClient extends EventEmitter {
             this.activeSession = null;
           } else if (!apply && (this.activeJob !== null || this.activeSession !== null)) throw new Error();
           this.lastSequence = frame.sequence;
-          this.emit('event', frame);
+          this.deliver(frame);
         }
         else throw new Error();
       } catch { this.fail(); this.child.stdin.end(); return; }
@@ -133,6 +159,14 @@ export class WorkerClient extends EventEmitter {
         if (error) this.fail();
       });
     });
+  }
+
+  closed(): Promise<void> {
+    return this.done;
+  }
+
+  kill() {
+    try { this.child.kill('SIGKILL'); } catch {}
   }
 
   async close(): Promise<void> {

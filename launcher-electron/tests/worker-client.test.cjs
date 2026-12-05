@@ -235,3 +235,64 @@ test('keeps the connection for the events of an update apply, which belong to no
   await once(wrong, 'disconnect');
   await wrong.close();
 });
+
+test('events that arrive in the same read as the hello reply reach a listener attached after it', async () => {
+  const { spawn } = require('node:child_process');
+  const { WorkerClient } = require('../dist/worker-client.js');
+  const script = `process.stdin.once('data', data => { const id = JSON.parse(String(data).split('\\n')[0]).id;
+    process.stdout.write(JSON.stringify({id, result:{protocol:1,version:'0.31.0',lock:'held',capabilities:['inspect'],update_waiting:false,continue_update:'0.30.0'}})+'\\n' +
+      JSON.stringify({event:'job_started',sequence:1,session:1})+'\\n' +
+      JSON.stringify({event:'job_progress',sequence:2,session:1,fraction:0.5,step:'lift'})+'\\n'); }); process.stdin.resume()`;
+  const worker = new WorkerClient(spawn(process.execPath, ['-e', script]));
+  const { parseHandshake } = require('../dist/worker-protocol.js');
+  worker.handshake = parseHandshake(await worker.request('hello', { protocol: 1 }));
+  await new Promise(resolve => setImmediate(resolve));
+  const seen = [];
+  const attached = new Promise(resolve => worker.on('event', frame => { seen.push(frame.event); if (seen.length === 2) resolve(); }));
+  assert.deepEqual(seen, [], 'nothing is delivered inside the call that attaches the listener');
+  const lost = new Promise((_, reject) => setTimeout(() => reject(new Error(`only ${seen.join(',') || 'nothing'} arrived`)), 1500).unref());
+  await Promise.race([attached, lost]).finally(() => worker.kill());
+  assert.deepEqual(seen, ['job_started', 'job_progress']);
+  assert.equal(worker.handshake.continueUpdate, '0.30.0');
+  await worker.close();
+});
+
+test('events that follow the first listener are delivered once and in order, also across a second listener', async () => {
+  const { spawn } = require('node:child_process');
+  const { WorkerClient } = require('../dist/worker-client.js');
+  const frames = [{ event: 'job_started', sequence: 1, session: 1 }, { event: 'job_ended', sequence: 2, session: 1, result: 'ok', outcome: 'complete' },
+    { event: 'update_apply_failed', sequence: 3, session: 0, version: '0.31.0', reason: 'apply_failed' }];
+  const script = `setTimeout(() => process.stdout.write(${JSON.stringify(frames.map(frame => JSON.stringify(frame) + '\n').join(''))}), 20); process.stdin.resume()`;
+  const worker = new WorkerClient(spawn(process.execPath, ['-e', script]));
+  const first = [];
+  const second = [];
+  await new Promise(resolve => {
+    worker.on('event', frame => { first.push(frame.event); if (first.length === frames.length) resolve(); });
+    worker.on('event', frame => second.push(frame.event));
+  });
+  assert.deepEqual(first, frames.map(frame => frame.event));
+  assert.deepEqual(second, first.slice(0, second.length));
+  assert.equal(worker.listenerCount('event'), 2);
+  await worker.close();
+});
+
+test('an applied event with a bad nonce or version drops the connection, a good one carries its parsed fields', async () => {
+  const { spawn } = require('node:child_process');
+  const { once } = require('node:events');
+  const { WorkerClient } = require('../dist/worker-client.js');
+  const run = async frame => {
+    const worker = new WorkerClient(spawn(process.execPath, ['-e',
+      `setTimeout(() => process.stdout.write(${JSON.stringify(JSON.stringify(frame) + '\n')}), 20); process.stdin.resume()`]));
+    const seen = [];
+    worker.on('event', received => seen.push(received));
+    await Promise.race([once(worker, 'disconnect'), new Promise(resolve => setTimeout(resolve, 300))]);
+    await worker.close();
+    return seen;
+  };
+  const good = { event: 'update_applied', sequence: 1, session: 0, version: '0.31.0', old: '0.30.0', nonce: 'a'.repeat(32) };
+  const [seen] = await run(good);
+  assert.deepEqual(seen.applied, { version: '0.31.0', old: '0.30.0', nonce: 'a'.repeat(32) });
+  assert.deepEqual(await run({ ...good, nonce: 'zz' }), []);
+  assert.deepEqual(await run({ ...good, old: '../x' }), []);
+  assert.deepEqual(await run({ event: 'update_apply_failed', sequence: 1, session: 0, version: '0.31.0', reason: 'busy' }), []);
+});

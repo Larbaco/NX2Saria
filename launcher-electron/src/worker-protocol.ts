@@ -1,3 +1,5 @@
+import { validVersion } from './update-apply';
+
 export const PROTOCOL_VERSION = 1;
 
 export type WorkerHandshake = {
@@ -6,6 +8,7 @@ export type WorkerHandshake = {
   lock: 'held' | 'unavailable';
   capabilities: string[];
   update_waiting: boolean;
+  continueUpdate?: string;
 };
 
 export function parseHandshake(input: unknown): WorkerHandshake {
@@ -16,8 +19,10 @@ export function parseHandshake(input: unknown): WorkerHandshake {
       !value.capabilities.every(item => typeof item === 'string') || typeof value.update_waiting !== 'boolean') {
     throw new Error('Invalid worker handshake');
   }
+  if (value.continue_update !== undefined && !validVersion(value.continue_update)) throw new Error('Invalid worker handshake');
   return { protocol: PROTOCOL_VERSION, version: value.version, lock: value.lock,
-    capabilities: value.capabilities, update_waiting: value.update_waiting };
+    capabilities: value.capabilities, update_waiting: value.update_waiting,
+    ...(value.continue_update !== undefined ? { continueUpdate: value.continue_update as string } : {}) };
 }
 
 export type PlayResult = { status: 'started' | 'not_built' | 'rebuild_required' | 'own_game' | 'external_game' | 'rebuild' | 'building' | 'declined' } |

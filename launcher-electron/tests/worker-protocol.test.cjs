@@ -59,3 +59,11 @@ test('accepts only the update summary fields exposed to the window', () => {
   assert.throws(() => parseUpdateCheck({ status: 'available', version: '/outside', notes: [] }));
   assert.throws(() => parseUpdateCheck({ status: 'up_to_date', version: '1', notes: ['x'.repeat(513)] }));
 });
+
+test('the hello keeps the version of a continued update only when it is one', () => {
+  const hello = { protocol: 1, version: '0.31.0', lock: 'held', capabilities: ['inspect', 'apply_update'], update_waiting: false };
+  assert.equal(parseHandshake(hello).continueUpdate, undefined);
+  assert.equal('continueUpdate' in parseHandshake(hello), false);
+  assert.equal(parseHandshake({ ...hello, continue_update: '0.30.0' }).continueUpdate, '0.30.0');
+  for (const bad of ['', '../x', 5, null, 'a b']) assert.throws(() => parseHandshake({ ...hello, continue_update: bad }));
+});
