@@ -515,8 +515,14 @@
 # While the video memory in use is over tex_vram_pressure percent of the budget, the pipelines the game built ahead
 # of play and no draw has used yet are given back, a few hundred every 5 seconds: on a card short of video memory they
 # are what costs least to lose, and a draw that needs one later builds it again from the pipeline cache. 0: every
-# pipeline stays for the run, as before 0.10; tex_vram_pressure = 0 turns this off too. Read at start.
+# pipeline stays for the run, as before 0.10; tex_vram_pressure = 0 turns the video memory's part off. Read at
+# start.
 # pipe_release = 1
+# Minutes of play after which the same pipelines, still not drawn, are given back while the video memory has room, and
+# at once while the system's commit is low (from the first minute of play on). 0: only for video memory. For a
+# measure: on Linux's RADV driver they gave no memory back and cost 44 ms each when an area that needed them came
+# later. Read at start.
+# pipe_unused_min = 0
 # The low-end GPU mode of 0.9.2 to 0.10.1 is gone: low_end_gpu = 1 in an older file does nothing, and the log says
 # so once. The settings it turned on are ordinary settings now, each off unless this file sets it; tex_clobber has
 # a row in the settings menu (Screen, Fix overwritten textures), the others none. Read at start.
