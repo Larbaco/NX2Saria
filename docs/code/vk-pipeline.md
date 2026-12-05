@@ -1771,9 +1771,10 @@ The destroy is queued for the value issued + 2 (or past the recording submission
 yet. The completion thread runs its queue in order, so such an entry also holds the callbacks queued after it until a
 later submission reaches its value; at a teardown none does, and `runtime/vk/vk_sync.c` `vk_completion_flush_idle()`
 runs them.
-### `pressure_release()`, `release_drain()`, `releasable()`
+### `pressure_release()`, `release_drain()`, `releasable()`, `unused_min_cfg()`, `unused_report()`, `back_note()`
 
-Pipelines no draw has used, given back while video memory is short.
+Pipelines no draw has used, given back while video memory is short, after `NX2SARIA_PIPE_UNUSED_MIN` minutes of play,
+and while the system's commit is low.
 
 The boot builds the recorded pipelines ahead of play (the prewarm and the shipped pipeline list), and the driver keeps
 each one's compiled code in video memory until it is destroyed. In a 4K session with DLSS and frame generation the
@@ -1797,9 +1798,40 @@ batch gave back.
 The use counts the free space inside the allocator's blocks as free, as the texture evictions do
 (`runtime/vk/vk_texture.c` `sweep_pressure()`): the driver's figure (`vk_mem_vram`) counts it as used, so with free
 blocks it could stay over the line while pipelines went, and every pass would give back another batch until no unused
-pipeline was left. `NX2SARIA_PIPE_RELEASE=0` keeps every pipeline for the run, as before 0.10.0, and so does
+pipeline was left. `NX2SARIA_PIPE_RELEASE=0` keeps every pipeline for the run, as before 0.10.0.
 `NX2SARIA_TEX_VRAM_PRESSURE=0`, which turns the textures' giving way for video memory off
-(`runtime/vk/vk_texture.c` `sweep_pressure()`), and the pipelines' with it.
+(`runtime/vk/vk_texture.c` `sweep_pressure()`), turns the pipelines' giving way for it off too, but not the two rules
+below.
+
+The same pipelines also go when the video memory has room (`unused_min_cfg()`, `NX2SARIA_PIPE_UNUSED_MIN`, default 10;
+0 = only for video memory, as before):
+
+- after that many minutes of play (from the first frame of a save, `frame_step_world_us()`), one batch every
+  `RELEASE_EVERY_MS`;
+- and at once while the system's commit is low (`runtime/vk/vk_texture.c` `vk_texture_commit_low()`), from
+  `UNUSED_COMMIT_AFTER_MS` of play on: before that no draw has looked up the pipelines of the first area yet, and a
+  commit low at the boot, which is common on a 16 GB PC with a small page file, would give back every pipeline the boot
+  built.
+
+The driver keeps a pipeline's code and state in this process's memory too, and Windows charges it to the commit. Four
+logs of one PC (RTX 5070 Ti, 32 GB, 0.27.0 to 0.29.0) had "other system memory" rise by about 0.25 MB per live graphics
+pipeline, from 3.0 GB with 2,096 pipelines to 6.2 GB with 14,814. 13,574 of those had been built by the boot and not
+drawn once in a 15-minute session. On RADV the boot's build costs 0.11-0.12 MiB per pipeline in the C runtime heap. On
+AMD's Windows driver for GCN (2.0.279) it costs next to nothing: 3,438 pipelines at the title screen with other at
+0.2 GB. Not building them at the boot (`NX2SARIA_PIPE_PREBUILD=0`) gave back nothing by the end of a session on RADV,
+as play builds what it draws plus its stage libraries, and it cost 9 s of boot and 24 fps at an area's first minute;
+giving back what play never drew keeps the boot as it is.
+
+A pipeline given back this way and then drawn is a miss like any other (`pipe_miss()`). Its key goes into `BK`
+(`runtime/vk/vk_pipe_back.h`) when it goes. At the miss, the time from the miss until a draw can use it is noted
+(`back_note()`): from `ready_note()` for a build the draw does not wait for, or the whole synchronous build. The first
+`BACK_LOGS` returns have a line each. Every pass with new returns logs the totals by the stutter map's bins
+(`unused_report()`, at most `UNUSED_NOTE_LINES`), and this process's memory when the last batch went and at the next
+pass. The records stay in `pipeline-keys.bin`, so the next boot builds them again.
+
+- `unused_total`, `unused_batches`: given back for the minutes of play or the commit (`rel_total` and `rel_batches`
+  count the video memory's).
+- `rel_priv0`: this process's memory (MB) when the last such batch went; 0 none to report.
 
 - `RELEASE_DRAIN` (64): destroyed per autosave tick (500 ms) at most: faster than `RELEASE_BATCH` per
   `RELEASE_EVERY_MS`.
@@ -3858,3 +3890,12 @@ are defined in `vk_exec_draw.c`:
   (`runtime/vk/vk_mesh_path.h` `mesh_path_fallback_default()`); `path_name`: how mesh programs are drawn here, for the
   line of a device where the batch is inactive.
 - `vk_exec_mfb_batch_exit_log()`: the batch's totals, with it on (`runtime/gfx/gfx_present.c` `rt_exit_steps()`).
+
+## `runtime/vk/vk_pipe_back.h`
+
+The pipelines given back as unused, by the hash of their key (`runtime/vk/vk_pipeline.c` `pressure_release()`), so that
+a miss can tell one that comes back (`pipe_back_take()`, once each). An open-addressed table of `BACK_SLOTS`, the hash
+kept nonzero (`h | 2`) and a taken entry left as 1, so a chain past it still finds its keys; a table full of keys drops
+the next one, which then comes back unnoted. It also holds the returns' count, time and bins (`pipe_back_note()`, the
+bins of the "usable after" lines). `tests/pipe_back_check.py` checks it.
+

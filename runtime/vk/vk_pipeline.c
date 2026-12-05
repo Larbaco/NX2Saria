@@ -22,6 +22,7 @@
 #include "vk_cache_file.h"
 #include "vk_cache_stamp.h"
 #include "vk_dyn_vertex.h"
+#include "vk_pipe_back.h"
 #include "vk_play_gate.h"
 #include "vk_exec.h"
 #include "vk_save_retry.h"
@@ -129,6 +130,7 @@ typedef struct Pipe {
     uint8_t used;
     uint8_t pre;
     uint8_t optimised;
+    uint8_t back;
     uint32_t used_min;
     uint64_t t_miss;
     uint64_t rel_fence;
@@ -4434,11 +4436,14 @@ static double now_ms(void) { return (double)plat_now_ns() / 1e6; }
 
 #define READY_SLOW_MS 50.0
 #define READY_LOGS 48
+static void back_note(double ms, int fast);
+
 static void ready_note(Pipe *p, int fast, const VkPipeState *s) {
     if (fast && (p->job ? !p->job->prebuild : 1)) keys_note(p->job ? &p->job->s : s);
     if (!p->t_miss) return;
     double ms = (double)(plat_now_ns() - p->t_miss) / 1e6;
     p->t_miss = 0;
+    if (p->back) p->back = 0, back_note(ms, fast);
     P.g.ready_n[ms < 4 ? 0 : ms < 8 ? 1 : ms < 17 ? 2 : ms < 50 ? 3 : ms < 150 ? 4 : 5]++;
     P.g.ready_ms += ms;
     if (ms > P.g.ready_max) P.g.ready_max = ms;
@@ -4789,38 +4794,95 @@ static int releasable(const Pipe *p) {
     return k->vs && gfx_shader_stage(k->vs) != GFX_STAGE_MS;
 }
 
+#define BACK_LOGS 8
+#define UNUSED_COMMIT_AFTER_MS 60000
+#define UNUSED_NOTE_LINES 30
+static PipeBack BK;
+static uint64_t unused_total, unused_batches, rel_priv0, back_noted;
+static int back_logs, unused_notes;
+
+static int back_take(uint64_t h) { return pipe_back_take(&BK, h); }
+
+static void back_note(double ms, int fast) {
+    pipe_back_note(&BK, ms, fast);
+    if (back_logs < BACK_LOGS) {
+        back_logs++;
+        rt_log("vk_pipeline: a graphics pipeline given back as unused was drawn again: usable after %.1f ms (%s; %llu such "
+               "so far)", ms, fast ? "fast-linked from its stage libraries" : "built whole, its optimised code from the "
+               "pipeline cache", (unsigned long long)BK.n);
+    }
+}
+
+static int unused_min_cfg(void) {
+    static int v = -2;
+    if (v == -2) {
+        v = rt_knob("PIPE_UNUSED_MIN", "10");
+        if (v < 0) v = 0;
+        rt_log("vk_pipeline: graphics pipelines no draw used in this run %s (NX2SARIA_PIPE_UNUSED_MIN=%d)", v
+               ? "are given back after that many minutes of play, and at once while the system's commit is low"
+               : "stay unless video memory is short", v);
+    }
+    return v;
+}
+
+static void unused_report(uint64_t priv) {
+    if (rel_priv0) {
+        rt_log("vk_pipeline: this process's memory %llu MB when the last batch of unused pipelines went, %llu MB now",
+               (unsigned long long)rel_priv0, (unsigned long long)(priv >> 20));
+        rel_priv0 = 0;
+    }
+    if (BK.n != back_noted && unused_notes < UNUSED_NOTE_LINES) {
+        back_noted = BK.n, unused_notes++;
+        rt_log("vk_pipeline: %llu graphics pipelines given back as unused (%llu in batches) and %llu of them drawn again: "
+               "usable after under 4 ms %llu, 4-8 ms %llu, 8-17 ms %llu, 17-50 ms %llu, 50-150 ms %llu, longer %llu "
+               "(avg %.1f ms, longest %.0f ms; %llu fast-linked)",
+               (unsigned long long)(unused_total + rel_total), (unsigned long long)(unused_batches + rel_batches),
+               (unsigned long long)BK.n, (unsigned long long)BK.hist[0], (unsigned long long)BK.hist[1],
+               (unsigned long long)BK.hist[2], (unsigned long long)BK.hist[3], (unsigned long long)BK.hist[4],
+               (unsigned long long)BK.hist[5], BK.n ? BK.ms / (double)BK.n : 0.0, BK.max, (unsigned long long)BK.fast);
+    }
+}
+
 static void pressure_release(uint64_t now) {
     static int on = -1, pct;
-    static uint64_t last;
+    static uint64_t last, play_t0;
     if (on < 0) {
         on = cfg_bool("NX2SARIA_PIPE_RELEASE");
         pct = cfg_int("NX2SARIA_TEX_VRAM_PRESSURE");
         if (pct < 0 || pct > 100) pct = 80;
         if (!on) rt_log("vk_pipeline: every pipeline stays for the run, also while video memory is short (NX2SARIA_PIPE_RELEASE=0)");
-        else if (!pct) {
-            on = 0;
-            rt_log("vk_pipeline: every pipeline stays for the run, also while video memory is short "
+        else if (!pct)
+            rt_log("vk_pipeline: every pipeline stays for the run while video memory is short "
                    "(NX2SARIA_TEX_VRAM_PRESSURE=0)");
-        }
     }
     if (!on || now - last < RELEASE_EVERY_MS) return;
     last = now;
+    int mins = unused_min_cfg();
+    if (!play_t0 && frame_step_world_us() >= 0) play_t0 = now;
+    uint64_t res = 0, priv = 0;
+    plat_process_memory(&res, &priv);
+    unused_report(priv);
     uint64_t used = 0, budget = 0;
-    if (!vk_mem_vram_live(&used, &budget) || !budget) return;
-    if (rel_used0) {
-        rt_log("vk_pipeline: device-local memory in use (free space inside the allocator's blocks not counted) %llu MiB "
-               "when the last batch of unused pipelines went, %llu MiB now", (unsigned long long)rel_used0,
-               (unsigned long long)(used >> 20));
-        rel_used0 = 0;
+    int vram = 0;
+    if (pct && vk_mem_vram_live(&used, &budget) && budget) {
+        if (rel_used0) {
+            rt_log("vk_pipeline: device-local memory in use (free space inside the allocator's blocks not counted) %llu MiB "
+                   "when the last batch of unused pipelines went, %llu MiB now", (unsigned long long)rel_used0,
+                   (unsigned long long)(used >> 20));
+            rel_used0 = 0;
+        }
+        vram = used * 100 >= budget * (uint64_t)pct;
     }
-    if (used * 100 < budget * (uint64_t)pct) return;
+    int commit = mins && play_t0 && now - play_t0 >= UNUSED_COMMIT_AFTER_MS && vk_texture_commit_low();
+    int aged = mins && play_t0 && now - play_t0 >= (uint64_t)mins * 60000;
+    if (!vram && !commit && !aged) return;
     Pipe *gone[RELEASE_BATCH];
     int n = 0;
     plat_mutex_lock(&P.lock);
     for (int b = 0; b < PIPE_BUCKETS && n < RELEASE_BATCH; b++)
         for (Pipe **pp = &pipes[b]; *pp && n < RELEASE_BATCH;) {
             Pipe *p = *pp;
-            if (releasable(p)) *pp = p->next, gone[n++] = p;
+            if (releasable(p)) *pp = p->next, gone[n++] = p, pipe_back_put(&BK, p->hash);
             else pp = &p->next;
         }
     uint64_t at = vk_sync_issued() + 2;
@@ -4832,14 +4894,24 @@ static void pressure_release(uint64_t now) {
         else rel_head = gone[i];
         rel_tail = gone[i];
     }
-    rel_total += (uint64_t)n, rel_batches++;
-    rel_used0 = used >> 20;
-    if (rel_batches <= 16 || !(rel_batches & (rel_batches - 1)))
-        rt_log("vk_pipeline: video memory in use %llu of %llu MiB (over %d%%, free space inside the allocator's blocks not "
-               "counted): %d graphics pipelines no draw used in this run given back, %llu in %llu batches so far; a draw "
-               "that needs one builds it again from the pipeline cache (NX2SARIA_PIPE_RELEASE)",
-               (unsigned long long)(used >> 20), (unsigned long long)(budget >> 20), pct, n,
-               (unsigned long long)rel_total, (unsigned long long)rel_batches);
+    if (vram) {
+        rel_total += (uint64_t)n, rel_batches++;
+        rel_used0 = used >> 20;
+        if (rel_batches <= 16 || !(rel_batches & (rel_batches - 1)))
+            rt_log("vk_pipeline: video memory in use %llu of %llu MiB (over %d%%, free space inside the allocator's blocks "
+                   "not counted): %d graphics pipelines no draw used in this run given back, %llu in %llu batches so far; "
+                   "a draw that needs one builds it again from the pipeline cache (NX2SARIA_PIPE_RELEASE)",
+                   (unsigned long long)(used >> 20), (unsigned long long)(budget >> 20), pct, n,
+                   (unsigned long long)rel_total, (unsigned long long)rel_batches);
+        return;
+    }
+    unused_total += (uint64_t)n, unused_batches++;
+    rel_priv0 = priv >> 20;
+    if (unused_batches <= 16 || !(unused_batches & (unused_batches - 1)))
+        rt_log("vk_pipeline: %s: %d graphics pipelines no draw used in this run given back, %llu in %llu batches so far; "
+               "a draw that needs one builds it again from the pipeline cache (NX2SARIA_PIPE_UNUSED_MIN=0 keeps them)",
+               commit ? "the system's commit is low" : "past the minutes of play they wait", n,
+               (unsigned long long)unused_total, (unsigned long long)unused_batches);
 }
 
 static void job_build(Job *j, int lowrun) {
@@ -5069,8 +5141,11 @@ static Layout *mesh_pair_layout(const VkPipeState *s, Bindings *B, const char **
     return l;
 }
 
+static int back_take(uint64_t h);
+
 static Pipe *pipe_miss(const VkPipeState *s, const GKey *k, uint64_t h, int mode, int *queued) {
     *queued = 0;
+    uint64_t t0 = plat_now_ns();
     const char *why = NULL;
     Bindings B = {0};
     Layout *l = NULL;
@@ -5115,12 +5190,13 @@ static Pipe *pipe_miss(const VkPipeState *s, const GKey *k, uint64_t h, int mode
     }
     Pipe *p = pipe_add(k, sizeof *k, h, pipe, l, l ? &B : NULL, VK_PIPELINE_BIND_POINT_GRAPHICS, gfx_shader_inputs(s->vs, NULL));
     if (!j || !p) {
+        if (p && pipe && mode != 2 && back_take(h)) back_note((double)(plat_now_ns() - t0) / 1e6, 0);
         free(j);
         return p;
     }
     j->p = p;
     p->building = 1, p->job = j;
-    if (mode != 2) p->t_miss = plat_now_ns();
+    if (mode != 2) p->t_miss = plat_now_ns(), p->back = (uint8_t)back_take(h);
     if (mode == 2) {
         j->prev = A.low_tail;
         if (A.low_tail) A.low_tail->next = j;

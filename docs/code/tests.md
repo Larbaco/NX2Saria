@@ -3548,6 +3548,12 @@ screen before the world clock runs, then play.
   jump: the textures grew by 850 MiB since, and came down twice. 12 reports name a growth: the base and every report
   after it.
 
+## `tests/pipe_back_check.py`
+
+Builds and runs `tests/pipe_back_check.c` on `runtime/vk/vk_pipe_back.h`: 20,000 pipeline keys given back are each found
+again once and only once, two keys in one slot's chain are both found, a key never given back is not, and the returns'
+bins (under 4 ms, 8-17 ms, longer) and the fast-linked count add up. No GPU, no game files, any Python.
+
 ## `tests/mem_heap_check.py`
 
 Builds and runs `tests/mem_heap_check.c` on `runtime/vk/vk_mem_heap.h`: when the memory report asks for the C runtime
