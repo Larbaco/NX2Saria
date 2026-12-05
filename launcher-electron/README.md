@@ -8,7 +8,7 @@ opens, while the log still matches that session. Showing and sending the offer r
 
 On Linux, from this directory, run `npm ci` and then `npm start`. Set `NX2SARIA_PYTHON` to a Python interpreter able to
 import the launcher dependencies if the default `python3` is not suitable. Select the existing launcher root containing
-`data/launcher.json`, not the game folder. Only the owner should test with the real game.
+`data/launcher.json`, not the game folder. Test with the real game only on a copy of an installation.
 
 For a manual test, check discovery and selection, Play twice, hide and restore when enabled, closing the window during a
 game, and manually rebuilding. For first run, select an already provisioned launcher without a ready game and verify
