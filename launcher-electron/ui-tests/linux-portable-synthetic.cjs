@@ -30,7 +30,7 @@ async function main() {
   const game = path.join(root, 'game');
   const logs = path.join(root, 'data', 'logs');
   const requests = [];
-  const releases = { stable: '0.29.0', preview: '0.30.0-rc.99' };
+  const releases = { stable: '0.29.0', preview: '99.0.0-rc.99' };
   const api = '/repos/synthetic/launcher/releases?per_page=20';
   const server = http.createServer((request, response) => {
     requests.push(request.url);
