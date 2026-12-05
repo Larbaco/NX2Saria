@@ -37,6 +37,16 @@ static inline size_t commit_parts_text(char *out, size_t size, double session_s,
     return k;
 }
 
+static inline int commit_parts_now(CommitPart *parts, double proc_mb, double gpu_mb, double heap_mb, double maps_mb) {
+    if (!(proc_mb >= 0)) return 0;
+    double gpu = gpu_mb > 0 ? gpu_mb : 0, other = proc_mb - gpu - heap_mb - maps_mb;
+    parts[0] = (CommitPart){"GPU", gpu};
+    parts[1] = (CommitPart){"heap", heap_mb};
+    parts[2] = (CommitPart){"maps", maps_mb};
+    parts[3] = (CommitPart){"other", other > 0 ? other : 0};
+    return 4;
+}
+
 static inline size_t commit_parts_all(char *out, size_t size, const CommitPart *parts, int count, int pipes_known,
                                       uint64_t gfx, uint64_t comp) {
     if (!size) return 0;

@@ -76,6 +76,8 @@ __attribute__((weak)) int vk_mem_commit_parts(CommitPart *parts, int max, uint64
     return 0;
 }
 
+__attribute__((weak)) float vk_mem_device_used_mb(void) { return -1; }
+
 __attribute__((weak)) int vk_mem_commit_pipes(uint64_t *gfx, uint64_t *comp) {
     *gfx = *comp = 0;
     return 0;
@@ -89,14 +91,24 @@ static void commit_failed(uint64_t a, uint64_t n, const char *what, uint32_t err
     plat_commit_info(&proc, &used, &limit);
     CommitPart parts[COMMIT_PARTS_MAX];
     uint64_t at = 0, now = plat_now_ns();
-    int count = vk_mem_commit_parts(parts, COMMIT_PARTS_MAX, &at);
+    int count = vk_mem_commit_parts(parts, COMMIT_PARTS_MAX, &at), read_now = 0;
+    if (!count) {
+        uint64_t heap, heap_c, maps;
+        mem_guest_usage(&heap, &heap_c, &maps);
+        float gpu = plat_commit_counts_vram() ? vk_mem_device_used_mb() : -1;
+        count = commit_parts_now(parts, proc, gpu, heap_c / 1048576.0, maps / 1048576.0);
+        at = mem_start_ns ? now : 0, read_now = count > 0;
+    }
     commit_parts_text(note, sizeof note, mem_start_ns ? (now - mem_start_ns) / 1e9 : 0, parts, count,
                       at > mem_start_ns ? (at - mem_start_ns) / 1e9 : 0);
     char all[400];
     uint64_t gfx, comp;
     int pipes = vk_mem_commit_pipes(&gfx, &comp);
     if (commit_parts_all(all, sizeof all, parts, count, pipes, gfx, comp))
-        rt_log("mem: the commit that failed, by part at the last memory report: %s", all);
+        rt_log("mem: the commit that failed, by part %s: %s",
+               read_now ? "at the failure, before the first memory report (other: the rest of this process's commit)"
+                        : "at the last memory report",
+               all);
     rt_fatal(MEM_COMMIT_FATAL, what, (unsigned long long)a, (unsigned long long)n, (unsigned long long)n, used, limit,
              proc, note, reason);
 }
