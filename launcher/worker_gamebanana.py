@@ -1,14 +1,20 @@
 import os
 import threading
+import time
 import urllib.parse
 
-from . import gamebanana, jobs, mod_install, mod_layout
+from . import gamebanana, jobs, mod_install, mod_layout, mods
 from .context import shorten_always
 
 API_ENV = 'NX2SARIA_GAMEBANANA_URL'
 LOOPBACK = ('127.0.0.1', 'localhost', '::1')
 KEPT_PAGES = 4
 MAX_LINES = 10
+CHECKED_MODS = 64
+CHECK_SECONDS = 120
+OFFERED_FILES = 8
+UPDATE_KINDS = {'new file': 'new_file', 'changed': 'changed', 'choose': 'choose', 'gone': 'gone',
+                'no files': 'no_files'}
 
 
 def text(value, units):
@@ -45,6 +51,42 @@ def layout_view(file_id, layout):
             'programs': len(layout.programs)}
 
 
+def offered_view(update, f):
+    return {'id': f.id, 'label': text(f.description or f.version or f.name, 60),
+            'version': text(f.version or update.page.version, 40), 'size': f.size,
+            'checked': [text(c, 40) or None for c in f.checked]}
+
+
+def update_view(update):
+    return {'why': UPDATE_KINDS[update.why], 'author': text(update.page.author, 60), 'url': text(update.page.page, 120),
+            'files': [offered_view(update, f) for f in update.files[:OFFERED_FILES]]}
+
+
+def same_source(update, mod_folder):
+    now = mod_install.source_of(mod_folder)
+    return bool(now) and all(now.get(k) == update.source.get(k) for k in ('mod', 'file', 'md5'))
+
+
+class Bounded:
+    def __init__(self, ctx, client, stop):
+        self.ctx, self.client, self.stop = ctx, client, stop
+        self.asked = set()
+        self.deadline = time.monotonic() + CHECK_SECONDS
+        self.said = False
+
+    def mod(self, mod_id):
+        late = time.monotonic() >= self.deadline
+        full = mod_id not in self.asked and len(self.asked) >= CHECKED_MODS
+        if self.stop.is_set() or late or full:
+            if not self.said:
+                self.said = True
+                why = 'the worker is leaving' if self.stop.is_set() else 'the time limit' if late else 'the page limit'
+                self.ctx.log(f'mods: gamebanana: the update check stopped asking after {len(self.asked)} page(s): {why}')
+            raise gamebanana.GameBananaError('not asked')
+        self.asked.add(mod_id)
+        return self.client.mod(mod_id)
+
+
 class Bench:
     def __init__(self, ctx):
         self.thread = None
@@ -55,6 +97,10 @@ class Bench:
         self.lines = {}
         self.client = None
         self.hosts = None
+        self.updates = {}
+        self.checked = False
+        self.check_thread = None
+        self.stop = threading.Event()
 
     def say(self, key, line):
         count = self.lines.get(key, 0)
@@ -172,6 +218,73 @@ class Bench:
         if not gamebanana.checked_ok(file):
             reasons.append('unchecked')
         return {'status': 'ok', 'page': page, 'file': file, 'chosen': [p for p in chosen], 'reasons': reasons}
+
+    def check_updates(self, game, requests):
+        if self.checked:
+            return
+        try:
+            if not any(mod_install.source_of(m.path) for m in mods.scan(game, details=False)):
+                return
+        except OSError:
+            return
+        self.checked = True
+        client = Bounded(self.ctx, self.api(), self.stop)
+
+        def go():
+            try:
+                got = 'ok', mod_install.check_updates(self.ctx, game, client)
+            except Exception as e:
+                got = 'error', f'{type(e).__name__}: {shorten_always(str(e))}'
+            requests.put(('gb_updates', got))
+        self.check_thread = threading.Thread(target=go, daemon=True)
+        self.check_thread.start()
+
+    def finish_updates(self, got):
+        if got[0] != 'ok':
+            self.ctx.log(f'mods: gamebanana: the update check stopped: {got[1]}')
+            return None
+        self.updates = {u.name: u for u in got[1] if u.why in UPDATE_KINDS and u.page is not None}
+        return len(self.updates)
+
+    def annotate(self, game, view):
+        if not self.updates:
+            return view
+        folder = mods.mods_dir(game)
+        for item in view['items']:
+            update = self.updates.get(item['name'])
+            if update and same_source(update, folder / item['name']):
+                item['update'] = update_view(update)
+        return view
+
+    def offer(self, game, name, file_id):
+        update = self.updates.get(name) if isinstance(name, str) else None
+        if update is None or type(file_id) is not int or not same_source(update, mods.mods_dir(game) / name):
+            return {'status': 'refused', 'reason': 'not_offered'}
+        file = next((f for f in update.files if f.id == file_id), None)
+        if file is None:
+            return {'status': 'refused', 'reason': 'not_offered'}
+        if update.page.gone:
+            return {'status': 'refused', 'reason': 'gone'}
+        try:
+            mod_install.archive_suffix(file)
+        except mod_install.InstallError as e:
+            return {'status': 'refused', 'reason': 'not_archive', 'detail': text(str(e), 200)}
+        return {'status': 'ok', 'update': update, 'name': name, 'page': update.page, 'file': file}
+
+    def update_check(self, offered):
+        update, file = offered['update'], offered['file']
+        layout = self.layouts[file.id]
+        root = mod_install.match_root(layout, update.source.get('variant', ''))
+        roots = [root] if root is not None else layout.roots
+        reasons = []
+        if any(mod_layout.has_code(r) for r in roots):
+            reasons.append('code')
+        if not gamebanana.checked_ok(file):
+            reasons.append('unchecked')
+        return {**offered, 'reasons': reasons}
+
+    def update_job(self, ctx, game, checked):
+        return jobs.ModUpdateJob(ctx, game, checked['name'], checked['page'], checked['file'], hosts=self.hosts)
 
     def install_job(self, ctx, game, checked):
         return jobs.ModInstallJob(ctx, game, checked['page'], checked['file'], checked['chosen'], hosts=self.hosts)

@@ -7,6 +7,7 @@ const page = { id: 1, name: 'Mod', author: 'A', version: '1', updated: 5, url: '
   gone: false, rated: false, elsewhere: false, files: [file] };
 const layout = { file_id: 7, programs: 1, roots: [{ path: 'A', name: 'A', what: '1 game file', has_code: false }] };
 const modsPage = { page: 0, pages: 1, count: 0, items: [] };
+const { parseModsPage } = require('../dist/mods-protocol');
 
 test('accepts a lookup and refuses a layout of another file or a file index out of range', () => {
   assert.equal(parseGbLookup({ status: 'ok', page, file_index: 0, layout }).page.files[0].id, 7);
@@ -44,4 +45,20 @@ test('validates removal answers and install ends', () => {
     { outcome: 'complete', targets: ['A', 'B'], code: true, detail: undefined });
   assert.throws(() => parseModInstallEnd({ outcome: 'resume' }));
   assert.throws(() => parseModInstallEnd({ outcome: 'failed', targets: 'A' }));
+});
+
+test('validates the update of a mod row', () => {
+  const row = { name: 'A', enabled: true, usable: true, waiting: false, files: 1, patches: 0, cheats: false,
+    other_version: 0, problem: '', overlaps: [] };
+  const offered = { id: 2, label: 'Dark', version: '2', size: 3, checked: ['ok', null] };
+  const update = { why: 'new_file', author: 'A', url: 'https://gamebanana.com/mods/1', files: [offered] };
+  const parse = value => parseModsPage({ page: 0, pages: 1, count: 1, items: [{ ...row, ...value }] }).items[0];
+  assert.equal(parse({}).update, undefined);
+  assert.deepEqual(parse({ update }).update, update);
+  assert.equal(parse({ update: { ...update, why: 'gone', files: [] } }).update.why, 'gone');
+  assert.throws(() => parse({ update: { ...update, files: [] } }));
+  assert.throws(() => parse({ update: { ...update, why: 'gone' } }));
+  assert.throws(() => parse({ update: { ...update, why: 'other' } }));
+  assert.throws(() => parse({ update: { ...update, files: Array(9).fill(offered) } }));
+  assert.throws(() => parse({ update: { ...update, files: [{ ...offered, checked: ['ok'] }] } }));
 });

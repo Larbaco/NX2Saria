@@ -6470,7 +6470,10 @@ mod, a two-variant lookup and install (each variant a mod of its own, on), the r
 choice, not an archive, game running), the code and unchecked files that answer `needs_confirmation` until
 `confirmed` is true, a slow download cancelled with nothing left in the mods folder while the other requests answer
 `mods_unavailable`, removal (invalid, refused, game running, removed with the archive it kept) and the log lines of
-all of them.
+all of them. The mod update test seeds mods with sources of the server's pages: no check while the game runs, one
+check, the rows it marks (not a current, hand-made or unreadable one), refusals (not offered, game running, a list
+that cannot be read), an update that keeps the folder name, the load order and Off, the code and unchecked
+confirmations, a cancelled slow update that leaves the mod and its mark, and the log lines.
 
 `launcher-electron/ui-tests/gamebanana-synthetic.cjs` starts a loopback HTTP server with mod pages (a two-file mod with
 three variants, one holding a code patch and a program; a second file GameBanana's check flagged; a slow download; a
@@ -6486,7 +6489,14 @@ requires the `electron: mods remove`, `mods gamebanana lookup`, `file`, `install
 lines and that no mod name, author or link is in the log. With `NX2SARIA_UI_SHOTS` it saves the Add panel with the
 looked-up mod, the code warning, the unchecked warning and the removal confirmation at 1040x720 and at 720x500 with zoom
 1.4 (`webContents.capturePage()`). `launcher-electron/tests/gamebanana-protocol.test.cjs` checks the validators of the
-worker's GameBanana and removal answers (bounds, flags, a layout of another file, repeated or unknown warning reasons).
+worker's GameBanana and removal answers (bounds, flags, a layout of another file, repeated or unknown warning reasons)
+and of a mod row's update.
+
+The same file's second window (`updates()`) starts with five mods from the server: the marked rows after the check, the
+note of a mod no longer offered, an update without a warning that keeps Off and the order, the unchecked and code
+warnings (heading, button, focus back on the row's Atualizar, nothing changed before the player agrees), a cancelled
+slow update (status, cancel label, hidden job card, disabled Play), the install warning's own heading afterwards and
+the log lines without names. Its PNGs are `gamebanana-updates`, `-update-warning` and `-update-running`.
 
 `launcher-electron/ui-tests/linux-portable-synthetic.cjs` opens the extracted Electron binary
 with a published app and runtime in a temporary installation. It exercises export, import and backup of a scratch save, adds a folder mod,

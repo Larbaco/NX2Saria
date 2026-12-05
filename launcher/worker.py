@@ -416,7 +416,7 @@ def import_save(ctx, game, run, counts, request):
     return {'status': 'ok', 'files': imported['files'], 'slot': imported['slot'], 'backup': backup}
 
 
-def mods_view(game, page):
+def mods_view(game, page, bench=None):
     entries = mods.scan(game)
     pages = max(1, (len(entries) + MODS_PAGE_SIZE - 1) // MODS_PAGE_SIZE)
     page = min(page, pages - 1)
@@ -429,7 +429,8 @@ def mods_view(game, page):
                       'other_version': mod.other_version, 'problem': bounded_text(mod.problem, 256),
                       'overlaps': [{'name': name, 'files': files, 'wins': wins}
                                    for name, files, wins in conflicts.get(mod.name, [])[:3]]})
-    return {'page': page, 'pages': pages, 'count': len(entries), 'items': items}
+    view = {'page': page, 'pages': pages, 'count': len(entries), 'items': items}
+    return bench.annotate(game, view) if bench else view
 
 
 def change_mod(ctx, game, run, counts, request):
@@ -479,7 +480,7 @@ def change_mod(ctx, game, run, counts, request):
     return result
 
 
-def remove_mod(ctx, game, run, counts, request):
+def remove_mod(ctx, game, run, counts, request, bench=None):
     name = request.get('name')
     page = request.get('page', 0)
     if (not isinstance(name, str) or not name or len(name) > 255 or '\0' in name or
@@ -500,7 +501,7 @@ def remove_mod(ctx, game, run, counts, request):
             result['kept'] = [bounded_text(item, 256) for item in kept]
     if result['status'] == 'removed':
         try:
-            result['page'] = mods_view(game, page)
+            result['page'] = mods_view(game, page, bench)
         except OSError:
             result['page'] = None
     action_log(ctx, counts, 'mods', f'remove result={result["status"]}')
@@ -828,7 +829,7 @@ def main(argv=None):
             parent.close()
         error(request['id'], 'busy')
         return 1
-    ctx = reports = run = steam_work = appearance_work = None
+    ctx = reports = run = steam_work = appearance_work = gamebanana_bench = None
     try:
         if args.app_version:
             try:
@@ -855,7 +856,7 @@ def main(argv=None):
         ctx.log(f'worker: runtime={sys.executable} python={sys.version.split()[0]} app={layout.app}')
         ctx.rolled_back_notice = rolled_back_view(ctx)
         capabilities = ['inspect', 'play', 'install', 'rebuild', 'recovery', 'check_updates',
-                        'saves', 'mods', 'gamebanana', 'settings', 'reports', 'steam', 'language', 'uninstall', 'job_report']
+                        'saves', 'mods', 'gamebanana', 'mod_updates', 'settings', 'reports', 'steam', 'language', 'uninstall', 'job_report']
         try:
             from . import worker_appearance
         except (ImportError, OSError):
@@ -968,11 +969,24 @@ def main(argv=None):
                     if job.result == 'failed':
                         ended['detail'] = bounded_text(shorten_always(job.error), 256)
                     try:
-                        ended['page'] = mods_view(job.game_dir, 0)
+                        ended['page'] = mods_view(job.game_dir, 0, gamebanana_bench)
                     except OSError:
                         ended['page'] = None
                     gamebanana_bench.say('install', f'install mod={job.page.id} result={outcome} '
                                                     f'targets={len(names)} code={"yes" if job.code else "no"}')
+                elif job_action == 'mod_update':
+                    outcome = 'complete' if job.result == 'ok' else job.result
+                    ended = {'action': 'mod_update', 'targets': [bounded_text(job.name, 256)], 'code': bool(job.code)}
+                    if job.result == 'failed':
+                        ended['detail'] = bounded_text(shorten_always(job.error), 256)
+                    if outcome == 'complete':
+                        gamebanana_bench.updates.pop(job.name, None)
+                    try:
+                        ended['page'] = mods_view(job.game_dir, 0, gamebanana_bench)
+                    except OSError:
+                        ended['page'] = None
+                    gamebanana_bench.say('update result', f'update mod={job.page.id} result={outcome} '
+                                                          f'code={"yes" if job.code else "no"}')
                 else:
                     outcome = 'complete' if job.result == 'ok' else job.result
                     if outcome == 'complete':
@@ -1087,14 +1101,29 @@ def main(argv=None):
                            f'dump_search result={result} count={len(found)} folders={report.get("folders", 0)} '
                            f'seconds={seconds:.2f} stopped={bool(report.get("stopped"))} from={dump_search_from}')
                 continue
+            if kind == 'gb_updates':
+                found = gamebanana_bench.finish_updates(request)
+                if found is not None:
+                    sequence += 1
+                    emit({'event': 'mod_updates_checked', 'sequence': sequence, 'session': 0, 'count': found})
+                continue
             if kind == 'gb_done':
                 (request_id, method, subject), got = request
                 if method == 'gb_lookup':
-                    result = gamebanana_bench.finish_lookup(got)
-                else:
-                    result = gamebanana_bench.finish_file(subject, got)
-                emit({'id': request_id, 'result': result})
-                continue
+                    emit({'id': request_id, 'result': gamebanana_bench.finish_lookup(got)})
+                    continue
+                if method == 'gb_file':
+                    emit({'id': request_id, 'result': gamebanana_bench.finish_file(subject, got)})
+                    continue
+                file_id, wanted = subject
+                read = gamebanana_bench.finish_file(file_id, got)
+                if read['status'] != 'ok':
+                    gamebanana_bench.say('update refusal', 'update refused: unread')
+                    emit({'id': request_id, 'result': {'status': 'refused', 'reason': 'unread',
+                                                       'detail': bounded_text(read['message'], 256)}})
+                    continue
+                request = wanted
+                kind = 'request'
             if kind == 'invalid':
                 error(None, 'invalid_request')
                 ctx.log('worker: invalid request')
@@ -1401,11 +1430,16 @@ def main(argv=None):
                         error(request['id'], 'invalid_page')
                         continue
                     try:
-                        result = mods_view(game, page)
+                        if (lock_state == 'held' and not (gamebanana_bench.checked or job or
+                                                          build_recovery.blocked(layout) or
+                                                          (run and run.alive()) or saves.game_running(game))):
+                            gamebanana_bench.check_updates(game, requests)
+                        result = mods_view(game, page, gamebanana_bench)
                     except OSError:
                         error(request['id'], 'mods_unavailable')
                         continue
-                    action_log(ctx, counts, 'mods list', f'count={result["count"]} page={result["page"]}')
+                    action_log(ctx, counts, 'mods list', f'count={result["count"]} page={result["page"]} '
+                                                         f'updates={sum("update" in m for m in result["items"])}')
                 elif lock_state != 'held' or job or build_recovery.blocked(layout):
                     action_log(ctx, counts, 'mods', 'request refused')
                     error(request['id'], 'mods_unavailable')
@@ -1413,7 +1447,7 @@ def main(argv=None):
                 else:
                     result = change_mod(ctx, game, run, counts, request)
                 emit({'id': request['id'], 'result': result})
-            elif request.get('method') in ('mod_remove', 'gb_lookup', 'gb_file', 'gb_install'):
+            elif request.get('method') in ('mod_remove', 'gb_lookup', 'gb_file', 'gb_install', 'mod_update'):
                 method = request['method']
                 game = ctx.settings.get('game_dir')
                 if (not game or not Path(game).is_dir() or lock_state != 'held' or job or
@@ -1422,7 +1456,7 @@ def main(argv=None):
                     error(request['id'], 'mods_unavailable')
                     continue
                 if method == 'mod_remove':
-                    result = remove_mod(ctx, game, run, counts, request)
+                    result = remove_mod(ctx, game, run, counts, request, gamebanana_bench)
                     if result is None:
                         error(request['id'], 'invalid_mod')
                         continue
@@ -1457,6 +1491,46 @@ def main(argv=None):
                         error(request['id'], 'gamebanana_busy')
                         continue
                     gamebanana_bench.run(gamebanana_bench.file_work(file.id), requests, (request['id'], method, file.id))
+                elif method == 'mod_update':
+                    if (run and run.alive()) or saves.game_running(game):
+                        gamebanana_bench.say('update refusal', 'update refused: the game is running')
+                        emit({'id': request['id'], 'result': {'status': 'refused', 'reason': 'game_running'}})
+                        continue
+                    offered = gamebanana_bench.offer(game, request.get('name'), request.get('file_id'))
+                    if offered['status'] != 'ok':
+                        gamebanana_bench.say('update refusal', f'update refused: {offered["reason"]}')
+                        emit({'id': request['id'], 'result': offered})
+                        continue
+                    if offered['file'].id not in gamebanana_bench.layouts:
+                        if gamebanana_bench.busy:
+                            error(request['id'], 'gamebanana_busy')
+                            continue
+                        gamebanana_bench.run(gamebanana_bench.file_work(offered['file'].id), requests,
+                                             (request['id'], method, (offered['file'].id, request)))
+                        continue
+                    checked = gamebanana_bench.update_check(offered)
+                    confirmed = request.get('confirmed') is True
+                    if checked['reasons'] and not confirmed:
+                        gamebanana_bench.say('update', f'update mod={checked["page"].id} needs confirmation: '
+                                                       f'{",".join(checked["reasons"])}')
+                        emit({'id': request['id'], 'result': {'status': 'needs_confirmation',
+                                                              'reasons': checked['reasons']}})
+                        continue
+                    gamebanana_bench.say(
+                        'update', f'update mod={checked["page"].id} file={checked["update"].installed} '
+                                  f'to={checked["file"].id} code={"yes" if "code" in checked["reasons"] else "no"} '
+                                  f'checked={"no" if "unchecked" in checked["reasons"] else "yes"} '
+                                  f'confirmed={"yes" if confirmed else "no"}')
+                    job = gamebanana_bench.update_job(ctx, game, checked)
+                    job_action = 'mod_update'
+                    job_revision = -1
+                    job_report = None
+                    job.start()
+                    session += 1
+                    action_log(ctx, counts, 'mod_update', 'started')
+                    emit({'id': request['id'], 'result': {'status': 'started'}})
+                    sequence += 1
+                    emit({'event': 'job_started', 'sequence': sequence, 'session': session})
                 else:
                     if (run and run.alive()) or saves.game_running(game):
                         gamebanana_bench.say('install', 'install refused: the game is running')
@@ -1865,6 +1939,9 @@ def main(argv=None):
                 action_log(ctx, counts, 'unknown', 'method')
                 error(request['id'], 'unknown_method')
     finally:
+        if gamebanana_bench and gamebanana_bench.check_thread:
+            gamebanana_bench.stop.set()
+            settle_network(ctx, [gamebanana_bench.check_thread])
         if appearance_work:
             appearance_work.result()
         if steam_work:

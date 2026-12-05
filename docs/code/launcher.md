@@ -3270,7 +3270,7 @@ bar. The controller uses the standard mapping.
 
 While a job runs, Home shows the job card (`#job-card`) in place of the introduction, the first-run block, the
 preferences and the updates card, which come back when the card goes. `launcher-electron/src/job-view.ts` draws it from
-the frames of `launcher/worker_job_view.py` `job_view()`; the renderer never builds a report or reads a path. A GameBanana mod install does not use the card: `launcher-electron/src/main.ts` sends its
+the frames of `launcher/worker_job_view.py` `job_view()`; the renderer never builds a report or reads a path. A GameBanana mod install or update does not use the card: `launcher-electron/src/main.ts` sends its
 frames without the view and `applyJobStatus()` hides the card, so the Mods panel stays open, its progress stays in the
 action bar and its result reaches the panel; Try Again on the card only ever restarts an install, a rebuild or Play.
 
@@ -3571,7 +3571,7 @@ the window only displays. Nothing of a page reaches the window beyond those fiel
   sender, the types and the lengths. `gb-lookup` and `gb-file` use a 120 s timeout because the network work lives in the
   worker; a timeout of the default 15 s would end the worker. `gbLookedUp` keeps the mod id, its file ids and the root
   paths of each layout the worker returned, and `gb-install` refuses a mod, a file or a chosen root the worker did not
-  show: the worker repeats that check against its own cache. While the install runs `modInstall` and `playing` are
+  show: the worker repeats that check against its own cache. While the install runs `modTask` is `mod_install` and `playing` is
   true, so Play, Rebuild and the other mod actions refuse as they do during a rebuild; `job_started` and `job_progress`
   carry `task: 'mod_install'`; `finishModInstall()` reads the `job_ended` frame (`action`, `targets`, `code`,
   `detail`), inspects again and sends `mod-install-ended` with the new state. A worker that disconnects mid-install ends it
@@ -3609,6 +3609,50 @@ The log lines in `launcher-electron.log` are `mods remove result=<removed|refuse
 `mods gamebanana install ended outcome=<complete|failed|cancelled> targets=<n> code=<yes|no>`; they never carry a mod
 name, author or link. `launcher-electron/ui-tests/gamebanana-synthetic.cjs` runs a real worker against a loopback server
 (`NX2SARIA_GAMEBANANA_URL`); see tests.md.
+
+### Electron Mods: updates from GameBanana
+
+The check, the choice of the new file and the update in place are `launcher/mod_install.py` `check_updates()`,
+`match_root()` and `update()`, the same the Tk launcher runs; the window only shows their results.
+
+- **Once a session.** `mods_list` calls `launcher/worker_gamebanana.py` `Bench.check_updates()` before it builds the
+  page. It starts only with the lock held, no job, no recovery block and the game not running, and only when a mod has
+  a source; until then a later listing asks again. The check runs on its own thread (`Bench.check_thread`), so a
+  lookup is not `gamebanana_busy` because of it, and the listing never waits. `Bounded` stands in for the client: after
+  `CHECKED_MODS` (64) pages, `CHECK_SECONDS` (120) or the worker leaving, the mods left count as not read, with the line
+  `mods: gamebanana: the update check stopped asking after <n> page(s): <why>`. `finish_updates()` keeps the mods with a
+  page that are not current, and the worker sends `mod_updates_checked` (session 0, `count`), at any time, during a job
+  or a game too. A failure is `mods: gamebanana: the update check stopped: ...` and no event.
+- **Rows.** `Bench.annotate()` adds `update` to a row of `mods_view()` while the mod's folder still holds the source
+  the check saw (`same_source()`: mod, file and MD5): `why` (`new_file`, `changed`, `choose`, `gone`, `no_files`),
+  `author`, `url` and at most `OFFERED_FILES` (8) files, each with `id`, `label` (description, else version, else name),
+  `version`, `size` and `checked`. The texts are short because a page must fit one 64 KiB frame. A mod that could not be
+  read carries nothing.
+- **Request.** `mod_update` takes `name`, `file_id` and `confirmed`, with the refusals of `gb_install`
+  (`mods_unavailable`, `game_running`). `Bench.offer()` refuses a name or file the check did not offer for the folder
+  as it is now (`not_offered`), a gone page and a file that is no archive. The warning needs the new file's list: if it
+  is not known, it is read on the lookup thread and the request is run again when it arrives, so every refusal is
+  checked again at that moment; a list that cannot be read refuses with `unread`. `Bench.update_check()` computes
+  `code` from the variant `match_root()` picks (all of the file's roots when none matches) and `unchecked` from
+  `checked_ok()`; without `confirmed: true` the answer is `needs_confirmation`. This differs from the Tk Updates
+  screen, which does not ask about code again.
+- **Job.** `jobs.ModUpdateJob` as job action `mod_update`; progress, `cancel_job` and the end are those of
+  `mod_install`, with `targets` the one folder name. A finished update drops the mod from `Bench.updates`.
+- **Window.** A row with files gets a `.mod-update` block: the badge `⬆ Atualização disponível` (text and sign, not
+  colour alone), a `<select>` only with several files, `Atualizar` and the line that says what is kept. A mod GameBanana
+  no longer offers, or without files, says so in its details. `launcher-electron/src/renderer.ts` `refreshModUpdates()`
+  lists the page again when the check ends while Mods is open, keeping the focus. `startModUpdate()` shows
+  `needs_confirmation` in `#gb-warning-dialog` (`openGbWarning()`, which the install warning also uses and which sets
+  the heading and the confirm button each time). `launcher-electron/src/main.ts` accepts `mod-update` only for a file
+  the last listings offered for that name (`rememberOffers()`) and runs it like an install (`modTask`): the action bar
+  shows the progress, the job card stays out, and `mod-install-ended` carries `task`. The result, a cancel and a
+  failure all go to `#mods-result`.
+
+The lines in `launcher.log` are those of the Tk launcher plus `mods: gamebanana: update mod=<id> file=<id> to=<id>
+code=<yes|no> checked=<yes|no> confirmed=<yes|no>`, `update mod=<id> needs confirmation: ...`, `update refused:
+<reason>` and `update mod=<id> result=<complete|failed|cancelled> code=<yes|no>`; `launcher-electron.log` has
+`mods gamebanana updates checked count=<n>`, `mods gamebanana update result=... confirmed=<yes|no>` and
+`mods gamebanana update ended outcome=... targets=<n> code=<yes|no>`, without names.
 
 ### The Saves screen
 
@@ -4764,3 +4808,5 @@ logs how long it waited and how many were still running. Without it, the interpr
 a thread was still loading the system certificates, and the worker ended with SIGSEGV instead of code 0 (about one exit
 in four in `tests/launcher_worker_test.py` when a check was answered right before EOF). The threads keep their handles
 in `jobs.Job.thread` and `worker_gamebanana.Bench.thread`.
+The mod update check's thread (`worker_gamebanana.Bench.check_thread`) starts by itself, so every way out of `main()`
+waits for it the same way, in the `finally` block, after telling it to ask for no more pages (`Bench.stop`).

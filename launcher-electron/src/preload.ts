@@ -27,6 +27,8 @@ contextBridge.exposeInMainWorld('launcher', {
   gbLookup: (text: string) => ipcRenderer.invoke('gb-lookup', text),
   gbFile: (modId: number, fileId: number) => ipcRenderer.invoke('gb-file', modId, fileId),
   gbInstall: (modId: number, fileId: number, chosen: string[], confirmed: boolean) => ipcRenderer.invoke('gb-install', modId, fileId, chosen, confirmed),
+  modUpdate: (name: string, fileId: number, confirmed: boolean) => ipcRenderer.invoke('mod-update', name, fileId, confirmed),
+  onModUpdatesChecked: (callback: () => void) => ipcRenderer.on('mod-updates-checked', () => callback()),
   onModInstallEnded: (callback: (result: unknown) => void) => ipcRenderer.on('mod-install-ended', (_event, result) => callback(result)),
   packageKind: () => ipcRenderer.invoke('package-kind'),
   languageInfo: () => ipcRenderer.invoke('language-info'),

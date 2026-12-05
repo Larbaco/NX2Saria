@@ -19,6 +19,7 @@ async function fixture(base) {
     12: { members: [['Solo/romfs/s.bin', 's']], check: ['warn', 'clean'] },
     21: { members: [['Slow/romfs/z.bin', 'z']], delay: 4000 },
     31: { members: [['readme.txt', 'nothing the game reads']] },
+    41: { members: [['Plain/romfs/p.bin', 'new']] },
   };
   for (const [id, entry] of Object.entries(files)) {
     entry.file = path.join(site, `f${id}.zip`);
@@ -35,6 +36,8 @@ async function fixture(base) {
     1001: { name: 'Blue Tunic Pack', files: [11, 12] },
     1002: { name: 'Slow Download', files: [21] },
     1003: { name: 'Only Documents', files: [31] },
+    1004: { name: 'Plain Update', files: [41] },
+    1005: { name: 'Withdrawn', files: [], gone: true },
   };
   const requests = [];
   const server = http.createServer((request, response) => {
@@ -48,7 +51,8 @@ async function fixture(base) {
       response.setHeader('Content-Type', 'application/json');
       response.end(JSON.stringify({ _idRow: Number(page[1]), _sName: entry.name, _aGame: { _idRow: 26242, _sName: 'Other Game' },
         _aSubmitter: { _sName: 'Someone' }, _sVersion: '2.1', _tsDateUpdated: 1790000000,
-        _sProfileUrl: `https://gamebanana.com/mods/${page[1]}`, _aFiles: entry.files.map(entryFor) }));
+        _sProfileUrl: `https://gamebanana.com/mods/${page[1]}`, _aFiles: entry.files.map(entryFor),
+        _bIsTrashed: Boolean(entry.gone) }));
     } else if (list && files[list[1]]) {
       response.end(files[list[1]].members.map(([name]) => name).join('\n'));
     } else if (download && files[download[1]]) {

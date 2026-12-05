@@ -986,7 +986,7 @@ class WorkerTest(unittest.TestCase):
         game_executable(game).write_text('not a real executable')
         (self.root / 'data' / 'launcher.json').write_text(
             json.dumps({'game_dir': str(game), 'warn_low_commit': False, 'telemetry': 'off'}))
-        routes = {}
+        routes = self.gb_routes = {}
         slow = threading.Event()
 
         def archive(fid, members):
@@ -1033,6 +1033,7 @@ class WorkerTest(unittest.TestCase):
         routes['/apiv11/File/51/RawFileList'] = (200, {}, b'Slow/romfs/a.bin')
         routes['/dl/51'] = (302, {'Location': '/files/slow.zip'}, b'')
         page(1005, [entry(51, slow_data)], _sName='Slow')
+        page(1007, [entry(71, plain, _sFile='f71.zip')], _sName='Unlisted')
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -1251,6 +1252,128 @@ class WorkerTest(unittest.TestCase):
         self.assertIn('worker: mods remove result=removed', log)
         self.assertIn('worker: mods remove result=refused', log)
         self.assertIn('worker: mods remove result=game_running', log)
+
+    def gamebanana_mod(self, game, name, mod, file, latest, md5='0' * 32):
+        folder = game / 'mods' / name
+        (folder / 'romfs').mkdir(parents=True)
+        (folder / 'romfs' / 'old.bin').write_text('old')
+        (folder / 'nx2saria-source.json').write_text(json.dumps(
+            {'site': 'gamebanana', 'mod': mod, 'file': file, 'md5': md5, 'description': f'option {latest}',
+             'version': '0.9', 'variant': ''}))
+
+    def updates_checked(self, events, request):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            found = [e for e in events if e['event'] == 'mod_updates_checked']
+            if found:
+                self.assertEqual(len(found), 1)
+                events.remove(found[0])
+                return found[0]
+            time.sleep(0.05)
+            request('mods_list', page=0)
+        self.fail('no update check')
+
+    def rows(self, request):
+        first = request('mods_list', page=0)
+        items = list(first['items'])
+        for number in range(1, first['pages']):
+            items += request('mods_list', page=number)['items']
+        return {m['name']: m for m in items}
+
+    def test_mod_updates_are_checked_once_and_update_in_place(self):
+        import hashlib
+        from launcher import mods
+
+        worker, request, ended, events, game, active, slow = self.gamebanana_session()
+        current = hashlib.md5(self.gb_routes['/files/f21.zip'][2]).hexdigest()
+        self.gamebanana_mod(game, 'Old Tunic', 1001, 10, 11)
+        self.gamebanana_mod(game, 'Code Mod', 1003, 30, 31)
+        self.gamebanana_mod(game, 'Pending Mod', 1004, 40, 41)
+        self.gamebanana_mod(game, 'Slow Mod', 1005, 50, 51)
+        self.gamebanana_mod(game, 'Unlisted Mod', 1007, 70, 71)
+        self.gamebanana_mod(game, 'Current Mod', 1002, 21, 21, md5=current)
+        self.gamebanana_mod(game, 'Gone Mod', 999999, 1, 1)
+        (game / 'mods' / 'Hand Made' / 'romfs').mkdir(parents=True)
+        (game / 'mods' / 'Hand Made' / 'romfs' / 'h.bin').write_text('h')
+        mods.set_enabled(game, 'Old Tunic', False)
+        mods.move(game, 'Slow Mod', -1)
+        order = [m.name for m in mods.scan(game, details=False)]
+        hello = request('hello', protocol=1)
+        self.assertIn('mod_updates', hello['capabilities'])
+        active.touch()
+        self.assertEqual([name for name, m in self.rows(request).items() if 'update' in m], [])
+        self.assertEqual(request('mod_update', name='Old Tunic', file_id=11, confirmed=False),
+                         {'status': 'refused', 'reason': 'game_running'})
+        log_file = self.root / 'data' / 'logs' / 'launcher.log'
+        self.assertNotIn('updates checked', log_file.read_text())
+        active.unlink()
+        self.assertEqual(request('mod_update', name='Old Tunic', file_id=11, confirmed=False),
+                         {'status': 'refused', 'reason': 'not_offered'})
+        request('mods_list', page=0)
+        self.assertEqual(self.updates_checked(events, request)['count'], 5)
+        rows = self.rows(request)
+        self.assertEqual(sorted(name for name, m in rows.items() if 'update' in m),
+                         ['Code Mod', 'Old Tunic', 'Pending Mod', 'Slow Mod', 'Unlisted Mod'])
+        size = len(self.gb_routes['/files/f11.zip'][2])
+        self.assertEqual(rows['Old Tunic']['update'], {
+            'why': 'new_file', 'author': 'Someone', 'url': 'https://gamebanana.com/mods/1001',
+            'files': [{'id': 11, 'label': 'option 11', 'version': '1.0', 'size': size, 'checked': ['ok', 'clean']}]})
+        self.assertEqual([e for e in events if e['event'] == 'mod_updates_checked'], [])
+        for name, file_id in (('Old Tunic', 99), ('Old Tunic', '11'), ('Current Mod', 21), ('Hand Made', 11),
+                              ('../game', 11), (5, 11)):
+            self.assertEqual(request('mod_update', name=name, file_id=file_id, confirmed=True),
+                             {'status': 'refused', 'reason': 'not_offered'}, (name, file_id))
+        active.touch()
+        self.assertEqual(request('mod_update', name='Old Tunic', file_id=11, confirmed=False),
+                         {'status': 'refused', 'reason': 'game_running'})
+        self.assertTrue((game / 'mods' / 'Old Tunic' / 'romfs' / 'old.bin').is_file())
+        active.unlink()
+        refused = request('mod_update', name='Unlisted Mod', file_id=71, confirmed=True)
+        self.assertEqual((refused['status'], refused['reason']), ('refused', 'unread'))
+
+        self.assertEqual(request('mod_update', name='Old Tunic', file_id=11, confirmed=False), {'status': 'started'})
+        done = ended()
+        self.assertEqual((done['action'], done['outcome'], done['targets'], done['code']),
+                         ('mod_update', 'complete', ['Old Tunic'], False))
+        self.assertEqual([p.name for p in sorted((game / 'mods' / 'Old Tunic' / 'romfs').iterdir())], ['a.bin'])
+        self.assertEqual(json.loads((game / 'mods' / 'Old Tunic' / 'nx2saria-source.json').read_text())['file'], 11)
+        self.assertEqual([m.name for m in mods.scan(game, details=False)], order)
+        rows = self.rows(request)
+        self.assertEqual((rows['Old Tunic']['enabled'], 'update' in rows['Old Tunic']), (False, False))
+        self.assertNotIn('update', next(m for m in done['page']['items'] if m['name'] == 'Old Tunic'))
+
+        self.assertEqual(request('mod_update', name='Code Mod', file_id=31, confirmed=False),
+                         {'status': 'needs_confirmation', 'reasons': ['code']})
+        self.assertEqual(request('mod_update', name='Code Mod', file_id=31, confirmed='yes')['status'],
+                         'needs_confirmation')
+        self.assertTrue((game / 'mods' / 'Code Mod' / 'romfs' / 'old.bin').is_file())
+        self.assertEqual(request('mod_update', name='Code Mod', file_id=31, confirmed=True), {'status': 'started'})
+        done = ended()
+        self.assertEqual((done['outcome'], done['code'], done['targets']), ('complete', True, ['Code Mod']))
+        self.assertTrue((game / 'mods' / 'Code Mod' / 'cheats').is_dir())
+        self.assertEqual(request('mod_update', name='Pending Mod', file_id=41, confirmed=False),
+                         {'status': 'needs_confirmation', 'reasons': ['unchecked']})
+
+        self.assertEqual(request('mod_update', name='Slow Mod', file_id=51, confirmed=False), {'status': 'started'})
+        self.assertEqual(request('mod_update', name='Pending Mod', file_id=41, confirmed=True)['error']['code'],
+                         'mods_unavailable')
+        self.assertEqual(request('cancel_job')['status'], 'cancelling')
+        done = ended()
+        self.assertEqual((done['action'], done['outcome'], done['targets']), ('mod_update', 'cancelled', ['Slow Mod']))
+        slow.set()
+        self.assertTrue((game / 'mods' / 'Slow Mod' / 'romfs' / 'old.bin').is_file())
+        self.assertIn('update', self.rows(request)['Slow Mod'])
+        self.assertEqual([m.name for m in mods.scan(game, details=False)], order)
+        worker.stdin.close()
+        self.assertEqual(worker.wait(timeout=15), 0)
+        log = log_file.read_text()
+        self.assertEqual(log.count('mods: gamebanana: updates checked for 7 mod(s): 5 with a new file, 1 current, '
+                                   '0 no longer offered, 1 could not be read'), 1)
+        self.assertIn('mods: gamebanana: update refused: the game is running', log)
+        self.assertIn('mods: gamebanana: update mod=1001 file=10 to=11 code=no checked=yes confirmed=no', log)
+        self.assertIn('mods: gamebanana: Old Tunic updated from file 10 (0.9) to file 11 (1.0)', log)
+        self.assertIn('mods: gamebanana: update mod=1001 result=complete code=no', log)
+        self.assertIn('mods: gamebanana: update mod=1003 needs confirmation: code', log)
 
     def test_gamebanana_test_server_is_loopback_only(self):
         from launcher import worker_gamebanana

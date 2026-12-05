@@ -69,10 +69,13 @@ export class WorkerClient extends EventEmitter {
         } else if (typeof frame.event === 'string') {
           const recovery = frame.event === 'recovery_changed';
           const update = frame.event === 'update_checked';
-          if (!['game_started', 'game_window_ready', 'game_ended', 'job_started', 'job_progress', 'job_ended', 'memory_required', 'play_failed', 'recovery_changed', 'update_checked'].includes(frame.event) ||
+          const mods = frame.event === 'mod_updates_checked';
+          if (!['game_started', 'game_window_ready', 'game_ended', 'job_started', 'job_progress', 'job_ended', 'memory_required', 'play_failed', 'recovery_changed', 'update_checked', 'mod_updates_checked'].includes(frame.event) ||
               !Number.isSafeInteger(frame.sequence) || frame.sequence !== this.lastSequence + 1 ||
-              !Number.isSafeInteger(frame.session) || ((recovery || update) ? frame.session !== 0 : frame.session < 1)) throw new Error();
-          if (update) {
+              !Number.isSafeInteger(frame.session) || ((recovery || update || mods) ? frame.session !== 0 : frame.session < 1)) throw new Error();
+          if (mods) {
+            if (!Number.isSafeInteger(frame.count) || frame.count < 0) throw new Error();
+          } else if (update) {
             frame.update = parseUpdateCheck(frame.update);
           } else if (recovery) {
             if (this.activeJob !== null || this.activeSession !== null) throw new Error();
