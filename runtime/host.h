@@ -162,6 +162,7 @@ const RtGuestLayout *mem_layout(void);
 void mem_commit_checked(uint64_t addr, size_t size, const char *what);
 int mem_start_note(int probe);
 void mem_guest_census(uint64_t frame);
+void mem_guest_resident(uint64_t frame);
 int mem_guest_ranges(const char **name, RtRange *r, int max);
 void mem_guest_census_log(uint64_t frame, const char *const *name, const uint64_t *committed, int n);
 void mem_lazy_heap_census(uint64_t frame);

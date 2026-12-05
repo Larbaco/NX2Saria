@@ -1884,6 +1884,39 @@ void mem_guest_census(uint64_t frame) {
     mem_lazy_heap_census(frame);
 }
 
+#define RESIDENT_STEP (256ull * PAGE)
+static void resident_of(RtRange r, uint64_t *committed, uint64_t *resident, uint64_t *chunks) {
+    static uint8_t vec[256];
+    *committed = *resident = 0;
+    uint64_t x = r.base, end = r.base + r.size, b = 0;
+    while (x < end) {
+        int st = plat_mem_state(x, end, &b);
+        if (b <= x) break;
+        if (st >= 0) {
+            *committed += b - x;
+            for (uint64_t a = x; a < b; a += RESIDENT_STEP) {
+                uint64_t n = b - a < RESIDENT_STEP ? b - a : RESIDENT_STEP;
+                if (!plat_mem_resident(a, n, vec)) continue;
+                (*chunks)++;
+                for (uint64_t i = 0; i < n / PAGE; i++) *resident += vec[i] ? PAGE : 0;
+            }
+        }
+        x = b;
+    }
+}
+
+void mem_guest_resident(uint64_t frame) {
+    const RtGuestLayout *g = mem_layout();
+    uint64_t t0 = plat_now_ns(), hc, hr, ac, ar, chunks = 0;
+    resident_of(g->heap, &hc, &hr, &chunks);
+    resident_of(g->alias, &ac, &ar, &chunks);
+    const double M = 1048576.0;
+    rt_log("mem: guest pages at frame %llu (NX2SARIA_MEM_CENSUS): the heap %.0f of %.0f MiB committed in memory, its "
+           "physical maps %.0f of %.0f MiB (%.0f%%); a page counts once the game has touched it and while it is not paged "
+           "out; %llu queries in %.1f ms", (unsigned long long)frame, hr / M, hc / M, ar / M, ac / M,
+           ac ? 100.0 * (double)ar / (double)ac : 0.0, (unsigned long long)chunks, (plat_now_ns() - t0) / 1e6);
+}
+
 void mem_lazy_heap_census(uint64_t frame) {
     if (heap_lazy)
         rt_log("mem: lazy heap at frame %llu: %.0f of %.0f MiB committed, by %llu faults and the rest by kernel "

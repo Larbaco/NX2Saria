@@ -29,6 +29,7 @@ __attribute__((weak)) void prof_sampler_write(void) {}
 __attribute__((weak)) void prof_sampler_frame(uint64_t frame, uint64_t now, uint64_t d) { (void)frame, (void)now, (void)d; }
 __attribute__((weak)) int prof_commit_census(uint64_t frame, uint64_t *wc) { (void)frame, *wc = 0; return 0; }
 __attribute__((weak)) void mem_guest_census(uint64_t frame) { (void)frame; }
+__attribute__((weak)) void mem_guest_resident(uint64_t frame) { (void)frame; }
 __attribute__((weak)) void mem_lazy_heap_report(uint64_t frame) { (void)frame; }
 
 static int perf_on, perf_base;
@@ -902,6 +903,7 @@ static void census_check(uint64_t frame, uint64_t prv, const PerfGpu *g) {
     uint64_t wc = 0;
     if (prof_commit_census(frame, &wc)) perf_note_wc(wc, g->have_vram ? g->vram_used : 0);
     else mem_guest_census(frame);
+    mem_guest_resident(frame);
     uint64_t t1 = kern_now_ns();
     census_part_ns += t1 - t0, census_ns = t1;
     host = host_commit(prv, g);
