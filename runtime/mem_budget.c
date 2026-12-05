@@ -21,7 +21,7 @@ static struct {
 
 static const char *const side_name[MEM_SIDES] = {"video memory", "system memory"};
 
-static int sample_vram(MemRoom *r, char *what, size_t cap, uint64_t *used_mb, uint64_t *limit_mb) {
+static int sample_vram(MemRoom *r, char *what, size_t cap, uint64_t *used_mb, uint64_t *limit_mb, uint64_t *uma_driver_mb) {
     uint64_t used = 0, budget = 0;
     int exact = 0, ok = 0;
     plat_mutex_lock(&B.vram_lock);
@@ -33,7 +33,7 @@ static int sample_vram(MemRoom *r, char *what, size_t cap, uint64_t *used_mb, ui
     uint64_t u = used >> 20, l = budget >> 20, t = B.test_mb[MEM_VRAM];
     if (t && t < l) l = t;
     *r = mem_room(u, l);
-    *used_mb = u, *limit_mb = l;
+    *used_mb = u, *limit_mb = l, *uma_driver_mb = uma && !t ? dbudget >> 20 : 0;
     snprintf(what, cap, "%llu of %llu MiB in use%s%s%s", (unsigned long long)u, (unsigned long long)l,
              exact ? "" : ", the allocator's own estimate", uma ? ", the UMA budget: within the system's free memory" : "",
              t ? ", MEM_BUDGET_TEST_VRAM_MB" : "");
@@ -69,13 +69,14 @@ static int sample_ram(MemRoom *r, char *what, size_t cap, uint64_t *used_mb, uin
 
 static void budget_main(void *arg) {
     (void)arg;
-    int commit_level = MEM_ROOMY;
+    int commit_level = MEM_ROOMY, uma_crit = 0, uma_lines = 0;
+    uint64_t uma_used = 0, uma_limit = 0;
     for (;;) {
         for (int side = 0; side < MEM_SIDES; side++) {
             MemRoom r, commit = {1000, UINT64_MAX};
             char what[200];
-            uint64_t used_mb = 0, limit_mb = 0;
-            if (!(side == MEM_VRAM ? sample_vram(&r, what, sizeof what, &used_mb, &limit_mb)
+            uint64_t used_mb = 0, limit_mb = 0, uma_driver_mb = 0;
+            if (!(side == MEM_VRAM ? sample_vram(&r, what, sizeof what, &used_mb, &limit_mb, &uma_driver_mb)
                                    : sample_ram(&r, what, sizeof what, &used_mb, &limit_mb, &commit)))
                 continue;
             int known = __atomic_load_n(&B.known[side], __ATOMIC_RELAXED), was = B.level[side];
@@ -93,10 +94,25 @@ static void budget_main(void *arg) {
                 __atomic_store_n(&B.vram_used_mb, used_mb, __ATOMIC_RELAXED);
                 __atomic_store_n(&B.vram_limit_mb, limit_mb, __ATOMIC_RELAXED);
             }
-            if (side == MEM_VRAM) vram_warn_sample(now == MEM_CRITICAL, used_mb, limit_mb, r.free_pm);
-            else {
+            if (side == MEM_VRAM) {
+                int route = mem_notice_route(now, uma_driver_mb != 0, MEM_ROOMY), crit = (route & MEM_NOTICE_UMA) != 0;
+                if (crit && !uma_crit && uma_lines < MEM_UMA_NOTICE_LINES)
+                    rt_log("mem_budget: video memory critical at the UMA budget (%llu of %llu MiB in use, the driver's "
+                           "budget %llu MiB): the system memory is what is short, so the system memory notice "
+                           "(ram_warning) counts it, not the video memory one%s",
+                           (unsigned long long)used_mb, (unsigned long long)limit_mb, (unsigned long long)uma_driver_mb,
+                           ++uma_lines == MEM_UMA_NOTICE_LINES ? "; the last such line of this session" : "");
+                uma_crit = crit, uma_used = used_mb, uma_limit = limit_mb;
+                vram_warn_sample((route & MEM_NOTICE_VRAM) != 0, used_mb, limit_mb, r.free_pm);
+            } else {
                 commit_level = limit_mb ? mem_level_next(commit_level, commit) : MEM_ROOMY;
-                ram_warn_sample(commit_level == MEM_CRITICAL, used_mb, limit_mb, commit.free_pm, what);
+                int route = mem_notice_route(uma_crit ? MEM_CRITICAL : MEM_ROOMY, uma_crit, commit_level);
+                char why[300];
+                if (route & MEM_NOTICE_UMA)
+                    snprintf(why, sizeof why, "%s; video memory %llu of %llu MiB at the UMA budget", what,
+                             (unsigned long long)uma_used, (unsigned long long)uma_limit);
+                ram_warn_sample((route & MEM_NOTICE_RAM) != 0, used_mb, limit_mb, commit.free_pm,
+                                route & MEM_NOTICE_UMA ? why : what);
             }
         }
         plat_sleep_ms(MEM_BUDGET_PERIOD_MS);
