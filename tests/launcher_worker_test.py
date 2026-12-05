@@ -93,6 +93,30 @@ class WorkerTest(unittest.TestCase):
         log = (self.root / 'data' / 'logs' / 'launcher.log').read_text().splitlines()
         self.assertIn('--- NX2Saria launcher 0.0.1 (AppImage install, started by Electron)', log[0])
 
+    def test_hello_flags_record_the_rollback_and_the_continued_update(self):
+        result = self.run_worker({'id': 1, 'method': 'hello', 'protocol': 1,
+                                  'rolled_back': '9.0.0+x', 'continue_update': '0.0.0'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads((self.root / 'data' / 'launcher.json').read_text())['rolled_back'], '9.0.0')
+        log = (self.root / 'data' / 'logs' / 'launcher.log').read_text()
+        self.assertRegex(log, r'worker: the stub went back from 9\.0\.0\+x to \S+')
+        self.assertIn('worker: start flags continue_update=0.0.0 rolled_back=9.0.0+x', log)
+
+    def test_hello_flags_that_are_not_versions_change_nothing(self):
+        before = (self.root / 'data' / 'launcher.json').read_text()
+        result = self.run_worker({'id': 1, 'method': 'hello', 'protocol': 1,
+                                  'rolled_back': '../9.0', 'continue_update': 7})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / 'data' / 'launcher.json').read_text(), before)
+        log = (self.root / 'data' / 'logs' / 'launcher.log').read_text()
+        self.assertIn('worker: start flags continue_update=invalid rolled_back=invalid', log)
+        self.assertNotIn('the stub went back', log)
+
+    def test_hello_without_flags_logs_no_flags_line(self):
+        result = self.run_worker({'id': 1, 'method': 'hello', 'protocol': 1})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('start flags', (self.root / 'data' / 'logs' / 'launcher.log').read_text())
+
     def test_invalid_parent_does_not_open_installation(self):
         before = self.tree()
         result = subprocess.run([sys.executable, '-m', 'launcher.worker', '--root', str(self.root),

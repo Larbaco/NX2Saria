@@ -74,5 +74,6 @@ contextBridge.exposeInMainWorld('launcher', {
   playMessageShown: (id: number, kind: string, characters: number) => ipcRenderer.send('play-message-shown', id, kind, characters),
   screenShown: (name: string) => ipcRenderer.send('screen-shown', name),
   noticeShown: (name: string) => ipcRenderer.send('notice-shown', name),
+  rendererReady: () => ipcRenderer.send('renderer-ready'),
   uninstallRequest: () => ipcRenderer.invoke('uninstall-request'),
 });

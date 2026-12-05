@@ -140,11 +140,22 @@ export class WorkerClient extends EventEmitter {
   }
 }
 
-const installedBootstrap = 'import os, runpy, sys; sys.version_info[:2] == (3, 14) or sys.exit(78); ' +
-  'source, app = sys.argv[1:3]; del sys.argv[1:3]; sys.path[:0] = [source, app, os.path.join(app, "tools")]; ' +
+export const installedBootstrap = 'import os, runpy, sys; sys.version_info[:2] == (3, 14) or sys.exit(78); ' +
+  'source, app = sys.argv[1:3]; del sys.argv[1:3]; ' +
+  'paths = [source, app, os.path.join(app, "tools")]; sys.path[:0] = [p for i, p in enumerate(paths) if p not in paths[:i]]; ' +
   'runpy.run_module("launcher.worker", run_name="__main__")';
 
-export async function openWorker(root: string, python: string, source: string, installed?: { version: string; app: string }, suppressReports = false): Promise<WorkerClient> {
+export type WorkerStartup = { continueUpdate?: string | null; rolledBack?: string | null };
+
+export function helloRequest(startup: WorkerStartup = {}): Record<string, unknown> {
+  return {
+    protocol: PROTOCOL_VERSION,
+    ...(startup.continueUpdate ? { continue_update: startup.continueUpdate } : {}),
+    ...(startup.rolledBack ? { rolled_back: startup.rolledBack } : {}),
+  };
+}
+
+export async function openWorker(root: string, python: string, source: string, installed?: { version: string; app: string }, suppressReports = false, startup: WorkerStartup = {}): Promise<WorkerClient> {
   const windows = process.platform === 'win32';
   const args = installed
     ? ['-I', '-c', installedBootstrap, source, installed.app, '--app-version', installed.version]
@@ -154,7 +165,7 @@ export async function openWorker(root: string, python: string, source: string, i
   const env = suppressReports ? { ...process.env, NX2SARIA_ELECTRON_TEST_SEND_REPORTS: '0' } : process.env;
   const worker = new WorkerClient(spawn(python, args, { cwd: source, detached: windows, env }));
   try {
-    worker.handshake = parseHandshake(await worker.request('hello', { protocol: PROTOCOL_VERSION }));
+    worker.handshake = parseHandshake(await worker.request('hello', helloRequest(startup)));
     return worker;
   } catch (error) {
     await worker.close();

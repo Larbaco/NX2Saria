@@ -3623,7 +3623,7 @@ to say; with all three Home scrolls inside itself.
   `updateNotices()` writes the text in the window's language into `#kernel-notice` and points `#play`'s
   `aria-describedby` at it. Tk's English sentences stay the source of what it says.
 - **Rolled back.** `rolled_back_view()` offers `rolled_back` when the saved `rolled_back` version (written by Tk from
-  `--rolled-back`) is newer than the installed one, so a later update retires it, and never in a checkout. The window
+  `--rolled-back`, or by the worker from the `hello` of an Electron start with that flag) is newer than the installed one, so a later update retires it, and never in a checkout. The window
   shows `#rolled-back-notice` and sends `rolled_back_seen`; `launcher/worker_preferences.py`
   `set_rolled_back_noticed()` records the version in `data/electron-preferences.json`, where an installed Tk release
   does not rewrite it. The card stays while that worker runs and is not offered by the next one. Tk's own notice does
@@ -3659,6 +3659,75 @@ to say; with all three Home scrolls inside itself.
 The checks are in `tests/launcher_worker_test.py`, `launcher-electron/tests/command-line.test.cjs` and
 `launcher-electron/ui-tests/startup-parity-synthetic.cjs` (Linux; `tests/fixtures/worker_startup_parity.py` stands in for
 the Windows shortcut and the install job).
+
+### Electron startup confirmation and code from the app
+
+The Electron shell is only the Electron binary. In an installed launcher the code it runs and the worker's `launcher`
+package come from the active app, `app/<version>/`, so the worker, its tools and the window are one version.
+
+- **Where the files are.** `app/<version>/electron/` holds what `launcher-electron/dist/` holds (`main.js`,
+  `preload.js`, `renderer.js`, `index.html`, `style.css` and the other compiled files, `build-id.txt`) and
+  `shell-accepts.txt`. `app/<version>/launcher/` is the worker's package. Building the app ZIP to carry them is the
+  provisioning slice: until then only development and private test packages exist, and they keep their code in
+  `resources/` (`resources/launcher` for the worker).
+- **The shell's entry.** `launcher-electron/shell-entry/` (`package.json` and `main.js`) is what the shell's `resources/app`
+  will hold. `main.js` `resolveEntry()` names `app/<version>/electron/main.js` from the first absolute argument that ends
+  in `app/<version>/electron` (the Linux start script passes one) or else from `NX2SARIA_LAUNCHER_ROOT` and
+  `app/current.txt` (the Windows program sets the variable and passes no path). The version must be a version, and
+  `main.js` and `shell-accepts.txt` must be files there; otherwise the shell writes `nx2saria shell: no_app` or
+  `no_entry` to stderr and exits with 78, which is a start that never confirms. Run as the main script it requires that
+  `main.js`. Its `package.json` has the name of `launcher-electron/package.json`, so Electron keeps the same user data
+  folder. `launcher-electron/tests/shell-entry.test.cjs` covers it.
+- **Runtime paths.** `launcher-electron/src/runtime-paths.ts` `runtimePaths()` returns `source` and `sourceKind`:
+  `development` for a checkout, `app` (the active app folder) when `appCarriesLauncher()` finds
+  `app/<version>/launcher/worker.py` and `app/<version>/electron/shell-accepts.txt`, and `resources` otherwise (a
+  private test package or an app that does not declare Electron support), the behaviour before. The worker's working
+  folder is `source`.
+- **The worker's bootstrap.** `launcher-electron/src/worker-client.ts` `installedBootstrap` puts `[source, app,
+  app/tools]` on `sys.path` without repeating a folder, so with `sourceKind` `app` it is `[app, app/tools]` and with
+  `resources` `[resources, app, app/tools]`. `launcher/worker.py` `main()` still refuses an `--app-version` that is not
+  the current app with `runtime_incompatible`.
+
+The confirmation is `launcher-electron/src/ready-marker.ts`. The stub or the start script puts the path of the marker
+in `NX2SARIA_READY_FILE`. `createConfirmation()` (made in `main.ts` with that variable) writes it once, when all three
+have happened: a worker handshake (`selectRoot()` after the capability check, or a `busy` answer), the window's
+`ready-to-show` and the renderer's first `renderer-ready` message (`launcher-electron/src/renderer.ts` `signalReady()`,
+sent when the first installation result is on screen and again when the first selection ends, whatever it found). A
+handshake that failed any other way, a stale `--app-version` and a missing runtime write nothing, so the start fails at
+its deadline. A `busy` answer writes content that starts with `busy`, which the Windows program reads as "up, nothing
+committed"; the Linux start script only looks for the file. A good handshake that comes before the window is ready
+replaces a `busy` one. `writeReadyMarker()` writes only after `readyMarkerPath()` accepts the path: absolute, directly
+inside `<root>/data/ready/` of the installation the handshake was for (case-insensitive on Windows) and named by 32
+lower case hex digits. It writes `ready` and a newline (or `busy`) to `<name>.marker.tmp`, flushes it, and renames it
+over the marker, and removes the temporary file on a failure. `NX2SARIA_CONFIRM_MS` belongs to the stub and the start
+script; Electron does not read it.
+
+The log: `electron: launcher source=<development|resources|app>` once per log, and
+`electron: launcher confirmed trial=<present|none> result=<written|busy|invalid_path|failed> ms=<n>` when the marker was
+due (`trial=present` is a `data/update-trial.txt` file at that moment, before the stub or script commits it; `ms` counts
+from the start of the process, the stub's own time starts a little earlier). Without the variable nothing is written or
+logged.
+
+The command line: `launcher-electron/src/command-line.ts` `updateArguments()` reads `--continue-update <version>` and
+`--rolled-back <version>` (also with `=`): one value each, at most 64 characters, a version as `runtime-paths.ts`
+reads one; anything else is `invalid` and is passed on as nothing. `--offer-electron` is for Tk and is ignored. The main
+process puts the accepted values in the `hello` request (`worker-client.ts` `helloRequest()`: `continue_update` and
+`rolled_back`) of the first worker that answers, and of no later one, so choosing another installation does not
+continue an update twice. `launcher/worker.py` `hello_versions()` and `apply_hello_versions()` check them again: a
+`rolled_back` is saved as the `rolled_back` setting as Tk does with its flag (only with the lock held) and logged
+(`worker: the stub went back from <a> to <b>`), which is what `rolled_back_view()` reads; a `continue_update` is kept as
+`ctx.continue_update` and does nothing yet (the worker's `ContinueUpdateJob` is the next slice). The worker logs
+`worker: start flags continue_update=<v|absent|invalid> rolled_back=<v|absent|invalid>` when either was sent.
+`electron: args continue_update=<v|absent|invalid> rolled_back=<v|absent|invalid>` is the main process's line, once per
+log, when either flag was given.
+
+Tests: `launcher-electron/tests/ready-marker.test.cjs` (path rules on both platforms, atomic write, `busy`, no write
+before the three conditions in every order, once only, an invalid path), `launcher-electron/tests/runtime-paths.test.cjs`,
+`launcher-electron/tests/command-line.test.cjs`, `launcher-electron/tests/worker-client.test.cjs` (the hello fields and the bootstrap's import paths) and
+`tests/launcher_worker_test.py` (the worker side of the flags).
+`launcher-electron/ui-tests/ready-marker-synthetic.cjs` runs the window against a fake `NX2SARIA_READY_FILE`: no marker
+while the worker is slow to answer, `ready`, `busy` for a second start, `trial=present`, an invalid path, and the flags
+in the logs.
 
 ### Build compatibility before Electron Play
 

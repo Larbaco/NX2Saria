@@ -242,6 +242,37 @@ def rolled_back_view(ctx):
     return {'version': versions.display(version), 'current': versions.display(ctx.version)}
 
 
+def hello_versions(request):
+    found = {}
+    for key in ('continue_update', 'rolled_back'):
+        if key not in request:
+            continue
+        value = request[key]
+        try:
+            if type(value) is not str or len(value) > 64:
+                raise ValueError('not a version')
+            versions.parse(value)
+        except ValueError:
+            found[key] = 'invalid'
+            continue
+        found[key] = value
+    return found
+
+
+def apply_hello_versions(ctx, flags, lock_state):
+    ctx.continue_update = flags.get('continue_update') if flags.get('continue_update') != 'invalid' else None
+    rolled = flags.get('rolled_back')
+    if rolled and rolled != 'invalid':
+        ctx.log(f'worker: the stub went back from {rolled} to {ctx.version}')
+        if lock_state == 'held':
+            ctx.settings.save_preference('rolled_back', versions.display(rolled))
+        else:
+            ctx.settings['rolled_back'] = versions.display(rolled)
+    if flags:
+        ctx.log('worker: start flags continue_update=%s rolled_back=%s' % (
+            flags.get('continue_update', 'absent'), flags.get('rolled_back', 'absent')))
+
+
 def drop_old_runtimes(ctx, lock_state):
     if lock_state != 'held':
         return
@@ -862,6 +893,7 @@ def main(argv=None):
         lock_state = 'held' if held.key is not None else 'unavailable'
         ctx.log(f'worker: started version={ctx.version} protocol={PROTOCOL} lock={lock_state} update_waiting={waiting}')
         ctx.log(f'worker: runtime={sys.executable} python={sys.version.split()[0]} app={layout.app}')
+        apply_hello_versions(ctx, hello_versions(request), lock_state)
         ctx.rolled_back_notice = rolled_back_view(ctx)
         capabilities = ['inspect', 'play', 'install', 'rebuild', 'recovery', 'check_updates',
                         'saves', 'mods', 'gamebanana', 'mod_updates', 'settings', 'reports', 'steam', 'language', 'uninstall', 'job_report']

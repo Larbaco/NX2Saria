@@ -5,8 +5,11 @@ export class InstallationRuntimeError extends Error {
   constructor(readonly code: 'installation_required' | 'runtime_incompatible') { super(code); }
 }
 
+export type SourceKind = 'development' | 'resources' | 'app';
+
 type RuntimePaths = {
   source: string;
+  sourceKind: SourceKind;
   python: string;
   installed?: { version: string; app: string };
   suppressReports?: boolean;
@@ -21,9 +24,14 @@ export function packageKind(packaged: boolean, resources: string): PackageKind {
   return statSync(path.join(resources, 'disable-report-sending'), { throwIfNoEntry: false })?.isFile() ? 'private' : 'release';
 }
 
+export function appCarriesLauncher(app: string): boolean {
+  return Boolean(statSync(path.join(app, 'launcher', 'worker.py'), { throwIfNoEntry: false })?.isFile() &&
+    statSync(path.join(app, 'electron', 'shell-accepts.txt'), { throwIfNoEntry: false })?.isFile());
+}
+
 export function runtimePaths(packaged: boolean, resources: string, dirname: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform, root: string): RuntimePaths {
   if (!packaged) {
-    return { source: path.resolve(dirname, '../..'), python: env.NX2SARIA_PYTHON || (platform === 'win32' ? 'python' : 'python3') };
+    return { source: path.resolve(dirname, '../..'), sourceKind: 'development', python: env.NX2SARIA_PYTHON || (platform === 'win32' ? 'python' : 'python3') };
   }
   let version: string;
   try {
@@ -41,5 +49,7 @@ export function runtimePaths(packaged: boolean, resources: string, dirname: stri
     if (!statSync(file, { throwIfNoEntry: false })?.isFile()) throw new InstallationRuntimeError('runtime_incompatible');
   }
   const suppressReports = packageKind(true, resources) === 'private';
-  return { source: resources, python, installed: { version, app }, ...(suppressReports && { suppressReports }) };
+  const fromApp = appCarriesLauncher(app);
+  return { source: fromApp ? app : resources, sourceKind: fromApp ? 'app' : 'resources', python, installed: { version, app },
+    ...(suppressReports && { suppressReports }) };
 }

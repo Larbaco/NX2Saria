@@ -1,6 +1,6 @@
 # Electron launcher replacement plan
 
-Status: the owner approved the overall plan. The Electron branch has synthetic coverage for Play, first-run operations, installed-game settings, mod removal and Add from GameBanana, the job card and the startup parity items on both platforms (CI run ids for the newest slices are not yet recorded). The design for applying updates from Electron is approved and not implemented (see Applying updates from Electron).
+Status: the owner approved the overall plan. The Electron branch has synthetic coverage for Play, first-run operations, installed-game settings, mod removal and Add from GameBanana, the job card and the startup parity items on both platforms (CI run ids for the newest slices are not yet recorded). The design for applying updates from Electron is approved; slices 1 to 7 are implemented, 8 to 10 are not (see Applying updates from Electron).
 
 Maintain `docs/electron-launcher-plan-visual.html` alongside this plan: update the visual page whenever this plan changes, preserving decisions, open questions and validation limits.
 
@@ -1259,6 +1259,14 @@ Slices 1 to 4 come first, one at a time for review; 5 onwards later.
    and does not swap `python.next` (slice 8 writes it).
 6. Windows stub: selection, marker, `--swap-runtime`, `--stub-info`, logging.
 7. Electron: confirmation, app-sourced runtime paths and bootstrap, startup flags.
+   Done in `launcher-electron/src/ready-marker.ts` (the marker, written after the handshake and a ready window, `busy`
+   content for a refused handshake, `electron: launcher confirmed ...`), `src/runtime-paths.ts` and `src/worker-client.ts`
+   (code from `app/<version>` when it carries the launcher and `electron/shell-accepts.txt`, else `resources`),
+   `src/command-line.ts` (`--continue-update`, `--rolled-back`) and `shell-entry/` (the shell's `resources/app`, which
+   requires `app/<version>/electron/main.js`; the Windows program passes no app folder). The worker takes the two flags
+   in `hello` and applies `--rolled-back`; running the `ContinueUpdateJob` is slice 8. Putting the compiled Electron files
+   and `shell-entry/` into the app ZIP and the shell is slice 10 (`tools/make_shell.py` does not add `resources/app` yet).
+   The Linux start script does not read `busy` content (it only looks for the file); the Windows program does.
 8. Worker apply, `update_applied`, automatic install; Electron relaunch.
 9. Updates card, states, four-language messages, UI test.
 10. Provisioning: Setup with shell, AppImage, stub bridge, Tk-to-Electron migration in a scenario install.

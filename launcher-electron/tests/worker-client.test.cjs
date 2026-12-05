@@ -168,3 +168,38 @@ test('job frames carry a validated view, keep the older fields working and drop 
     { event: 'job_ended', sequence: 2, session: 1, result: 'failed', outcome: 'failed', view: { ...view, eta: 0 } }]);
   assert.deepEqual(badEnd.map(frame => frame.event), ['job_started']);
 });
+
+test('the hello request carries the update flags only when they were accepted', () => {
+  const { helloRequest } = require('../dist/worker-client.js');
+  assert.deepEqual(helloRequest(), { protocol: 1 });
+  assert.deepEqual(helloRequest({ continueUpdate: null, rolledBack: null }), { protocol: 1 });
+  assert.deepEqual(helloRequest({ continueUpdate: '0.29.1', rolledBack: '0.30.0' }), { protocol: 1, continue_update: '0.29.1', rolled_back: '0.30.0' });
+  assert.deepEqual(helloRequest({ rolledBack: '0.30.0' }), { protocol: 1, rolled_back: '0.30.0' });
+});
+
+test('the installed bootstrap imports from the app alone when the app is the source', t => {
+  const { spawnSync } = require('node:child_process');
+  const { installedBootstrap } = require('../dist/worker-client.js');
+  const python = process.platform === 'win32' ? 'python' : 'python3';
+  const version = spawnSync(python, ['-c', 'import sys; print(sys.version_info[0], sys.version_info[1])'], { encoding: 'utf8' });
+  if (version.status !== 0) return t.skip('no Python');
+  const [major, minor] = version.stdout.trim().split(' ');
+  const script = installedBootstrap.replace('(3, 14)', `(${major}, ${minor})`);
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'nx2-bootstrap-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const app = path.join(base, 'app', '0.31.0');
+  const resources = path.join(base, 'resources');
+  for (const folder of [app, resources]) {
+    fs.mkdirSync(path.join(folder, 'launcher'), { recursive: true });
+    fs.writeFileSync(path.join(folder, 'launcher', '__init__.py'), '');
+  }
+  fs.writeFileSync(path.join(app, 'launcher', 'worker.py'), "import json, sys\nprint(json.dumps([sys.path[:3], sys.argv[1:], 'app']))\n");
+  fs.writeFileSync(path.join(resources, 'launcher', 'worker.py'), "import json, sys\nprint(json.dumps([sys.path[:3], sys.argv[1:], 'resources']))\n");
+  const run = source => JSON.parse(spawnSync(python, ['-I', '-c', script, source, app, '--app-version', '0.31.0', '--root', base], { encoding: 'utf8' }).stdout);
+  const tools = path.join(app, 'tools');
+  const fromApp = run(app);
+  assert.deepEqual(fromApp[0].slice(0, 2), [app, tools]);
+  assert.deepEqual(fromApp.slice(1), [['--app-version', '0.31.0', '--root', base], 'app']);
+  assert.deepEqual(run(resources)[0], [resources, app, tools]);
+  assert.equal(run(resources)[2], 'resources');
+});

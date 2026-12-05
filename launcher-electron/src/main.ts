@@ -1,7 +1,8 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain } from 'electron';
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { startupArguments } from './command-line';
+import { startupArguments, updateArguments } from './command-line';
+import { createConfirmation } from './ready-marker';
 import { localeChoice, systemLocale, translateMessage, type LanguageChoice } from './locale';
 import { messageTables } from './messages';
 import { parseAppearance, validAppearancePreference } from './appearance-protocol';
@@ -11,7 +12,7 @@ import { parseGbFile, parseGbInstall, parseGbLookup, parseModInstallEnd, parseMo
 import { parseCrashOffer, parseReportsView, readReportPreview, readWorkerBytes } from './reports-protocol';
 import { parseInspection, type Inspection } from './inspection';
 import { parseJobReport, type JobView } from './job-protocol';
-import { openWorker, WorkerRequestError, type WorkerClient } from './worker-client';
+import { openWorker, WorkerRequestError, type WorkerClient, type WorkerStartup } from './worker-client';
 import { parsePlayResult, parseUpdateCheck, type PlayResult } from './worker-protocol';
 import { defaultRoots, discoverRoot, explicitLauncherRoot, findDefaultRoot, queryWindowsRoots, type DiscoverySource } from './discovery';
 import { InstallationRuntimeError, packageKind, runtimePaths } from './runtime-paths';
@@ -70,7 +71,18 @@ app.whenReady().then(() => {
       commandLine.fromState = 'invalid';
     }
   }
+  const updateLine = updateArguments(process.argv.slice(app.isPackaged ? 1 : 2));
+  let pendingStartup: WorkerStartup | null = updateLine.continueUpdate || updateLine.rolledBack
+    ? { continueUpdate: updateLine.continueUpdate, rolledBack: updateLine.rolledBack } : null;
+  const confirmation = createConfirmation({
+    file: process.env.NX2SARIA_READY_FILE,
+    platform: process.platform,
+    elapsedMs: () => process.uptime() * 1000,
+    log: line => log?.write('launcher', line),
+  });
   let argumentsLoggedFor: DevelopmentLog | null = null;
+  let updateArgumentsLoggedFor: DevelopmentLog | null = null;
+  let sourceLoggedFor: DevelopmentLog | null = null;
   let identityLoggedFor: DevelopmentLog | null = null;
   function applyWindowIdentity(appFolder: string) {
     if (process.platform !== 'win32') return;
@@ -100,15 +112,28 @@ app.whenReady().then(() => {
     log.write('window', 'layout=views');
   }
   function logArguments() {
-    if (!log || argumentsLoggedFor === log || (commandLine.uninstall === 'absent' && commandLine.fromState === 'absent')) return;
-    argumentsLoggedFor = log;
-    log.write('args', `uninstall=${commandLine.uninstall} from=${commandLine.fromState}`);
+    if (!log) return;
+    if (argumentsLoggedFor !== log && (commandLine.uninstall !== 'absent' || commandLine.fromState !== 'absent')) {
+      argumentsLoggedFor = log;
+      log.write('args', `uninstall=${commandLine.uninstall} from=${commandLine.fromState}`);
+    }
+    if (updateArgumentsLoggedFor !== log && (updateLine.continueUpdateState !== 'absent' || updateLine.rolledBackState !== 'absent')) {
+      updateArgumentsLoggedFor = log;
+      const shown = (value: string | null, state: string) => state === 'accepted' ? value : state;
+      log.write('args', `continue_update=${shown(updateLine.continueUpdate, updateLine.continueUpdateState)} rolled_back=${shown(updateLine.rolledBack, updateLine.rolledBackState)}`);
+    }
+  }
+  function logSource(kind: string) {
+    if (!log || sourceLoggedFor === log) return;
+    sourceLoggedFor = log;
+    log.write('launcher', `source=${kind}`);
   }
   window.webContents.once('did-finish-load', () => {
     windowLoaded = true;
     logPackage();
     logLayout();
   });
+  window.once('ready-to-show', () => confirmation.windowShown());
   window.once('show', () => {
     if (!shown) log?.write('window', 'shown');
     shown = true;
@@ -230,10 +255,14 @@ app.whenReady().then(() => {
       return result;
     }
     try {
-      const { source, python, installed, suppressReports } = runtimePaths(app.isPackaged, process.resourcesPath, __dirname, process.env, process.platform, root);
+      const { source, sourceKind, python, installed, suppressReports } = runtimePaths(app.isPackaged, process.resourcesPath, __dirname, process.env, process.platform, root);
       applyWindowIdentity(installed?.app ?? source);
-      current = await openWorker(root, python, source, installed, suppressReports);
+      logSource(sourceKind);
+      const startup = pendingStartup ?? {};
+      current = await openWorker(root, python, source, installed, suppressReports, startup);
       if (!current.handshake.capabilities.includes('inspect') || !current.handshake.capabilities.includes('play')) throw new Error('Unsupported worker');
+      pendingStartup = null;
+      confirmation.handshake(root, 'ok');
       const active = current;
       worker = active;
       active.on('disconnect', () => {
@@ -355,7 +384,10 @@ app.whenReady().then(() => {
         return inspected({ status: 'inspection_error', reason: error.code }, `result=${error.code}`);
       }
       const reason = error instanceof WorkerRequestError && error.code === 'busy' ? 'worker_busy' : 'worker_failed';
-      if (reason === 'worker_busy') log?.write('window', 'second_instance_refused');
+      if (reason === 'worker_busy') {
+        log?.write('window', 'second_instance_refused');
+        confirmation.handshake(root, 'busy');
+      }
       return inspected({ status: 'inspection_error', reason }, `result=${reason}`);
     }
   }
@@ -1264,6 +1296,9 @@ app.whenReady().then(() => {
         !Number.isSafeInteger(characters) || characters < 0 || characters > 1024) return;
     pendingPlayMessage = null;
     log?.write('window', `message_shown kind=${kind}${characters ? ` full_chars=${characters}` : ''}`);
+  });
+  ipcMain.on('renderer-ready', event => {
+    if (event.sender === window.webContents) confirmation.rendererReady();
   });
   ipcMain.on('screen-shown', (event, name) => {
     if (event.sender === window.webContents && (viewNames.includes(name) || screenNames.includes(name))) screen = name;
