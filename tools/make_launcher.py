@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import build_shaders  # noqa: E402
 import check_content  # noqa: E402
 import dlss_pin  # noqa: E402
+import make_shell  # noqa: E402
 import pgo  # noqa: E402
 import prompt_art  # noqa: E402
 import streamline_pin  # noqa: E402
@@ -372,6 +373,9 @@ def main():
     ap.add_argument('--libarchive', type=Path, metavar='FOLDER',
                     help='the folder tools/build_libarchive.py wrote (libarchive.dll and its licence texts), instead '
                          'of building it here')
+    ap.add_argument('--shell', type=Path, metavar='ARCHIVE',
+                    help='the Windows Electron shell tools/make_shell.py built: it is copied beside the release files '
+                         'and the manifests carry it as "shell" (without it they carry none)')
     ap.add_argument('--out', type=Path, default=MAIN_ROOT / 'build' / 'launcher-release')
     ap.add_argument('--feed', default=DEFAULT_FEED, help='the GitHub repository the launcher looks for releases in')
     ap.add_argument('--notes', type=Path, help='release notes (markdown) for the manifest and the GitHub release')
@@ -396,9 +400,14 @@ def main():
     if a.pgo:
         pgo.fitting(a.pgo)
     check_xlate(a.xlate)
+    shell = make_shell.refusals(a.shell, 'win32') if a.shell else []
+    if shell:
+        sys.exit('the Electron shell is refused:\n  ' + '\n  '.join(shell))
     if a.dlssg:
         check_dlssg(a.dlssg)
     out = a.out
+    if a.shell and out.resolve() in a.shell.resolve().parents:
+        sys.exit(f'{a.shell} is inside {out}, which this build deletes first: build the shell in another folder')
     shutil.rmtree(out, ignore_errors=True)
     folder = out / 'NX2Saria'
     t0 = time.time()
@@ -438,13 +447,17 @@ def main():
                 'app': entry(app_zip), 'runtime': {'id': runtime_id(), **entry(rt_zip)},
                 'toolchain': toolchain.lock_digest(lock), 'setup': entry(setup),
                 'made': time.strftime('%Y-%m-%d %H:%M')}
+    shell_zip = None
+    if a.shell:
+        manifest['shell'] = make_shell.attach(a.shell, 'win32', out)
+        shell_zip = out / manifest['shell']['name']
     man, legacy_man = write_update_manifests(out, manifest)
-    for p in (setup, app_zip, rt_zip, man, legacy_man):
+    for p in (setup, app_zip, rt_zip, *([shell_zip] if shell_zip else []), man, legacy_man):
         say(f'{p.name}: {p.stat().st_size / 1e6:.1f} MB')
     say(f'release folder {out} in {time.time() - t0:.0f} s')
     if a.publish:
-        cmd = ['gh', 'release', 'create', f'v{ver}', setup, app_zip, rt_zip, man, legacy_man, '--repo', a.feed,
-               '--title', f'NX2Saria {ver}']
+        cmd = ['gh', 'release', 'create', f'v{ver}', setup, app_zip, rt_zip, *([shell_zip] if shell_zip else []), man,
+               legacy_man, '--repo', a.feed, '--title', f'NX2Saria {ver}']
         cmd += ['--notes-file', a.notes] if a.notes else ['--notes', f'NX2Saria {ver}']
         if a.draft:
             cmd.append('--draft')

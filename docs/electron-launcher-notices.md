@@ -20,3 +20,12 @@ TypeScript, `@types/node` and `playwright-core` are build or test dependencies a
 2. Add the required entries to `THIRD_PARTY_NOTICES.md` and ship the correct complete texts in the final artifact. Verify the project-specific license and notices as well.
 3. Extend the packaging and `shipped_notices_check` coverage to check the Electron artifacts, and inspect the resulting Windows and Linux packages. Preserve the Chromium/Node and Python notice stacks rather than replacing them with short labels.
 4. Review the privately distributed test ZIP's omissions before any wider redistribution. The inventory above does not establish that it meets every distribution requirement.
+
+## Shell release files
+
+The Electron shell the release workflows build (`tools/make_shell.py`, from the official Electron zip that
+`tools/electron_pin.py` pins by SHA-256) keeps the official zip's `LICENSE` and `LICENSES.chromium.html` (whose Node.js
+section is the Node.js notice) and nothing else of the notices. `THIRD_PARTY_NOTICES.md` has a row each for Electron,
+Chromium and Node.js in "Shipped in both releases", which `tests/shipped_notices_check.py` requires, and
+`tests/shipped_notices_check.py --shell` opens each built archive and requires both files and only the four locales. The
+checks cover the shell archive alone; the app's JavaScript and the Python runtime keep the entries above.

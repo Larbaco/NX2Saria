@@ -105,7 +105,8 @@ jobs:
 
   attest:
     # The built files are exactly the release's, the manifests carry the tag's notes and every file's real size and
-    # sha256; then SHA256SUMS.txt and a provenance attestation over all ten published files.
+    # sha256; then SHA256SUMS.txt and a provenance attestation over all the published files: ten, or twelve while
+    # tools/electron_pin.py says IN_RELEASE and each platform's Electron shell is one of them.
     needs: [check, windows, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -122,6 +123,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             docs/releases
+            tools/electron_pin.py
             tools/release_files.py
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -167,6 +169,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             docs/releases
+            tools/electron_pin.py
             tools/release_files.py
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -186,7 +189,8 @@ jobs:
           dist="$RUNNER_TEMP/dist"
           (cd "$dist" && sha256sum -c SHA256SUMS.txt)
           n=$(ls "$dist" | wc -l)
-          [ "$n" = 10 ] || { echo "::error::$n files to publish, not 10"; ls -la "$dist"; exit 1; }
+          if [ "$(python3 tools/electron_pin.py in-release)" = true ]; then want=12; else want=10; fi
+          [ "$n" = "$want" ] || { echo "::error::$n files to publish, not $want"; ls -la "$dist"; exit 1; }
           # the tag still names the commit that was built
           now=$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}" | tail -1 | cut -f1)
           [ "$now" = "$SHA" ] || { echo "::error::$TAG now names $now, not the commit built ($SHA)"; exit 1; }

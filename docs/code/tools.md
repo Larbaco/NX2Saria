@@ -1513,6 +1513,44 @@ is.
 The link to the English page is looked for in the text without the language block: the block links to the other
 languages on purpose.
 
+## `tools/electron_pin.py`
+
+The official Electron release the launcher's interface shell is made from, at a pinned version: the Windows and Linux
+x64 zips of the Electron release the repository's `launcher-electron/package.json` names, unmodified, with their size and
+SHA-256 as Electron publishes them in the release's `SHASUMS256.txt` (the same digests as the `checksums.json` of the
+`electron` npm package). `tools/make_shell.py` verifies a zip against the pin before it opens it.
+
+- `VERSION`, `CHROMIUM` and `NODE` are the Electron release and the Chromium and Node.js it carries (Electron's
+  `headers/index.json` lists them per release). `tests/make_shell_test.py` checks that `launcher-electron/package.json`
+  asks for the same Electron: a new Electron changes both, and the size and SHA-256 of every platform, in one change.
+- `REVISION` is the number that ends the shell's file name (`-r1`): it grows when the packaging changes for the same
+  Electron. `INTERFACE` is the integer the shell declares in `shell.json` and `interface.txt`, and the app declares
+  the ones it accepts ([electron-launcher-plan.md](../electron-launcher-plan.md)); it grows only when the contract
+  between the two changes.
+- `IN_RELEASE` is the one switch of the shell's release files. While it is `False` the release workflows build no
+  shell, the manifests carry no `shell` and a release has ten files; `True` makes them twelve. The workflows read it
+  with `python tools/electron_pin.py in-release`, at the commit they build, so `windows-release.yml`,
+  `linux-appimage.yml` and the `publish` job of `release.yml` always agree. `shell-name <win32|linux>` prints the
+  shell's file name for a workflow.
+- `KEEP_LOCALES` are the locales the shell keeps (`en-US`, `pt-BR`, `ru`, `zh-CN`: the launcher's four languages; any
+  other locale falls back to `en-US`), `NOTICE_FILES` the notice files it must carry, `BINARY_NAME` the name the
+  Electron binary has in the shell (`NX2Saria-Electron`, with `.exe` on Windows).
+
+### `pin()`
+
+The `Pin` of `win32` or `linux`: the zip's name and URL, size and SHA-256, the shell's archive format (`zip` or
+`tar.gz`), the binary's name in the zip and in the shell.
+
+### `shell_name()`
+
+`NX2Saria-shell-<platform>-x64-electron<version>-r<revision>.zip` for Windows, `.tar.gz` for Linux.
+
+### `verify()`, `resolve()`
+
+`verify()` refuses a file whose size or SHA-256 is not the pin's, naming what a newer Electron needs changed.
+`resolve()` returns the zip given with `--electron-zip` after `verify()`, or downloads it with `launcher/net.py`
+`download()` (resumable, checked against the pin's SHA-256 and size, kept in a cache folder).
+
 ## `tools/exefs_patches.py`
 
 ExeFS patches of the mods folder to code patch sets: IPS, IPS32 and IPSwitch (`.pchtxt`) files for the game's main.
@@ -3787,6 +3825,11 @@ Actions only ([releases/README.md](../releases/README.md), "How a release is mad
 file of them passed through anyone's PC. Before anything is downloaded, built or deleted it checks that the button art
 is all there (`tools/prompt_art.py` `art_files()`), that the profile fits this checkout's `recomp/` (`tools/pgo.py`
 `fitting()`), and that the translator and `nx2navi_dlssg.dll` are this checkout's (`check_xlate()`, `check_dlssg()`).
+`--shell ARCHIVE` carries the Windows Electron shell `tools/make_shell.py` built: refused up front when it is not a good
+shell of `win32` (`make_shell.refusals()`), copied next to the other release files at the end and added to the
+manifests as `shell` (`make_shell.attach()`), and listed in `--publish`'s upload. Without it nothing changes: this is how
+releases stay as they are until `tools/electron_pin.py` `IN_RELEASE` is turned on in the change that brings the update
+bridge.
 
 ## `tools/make_mvobj_fs.py`
 
@@ -3920,6 +3963,73 @@ and returns the labels changed. The game sets a layout's text panes from the mes
 
 The SARC data with the members named in `new` (name to bytes) replaced. The header, SFAT and SFNT stay; the members
 are laid out again in their old order, each at an offset with at least the alignment its old one had.
+
+## `tools/make_shell.py`
+
+Builds the Electron shell of a release for one platform: only the Electron binary part of the interface, kept apart from
+the app so a new app does not need a new shell. The interface's own JavaScript is meant to live with the app zip
+(`app/<version>/electron/`); nothing of it is in the shell, and nothing moves there yet.
+
+```
+python tools/make_shell.py --platform win32|linux [--electron-zip ZIP] [--cache build/electron] --out FOLDER
+```
+
+It prints `name`, `size`, `sha256` and `id` (the first 16 hex digits of the sha256, which is the shell's identity: the
+client compares it with `shell/current.txt`). `--electron-zip` takes the official zip from disk; without it the zip is
+downloaded. Either way `tools/electron_pin.py` `verify()` checks it before anything is read.
+
+What the shell holds: everything the official zip holds, except the locales other than `en-US`, `pt-BR`, `ru` and
+`zh-CN`, with the Electron binary renamed (`NX2Saria-Electron`, `NX2Saria-Electron.exe`) and two files added:
+`shell.json` (format, Electron, Chromium and Node.js versions, platform, arch, `interface`, `revision`, the binary's
+name, the locales and the source zip's name and SHA-256) and `interface.txt` (the `interface` integer on one line, for
+code that reads no JSON). `LICENSE` and `LICENSES.chromium.html` come from the zip (the Node.js notices are a section of
+the second); the build stops when either is missing or the Node.js section is. `resources/default_app.asar` stays: the
+shell is the zip's files as Electron ships them, without a change a licence or a future Electron update would have to
+account for. `chrome-sandbox` keeps its name and gets no setuid bit, as the plan has it.
+
+### `source_members()`, `plan()`
+
+The source zip's entries are checked: plain relative names (no `..`, no leading `/`, no `\`), regular files only, no
+name the shell adds itself, the `version` file equal to the pin's, the four locales all there. `plan()` renames the
+binary, adds the two files and orders every entry by its UTF-8 bytes. An entry is executable when the source marks it so
+(owner execute bit; `chrome-sandbox` and the `.so` files on Linux, `electron.exe` on Windows) or is the binary.
+
+### `write_zip()`, `write_targz()`
+
+Both pack the same plan so that the same Electron zip always gives the same bytes:
+
+- every entry has the fixed time `STAMP` (1980-01-01 00:00:00, the earliest a zip holds; `STAMP_EPOCH` for the tar) and
+  mode 0644, or 0755 when executable. No other bit is ever set, setuid least of all;
+- the zip's `create_system` is 3 for every entry (the host's value is the default, and Windows would write 0, so the
+  same input would pack to different bytes on the two runners), compression is deflate level 9, and no directory
+  entries are written;
+- the tar is USTAR (no per-file extended headers, which would carry times), owner 0:0 with empty names, regular files
+  only, and its gzip stream is level 9 with no stored name and time (what `gzip -n` writes: the header is
+  `1f 8b 08 00 00 00 00 00 02 ff`).
+
+The compressed stream itself depends on the zlib that deflates it. Two builds on one runner image and one Python give the
+same bytes (`tests/make_shell_test.py` builds twice and compares), but a different zlib (zlib-ng, which Python 3.14 on
+Windows may bundle) can give another digest for the same Electron. That costs one repeat download, never a wrong file:
+the manifest carries each release's own `id`, size and sha256, the client verifies against them, and
+`tools/release_files.py` checks the `id` against the sha256. The release workflows use one pinned runner image and
+Python for the shell, so the digest stays the same from release to release while they do.
+
+### `problems()`, `refusals()`
+
+What a shell must be, read from the archive itself: `LICENSE`, `LICENSES.chromium.html` with a Node.js section,
+`shell.json` and `interface.txt`; entries unique and sorted; exactly the four locales; the Electron version of
+`shell.json` equal to the file `version` and to the pin; `interface.txt` equal to `shell.json`'s `interface`; the
+binary `shell.json` names present. `refusals()` adds the name and platform check for the platform asked.
+`tests/shipped_notices_check.py --shell` runs `problems()` on the built archives in the release workflows.
+
+### `manifest_entry()`, `attach()`
+
+`manifest_entry()` is the `shell` object of the update manifests, read from the archive:
+`{name, size, sha256, id, electron, platform, arch, interface, format}` (`format` is `zip` or `tar.gz`).
+`attach()` runs `refusals()`, copies the archive into the release folder and returns that entry. `tools/make_launcher.py`
+(`--shell`, the Windows zip) and `tools/package_launcher_linux.py` (`--shell`, the `tar.gz`) call it and add the entry as
+`shell` to their manifests; without `--shell` the manifests are as before. `make_launcher.py` refuses a shell inside its
+own `--out`, which it deletes first.
 
 ## `tools/memgate.py`
 
@@ -4475,7 +4585,8 @@ The folder contains game code and data derived from the game: for your own machi
 carries the same texts as the kit, the Python's among them.
 
 Packages the launcher app and the relocatable Python runtime for a Linux release. [tools.md](tools.md) has what
-`main()` carries.
+`main()` carries. `--shell ARCHIVE` adds the Linux Electron shell (`tools/make_shell.py`): it goes into `--out` and the
+manifest's `shell` entry describes it (`make_shell.attach()`); without it the manifest is as before.
 
 ## `tools/pad_prompts.py`
 
@@ -5446,8 +5557,9 @@ anything is installed. Each command prints what it found, one line per finding, 
   it, so no release offers a pair that would open in Tk. The shell is **required** when the app ZIP has that list
   (the app that can run in Electron says it needs a shell) or when `--require-shell` is given; a manifest without
   one is then refused. An app ZIP without the list and a manifest without a shell is a release as before (every
-  release up to the first one that carries the Electron code), and the Windows file counts stay nine and ten until the
-  workflows build shells (`.github/workflows/release.yml` still counts ten files).
+  release up to the first one that carries the Electron code), and the file counts stay nine and ten until the
+  workflows build shells: `tools/electron_pin.py` `IN_RELEASE` switches the build workflows to make them and
+  `.github/workflows/release.yml` to expect twelve published files.
 - `python tools/release_files.py body --tag T --notes docs/releases/T.md --state prerelease|stable [--repo o/n]`: the
   text of the GitHub release page: the notes, a pre-release line on top while it is one (unless the notes of a release
   candidate have their own), and the line that tells players how to verify their download. It is page text only; no

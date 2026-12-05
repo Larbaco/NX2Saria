@@ -37,6 +37,9 @@ def main():
     ap.add_argument('--notes', type=Path)
     ap.add_argument('--appimage', type=Path, required=True)
     ap.add_argument('--kit', type=Path, required=True)
+    ap.add_argument('--shell', type=Path, metavar='ARCHIVE',
+                    help='the Linux Electron shell tools/make_shell.py built: it is copied into --out and the manifest '
+                         'carries it as "shell" (without it the manifest carries none)')
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     ver = a.version.removeprefix('v')
@@ -76,6 +79,9 @@ def main():
     for key, path in (('app', app), ('runtime', runtime), ('appimage', appimage)):
         files[key] = {'name': path.name, 'size': path.stat().st_size, 'sha256': digest(path)}
     files['runtime']['id'] = runtime_id
+    if a.shell:
+        import make_shell
+        files['shell'] = make_shell.attach(a.shell, 'linux', a.out)
     notes = a.notes.read_text(encoding='utf-8').replace('\r\n', '\n') if a.notes else ''
     manifest = {'format': 1, 'version': ver, 'build': f'{ver}+{build_sha}', 'notes': notes,
                 **files, 'toolchain': 'linux-x86_64'}

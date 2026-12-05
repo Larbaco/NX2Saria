@@ -5,6 +5,9 @@
 # build of a tag or a branch, kept as an artifact for 14 days.
 # AMD's signed FSR libraries come from AMD's FidelityFX SDK repository at the tags the runtime was written against,
 # checked against their SHA-256; NVIDIA's DLSS and Streamline files are downloaded and checked by the pins in tools/.
+# The Electron shell (tools/make_shell.py) is built and attached only while tools/electron_pin.py says IN_RELEASE; a
+# test build started by hand can force it either way with its `shell` input. The official Electron zip is the pin's
+# own file, checked against its SHA-256 before anything is unpacked.
 # No cache is read or written: a release is built from the tag's sources and the pinned downloads alone.
 name: Windows release files
 
@@ -23,6 +26,10 @@ on:
         description: 'Empty: the notes are docs/releases/<tag>.md of the commit built, which must exist'
         type: string
         default: ''
+      shell:
+        description: "Electron shell: empty follows tools/electron_pin.py IN_RELEASE; 'true' or 'false' overrides it"
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       tag:
@@ -31,6 +38,9 @@ on:
       notes_ref:
         description: 'Branch or tag whose docs/releases/<tag>.md gives the manifest notes'
         default: main
+      shell:
+        description: "Electron shell: empty follows tools/electron_pin.py IN_RELEASE; 'true' or 'false' overrides it"
+        default: ''
 
 permissions:
   contents: read
@@ -52,6 +62,7 @@ jobs:
       # does not check a requirement's hash (docs/releases/README.md lists what is pinned how)
       PY: uv run --no-project --python 3.14.9 --with numpy==2.5.5 python
       REPO: ${{ github.repository }}
+      SHELL_INPUT: ${{ inputs.shell }}
       # make_launcher runs the release's own tools/make_game.py for the prebuilt runtime; a __pycache__ it left in the
       # release's tools/ would be refused by the release's content check (check_content's .pyc folds its marker)
       PYTHONDONTWRITEBYTECODE: '1'
@@ -78,6 +89,13 @@ jobs:
           /c/msys64/usr/bin/pacman.exe -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-shaderc mingw-w64-ucrt-x86_64-spirv-tools \
             mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
           /c/msys64/ucrt64/bin/glslc.exe --version | head -1
+      - id: switch
+        name: Electron shell switch
+        run: |
+          on="${SHELL_INPUT:-$($PY tools/electron_pin.py in-release | tr -d '\r')}"
+          case "$on" in true|false) ;; *) echo "::error::shell must be true or false, not '$on'"; exit 1 ;; esac
+          echo "shell=$on" >> "$GITHUB_OUTPUT"
+          echo "Electron shell in this build: $on"
       - name: Notes
         # Called by the release workflow: docs/releases/<tag>.md of the tag's commit, which must exist (the manifest
         # keeps these notes for good). Started by hand: docs/releases/<tag>.md from notes_ref; for a branch, or a tag
@@ -126,14 +144,28 @@ jobs:
           rm toolchain/streamline-sdk.zip
           test -f toolchain/streamline-sdk/include/sl.h
           $PY tools/build_dlssg.py --sl toolchain/streamline-sdk --vulkan toolchain/vulkan-headers/include --out build/dlssg
-      - name: Release files
+      - name: Electron shell
+        if: steps.switch.outputs.shell == 'true'
         run: |
+          $PY tools/make_shell.py --platform win32 --out "$RUNNER_TEMP/shell"
+          name=$($PY tools/electron_pin.py shell-name win32 | tr -d '\r')
+          $PY tests/shipped_notices_check.py --shell "$RUNNER_TEMP/shell/$name"
+      - name: Release files
+        env:
+          SHELL_ON: ${{ steps.switch.outputs.shell }}
+        run: |
+          shell_args=()
+          if [ "$SHELL_ON" = true ]; then
+            name=$($PY tools/electron_pin.py shell-name win32 | tr -d '\r')
+            shell_args=(--shell "$RUNNER_TEMP/shell/$name")
+          fi
           $PY tools/make_launcher.py --xlate build/xlate --ffx "$RUNNER_TEMP/amd/ffx3/amd_fidelityfx_vk.dll" \
             --ffx4 "$RUNNER_TEMP/amd/ffx4" --dlssg build/dlssg/nx2navi_dlssg.dll --streamline toolchain/streamline-sdk \
-            --feed "$REPO" --notes "$RUNNER_TEMP/notes.md"
+            --feed "$REPO" --notes "$RUNNER_TEMP/notes.md" "${shell_args[@]}"
           cd build/launcher-release
           ls -la
           sha256sum NX2Saria-Setup-*.exe NX2Saria-app-*.zip NX2Saria-runtime-*.zip NX2Saria-update.json NX2navi-update.json
+          if [ "$SHELL_ON" = true ]; then sha256sum NX2Saria-shell-*.zip; fi
       - name: CLANG64 clang probe
         # make_launcher has run the lock's CLANG64 clang (check_fast_clang). tests/fast_clang_check.py on Windows: a
         # compiler whose DLL is missing ends with STATUS_DLL_NOT_FOUND inside the probe's time, with no system error
@@ -173,5 +205,6 @@ jobs:
             build/launcher-release/NX2Saria-Setup-*.exe
             build/launcher-release/NX2Saria-app-*.zip
             build/launcher-release/NX2Saria-runtime-*.zip
+            build/launcher-release/NX2Saria-shell-*.zip
             build/launcher-release/NX2Saria-update.json
             build/launcher-release/NX2navi-update.json

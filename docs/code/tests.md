@@ -3281,6 +3281,26 @@ none). No network, no game files. `stopped()` gives (the value, '') of a call, o
   kit copies all of `tools/` (`tools/make_appimage.py`) and carries the files besides.
 - The build log's line names the compiler, its version and where SDL3 came from.
 
+## `tests/make_shell_test.py`
+
+`tools/electron_pin.py` and `tools/make_shell.py`, on a small synthetic stand-in for the official Electron zip of each
+platform, with the pin replaced by the stand-in's size and SHA-256 (`fixture_pin()`): nothing is downloaded and no
+Electron binary is needed. Standard library only.
+
+- Packing: the same zip built twice (also after its modification time changed, and from a zip with the entries in the
+  other order and other times) gives identical bytes on both platforms; the tar's header and every member's owner,
+  time and mode, the zip's stamps, `create_system` and modes, and the sorted order are as `tools/make_shell.py`
+  `write_targz()` and `write_zip()` fix them; `chrome-sandbox` never gets a setuid bit.
+- The locale filter, the renamed binary, `shell.json` and `interface.txt` contents, the `shell` manifest entry
+  (`id` is the first 16 digits of the sha256) and the file names.
+- Refusals: a zip that is not the pin's (the real pin against the stand-in, a flipped byte, a longer file, a missing
+  file, from the command line too) stops before anything is written; a source without `LICENSE`,
+  `LICENSES.chromium.html`, its Node.js section, the binary or a kept locale, of another version, with an unsafe name or a
+  link, or with a name the shell adds; `attach()` of the wrong platform's shell, of an unreadable one and of one with
+  `problems()` findings.
+- The real pins are complete (SHA-256 shape, URLs, names), the `electron` of `launcher-electron/package.json` is the
+  pinned version, and `electron_pin.py in-release` and `shell-name` print what the workflows read.
+
 ## `tests/maxwell_warp_emu.py`
 
 A 32-lane Maxwell warp emulator for checking the SM86 tensor lowering on the CPU. It is not a test:
@@ -5068,7 +5088,13 @@ Checks `THIRD_PARTY_NOTICES.md` against what `tools/make_launcher.py` (the Windo
 `tools/make_appimage.py` (the Linux AppImage, with `tools/package_launcher_linux.py`'s zips) package: every third-party
 component has a row in the section of its artifact ("Shipped in the Windows launcher release", "Shipped in the Linux
 AppImage") or in "Shipped in both releases". It builds and downloads nothing; `tests/run.py` runs it with
-`--with-self-test` (the check, then the planted case), and `--self-test` runs the planted case alone.
+`--with-self-test` (the check, then the planted cases), and `--self-test` runs the planted cases alone.
+
+`--shell ARCHIVE [ARCHIVE ...]` opens built Electron shells instead (`tools/make_shell.py`) and requires, in each,
+`LICENSE`, `LICENSES.chromium.html` with its Node.js section, `shell.json` and `interface.txt`, only the four locales,
+and the Electron version of `shell.json` equal to the file `version` and to `tools/electron_pin.py`. The Windows and Linux
+release workflows run it on the shell they build; `--self-test` runs it on small archives, one good and five with a
+planted fault (no `LICENSE`, no `LICENSES.chromium.html`, a fifth locale, a missing locale, another Electron).
 
 ### `components()`
 
@@ -5084,8 +5110,10 @@ case.
 - Linux: the Python version `.github/workflows/linux-appimage.yml` installs (python-build-standalone) and the pip it
   bundles, `make_appimage.PACKAGES`, the AppImage runtime release that workflow pins, `tools/vulkan_pin.py`,
   `tools/sdl3_pin.py`, the Linux library of `tools/dlss_pin.py`, the VMA header of `tools/build_game.py` `VMA_FETCH`.
-- Both: the shader translator, the button art, and every file under `licenses/`: the release scripts ship that folder,
-  and each text in it must be named by a row.
+- Both: the shader translator, the button art, Electron, Chromium and Node.js of the Electron shell
+  (`tools/electron_pin.py` `VERSION`, `CHROMIUM`, `NODE`; the shell is a release file of both platforms once its switch is
+  on), and every file under `licenses/`: the release scripts ship that folder, and each text in it must be named by a
+  row.
 
 ### `check()`
 

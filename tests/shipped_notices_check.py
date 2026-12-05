@@ -43,6 +43,7 @@ def requirements(path):
 def components(extra_linux_packages=()):
     import build_game
     import dlss_pin
+    import electron_pin
     import make_appimage
     import make_launcher
     import sdl3_pin
@@ -94,6 +95,11 @@ def components(extra_linux_packages=()):
     if 'licenses' not in make_appimage.KIT_DIRS:
         comps.append((LINUX, 'licenses/ in make_appimage.KIT_DIRS', ['make_appimage.py does not ship licenses/']))
 
+    comps.append((BOTH, f'electron_pin {electron_pin.VERSION}', ['Electron', electron_pin.VERSION, 'LICENSE`']))
+    comps.append((BOTH, f'Chromium {electron_pin.CHROMIUM} in the Electron shell',
+                  ['Chromium', electron_pin.CHROMIUM, 'LICENSES.chromium.html']))
+    comps.append((BOTH, f'Node.js {electron_pin.NODE} in the Electron shell',
+                  ['Node.js', electron_pin.NODE, 'LICENSES.chromium.html']))
     comps.append((BOTH, 'the shader translator', ['nx2navi_xlate', 'Ryujinx']))
     comps.append((BOTH, 'the button art (prompt_art)', ['prompt art', 'CC0']))
     if "'licenses'" not in launcher_src:
@@ -199,6 +205,53 @@ def self_test():
     else:
         print(f'shipped_notices_check: FAIL: self-test: planted _dbm: found {found}, problems {back}')
         rc = 1
+    return rc | shell_self_test()
+
+
+def shell_problems(paths):
+    import make_shell
+    bad = []
+    for path in paths:
+        bad += make_shell.problems(path)
+    return bad
+
+
+def shell_self_test():
+    import json
+    import tempfile
+    import zipfile
+    import electron_pin
+    names = {'LICENSE': b'MIT', 'LICENSES.chromium.html': b'<html>Node.js</html>', 'version': b'45.4.1\n',
+             'interface.txt': b'1\n', 'NX2Saria-Electron.exe': b'MZ',
+             'shell.json': json.dumps({'electron': '45.4.1', 'interface': 1, 'binary': 'NX2Saria-Electron.exe'}).encode()}
+    for loc in electron_pin.KEEP_LOCALES:
+        names[f'locales/{loc}.pak'] = b'pak'
+
+    def build(d, name, drop=(), add=None):
+        members = {k: v for k, v in names.items() if k not in drop}
+        members.update(add or {})
+        path = Path(d) / name
+        with zipfile.ZipFile(path, 'w') as z:
+            for k in sorted(members, key=lambda n: n.encode('utf-8')):
+                z.writestr(k, members[k])
+        return path
+
+    rc = 0
+    with tempfile.TemporaryDirectory() as d:
+        cases = (('a good shell', build(d, 'good.zip'), False),
+                 ('no LICENSE', build(d, 'a.zip', drop=('LICENSE',)), True),
+                 ('no LICENSES.chromium.html', build(d, 'b.zip', drop=('LICENSES.chromium.html',)), True),
+                 ('a fifth locale', build(d, 'c.zip', add={'locales/fr.pak': b'pak'}), True),
+                 ('a missing locale', build(d, 'e.zip', drop=('locales/ru.pak',)), True),
+                 ('another Electron in shell.json', build(d, 'f.zip', add={'shell.json': json.dumps(
+                     {'electron': '45.0.0', 'interface': 1, 'binary': 'NX2Saria-Electron.exe'}).encode()}), True))
+        for what, path, refused in cases:
+            bad = shell_problems([path])
+            if bool(bad) == refused:
+                print(f'shipped_notices_check: self-test: shell with {what}: {"refused (" + bad[0] + ")" if bad else "accepted"}')
+            else:
+                print(f'shipped_notices_check: FAIL: self-test: shell with {what}: problems {bad}')
+                rc = 1
     return rc
 
 
@@ -206,7 +259,19 @@ def main():
     ap = argparse.ArgumentParser(description=DESCRIPTION)
     ap.add_argument('--self-test', action='store_true', help='only check that a planted unlisted package fails')
     ap.add_argument('--with-self-test', action='store_true', help='the check, then the self-test')
+    ap.add_argument('--shell', type=Path, nargs='+', metavar='ARCHIVE',
+                    help='only open these Electron shells (tools/make_shell.py) and require LICENSE, '
+                         'LICENSES.chromium.html with its Node.js notice, the four locales and shell.json\'s Electron '
+                         'version')
     a = ap.parse_args()
+    if a.shell:
+        bad = shell_problems(a.shell)
+        for b in bad:
+            print(f'shipped_notices_check: FAIL: {b}')
+        if not bad:
+            print(f'shipped_notices_check: {len(a.shell)} Electron shell(s) carry LICENSE, LICENSES.chromium.html and '
+                  'only the four locales')
+        return 1 if bad else 0
     if a.self_test:
         return self_test()
     missing, _ = check()

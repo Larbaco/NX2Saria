@@ -752,6 +752,12 @@ stays playable and Rebuild the Game, or Begin Installation, goes on from the ste
    The release builds the libarchive it carries for `.7z` and `.rar` mods (`tools/build_libarchive.py`, with MSYS2
    UCRT64's `clang`, `cmake` and `ninja`) unless `--libarchive <folder>` names one built before.
 
+   `--shell <archive>` adds the Electron shell `tools/make_shell.py --platform win32` built from the official Electron zip
+   (`tools/electron_pin.py` pins its SHA-256): the archive goes in the release folder and the manifests carry it as
+   `shell`. The GitHub release workflows pass it only while `IN_RELEASE` in `tools/electron_pin.py` is `True`; until then
+   a release has ten files and no `shell`, as before. The Linux `tools/package_launcher_linux.py` takes `--shell` the same
+   way.
+
    `--ffx` puts AMD's signed `amd_fidelityfx_vk.dll` (FidelityFX SDK 1.1.4) in the release for FSR 3.1.
    `--ffx4 <folder>` puts AMD's signed `amd_fidelityfx_loader_vk.dll` and `amd_fidelityfx_upscaler_vk.dll` (FSR SDK
    2.4.0, the files of its `Kits/FidelityFX/signedbin/`) in the release for FSR 4; without it the menu offers no FSR 4.

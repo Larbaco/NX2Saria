@@ -46,11 +46,14 @@ that (`docs/install.md` "Verify your download"). Nobody uploads, replaces or edi
      published release yet (when it has one, the run ends here, before any build).
    - `windows` and `linux`: `windows-release.yml` (setup, app zip, runtime zip, both manifests, with the notes of the
      tag's commit) and `linux-appimage.yml` (the AppImage), built from that commit with read access only and no cache.
+     While `IN_RELEASE` in `tools/electron_pin.py` is `True`, each also builds the Electron shell of its platform
+     (`tools/make_shell.py`, from the official Electron zip the pin checks) and uploads it with its other files; the
+     manifests then carry it as `shell`.
    - `attest`: the files are exactly the release's, the manifests give their real sizes and SHA-256 and carry the
      tag's notes; it writes `SHA256SUMS.txt` and a provenance attestation (`actions/attest-build-provenance`) over
-     all ten files. Only this job can sign attestations.
+     all the files: ten, or twelve with the two shells. Only this job can sign attestations.
    - `publish`: the only job that can write to the repository. It checks the files against `SHA256SUMS.txt`, runs the
-     players' `gh attestation verify` on each of the ten (with the tag's commit and GitHub's own runners besides),
+     players' `gh attestation verify` on each of them (with the tag's commit and GitHub's own runners besides),
      uploads them to a draft and publishes the draft as a **pre-release**, whether or not the tag has a suffix. The
      release page is the notes with a pre-release line on top (unless a release candidate's notes have their own)
      and a line that links to "Verify your download" at the end (`tools/release_files.py body`).

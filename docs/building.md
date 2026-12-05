@@ -534,6 +534,9 @@ Before a commit:
 - `python tests/shipped_notices_check.py` after changing what `tools/make_launcher.py` or `tools/make_appimage.py`
   packages (a pin, a package, a copied file) or `licenses/`: each third-party component they package has its row in
   `THIRD_PARTY_NOTICES.md`, in the section of its artifact, and each licence text in `licenses/` is named by one.
+- `python tests/make_shell_test.py` after changing `tools/electron_pin.py` or `tools/make_shell.py`: the Electron shell
+  packs to the same bytes every time, keeps only its four locales and refuses an Electron zip that is not the pin's.
+  `python tests/shipped_notices_check.py --shell <archive>` checks a built shell.
 - `python tests/runtime_dirs_check.py` after adding a folder, a source or a header to `runtime/`: the build scripts'
   lists of the runtime's folders agree with the tree, no two headers on the include path share a name
   ([architecture.md](architecture.md#runtime-folders)), and on Linux and on Windows both build scripts compile every

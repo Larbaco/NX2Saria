@@ -4,6 +4,8 @@
 # (.github/workflows/release.yml) calls it, checks, attests and publishes its file. Started by hand it is a test build
 # of a tag or a branch, kept as an artifact for 14 days.
 # appimagetool and the AppImage runtime are pinned releases checked against their SHA-256. No cache is read or written.
+# The Electron shell (tools/make_shell.py) is built and attached only while tools/electron_pin.py says IN_RELEASE; a
+# test build started by hand can force it either way with its `shell` input.
 name: Linux AppImage
 
 on:
@@ -17,11 +19,18 @@ on:
         description: "Commit to build (the tag's commit, as the release workflow resolved it)"
         type: string
         required: true
+      shell:
+        description: "Electron shell: empty follows tools/electron_pin.py IN_RELEASE; 'true' or 'false' overrides it"
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       tag:
         description: 'Release tag whose sources are built, or a branch to try a build of'
         required: true
+      shell:
+        description: "Electron shell: empty follows tools/electron_pin.py IN_RELEASE; 'true' or 'false' overrides it"
+        default: ''
 
 permissions:
   contents: read
@@ -37,6 +46,7 @@ jobs:
         shell: bash   # -eo pipefail
     env:
       TAG: ${{ inputs.tag }}
+      SHELL_INPUT: ${{ inputs.shell }}
       # appimagetool 1.9.1 and type2-runtime 20251108 (the releases of AppImage/appimagetool and AppImage/type2-runtime)
       APPIMAGETOOL_URL: https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
       APPIMAGETOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
@@ -91,7 +101,20 @@ jobs:
           uv pip install -q --python .venv/bin/python --require-hashes -r tools/ci_requirements_linux.txt
           .venv/bin/python tools/build_xlate.py
           .venv/bin/python -c 'import sys; sys.path.insert(0, "tools"); import build_game; print("VMA:", build_game.vma_include())'
+      - id: switch
+        name: Electron shell
+        run: |
+          on="${SHELL_INPUT:-$(python3 tools/electron_pin.py in-release)}"
+          case "$on" in true|false) ;; *) echo "::error::shell must be true or false, not '$on'"; exit 1 ;; esac
+          echo "shell=$on" >> "$GITHUB_OUTPUT"
+          echo "Electron shell in this build: $on"
+          [ "$on" = true ] || exit 0
+          .venv/bin/python tools/make_shell.py --platform linux --out "$RUNNER_TEMP/shell"
+          .venv/bin/python tests/shipped_notices_check.py --shell \
+            "$RUNNER_TEMP/shell/$(.venv/bin/python tools/electron_pin.py shell-name linux)"
       - name: AppImage
+        env:
+          SHELL_ON: ${{ steps.switch.outputs.shell }}
         run: |
           uv python install -q 3.14.9   # as the Windows release's runtime (tools/make_launcher.py PY_VERSION)
           py=$(find "$(uv python dir)" -maxdepth 1 -type d -name 'cpython-3.14.9-linux-x86_64-gnu' | head -1)
@@ -116,9 +139,13 @@ jobs:
           notes=()
           [ ! -f "docs/releases/$TAG.md" ] || notes=(--notes "docs/releases/$TAG.md")
           version=$(tr -d '\r\n' < VERSION)
+          shell_args=()
+          if [ "$SHELL_ON" = true ]; then
+            shell_args=(--shell "$RUNNER_TEMP/shell/$(.venv/bin/python tools/electron_pin.py shell-name linux)")
+          fi
           .venv/bin/python tools/package_launcher_linux.py \
             --python build/appimage/NX2Saria.AppDir/usr/python --version "$version" \
-            --kit build/appimage/NX2Saria.AppDir/usr/kit "${notes[@]}" \
+            --kit build/appimage/NX2Saria.AppDir/usr/kit "${notes[@]}" "${shell_args[@]}" \
             --appimage "$appimage" --out dist
           sha256sum "$appimage"
       - name: Checks with the runner's clang
@@ -147,4 +174,5 @@ jobs:
             dist/NX2Saria-Linux-*-x86_64.AppImage
             dist/NX2Saria-app-linux-x86_64-*.zip
             dist/NX2Saria-runtime-linux-x86_64-*.zip
+            dist/NX2Saria-shell-linux-*.tar.gz
             dist/NX2Saria-update-linux.json
