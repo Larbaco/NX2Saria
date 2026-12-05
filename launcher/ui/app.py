@@ -12,7 +12,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from pathlib import Path
 
-from .. import (NAME, build, commit, crash_offer, feed, gamebanana, gameini, gamefiles, game_session, jobs, locks,
+from .. import (NAME, activation, build, commit, crash_offer, feed, gamebanana, gameini, gamefiles, game_session, jobs, locks,
                mod_install, mod_layout, mods, mods_job, saves, steam, telemetry, toolchain, versions, winsys,
                play as play_core)
 from ..build import FATAL_TAIL, game_log_path, last_fatal  # noqa: F401 (FATAL_TAIL: tests)
@@ -746,8 +746,12 @@ class App:
             self.ctx.log(f'the launcher was stopped during {left["task"]} (started '
                          f'{time.strftime("%Y-%m-%d %H:%M", time.localtime(left.get("started") or 0))}, game folder '
                          f'{left.get("game_dir") or "none"})')
+        pending = activation.runtimes_to_keep(self.layout)
         for pattern in ('python.old*', 'python.failed*'):
             for old in self.layout.root.glob(pattern):
+                if pending is None or old.name in pending:
+                    self.ctx.log(f'old runtime {old.name} kept for the pending update trial')
+                    continue
                 shutil.rmtree(old, ignore_errors=True)
         if gd or self.settings.get('dump'):
             self.fonts_from_game(gd, self.settings.get('dump'))

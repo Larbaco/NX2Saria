@@ -359,6 +359,16 @@ def read_journal(layout):
     return parse_journal(data)
 
 
+
+def runtimes_to_keep(layout):
+    try:
+        journal = read_journal(layout)
+    except (OSError, JournalError):
+        return None
+    if journal is None or not journal.python.startswith('python.old'):
+        return set()
+    return {journal.python}
+
 def _journal_text(j):
     return (f'trial {j.nonce} state={j.state} app={j.from_app}->{j.to_app} '
             f'shell={j.from_shell or "none"}->{j.to_shell or "none"} python={j.python} from_ui={j.from_ui}')

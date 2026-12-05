@@ -2699,6 +2699,26 @@ class WorkerTest(unittest.TestCase):
         self.exchange([])
         self.assertIn('worker: old runtimes found=0 removed=0 kept=0', self.launcher_log())
 
+    def test_start_keeps_the_old_runtime_a_pending_update_trial_names(self):
+        from launcher import activation
+        from launcher.paths import Layout
+
+        (self.root / 'python').mkdir(exist_ok=True)
+        for name in ('python.old-3', 'python.failed'):
+            (self.root / name / 'bin').mkdir(parents=True, exist_ok=True)
+        layout = Layout(root=self.root, app=self.root / 'app' / '0.0.1')
+        activation.write_journal(layout, activation.Journal(
+            state='applied', from_app='0.0.1', to_app='0.0.2', from_shell='', to_shell='0123456789abcdef',
+            python='python.old-3', nonce='0' * 32, from_ui='tk'))
+        self.exchange([])
+        self.assertEqual(sorted(path.name for path in self.root.glob('python*')), ['python', 'python.old-3'])
+        self.assertIn('worker: old runtime python.old-3 kept for the pending update trial', self.launcher_log())
+        (self.root / 'python.failed').mkdir()
+        (self.root / 'data' / 'update-trial.txt').write_text('state=applying\n')
+        self.exchange([])
+        self.assertTrue((self.root / 'python.failed').is_dir())
+        self.assertIn('reason=trial_unreadable', self.launcher_log())
+
     def test_rolled_back_notice_is_offered_until_the_window_reports_it_shown(self):
         self.ready_game()
         app = self.root / 'app' / '0.0.1'

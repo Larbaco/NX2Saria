@@ -461,6 +461,17 @@ class CrashTest(Base):
         self.assertIn('set aside', self.lines[0])
 
 
+class KeepRuntimeTest(Base):
+    def test_a_pending_trial_keeps_the_runtime_it_names(self):
+        self.assertEqual(activation.runtimes_to_keep(self.layout), set())
+        activation.write_journal(self.layout, journal())
+        self.assertEqual(activation.runtimes_to_keep(self.layout), {'python.old-7'})
+        activation.write_journal(self.layout, journal(python='next'))
+        self.assertEqual(activation.runtimes_to_keep(self.layout), set())
+        self.put('data/update-trial.txt', 'state=applying\n')
+        self.assertIsNone(activation.runtimes_to_keep(self.layout))
+
+
 class HealthTest(Base):
     def test_three_confirmed_starts_make_the_previous_shell_prunable(self):
         self.shell(NEW_SHELL)

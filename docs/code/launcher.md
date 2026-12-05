@@ -3494,7 +3494,10 @@ to say; with all three Home scrolls inside itself.
   launcher folder, as Tk does at start. A worker that did not get the lock neither looks nor logs: a refused worker
   leaves the installation untouched. It runs before the answer, so nothing the worker writes at start comes after
   the window (or a test) is told the lock is held. With the lock it keeps them with a build marker, with a game running or when there
-  is no `python` folder, because the leftover may then be the only runtime.
+  is no `python` folder, because the leftover may then be the only runtime. It also keeps the `python.old*` folder a
+  pending update trial names (`launcher/activation.py` `runtimes_to_keep()`), since reverting that trial restores it,
+  and keeps them all (`reason=trial_unreadable`) when the trial journal cannot be read. Tk's start (`launcher/ui/app.py`
+  `App.start()`) follows the same rule.
 - **Command line.** `launcher-electron/src/command-line.ts` `startupArguments()` reads `--uninstall` (a bare flag) and
   `--from <folder>` or `--from=<folder>` (one absolute folder; `launcher-electron/src/main.ts` also requires it to
   exist). A malformed or repeated value is ignored and logged. `--from` goes with `search_install_dump`, and

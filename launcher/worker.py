@@ -12,7 +12,7 @@ from concurrent.futures import Future
 from functools import partial
 from pathlib import Path
 
-from . import build, build_recovery, commit, feed, game_session, gamebanana, gamefiles, gameini, jobs, locks, mods, mods_job, paths, play, saves, steam, telemetry, updater, versions, winsys, worker_job_view
+from . import activation, build, build_recovery, commit, feed, game_session, gamebanana, gamefiles, gameini, jobs, locks, mods, mods_job, paths, play, saves, steam, telemetry, updater, versions, winsys, worker_job_view
 from .build import game_log_path, game_log_paths
 from .context import Context, shorten_always
 from .inspect_installation import inspect_installation
@@ -247,8 +247,16 @@ def drop_old_runtimes(ctx, lock_state):
         return
     root = ctx.layout.root
     found = sorted(path for pattern in ('python.old*', 'python.failed*') for path in root.glob(pattern))
+    pending = activation.runtimes_to_keep(ctx.layout)
     reason = ''
-    if found:
+    if found and pending is None:
+        reason = 'trial_unreadable'
+    elif found:
+        found_kept = [path for path in found if path.name in pending]
+        found = [path for path in found if path.name not in pending]
+        if found_kept:
+            ctx.log(f'worker: old runtime {found_kept[0].name} kept for the pending update trial')
+    if found and not reason:
         game = ctx.settings.get('game_dir')
         if build_recovery.blocked(ctx.layout):
             reason = 'build_marker'
