@@ -5141,8 +5141,6 @@ static Layout *mesh_pair_layout(const VkPipeState *s, Bindings *B, const char **
     return l;
 }
 
-static int back_take(uint64_t h);
-
 static Pipe *pipe_miss(const VkPipeState *s, const GKey *k, uint64_t h, int mode, int *queued) {
     *queued = 0;
     uint64_t t0 = plat_now_ns();

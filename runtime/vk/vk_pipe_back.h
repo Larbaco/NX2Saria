@@ -12,11 +12,14 @@ typedef struct {
 
 static inline void pipe_back_put(PipeBack *b, uint64_t h) {
     uint64_t v = h | 2;
-    for (uint32_t i = 0, at = (uint32_t)h & (BACK_SLOTS - 1); i < BACK_SLOTS; i++, at = (at + 1) & (BACK_SLOTS - 1))
-        if (b->keys[at] <= 1 || b->keys[at] == v) {
-            b->keys[at] = v;
-            return;
-        }
+    int64_t free_at = -1;
+    uint32_t at = (uint32_t)h & (BACK_SLOTS - 1);
+    for (uint32_t i = 0; i < BACK_SLOTS && b->keys[at]; i++, at = (at + 1) & (BACK_SLOTS - 1)) {
+        if (b->keys[at] == v) return;
+        if (b->keys[at] == 1 && free_at < 0) free_at = at;
+    }
+    if (free_at >= 0) b->keys[free_at] = v;
+    else if (!b->keys[at]) b->keys[at] = v;
 }
 
 static inline int pipe_back_take(PipeBack *b, uint64_t h) {

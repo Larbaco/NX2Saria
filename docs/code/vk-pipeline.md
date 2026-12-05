@@ -3895,7 +3895,8 @@ are defined in `vk_exec_draw.c`:
 
 The pipelines given back as unused, by the hash of their key (`runtime/vk/vk_pipeline.c` `pressure_release()`), so that
 a miss can tell one that comes back (`pipe_back_take()`, once each). An open-addressed table of `BACK_SLOTS`, the hash
-kept nonzero (`h | 2`) and a taken entry left as 1, so a chain past it still finds its keys; a table full of keys drops
+kept nonzero (`h | 2`) and a taken entry left as 1, so a chain past it still finds its keys; a put looks down the
+whole chain first, so a pipeline the boot built again and gave back again is held once; a table full of keys drops
 the next one, which then comes back unnoted. It also holds the returns' count, time and bins (`pipe_back_note()`, the
 bins of the "usable after" lines). `tests/pipe_back_check.py` checks it.
 

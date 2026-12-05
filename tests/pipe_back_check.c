@@ -18,6 +18,10 @@ int main(void) {
     pipe_back_put(&B, 7), pipe_back_put(&B, 7 + BACK_SLOTS);
     CHECK(pipe_back_take(&B, 7 + BACK_SLOTS) && pipe_back_take(&B, 7), "two keys in one slot's chain, both found");
     CHECK(!pipe_back_take(&B, 99), "a key never given back is not counted");
+    pipe_back_put(&B, 5), pipe_back_put(&B, 5 + BACK_SLOTS), pipe_back_take(&B, 5);
+    pipe_back_put(&B, 5 + BACK_SLOTS);
+    CHECK(pipe_back_take(&B, 5 + BACK_SLOTS) && !pipe_back_take(&B, 5 + BACK_SLOTS),
+          "a key given back twice, with a taken entry before it in its chain, comes back once");
     pipe_back_note(&B, 0.3, 1), pipe_back_note(&B, 12, 0), pipe_back_note(&B, 400, 0);
     CHECK(B.n == 3 && B.fast == 1 && B.hist[0] == 1 && B.hist[2] == 1 && B.hist[5] == 1 && B.max == 400,
           "the returns' bins: n %llu fast %llu", (unsigned long long)B.n, (unsigned long long)B.fast);
