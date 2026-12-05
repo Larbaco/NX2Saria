@@ -26,14 +26,17 @@ static int sample_vram(MemRoom *r, char *what, size_t cap, uint64_t *used_mb, ui
     int exact = 0, ok = 0;
     plat_mutex_lock(&B.vram_lock);
     if (B.vram_on) ok = vk_mem_vram(&used, &budget, &exact);
+    uint64_t dused = 0, dbudget = 0;
+    int dexact = 0, uma = ok && vk_mem_vram_driver(&dused, &dbudget, &dexact) && budget < dbudget;
     plat_mutex_unlock(&B.vram_lock);
     if (!ok || !budget) return 0;
     uint64_t u = used >> 20, l = budget >> 20, t = B.test_mb[MEM_VRAM];
     if (t && t < l) l = t;
     *r = mem_room(u, l);
     *used_mb = u, *limit_mb = l;
-    snprintf(what, cap, "%llu of %llu MiB in use%s%s", (unsigned long long)u, (unsigned long long)l,
-             exact ? "" : ", the allocator's own estimate", t ? ", MEM_BUDGET_TEST_VRAM_MB" : "");
+    snprintf(what, cap, "%llu of %llu MiB in use%s%s%s", (unsigned long long)u, (unsigned long long)l,
+             exact ? "" : ", the allocator's own estimate", uma ? ", the UMA budget: within the system's free memory" : "",
+             t ? ", MEM_BUDGET_TEST_VRAM_MB" : "");
     return 1;
 }
 

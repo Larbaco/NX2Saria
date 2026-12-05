@@ -482,6 +482,52 @@ Field, Kakariko and the Market, two rounds each):
 `small_vram_log()`: with the rule on, every 18,000 frames (`vk_mem_census()`) and at exit (`vk_mem_exit_log()`): the
 mirrors the rule kept out that the share would have made over the budget (count and MiB).
 
+### `vk_mem_vram_driver()`
+
+The driver's device-local use and budget, at most `NX2SARIA_VRAM_BUDGET_MB`: what `vk_mem_vram()` gave before the UMA
+budget. The readers that keep it:
+- The sizes chosen once, which would otherwise keep one early reading of a budget that moves for the whole session:
+  the small VRAM rule (`vk_mem_small_vram()`, which governs the mirrors a GPU that shares the system's memory does not
+  make), `snap_pool_cap()`, and in `runtime/vk/vk_texture.c` `vk_texture_detail_auto()`, `released_max()` and
+  `released_cap_bytes()`.
+- The texture residency (`runtime/vk/vk_texture.c` `residency_step()`), which moves textures from the device-local heap
+  to the host heap, the same memory on such a GPU, so a move would give nothing back there.
+
+### UMA budget: `uma_setup()`, `uma_sample()`, `vk_mem_vram()`, `uma_log()`
+
+On a GPU that shares the system's memory (`mem: class uma`, `vk_mem_class_log()`) the driver splits one memory into a
+device-local heap and a host heap and gives each a budget as if the other did not exist: a Radeon 890M on RADV with
+15.2 GiB of RAM showed a device-local heap of 10,923 MiB and a host heap of 5,461 MiB, and the texture rules
+(`runtime/vk/vk_texture.c`: the pressure at `NX2SARIA_TEX_VRAM_PRESSURE` percent, the released textures' share, the
+evictions) let the textures grow toward 80% of a device-local budget of 10.4 GB while the game's heap, its maps and
+the rest of the process took the same RAM. That session was killed by the system (SIGKILL, no `fatal`) with 3.8 GB
+device-local in use and the host heap nearly full; the GTT budget is off on such a GPU (`gtt_setup()`) and the commit
+floor (`runtime/vk/vk_texture.c` `commit_is_low()`) only acts below max(4 GB, a tenth of the limit).
+
+So `vk_mem_vram()` gives the lower of the driver's budget and the UMA budget: the device-local memory in use plus the
+system's room (`plat_commit_info()`: on Linux the least headroom of MemAvailable and the cgroups, on Windows the free
+commit, which counts the video memory) less a reserve (`runtime/vk/vk_uma_budget.h`). Every texture rule then acts
+when the RAM runs short, the same way it acts on a discrete card whose video memory fills.
+
+- `uma_setup()`: from `vk_mem_class_log()`. `NX2SARIA_TEX_UMA_BUDGET`: auto (on when the class is uma), 0 (the driver's
+  budget alone), 1 (on any GPU, for the bench: on a discrete card the video memory is not the system's, and the rule
+  then reads as a ceiling of the video memory by the system's room). The RAM the reserve is a tenth of is the physical
+  memory, at most the Linux limit (a cgroup's). One line at start with the switch, the class and the numbers.
+- `uma_sample()`: at most every `UMA_SAMPLE_NS` (250 ms), by whichever caller of `vk_mem_vram()` finds the time due and
+  takes `UMA.lock` without waiting; the others read the last budget. The first reading sets the budget at once and has
+  its line; each later move has its line (`UMA_MOVE_LOGS`, 24, the last says so) with the readings it came from.
+- What else follows it: the `mem_budget:` level and line (`runtime/mem_budget.c` `sample_vram()`), and with it the
+  video memory notice, which can now come for the RAM on such a GPU; the headroom's spare blocks
+  (`runtime/vk/vk_headroom.c` `room()`), refused past 85% of it; the VRAM mirrors' room (`mirror_create()`), when a
+  test forces mirrors on; and the perf and telemetry figures.
+- The switch is read and the numbers set before `UMA.on`, so a reading never runs without its reserve.
+- `uma_log()`: at exit and when the device is lost: the budget, the moves up and down, the least and most, and in how
+  many readings it was under the driver's.
+
+Not measured on a real GPU of the class: the bench has none. On the Linux bench (a discrete RX 6700, RADV) the rule ran
+forced (`NX2SARIA_TEX_UMA_BUDGET=1`) with `NX2SARIA_VRAM_BUDGET_MB` and a tight cgroup, which tries the arithmetic, the
+hysteresis and the texture rules' answer, not the driver's split of one memory.
+
 ### `vk_mem_vram_live()`
 
 `vk_mem_vram()`'s use less the free space inside VMA's device-local blocks: the driver counts a block whole for as long
@@ -2907,6 +2953,27 @@ The GTT budget's rules (`runtime/vk/vk_memory.c` `span_get()`, `gtt_setup()`): t
 (`gtt_effective()`), the margin (`gtt_margin()`: 512 MiB or 1/16), the budget (`gtt_budget()`: the driver's, at most the
 ceiling), whether a size fits (`gtt_fits()`), the span size (`gtt_span_mb()`: 16 MiB under 12 GiB of GTT, else 64,
 `NX2SARIA_DMABUF_MB` first) and the plan for a new span (`gtt_span_plan()`). `tests/gtt_budget_check.py` checks them.
+
+## `runtime/vk/vk_uma_budget.h`
+
+The UMA budget's arithmetic and its hysteresis, without Vulkan (`runtime/vk/vk_memory.c` `uma_sample()`);
+`tests/uma_budget_check.py` checks it.
+
+- `uma_knob()`, `uma_knob_name()`, `uma_on()`: unset, empty or "auto" follows the class; 0 and 1 win over it.
+- `uma_ram_mb()`: the physical memory, at most the limit passed (Linux: the cgroup's or the RAM's; Windows passes none,
+  its commit limit counts the page file).
+- `uma_reserve_mb()`: `UMA_RESERVE_MIN_MB` (1,536 MiB) or a tenth of the RAM, the larger. It is what the system keeps
+  for itself and the other programs, and the page cache's swing.
+- `uma_target_mb()`: the device-local memory in use plus the room (limit less use) less the reserve, never under
+  `UMA_FLOOR_MB` (1,024 MiB: a budget of 0 reads as none to the texture rules); 0 when the system gives no figures.
+- `uma_step()`: the budget moves only after the readings stayed more than `UMA_BAND_MB` (256 MiB) on one side of it for
+  `UMA_DOWN_NS` (2 s) going down or `UMA_UP_NS` (5 s) going up, and then to the reading nearest to it in that run, so
+  it never goes further than the whole run did. A reading back inside the band, one on the other side, or readings
+  more than `UMA_GAP_NS` (3 s) apart start the run again (more than the memory budget thread's 2 s, which may be the
+  only caller in a load); on Linux MemAvailable swings with the page cache, and a
+  budget that followed it would take textures and give them back. A reading with no figure changes nothing. The first
+  reading sets the budget at once.
+- `uma_budget()`: the lower of the driver's and the UMA budget, the driver's before the first reading.
 
 ## `runtime/vk/vk_small_vram.h`
 
