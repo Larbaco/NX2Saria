@@ -103,6 +103,13 @@ describe("panel", () => {
     expect((await adminGet("/v1/admin?days=9999&version=%3Cx%3E")).status).toBe(200);
   });
 
+  it("counts replay pipe and mesh path and reason", async () => {
+    await postJson("/v1/session", sessionBody(Object.assign(validSummary(), { mesh: { path: "native", reason: "default" } })));
+    const html = await (await adminGet("/v1/admin")).text();
+    for (const title of ["By replay pipe", "By mesh path", "By mesh reason"]) expect(html).toContain(title);
+    expect(html).toContain("native");
+  });
+
   it("renders an empty database", async () => {
     const html = await (await adminGet("/v1/admin")).text();
     expect(html).toContain('<b id="sessions">0</b>');
@@ -122,6 +129,7 @@ describe("CSV", () => {
     expect(lines[0]).toContain('"id","received_at","launcher_version","schema","version"');
     expect(lines[0]).not.toContain("install_id");
     expect(lines[0]).toContain('"frametime_fps_low_1pct"');
+    for (const column of ["settings_replay_pipe", "mesh_path", "mesh_reason"]) expect(lines[0]).toContain(`"${column}"`);
     expect(lines.filter((l) => l.includes('"NVIDIA GeForce RTX 4070"'))).toHaveLength(2);
     expect(lines.some((l) => l.includes('"AMD Radeon RX 6600","0x1002"'))).toBe(true);
   });
