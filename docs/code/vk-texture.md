@@ -2792,7 +2792,9 @@ Standing in Hyrule Field at full texture detail the live textures held 4.1 GiB, 
 the last 30 presents (the pool marks, "disuse"); with the released ones, the render targets, the VRAM mirrors and the
 driver's own the game used 7.4 GiB of a 6 GiB card's 5.1 GiB budget. Past the budget the driver kept memory in system
 memory whatever its use and the GPU took 40 to 90 ms a frame where it takes 20 under it (9 against 28 fps). Here the
-textures nothing samples make the room instead. The measure is the driver's figure (`vk_mem_vram`), which counts VMA's
+textures nothing samples make the room instead. The measure is the driver's figure (`vk_mem_vram_driver`, not the UMA
+budget of `vk_mem_vram`: on a GPU that shares the system's memory the host heap is the same memory, so a move gives
+nothing back there and the other texture rules make the room), which counts VMA's
 blocks whole: a texture moved out of a block that keeps others leaves a hole the driver goes on counting (1.3 GiB of
 them when textures were taken one by one). So textures leave by block:
 

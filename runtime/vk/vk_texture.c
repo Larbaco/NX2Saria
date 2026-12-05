@@ -839,7 +839,7 @@ int vk_texture_detail_auto(void) {
     if (mb < 0) {
         uint64_t used = 0, budget = 0;
         int exact_budget = 0;
-        mb = vk_mem_vram(&used, &budget, &exact_budget) ? (int64_t)(budget >> 20) : 0;
+        mb = vk_mem_vram_driver(&used, &budget, &exact_budget) ? (int64_t)(budget >> 20) : 0;
         __atomic_store_n(&detail_budget_mb, mb, __ATOMIC_RELAXED);
     }
     return tex_detail_auto(mb, detail_shared(), vk_astc_mode() != VK_ASTC_NATIVE && !vk_astc_bc());
@@ -1848,7 +1848,7 @@ static int released_max(void) {
     } else {
         uint64_t vused = 0, vbudget = 0;
         int exact = 0;
-        if (!vk_mem_vram(&vused, &vbudget, &exact) || !vbudget) return RELEASED_MAX;
+        if (!vk_mem_vram_driver(&vused, &vbudget, &exact) || !vbudget) return RELEASED_MAX;
         long long n = (long long)(vbudget >> 21);
         max = n < RELEASED_MAX ? RELEASED_MAX : n > RELEASED_MAX_TOP ? RELEASED_MAX_TOP : (int)n;
     }
@@ -2009,7 +2009,7 @@ static uint64_t released_cap_bytes(void) {
         else {
             uint64_t vused = 0, vbudget = 0;
             int exact = 0;
-            int known = vk_mem_vram(&vused, &vbudget, &exact) && vbudget;
+            int known = vk_mem_vram_driver(&vused, &vbudget, &exact) && vbudget;
             mb = trl_cap_mb(known ? vbudget >> 20 : 0);
             by = !known ? ", the default without the card's budget"
                : mb == TRL_CAP_MAX_MB ? ", the most the rule by the card gives"
@@ -6090,7 +6090,7 @@ static void residency_step(void) {
     if (now != RS.frame) RS.frame = now, RS.frame_b = 0;
     if (new_frame) {
         int exact;
-        if (!vk_mem_vram(&RS.used, &RS.budget, &exact) || RS.budget <= RES_MARGIN) return;
+        if (!vk_mem_vram_driver(&RS.used, &RS.budget, &exact) || RS.budget <= RES_MARGIN) return;
         RS.used = RS.used > RS.pend_b ? RS.used - RS.pend_b : 0;
         RS.used_frame = now;
         if (res_host(c, &RS.host_used, &RS.host_budget) && RS.host_used + RES_HOST_MARGIN > RS.host_budget) {
