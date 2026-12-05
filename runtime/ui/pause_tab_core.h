@@ -86,6 +86,51 @@ static inline int pt_spacing(const float x[PT_MOVED]) {
     return game ? PT_AS_GAME : five ? PT_AS_FIVE : either ? PT_AS_MIXED : PT_AS_OTHER;
 }
 
+enum { PT_STILL_TICKS = 8, PT_STILL_MS = 150, PT_OPEN_GAP_MS = 400, PT_TRIES = 3 };
+enum { PT_H_WAIT, PT_H_PLACE, PT_H_CHECK, PT_H_GIVE_UP, PT_H_OFF };
+
+typedef struct {
+    float last[PT_MOVED];
+    int have, still, pending, off, fails, failed;
+    uint64_t placed_ms, tick_ms;
+} PtHeader;
+
+static inline void pt_header_open(PtHeader *h, uint64_t now) {
+    if (h->tick_ms && now - h->tick_ms > PT_OPEN_GAP_MS) h->off = 0, h->pending = 0, h->have = 0, h->still = 0;
+    h->tick_ms = now;
+}
+
+static inline void pt_header_hidden(PtHeader *h) { h->off = 0, h->pending = 0, h->have = 0, h->still = 0; }
+
+static inline void pt_header_seen(PtHeader *h, const float x[PT_MOVED]) {
+    int moved = !h->have;
+    for (int i = 0; i < PT_MOVED; i++) moved |= fabsf(x[i] - h->last[i]) >= 0.5f;
+    memcpy(h->last, x, sizeof h->last);
+    h->have = 1;
+    h->still = moved ? 0 : h->still + 1;
+}
+
+static inline int pt_header_step(PtHeader *h, int as, int ys, uint64_t now) {
+    if (h->failed || h->off) return PT_H_OFF;
+    if (as == PT_AS_OTHER || !ys) return h->still >= PT_STILL_TICKS ? PT_H_GIVE_UP : PT_H_WAIT;
+    if (as != PT_AS_FIVE) {
+        memcpy(h->last, PT_FIVE_X, sizeof h->last);
+        h->pending = 1, h->placed_ms = now;
+        return PT_H_PLACE;
+    }
+    if (h->pending && h->still >= PT_STILL_TICKS && now - h->placed_ms >= PT_STILL_MS) {
+        h->pending = 0;
+        return PT_H_CHECK;
+    }
+    return PT_H_WAIT;
+}
+
+static inline int pt_header_gave_up(PtHeader *h) {
+    h->off = 1, h->pending = 0;
+    if (++h->fails >= PT_TRIES) h->failed = 1;
+    return h->failed;
+}
+
 static const float PT_GAME_Y[PT_MOVED] = {0.0f, 0.0f, 0.0f, 0.0f, 2.0f, 2.0f};
 
 static inline int pt_find_trans(const float *panes[PT_MOVED], int words, int skip_from, int skip_to) {
