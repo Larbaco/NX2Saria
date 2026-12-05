@@ -1285,7 +1285,7 @@ stall outside them).
   are waits on the replay thread): with them in, every frame that waited 900 ms for a pipeline was charged to
   "replay", the larger number, and a log could not tell a pipeline stall from a slow replay.
 - "census" is the address-space walk of `NX2SARIA_MEM_CENSUS`: `census_check()`'s on the presenting thread after a
-  present, whose time is charged to the next frame, which it delays, and the part of a frame
+  present (with `runtime/memory.c` `mem_guest_resident()` after it, the guest pages in memory), whose time is charged to the next frame, which it delays, and the part of a frame
   `runtime/vk/vk_memory.c` `census_main()`'s walk on its own thread overlapped (`runtime/diag/perf_census.h`
   `census_charge()`).
 - "report" is the memory report's time on the presenting thread (`runtime/vk/vk_memory.c` `vk_mem_census()` every 600

@@ -2333,6 +2333,17 @@ of the same state (a `PLAT_PROT_*` state means the pages are committed); the ali
 most steps when it is full. Where the OS has a walk of the whole address space (`runtime/diag/prof_win.c`
 `prof_commit_census()`) that walk counts these too and this one is not made (`runtime/diag/perf.c` `census_check()`).
 
+### `mem_guest_resident()`, `resident_of()`
+
+`NX2SARIA_MEM_CENSUS`, after the census on every platform: of the heap's and the physical maps' committed pages, how
+many are in memory (`plat_mem_resident()`, 256 pages a query: `mincore` on Linux, `QueryWorkingSetEx` on Windows). The
+maps are the third part of a commit fatal (2.4-2.7 GB in every Windows log, from the first area on) and the one way to
+give them back is to commit a page at its first touch, as the lazy heap does: what that would give back is the part
+never touched, which no line said. A touched page counts while it is in memory: on Linux the guest's memory is shared
+and a touched page stays; on Windows one the working set trimmed to the page file does not count, so under memory
+pressure the figure is a floor of what was touched. The line gives the queries and their time: about 2.4 million pages
+for a full heap and maps.
+
 ### `mem_sizes()`
 
 `NX2SARIA_TRACE=perf` "mem: sizes" (`runtime/diag/perf.c`): the guest heap and physical maps, the kernel region's bump
