@@ -3,6 +3,7 @@ import json
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,13 +23,37 @@ def repo(tmp, version, notes=NOTES, tag=None):
     return root
 
 
-def release(tmp, ver, notes=NOTES, runtime='NX2Saria-runtime-py3.14.9-1.zip'):
+def app_zip(accepts):
+    import io
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w') as z:
+        z.writestr('launcher/start.pyw', 'x')
+        if accepts is not None:
+            z.writestr(rf.SHELL_ACCEPTS, accepts)
+    return buf.getvalue()
+
+
+SHELL_NAMES = {'win32': 'NX2Saria-shell-win32-x64-electron45.4.1-r1.zip',
+               'linux': 'NX2Saria-shell-linux-x64-electron45.4.1-r1.tar.gz'}
+
+
+def shell_entry(platform, data, interface=1):
+    sha = hashlib.sha256(data).hexdigest()
+    return {'name': SHELL_NAMES[platform], 'size': len(data), 'sha256': sha, 'id': sha[:16], 'electron': '45.4.1',
+            'platform': platform, 'arch': 'x64', 'interface': interface,
+            'format': 'zip' if platform == 'win32' else 'tar.gz'}
+
+
+def release(tmp, ver, notes=NOTES, runtime='NX2Saria-runtime-py3.14.9-1.zip', shell=False, accepts=None,
+            interface=1):
     d = Path(tmp) / 'dist'
     d.mkdir()
     entries = {}
+    if shell and accepts is None:
+        accepts = '1\n'
     for key, name in (('setup', f'NX2Saria-Setup-{ver}.exe'), ('app', f'NX2Saria-app-{ver}.zip'),
                       ('runtime', runtime)):
-        data = f'{key} of {ver}'.encode()
+        data = app_zip(accepts) if key == 'app' and accepts is not None else f'{key} of {ver}'.encode()
         (d / name).write_bytes(data)
         entries[key] = {'name': name, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
     entries['runtime']['id'] = 'py3.14.9-1'
@@ -36,10 +61,15 @@ def release(tmp, ver, notes=NOTES, runtime='NX2Saria-runtime-py3.14.9-1.zip'):
     for key, name in (('app', f'NX2Saria-app-linux-x86_64-{ver}.zip'),
                       ('runtime', 'NX2Saria-runtime-linux-x86_64-py3.14.9-16aa56671d40.zip'),
                       ('appimage', f'NX2Saria-Linux-{ver}-x86_64.AppImage')):
-        data = f'linux {key} of {ver}'.encode()
+        data = app_zip(accepts) if key == 'app' and accepts is not None else f'linux {key} of {ver}'.encode()
         (d / name).write_bytes(data)
         linux_entries[key] = {'name': name, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
     linux_entries['runtime']['id'] = 'linux-x86_64-py3.14.9-16aa56671d40'
+    if shell:
+        for platform, target in (('win32', entries), ('linux', linux_entries)):
+            data = f'shell {platform}'.encode()
+            target['shell'] = shell_entry(platform, data, interface)
+            (d / SHELL_NAMES[platform]).write_bytes(data)
     m = {'format': 1, 'version': ver, 'build': f'{ver}+abc1234', 'notes': notes, **entries, 'toolchain': 'x'}
     for name in rf.MANIFESTS:
         (d / name).write_text(json.dumps(m, indent=1), encoding='utf-8')
@@ -170,6 +200,152 @@ class Files(unittest.TestCase):
 
     def test_path_in_a_name(self):
         self.refused('plain file name', lambda d: self.manifest(d, lambda m: m['app'].update(name='../x.zip')))
+
+
+class Shell(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.notes = Path(self.tmp.name) / 'notes.md'
+        self.notes.write_text(NOTES, encoding='utf-8')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def edit(self, d, platform, change):
+        name = rf.LINUX_MANIFEST if platform == 'linux' else None
+        if name:
+            m = json.loads((d / name).read_text(encoding='utf-8'))
+            change(m)
+            (d / name).write_text(json.dumps(m), encoding='utf-8')
+            return
+        m = json.loads((d / rf.MANIFESTS[0]).read_text(encoding='utf-8'))
+        change(m)
+        for n in rf.MANIFESTS:
+            (d / n).write_text(json.dumps(m), encoding='utf-8')
+
+    def refused(self, why, change, platform='win32', **kw):
+        d = release(self.tmp.name, '0.19.0', shell=True, **kw)
+        self.edit(d, platform, change)
+        with self.assertRaisesRegex(rf.Problem, why):
+            rf.check_files('v0.19.0', self.notes, d)
+
+    def test_release_with_both_shells(self):
+        d = release(self.tmp.name, '0.19.0', shell=True)
+        out = rf.check_files('v0.19.0', self.notes, d)
+        self.assertEqual(out[-1], 'SHA256SUMS.txt: 11 files')
+        sums = (d / rf.SUMS).read_text(encoding='utf-8')
+        for name in SHELL_NAMES.values():
+            self.assertIn(f'{hashlib.sha256((d / name).read_bytes()).hexdigest()}  {name}', sums)
+        self.assertEqual(len([line for line in out if 'which NX2Saria-app' in line]), 2)
+        rf.check_files('v0.19.0', self.notes, d, require_shell=True)
+
+    def test_release_without_shell_is_as_before(self):
+        d = release(self.tmp.name, '0.19.0')
+        out = rf.check_files('v0.19.0', self.notes, d)
+        self.assertEqual(out[-1], 'SHA256SUMS.txt: 9 files')
+        self.assertEqual(len([line for line in out if 'no shell' in line]), 2)
+
+    def test_require_shell_refuses_a_release_without_one(self):
+        d = release(self.tmp.name, '0.19.0')
+        with self.assertRaisesRegex(rf.Problem, 'carries no shell'):
+            rf.check_files('v0.19.0', self.notes, d, require_shell=True)
+
+    def test_app_that_accepts_shells_needs_one(self):
+        d = release(self.tmp.name, '0.19.0', accepts='1\n')
+        with self.assertRaisesRegex(rf.Problem, 'carries no shell'):
+            rf.check_files('v0.19.0', self.notes, d)
+
+    def test_shell_on_one_platform_only(self):
+        d = release(self.tmp.name, '0.19.0', shell=True)
+        self.edit(d, 'linux', lambda m: m.pop('shell'))
+        (d / SHELL_NAMES['linux']).unlink()
+        with self.assertRaisesRegex(rf.Problem, 'both carry a shell or neither'):
+            rf.check_files('v0.19.0', self.notes, d)
+
+    def test_missing_shell_file(self):
+        d = release(self.tmp.name, '0.19.0', shell=True)
+        (d / SHELL_NAMES['win32']).unlink()
+        with self.assertRaisesRegex(rf.Problem, 'missing'):
+            rf.check_files('v0.19.0', self.notes, d)
+
+    def test_changed_shell_file(self):
+        d = release(self.tmp.name, '0.19.0', shell=True)
+        (d / SHELL_NAMES['linux']).write_bytes(b'changed')
+        with self.assertRaisesRegex(rf.Problem, 'sha256'):
+            rf.check_files('v0.19.0', self.notes, d)
+
+    def test_interface_must_be_accepted_by_the_app(self):
+        self.refused('accepts \\[1, 2\\]', lambda m: None, interface=3, accepts='1\n2\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            d = release(tmp, '0.19.0', shell=True, interface=2, accepts='1\r\n\n2\n')
+            rf.check_files('v0.19.0', self.notes, d)
+
+    def test_app_without_the_accepts_file(self):
+        d = release(self.tmp.name, '0.19.0', shell=True)
+        for name in ('NX2Saria-app-0.19.0.zip', 'NX2Saria-app-linux-x86_64-0.19.0.zip'):
+            (d / name).write_bytes(app_zip(None))
+            for manifest in (rf.MANIFESTS + (rf.LINUX_MANIFEST,)):
+                m = json.loads((d / manifest).read_text(encoding='utf-8'))
+                key = 'app'
+                if m[key]['name'] == name:
+                    m[key]['size'], m[key]['sha256'] = len(app_zip(None)), hashlib.sha256(app_zip(None)).hexdigest()
+                    (d / manifest).write_text(json.dumps(m), encoding='utf-8')
+        with self.assertRaisesRegex(rf.Problem, 'has no electron/shell-accepts.txt'):
+            rf.check_files('v0.19.0', self.notes, d)
+
+    def test_bad_accepts_lists(self):
+        for text, why in (('x\n', 'not an interface number'), ('0\n', 'not an interface number'),
+                          ('1 2\n', 'not an interface number'), ('\n\n', 'lists no interface')):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as tmp:
+                d = release(tmp, '0.19.0', shell=True, accepts=text)
+                with self.assertRaisesRegex(rf.Problem, why):
+                    rf.check_files('v0.19.0', self.notes, d)
+
+    def test_each_invalid_field(self):
+        sha = '0123456789abcdef' * 4
+        cases = [('sha256', 'x', 'lower-case sha256'), ('sha256', sha.upper(), 'lower-case sha256'),
+                 ('id', 'x', 'shell id'), ('id', None, 'shell id'),
+                 ('interface', 0, 'whole number'), ('interface', True, 'whole number'),
+                 ('interface', '1', 'whole number'), ('interface', 1.0, 'whole number'),
+                 ('name', 'NX2Saria-shell.zip', 'names its shell file'), ('name', '../x.zip', 'names its shell file'),
+                 ('name', 5, 'names its shell file'),
+                 ('electron', '45.4.0', 'shell electron'), ('arch', 'arm64', 'shell arch'),
+                 ('format', 'rar', 'shell format')]
+        for platform in ('win32', 'linux'):
+            other = 'linux' if platform == 'win32' else 'win32'
+            for key, value, why in cases + [('platform', other, 'shell platform'),
+                                            ('format', 'tar.gz' if platform == 'win32' else 'zip', 'shell format')]:
+                with self.subTest(platform=platform, key=key, value=value), tempfile.TemporaryDirectory() as tmp:
+                    d = release(tmp, '0.19.0', shell=True)
+                    self.edit(d, platform, lambda m: m['shell'].update({key: value}))
+                    with self.assertRaisesRegex(rf.Problem, why):
+                        rf.check_files('v0.19.0', self.notes, d)
+
+    def test_shell_for_the_other_platform(self):
+        def swap(m):
+            m['shell'] = shell_entry('linux', b'shell linux')
+        self.refused('another platform|shell platform', swap)
+
+    def test_shell_not_an_object(self):
+        self.refused('something other than an object', lambda m: m.update(shell='x'))
+
+    def test_manifest_names_agree_with_the_launcher(self):
+        sys.path.insert(0, str(ROOT))
+        from launcher import feed
+        for platform, name in SHELL_NAMES.items():
+            self.assertTrue(rf.SHELL_NAME.fullmatch(name))
+            self.assertTrue(feed.SHELL_NAME.fullmatch(name))
+            self.assertEqual(rf.SHELL_FORMATS[platform], feed.SHELL_FORMATS[platform])
+        for bad in ('NX2Saria-shell-win32-x64-electron45.4.1.zip', 'NX2Saria-shell-win32-x64-electron45.4.1-r0.zip',
+                    'NX2Saria-shell-win32-x64-electron45.4-r1.zip', 'NX2Saria-shell-macos-x64-electron45.4.1-r1.zip'):
+            self.assertIsNone(rf.SHELL_NAME.fullmatch(bad))
+            self.assertIsNone(feed.SHELL_NAME.fullmatch(bad))
+
+    def test_command_line_flag(self):
+        d = release(self.tmp.name, '0.19.0')
+        args = ['files', '--tag', 'v0.19.0', '--notes', str(self.notes), '--dir', str(d)]
+        self.assertEqual(rf.main([*args, '--require-shell']), 1)
+        self.assertEqual(rf.main(args), 0)
 
 
 class Main(unittest.TestCase):

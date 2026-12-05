@@ -5431,9 +5431,23 @@ anything is installed. Each command prints what it found, one line per finding, 
 - `python tools/release_files.py tag --tag v0.19.0-rc.1 [--root .]`: the tag names `VERSION`'s version (`vX.Y.Z` or
   `vX.Y.Z-rc.N`), `docs/releases/<tag>.md` exists, and the notes of a version without a suffix have no pre-release
   line: the manifest carries those notes for good, and the version is stable once promoted.
-- `python tools/release_files.py files --tag T --notes docs/releases/T.md --dir dist`: `dist` holds exactly nine
-  payload and manifest files; it then writes `SHA256SUMS.txt`, for ten published files in all. The Windows manifests
-  remain identical; each platform manifest names its own files, version, notes, real sizes and SHA-256.
+- `python tools/release_files.py files --tag T --notes docs/releases/T.md --dir dist [--require-shell]`: `dist` holds
+  exactly nine payload and manifest files, or eleven when the manifests carry a shell (below); it then writes
+  `SHA256SUMS.txt`, for ten published files, or twelve. The Windows manifests remain identical; each platform manifest
+  names its own files, version, notes, real sizes and SHA-256.
+- The shell (the Electron binary of the new launcher window, `shell` in each platform manifest; the entry is described
+  in [launcher.md](launcher.md#releaseshell)): the Windows manifests name `NX2Saria-shell-win32-x64-electron<x.y.z>-r<n>.zip`
+  and the Linux manifest `NX2Saria-shell-linux-x64-electron<x.y.z>-r<n>.tar.gz` (`SHELL_NAME`), with `platform`, `arch`,
+  `electron` and `format` as the name says, `id` the first 16 characters of the lower-case `sha256`, and `interface` a
+  whole number from 1 (`shell_entry()`). Both platforms carry a shell or neither does. The shell files are counted,
+  sized and hashed like the others, so they are among the files and in `SHA256SUMS.txt`.
+- When a shell is present, its `interface` must be listed in `electron/shell-accepts.txt` inside that platform's app
+  ZIP, one whole number per line, blank lines left out (`shell_accepts()`): the app that comes with the shell accepts
+  it, so no release offers a pair that would open in Tk. The shell is **required** when the app ZIP has that list
+  (the app that can run in Electron says it needs a shell) or when `--require-shell` is given; a manifest without
+  one is then refused. An app ZIP without the list and a manifest without a shell is a release as before (every
+  release up to the first one that carries the Electron code), and the Windows file counts stay nine and ten until the
+  workflows build shells (`.github/workflows/release.yml` still counts ten files).
 - `python tools/release_files.py body --tag T --notes docs/releases/T.md --state prerelease|stable [--repo o/n]`: the
   text of the GitHub release page: the notes, a pre-release line on top while it is one (unless the notes of a release
   candidate have their own), and the line that tells players how to verify their download. It is page text only; no
@@ -5452,6 +5466,13 @@ A text file's content with LF line ends, as git checks it out on Linux (`.gitatt
 ### `version_key()`
 
 The order of release tags as semver orders their versions: v0.19.0-rc.1 < v0.19.0-rc.10 < v0.19.0.
+
+### `shell_entry()`, `shell_accepts()`, `check_shell()`
+
+`shell_entry()`: the validated `shell` of one platform's manifest, or `None`; a `Problem` for the first field wrong.
+`shell_accepts()`: the set of interfaces in an app ZIP's `electron/shell-accepts.txt`, or `None` when it has none.
+`check_shell()`: one platform's verdict, run after the app ZIP's sha256 matched the manifest: no shell is a `Problem`
+with `--require-shell` or when the app lists interfaces; a shell needs the list and its interface in it.
 
 ### `check_promote()`, `check_tag()`, `check_files()`
 

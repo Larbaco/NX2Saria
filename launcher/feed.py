@@ -1,4 +1,5 @@
 import json
+import platform as host
 import re
 import sys
 import time
@@ -12,10 +13,22 @@ LEGACY_MANIFEST = 'NX2navi-update.json'
 LINUX_MANIFEST = 'NX2Saria-update-linux.json'
 DEFAULT = {'type': 'github', 'repo': 'Larbaco/NX2Saria'}
 GITHUB_API = 'https://api.github.com'
+SHELL_FORMATS = {'win32': 'zip', 'linux': 'tar.gz'}
+SHELL_ARCHES = {'x86_64': 'x64', 'amd64': 'x64', 'x64': 'x64', 'aarch64': 'arm64', 'arm64': 'arm64'}
+SHELL_FIELDS = ('name', 'size', 'sha256', 'id', 'electron', 'platform', 'arch', 'interface', 'format')
+SHELL_NAME = re.compile(r'NX2Saria-shell-(win32|linux)-(x64|arm64)-electron(\d+\.\d+\.\d+)-r([1-9]\d*)\.(zip|tar\.gz)')
 
 
 class FeedError(Exception):
     pass
+
+
+def running_platform():
+    return 'linux' if sys.platform.startswith('linux') else sys.platform
+
+
+def running_arch():
+    return SHELL_ARCHES.get(host.machine().lower(), host.machine().lower())
 
 
 class Release:
@@ -44,6 +57,35 @@ class Release:
         if not url:
             raise FeedError(f'the {self.version} release lacks {name}')
         return url, self.headers, size, sha
+
+    def shell(self, platform=None, arch=None):
+        entry = self.manifest.get('shell')
+        if entry is None:
+            return None
+        platform = running_platform() if platform is None else platform
+        arch = running_arch() if arch is None else SHELL_ARCHES.get(arch.lower(), arch)
+        where = f'the {self.version} manifest\'s shell'
+        if not isinstance(entry, dict):
+            raise FeedError(f'{where} is not an object')
+        self.asset('shell')
+        out = {key: entry.get(key) for key in SHELL_FIELDS}
+        name, sha = out['name'], out['sha256']
+        m = SHELL_NAME.fullmatch(name)
+        if not m:
+            raise FeedError(f'{where} is named {name!r}, not NX2Saria-shell-<platform>-<arch>-electron<version>-r<n>')
+        if out['platform'] != platform or out['arch'] != arch:
+            raise FeedError(f'{where} is for {out["platform"]!r} {out["arch"]!r}, this is {platform!r} {arch!r}')
+        if SHELL_FORMATS.get(platform) != out['format']:
+            raise FeedError(f'{where} has format {out["format"]!r}, {platform} takes {SHELL_FORMATS.get(platform)!r}')
+        if (m.group(1), m.group(2), m.group(3), m.group(5)) != (out['platform'], out['arch'], out['electron'],
+                                                                 out['format']):
+            raise FeedError(f'{where} is named {name!r}, which does not say its platform, arch, electron and format')
+        if not isinstance(out['id'], str) or out['id'] != sha.lower()[:16]:
+            raise FeedError(f'{where} has id {out["id"]!r}, not the first 16 characters of its sha256')
+        iface = out['interface']
+        if not isinstance(iface, int) or isinstance(iface, bool) or iface < 1:
+            raise FeedError(f'{where} gives interface {iface!r}, not a whole number from 1')
+        return out
 
 
 def load(layout, settings):
@@ -162,7 +204,9 @@ def _url(feed, version, platform=None):
     except Exception as e:
         raise FeedError(f'{url}: {e}') from e
     base = url.rsplit('/', 1)[0] + '/'
-    assets = {e['name']: urllib.parse.urljoin(base, e['name']) for e in (m.get('app'), m.get('runtime')) if e}
+    entries = (m.get(key) for key in ('app', 'runtime', 'shell'))
+    assets = {e['name']: urllib.parse.urljoin(base, e['name'])
+              for e in entries if isinstance(e, dict) and isinstance(e.get('name'), str)}
     return Release(m, assets=assets)
 
 

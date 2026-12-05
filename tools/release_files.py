@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 import sys
+import zipfile
 from pathlib import Path
 
 DESCRIPTION = ('The checks and the page text of a release that GitHub Actions builds and publishes '
@@ -12,6 +13,10 @@ PRERELEASE_LINE = re.compile(r'^[\W_]*pre[-\s\u2010\u2011]?release', re.IGNORECA
 MANIFESTS = ('NX2Saria-update.json', 'NX2navi-update.json')
 LINUX_MANIFEST = 'NX2Saria-update-linux.json'
 SUMS = 'SHA256SUMS.txt'
+SHELL_ACCEPTS = 'electron/shell-accepts.txt'
+SHELL_FORMATS = {'win32': 'zip', 'linux': 'tar.gz'}
+SHELL_NAME = re.compile(r'NX2Saria-shell-(win32|linux)-x64-electron(\d+\.\d+\.\d+)-r[1-9]\d*\.(zip|tar\.gz)')
+SHELL_KEYS = ('name', 'size', 'sha256', 'id', 'electron', 'platform', 'arch', 'interface', 'format')
 DEFAULT_REPO = 'Larbaco/NX2Saria'
 
 
@@ -79,7 +84,77 @@ def sha256(path):
     return h.hexdigest()
 
 
-def check_files(tag, notes, folder):
+def shell_entry(label, manifest, platform):
+    e = manifest.get('shell')
+    if e is None:
+        return None
+    if not isinstance(e, dict):
+        raise Problem(f'{label} gives its shell as something other than an object')
+    name, sha = e.get('name'), e.get('sha256')
+    m = SHELL_NAME.fullmatch(name) if isinstance(name, str) else None
+    if not m:
+        raise Problem(f'{label} names its shell file {name!r}, '
+                      f'not NX2Saria-shell-{platform}-x64-electron<version>-r<n>')
+    if not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{64}', sha):
+        raise Problem(f'{label} gives its shell file no lower-case sha256')
+    wanted = {'platform': platform, 'arch': 'x64', 'format': SHELL_FORMATS[platform], 'electron': m.group(2)}
+    for key, value in wanted.items():
+        if e.get(key) != value:
+            raise Problem(f'{label}: the shell {key} is {e.get(key)!r}, {name} says {value!r}')
+    if m.group(1) != platform or m.group(3) != SHELL_FORMATS[platform]:
+        raise Problem(f'{label} names a shell file for another platform than {platform}: {name}')
+    if e.get('id') != sha[:16]:
+        raise Problem(f'{label}: the shell id {e.get("id")!r} is not the first 16 characters of its sha256')
+    iface = e.get('interface')
+    if not isinstance(iface, int) or isinstance(iface, bool) or iface < 1:
+        raise Problem(f'{label}: the shell interface {iface!r} is not a whole number from 1')
+    return {key: e.get(key) for key in SHELL_KEYS}
+
+
+def shell_accepts(app_zip):
+    try:
+        with zipfile.ZipFile(app_zip) as z:
+            if SHELL_ACCEPTS not in z.namelist():
+                return None
+            lines = z.read(SHELL_ACCEPTS).decode('utf-8').replace('\r\n', '\n').split('\n')
+    except (zipfile.BadZipFile, UnicodeDecodeError) as e:
+        raise Problem(f'{Path(app_zip).name} cannot be read for {SHELL_ACCEPTS}: {e}') from e
+    accepts = set()
+    for n, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        if not re.fullmatch(r'[1-9]\d*', line.strip()):
+            raise Problem(f'{SHELL_ACCEPTS} in {Path(app_zip).name}, line {n}: '
+                          f'{line.strip()!r} is not an interface number')
+        accepts.add(int(line.strip()))
+    if not accepts:
+        raise Problem(f'{SHELL_ACCEPTS} in {Path(app_zip).name} lists no interface')
+    return accepts
+
+
+def check_shell(label, folder, app_name, shell, require):
+    if shell is None and require:
+        raise Problem(f'{label} carries no shell, and this release must (--require-shell)')
+    try:
+        accepts = shell_accepts(folder / app_name)
+    except Problem:
+        if shell is not None:
+            raise
+        accepts = None
+    if shell is None:
+        if accepts is not None:
+            raise Problem(f'{app_name} lists the shell interfaces it accepts ({SHELL_ACCEPTS}), '
+                          f'but {label} carries no shell')
+        return f'{label}: no shell (a release without one is updated as before)'
+    if accepts is None:
+        raise Problem(f'{label} carries a shell, but {app_name} has no {SHELL_ACCEPTS}')
+    if shell['interface'] not in accepts:
+        raise Problem(f'{label}: the shell has interface {shell["interface"]}, {app_name} accepts {sorted(accepts)}')
+    return (f'{label}: shell {shell["id"]} (electron {shell["electron"]}) has interface {shell["interface"]}, '
+            f'which {app_name} accepts')
+
+
+def check_files(tag, notes, folder, require_shell=False):
     ver, _ = version_of(tag)
     folder = Path(folder)
     for name in MANIFESTS:
@@ -106,10 +181,14 @@ def check_files(tag, notes, folder):
         if e['name'] in want:
             raise Problem(f'{MANIFESTS[0]} names {e["name"]} for two files')
         want[e['name']] = (key, e.get('size'), e.get('sha256'))
-    expect = {f'NX2Saria-Setup-{ver}.exe': 'setup', f'NX2Saria-app-{ver}.zip': 'app'}
+    expect_app = f'NX2Saria-app-{ver}.zip'
+    expect = {f'NX2Saria-Setup-{ver}.exe': 'setup', expect_app: 'app'}
     for name, key in expect.items():
         if want.get(name, (None,))[0] != key:
             raise Problem(f'{MANIFESTS[0]} does not name {name} as its {key} file')
+    shell = shell_entry(MANIFESTS[0], m, 'win32')
+    if shell:
+        want[shell['name']] = ('shell', shell['size'], shell['sha256'])
     runtime = next(n for n, w in want.items() if w[0] == 'runtime')
     if not re.fullmatch(r'NX2Saria-runtime-[A-Za-z0-9._-]+\.zip', runtime):
         raise Problem(f'{MANIFESTS[0]} names its runtime file {runtime!r}')
@@ -135,11 +214,15 @@ def check_files(tag, notes, folder):
         if e['name'] in linux_want:
             raise Problem(f'{LINUX_MANIFEST} names {e["name"]} for two files')
         linux_want[e['name']] = (key, e.get('size'), e.get('sha256'))
-    expected_linux = {f'NX2Saria-app-linux-x86_64-{ver}.zip': 'app',
+    expected_linux_app = f'NX2Saria-app-linux-x86_64-{ver}.zip'
+    expected_linux = {expected_linux_app: 'app',
                       f'NX2Saria-Linux-{ver}-x86_64.AppImage': 'appimage'}
     for name, key in expected_linux.items():
         if linux_want.get(name, (None,))[0] != key:
             raise Problem(f'{LINUX_MANIFEST} does not name {name} as its {key} file')
+    linux_shell = shell_entry(LINUX_MANIFEST, lm, 'linux')
+    if linux_shell:
+        linux_want[linux_shell['name']] = ('shell', linux_shell['size'], linux_shell['sha256'])
     runtime_linux = next((n for n, w in linux_want.items() if w[0] == 'runtime'), '')
     if not re.fullmatch(r'NX2Saria-runtime-linux-x86_64-[A-Za-z0-9._-]+\.zip', runtime_linux):
         raise Problem(f'{LINUX_MANIFEST} names its runtime file {runtime_linux!r}')
@@ -168,6 +251,10 @@ def check_files(tag, notes, folder):
                 or sha256(p) != digest):
             raise Problem(f'{name}: its size or sha256 is not what {LINUX_MANIFEST} says')
         out.append(f'{name}: {size} bytes, sha256 as the manifest says ({key})')
+    if (shell is None) != (linux_shell is None):
+        raise Problem(f'{MANIFESTS[0]} and {LINUX_MANIFEST} must both carry a shell or neither')
+    out.append(check_shell(MANIFESTS[0], folder, expect_app, shell, require_shell))
+    out.append(check_shell(LINUX_MANIFEST, folder, expected_linux_app, linux_shell, require_shell))
     lines = [f'{sha256(folder / n)}  {n}\n' for n in names]
     (folder / SUMS).write_text(''.join(lines), encoding='utf-8', newline='\n')
     out.append(f'{SUMS}: {len(lines)} files')
@@ -194,6 +281,7 @@ def main(argv=None):
     t.add_argument('--tag', required=True)
     t.add_argument('--root', default='.')
     f = sub.add_parser('files')
+    f.add_argument('--require-shell', action='store_true')
     f.add_argument('--tag', required=True)
     f.add_argument('--notes', required=True)
     f.add_argument('--dir', required=True)
@@ -210,7 +298,7 @@ def main(argv=None):
         if a.cmd == 'tag':
             out = check_tag(a.tag, a.root)
         elif a.cmd == 'files':
-            out = check_files(a.tag, a.notes, a.dir)
+            out = check_files(a.tag, a.notes, a.dir, a.require_shell)
         elif a.cmd == 'promote':
             out = check_promote(a.tag, a.stable)
         else:

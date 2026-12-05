@@ -2217,6 +2217,12 @@ What it covers, in the order of the file:
   message names it, in each of the header's forms, the log gets one line for the failed check, not two tracebacks, and
   a refusal without the headers keeps the old advice. A URL feed and an update, with a rollback that finds nothing
   further back. Unsafe or wrong archives: an archive that says 1.0.1 under a manifest for 1.0.2.
+- `FeedShellTest`: the manifest's `shell` (`Release.shell()`): a valid one on each platform, a manifest without it (or
+  with `null`) as before, every field wrong in turn and every field missing, an id that is not the start of the sha256,
+  a shell for another platform or architecture, the format that goes with the platform, a `shell` that is not an
+  object, and the file's size and sha256 checked like the app's. `PreviousRelease` is the earlier parsing (it reads
+  `app`, `runtime` and nothing else) and reads a manifest with a shell, also a broken one, as it did before. A URL feed
+  offers the shell file beside the manifest. The update check's `shell=` text (`worker.shell_note()`).
 - `BackgroundUpdateTest`: an update fetched while the launcher runs (`updater.stage`, `jobs.StageJob`,
   `jobs.BackgroundUpdate`): staged beside the running version without switching to it, and installed only when the
   game is not running, by itself only with Install Updates Automatically on. The releases come from the local server
@@ -4534,7 +4540,10 @@ Branding transitions preserve update discovery, private reports, shortcuts and e
 publishes, and the release page text. Standard library only, so the content guard workflow runs it. `release()` makes
 a folder with the files the Windows and Linux builds hand to the release workflow. A good release gets its sums, also
 on a second run over its own `SHA256SUMS.txt`; a pre-release's body holds "Pre-release" once, the notes' own line
-only, no second one on top.
+only, no second one on top. `Shell`: a release with both shells gets its sums (11 lines);
+a release without them is accepted as before unless `--require-shell` is given or the app lists the interfaces it
+accepts (`electron/shell-accepts.txt`); a shell on one platform only, a missing or changed shell file, an interface
+the app does not accept, an app without the list, a bad list, and each shell field wrong on each platform are refused.
 
 ## `tests/replay_hazard_check.py`
 

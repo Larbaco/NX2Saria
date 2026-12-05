@@ -462,8 +462,16 @@ Every release carries `NX2Saria-update.json`, which `tools/make_launcher.py` wri
 {"format": 1, "version": "0.3.11", "build": "0.3.11+abc1234", "notes": "...",
  "app":     {"name": "NX2Saria-app-0.3.11.zip", "size": n, "sha256": "..."},
  "runtime": {"id": "py3.14.9-1", "name": "NX2Saria-runtime-py3.14.9-1.zip", "size": n, "sha256": "..."},
+ "shell":   {"name": "NX2Saria-shell-win32-x64-electron45.4.1-r1.zip", "size": n, "sha256": "...", "id": "<sha256[:16]>",
+             "electron": "45.4.1", "platform": "win32", "arch": "x64", "interface": 1, "format": "zip"},
  "toolchain": "<lock digest>"}
 ```
+
+`shell` is optional: the Electron binary the new launcher window runs in, a file of its own because the app does not
+carry it. A manifest without it (every release before the one that brought it, or a preview without one) is updated
+exactly as before. Earlier launchers read only `setup`, `app` and `runtime` and ignore the key
+(`tests/launcher_test.py` `FeedShellTest`). The Linux manifest carries its own, with `"platform": "linux"` and
+`"format": "tar.gz"`.
 
 The feed (`app/<version>/feed.json`, or the player's override in the settings) is one of:
 
@@ -480,9 +488,32 @@ repository's token).
 
 ### `Release.asset()`
 
-`(url, headers, size, sha256)` of the manifest's `app` or `runtime` file. The name becomes a file in `downloads/`, so
+`(url, headers, size, sha256)` of the manifest's `app`, `runtime` or `shell` file. The name becomes a file in `downloads/`, so
 only a bare file name is taken. Every file is checked against its size and sha256, so a manifest without them is
 refused rather than downloaded unchecked.
+
+### `Release.shell()`
+
+The manifest's `shell` entry as a dictionary of its nine fields, or `None` when the manifest has none (or `null`): what
+a feed without a shell is. An entry that is there is checked strictly and a `FeedError` says the first thing wrong, so
+a feed that gets one wrong is never half-used:
+
+- `name`, `size` and `sha256` as `asset()` checks them (a bare file name, a positive whole size, 64 hex digits), and the
+  file must be among the release's files.
+- The name is `NX2Saria-shell-<platform>-<arch>-electron<x.y.z>-r<n>.<zip|tar.gz>` (`SHELL_NAME`), and the platform,
+  arch, Electron version and format it spells are the entry's `platform`, `arch`, `electron` and `format`.
+- `platform` and `arch` are the running ones: `platform` argument or `running_platform()` (`win32` or `linux`), and
+  `arch` or `running_arch()`, where `SHELL_ARCHES` turns what the system says (`AMD64`, `x86_64`) into `x64` or `arm64`.
+  A shell for another system is refused, not skipped: a feed that offers one to the wrong platform is a broken feed.
+- `format` is `zip` on Windows and `tar.gz` on Linux (`SHELL_FORMATS`).
+- `id` is the first 16 characters of the `sha256`, compared without regard to case. The digest names the shell:
+  `shell/current.txt` holds the id, and an identical Electron gives an identical id release after release.
+- `interface` is a whole number from 1 (not a boolean): the contract between the shell and the app, which the app's
+  `electron/shell-accepts.txt` lists.
+
+Nothing downloads the shell yet; staging it is the updater's next step. `tools/release_files.py` `shell_entry()` checks
+the same rules at release time and cannot import this module (the release job has only that file), so
+`tests/release_files_test.py` `Shell.test_manifest_names_agree_with_the_launcher` holds the two name patterns together.
 
 ### `retry_text()`
 
@@ -4625,7 +4656,9 @@ check preference and channel, requires a held lock and no build or unresolved jo
 times the next check one hour from the later of `last_check` and the last attempt, including
 failures. A complete staged update that takes precedence at Tk startup defers the initial
 automatic check. The job reads the releases API and selected manifest. The main loop logs
-`update check:`, records the existing settings metadata and exports the availability, version
+`update check: <version> shell=<id> electron=<x.y.z> interface=<n>` (`shell=none` for a manifest without a shell,
+`shell=invalid (<reason, 200 UTF-16 units at most>)` for one that `Release.shell()` refuses; the check itself still
+succeeds), records the existing settings metadata and exports the availability, version
 and bounded plain notes. A new release appears on the home page; selecting it shows the same
 notes as a manual check. Each note line is limited in
 UTF-16 units, including characters outside the Basic Multilingual Plane, so the complete ASCII-

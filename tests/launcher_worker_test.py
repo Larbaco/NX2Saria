@@ -502,7 +502,7 @@ class WorkerTest(unittest.TestCase):
         log = (self.root / 'data' / 'logs' / 'launcher.log').read_text()
         expected = 'update check: the feed lists v0.25.0 first; v0.27.0-rc.4 is the newest and is the one offered'
         self.assertEqual(log.count(expected), 1)
-        self.assertIn('update check: 0.27.0-rc.4', log)
+        self.assertIn('update check: 0.27.0-rc.4 shell=none', log)
         self.assertIn('update check: no releases found for synthetic/project', log)
         self.assertEqual((app.parent / 'current.txt').read_text(), '0.0.1')
 

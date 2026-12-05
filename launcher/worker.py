@@ -294,6 +294,16 @@ def bounded_text(text, units):
     return text.encode('utf-16-le', 'replace')[:units * 2].decode('utf-16-le', 'ignore')
 
 
+def shell_note(release):
+    try:
+        entry = release.shell()
+    except feed.FeedError as e:
+        return f'shell=invalid ({bounded_text(str(e), 200)})'
+    if not entry:
+        return 'shell=none'
+    return f'shell={entry["id"]} electron={entry["electron"]} interface={entry["interface"]}'
+
+
 def checked_update(ctx, check, counts, channel):
     if channel != ctx.settings.get('channel'):
         result = {'status': 'superseded'}
@@ -313,7 +323,7 @@ def checked_update(ctx, check, counts, channel):
             else:
                 result = {'status': 'no_release'}
             ctx.settings.record_update_check(time.time(), release.version if release else None)
-            ctx.log(f'update check: {release.version if release else "no release"}')
+            ctx.log(f'update check: {release.version + " " + shell_note(release) if release else "no release"}')
         except (OSError, ValueError, TypeError):
             ctx.log('update check: could not record the result')
             result = {'status': 'failed'}

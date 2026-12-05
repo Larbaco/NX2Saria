@@ -1305,6 +1305,178 @@ class FeedTest(Tmp):
         self.assertFalse((self.layout.apps / '1.0.2').exists())
 
 
+class PreviousRelease:
+    def __init__(self, manifest, notes='', page='', assets=None, headers=None, prerelease=False):
+        self.manifest = manifest
+        self.version = manifest['version']
+        self.build = manifest.get('build', self.version)
+        self.notes = (manifest.get('notes') or notes or '').strip()
+        self.assets = assets or {}
+
+    def asset(self, key):
+        entry = self.manifest.get(key)
+        if not entry:
+            raise feed.FeedError(f'the {self.version} manifest has no {key} file')
+        return self.assets[entry['name']], entry['size'], entry['sha256']
+
+
+def shell_entry(on='win32', **changes):
+    sha = hashlib.sha256(on.encode()).hexdigest()
+    fmt = 'zip' if on == 'win32' else 'tar.gz'
+    entry = {'name': f'NX2Saria-shell-{on}-x64-electron45.4.1-r1.{fmt}', 'size': 146480725, 'sha256': sha,
+             'id': sha[:16], 'electron': '45.4.1', 'platform': on, 'arch': 'x64', 'interface': 1, 'format': fmt}
+    entry.update(changes)
+    return entry
+
+
+class FeedShellTest(Tmp):
+    def release(self, shell='default', on='win32', **kw):
+        manifest = {'format': 1, 'version': '1.0.0', 'app': {'name': 'a.zip', 'size': 10, 'sha256': '0' * 64}}
+        entry = shell_entry(on, **kw) if shell == 'default' else shell
+        if entry is not None:
+            manifest['shell'] = entry
+        names = ['a.zip'] + ([entry['name']] if isinstance(entry, dict) and isinstance(entry.get('name'), str) else [])
+        return feed.Release(manifest, assets={n: f'https://x/{n}' for n in names})
+
+    def test_a_valid_shell(self):
+        for platform, fmt in (('win32', 'zip'), ('linux', 'tar.gz')):
+            entry = self.release(on=platform).shell(platform=platform, arch='x86_64')
+            self.assertEqual(entry, shell_entry(platform))
+            self.assertEqual(entry['format'], fmt)
+        self.assertEqual(self.release().shell('win32', 'AMD64')['id'], shell_entry()['id'])
+
+    def test_a_feed_without_a_shell_is_as_before(self):
+        for entry in (None,):
+            r = self.release(shell=entry)
+            self.assertIsNone(r.shell('win32', 'x64'))
+            self.assertIsNone(r.shell())
+        manifest = {'format': 1, 'version': '1.0.0', 'app': {'name': 'a.zip', 'size': 10, 'sha256': '0' * 64},
+                    'shell': None}
+        self.assertIsNone(feed.Release(manifest).shell('win32', 'x64'))
+        with self.assertRaises(feed.FeedError):
+            self.release(shell=None).asset('shell')
+
+    def test_the_shell_file_is_checked_like_app_and_runtime(self):
+        r = self.release()
+        url, headers, size, sha = r.asset('shell')
+        self.assertEqual((url, size, sha), ('https://x/' + shell_entry()['name'], 146480725, shell_entry()['sha256']))
+        for bad in (dict(size=0), dict(size='1'), dict(sha256='x')):
+            with self.subTest(bad=bad), self.assertRaises(feed.FeedError):
+                self.release(**bad).asset('shell')
+        r = self.release()
+        r.assets.clear()
+        with self.assertRaises(feed.FeedError):
+            r.asset('shell')
+
+    def test_each_invalid_field(self):
+        other = hashlib.sha256(b'other').hexdigest()
+        cases = [dict(name=''), dict(name='../x.zip'), dict(name='C:x.zip'), dict(name='sub\\x.zip'), dict(name=5),
+                 dict(name='NX2Saria-shell-win32-x64-electron45.4.1.zip'),
+                 dict(name='NX2Saria-shell-win32-x64-electron45.4.1-r0.zip'),
+                 dict(name='NX2Saria-shell-win32-x64-electron45.4.2-r1.zip'),
+                 dict(name='NX2Saria-shell-linux-x64-electron45.4.1-r1.zip'),
+                 dict(size=0), dict(size=-1), dict(size='9'), dict(size=True), dict(size=1.5),
+                 dict(sha256='x'), dict(sha256=None), dict(sha256=other), dict(sha256=other.upper()),
+                 dict(id=None), dict(id=''), dict(id=other[:16]), dict(id=shell_entry()['id'][:15]),
+                 dict(id=shell_entry()['id'] + '0'), dict(id=5),
+                 dict(electron='45.4'), dict(electron=45), dict(electron=None),
+                 dict(platform='linux'), dict(platform='macos'), dict(platform=None),
+                 dict(arch='arm64'), dict(arch='x86'), dict(arch=None),
+                 dict(interface=0), dict(interface=-1), dict(interface='1'), dict(interface=True), dict(interface=1.0),
+                 dict(interface=None), dict(format='tar.gz'), dict(format='rar'), dict(format=None)]
+        for change in cases:
+            with self.subTest(change=change):
+                r = self.release(**change)
+                with self.assertRaises(feed.FeedError):
+                    r.shell('win32', 'x64')
+
+    def test_a_missing_field_is_refused(self):
+        for key in feed.SHELL_FIELDS:
+            entry = shell_entry()
+            del entry[key]
+            with self.subTest(key=key), self.assertRaises(feed.FeedError):
+                self.release(shell=entry).shell('win32', 'x64')
+
+    def test_id_must_be_the_sha256_start(self):
+        sha = hashlib.sha256(b'x').hexdigest()
+        r = self.release(sha256=sha, id=sha[:16], name='NX2Saria-shell-win32-x64-electron45.4.1-r1.zip')
+        self.assertEqual(r.shell('win32', 'x64')['id'], sha[:16])
+        r = self.release(sha256=sha.upper(), id=sha[:16])
+        self.assertEqual(r.shell('win32', 'x64')['id'], sha[:16])
+        r = self.release(sha256=sha, id=sha[1:17])
+        with self.assertRaisesRegex(feed.FeedError, 'first 16 characters'):
+            r.shell('win32', 'x64')
+
+    def test_a_shell_for_another_platform_is_refused(self):
+        with self.assertRaisesRegex(feed.FeedError, 'this is'):
+            self.release(on='linux').shell('win32', 'x64')
+        with self.assertRaisesRegex(feed.FeedError, 'this is'):
+            self.release().shell('linux', 'x64')
+        with self.assertRaisesRegex(feed.FeedError, 'this is'):
+            self.release().shell('win32', 'arm64')
+        with self.assertRaisesRegex(feed.FeedError, 'this is'):
+            self.release().shell('win32', 'ia32')
+        with mock.patch.object(feed.sys, 'platform', 'linux'), mock.patch.object(feed.host, 'machine',
+                                                                                  return_value='x86_64'):
+            self.assertEqual(self.release(on='linux').shell()['platform'], 'linux')
+            with self.assertRaises(feed.FeedError):
+                self.release().shell()
+        with mock.patch.object(feed.sys, 'platform', 'win32'), mock.patch.object(feed.host, 'machine',
+                                                                                  return_value='AMD64'):
+            self.assertEqual(self.release().shell()['platform'], 'win32')
+
+    def test_the_format_follows_the_platform(self):
+        with self.assertRaisesRegex(feed.FeedError, 'takes'):
+            self.release(on='linux', format='zip', name='NX2Saria-shell-linux-x64-electron45.4.1-r1.zip'
+                         ).shell('linux', 'x64')
+
+    def test_a_shell_that_is_not_an_object(self):
+        for entry in ('x', [], 5, True):
+            with self.subTest(entry=entry), self.assertRaises(feed.FeedError):
+                feed.Release({'format': 1, 'version': '1.0.0', 'app': {}, 'shell': entry}).shell('win32', 'x64')
+
+    def test_earlier_clients_ignore_the_shell(self):
+        with_shell = self.release()
+        without = self.release(shell=None)
+        for release in (with_shell, without):
+            old = PreviousRelease(release.manifest, assets=release.assets)
+            self.assertEqual(old.version, '1.0.0')
+            self.assertEqual(old.asset('app'), ('https://x/a.zip', 10, '0' * 64))
+        bad = self.release(sha256='x', id=5, interface='z')
+        old = PreviousRelease(bad.manifest, assets=bad.assets)
+        self.assertEqual(old.asset('app')[0], 'https://x/a.zip')
+        self.assertEqual(with_shell.version, PreviousRelease(with_shell.manifest).version)
+
+    def test_url_feed_offers_the_shell_file(self):
+        z = make_app_zip(self.tmp, '0.9.0')
+        m = manifest_for(z, '0.9.0')
+        entry = shell_entry()
+        m['shell'] = entry
+        (self.tmp / feed.MANIFEST).write_text(json.dumps(m))
+        srv = Server(self.tmp)
+        self.addCleanup(srv.close)
+        rel = feed.latest({'type': 'url', 'url': srv.url + feed.MANIFEST}, platform='win32')
+        self.assertEqual(rel.asset('shell')[0], srv.url + entry['name'])
+        self.assertEqual(rel.shell('win32', 'x64'), entry)
+        m['shell'] = {'name': 5}
+        (self.tmp / feed.MANIFEST).write_text(json.dumps(m))
+        rel = feed.latest({'type': 'url', 'url': srv.url + feed.MANIFEST}, platform='win32')
+        self.assertEqual(rel.asset('app')[0], srv.url + z.name)
+        with self.assertRaises(feed.FeedError):
+            rel.shell('win32', 'x64')
+
+    def test_the_update_check_logs_the_shell(self):
+        from launcher import worker
+        self.assertEqual(worker.shell_note(self.release(shell=None)), 'shell=none')
+        with mock.patch.object(feed.sys, 'platform', 'win32'), mock.patch.object(feed.host, 'machine',
+                                                                                  return_value='AMD64'):
+            note = worker.shell_note(self.release())
+            self.assertEqual(note, f'shell={shell_entry()["id"]} electron=45.4.1 interface=1')
+            note = worker.shell_note(self.release(interface=0))
+            self.assertTrue(note.startswith('shell=invalid (') and 'interface' in note)
+            self.assertLess(len(worker.shell_note(self.release(name='x' * 5000))), 260)
+
+
 class BackgroundUpdateTest(Tmp):
     def setUp(self):
         super().setUp()
