@@ -28,7 +28,11 @@ async function installation(base) {
   await fs.mkdir(path.join(root, 'data', 'logs'), { recursive: true });
   await fs.mkdir(path.join(root, 'app'), { recursive: true });
   await fs.writeFile(path.join(root, 'app', 'current.txt'), '0.25.0');
-  await fs.writeFile(path.join(root, 'data', 'launcher.json'), '{"auto_check":false,"telemetry":"off"}');
+  const game = path.join(root, 'game');
+  await fs.mkdir(path.join(game, 'build-cache'), { recursive: true });
+  await fs.writeFile(path.join(game, 'build-cache', 'state.json'), '{"kit":"0.0.1","steps":{"compile":{}}}');
+  await fs.writeFile(path.join(game, 'ocarina'), 'synthetic executable marker');
+  await fs.writeFile(path.join(root, 'data', 'launcher.json'), JSON.stringify({ auto_check: false, telemetry: 'off', game_dir: game }));
   await fs.writeFile(path.join(base, 'slow-python'), `#!/bin/sh\nsleep "\${NX2_TEST_WORKER_DELAY:-0}"\nexec "${interpreter}" "$@"\n`, { mode: 0o755 });
   return root;
 }
