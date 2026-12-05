@@ -8,6 +8,13 @@ on:
       - launcher-electron/**
       - launcher/**
       - tests/launcher_worker_test.py
+      - tests/launcher_stub_logic_test.py
+      - tests/launcher_stub_test.py
+      - tests/launcher_activation_test.py
+      - tests/activation_selection.json
+      - tests/fixtures/stub_fake_ui.c
+      - tests/fixtures/stub_logic_driver.c
+      - tests/fixtures/stub_journals/**
       - tests/fixtures/worker_fake_game.c
       - tests/fixtures/worker_held_game.c
       - tests/fixtures/worker_install_dump.py
@@ -77,6 +84,11 @@ jobs:
           "NX2_TEST_FAKE_GAME=$fake" >> $env:GITHUB_ENV
           "NX2_TEST_RESTART_GAME=$restart" >> $env:GITHUB_ENV
           "NX2_TEST_HELD_GAME=$held" >> $env:GITHUB_ENV
+      - name: Stub logic tests
+        run: python tests/launcher_stub_logic_test.py
+      - name: Windows stub tests
+        if: runner.os == 'Windows'
+        run: python tests/launcher_stub_test.py -v
       - name: Worker tests
         run: python tests/launcher_worker_test.py
       - name: Node tests

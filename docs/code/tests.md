@@ -2073,6 +2073,25 @@ The test's `mods_before_play` stand-in forwards to the `App` method only in the 
 implementation no longer calls that method. It remains in the fixture so the same characterization file exercises the
 old code and the extracted preflight without changing its observed outcomes or logs.
 
+## `tests/launcher_stub_logic_test.py`
+
+The portable half of the Windows stub (`launcher/native/stub_logic.h`), compiled with the host's C compiler into
+`tests/fixtures/stub_logic_driver.c` and compared with `launcher/activation.py`: the journals in
+`tests/fixtures/stub_journals/` are byte for byte what `write_journal()` writes and the C code writes them back
+unchanged; the journals the module refuses, and 1500 randomly damaged ones, are judged alike; the selection rule over
+`tests/activation_selection.json` and 500 random installs and command lines; `failed.txt`, `health.json` and
+`NX2SARIA_CONFIRM_MS`. A new journal variant goes into `VARIANTS` and its file.
+
+## `tests/launcher_stub_test.py`
+
+The compiled stub (`launcher/native/nx2saria.c`) as a whole, on Windows or on Linux through wine with
+`x86_64-w64-mingw32-gcc`; skipped elsewhere. `tests/fixtures/stub_fake_ui.c` stands for both `pythonw.exe` and the
+shell: it records how it was started and follows `plan.txt` beside it (write the marker, sleep, start a child, exit).
+It covers the commands, the selection table through the program, commit, each way of failing, the process tree ended at
+the deadline, the one hop, the runtime swapped in and back, the held lock (on Windows held by `launcher/locks.py`
+itself, under wine by the fake) and the Python path's own rollback. Under wine the prefix is `WINEPREFIX`, else
+`build/test/wine-stub`. Wine does not refuse to rename a folder in use, so that case is not covered there.
+
 ## `tests/launcher_test.py`
 
 `launcher/` and the bookkeeping of `tools/make_game.py`, without game files or Windows. It wants Python 3.14 for the

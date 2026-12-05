@@ -1,0 +1,11 @@
+state=applied
+from_app=0.30.0
+to_app=0.31.0
+from_shell=0123456789abcdef
+to_shell=fedcba9876543210
+python=python.old-7
+nonce=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+from_ui=electron
+added=later_1
+empty=
+long_key_kkkkkkkkkkkkkkkkkkkkkkk=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx

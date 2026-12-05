@@ -24,9 +24,9 @@ window; everything that does work runs without it (`launcher/cli.py`).
 
 The files that say which launcher starts (the Electron shell or the Tk window) and that undo an update whose first
 start fails. Standard library only and no `fcntl`, so it imports on Windows and Linux. Nothing but its tests calls it
-yet, and the AppImage's wrapper (`tools/appimage_install.py` `WRAPPER`) does the same in `sh`, with its own tests
-against this module (`tests/launcher_wrapper_test.py`; the notes are on `docs/code/tools.md`). It is the reference for
-the native stub (`launcher/native/nx2saria.c`), which will do the same in C.
+yet. The AppImage's wrapper (`tools/appimage_install.py` `WRAPPER`) does the same in `sh`, with its own tests
+against this module (`tests/launcher_wrapper_test.py`; the notes are on `docs/code/tools.md`), and the native stub
+(`launcher/native/nx2saria.c`) does the same in C.
 
 | Path under the launcher folder | Holds |
 |---|---|
@@ -1692,25 +1692,127 @@ carries it is the one the taskbar groups and pins the window under, with the sho
 
 ## `launcher/native/nx2saria.c`
 
-`NX2Saria.exe`: the launcher's own program, in the launcher folder (`launcher/paths.py`).
+`NX2Saria.exe`: the launcher's own program, in the launcher folder (`launcher/paths.py`). It has no console window
+(`-mwindows`). It starts the Python (Tk) launcher or, when a shell is installed and chosen, the Electron one, and it
+undoes an update whose first start fails. The files it reads and writes and the selection rule are those of
+`launcher/activation.py` (above); the parsers and the rule are in `launcher/native/stub_logic.h`.
 
-1. A Python staged by an update (`python.next`) replaces `python\` while nothing runs from it.
-2. The release named by `app\current.txt` starts: `python\pythonw.exe app\<version>\launcher\start.pyw` with this
-   program's arguments, the launcher folder as working folder and in `NX2SARIA_LAUNCHER_ROOT`.
-3. When that release fails to start (exit code 86 from `launcher/start.pyw`, or any non-zero exit within six seconds)
-   and `app\previous.txt` names another complete release, `current.txt` goes back to it and it starts with
-   `--rolled-back <version>`.
+A start, in this order:
 
-Its own commands, for the launcher and the setup: `--desktop-shortcut on|off` and `--shortcuts on|off` (Desktop and
-Start menu). It has no console window (`-mwindows`).
+1. With the launcher lock free: an unreadable journal is set aside, an `applying` journal is reverted, and a waiting
+   `python.next` is swapped in (`swap_runtime()`). With the lock held none of this happens: a worker may still be
+   applying.
+2. The release is `app\current.txt`, or `app\previous.txt` when the current one is incomplete.
+3. The interface is chosen (`nx_choose()`).
+4. `tk` or `ask`: `python\pythonw.exe app\<version>\launcher\start.pyw` with this program's arguments, the launcher
+   folder as working folder and in `NX2SARIA_LAUNCHER_ROOT` (`run_tk()`). `ask` adds `--offer-electron`, with which
+   the window will make its one-time offer; the window ignores it until it has that screen. `--tk` is taken off the
+   line; otherwise the arguments pass as they came.
+5. `electron`: `shell\<id>\NX2Saria-Electron.exe` with the same arguments (`run_electron()`).
 
-### `swap_python()`
+The commands of its own, each given alone except the first two:
 
-When `python\` cannot be moved aside it is in use: the swap is tried again at the next start.
+| Command | Does | Exit code |
+|---|---|---|
+| `--desktop-shortcut on\|off`, `--shortcuts on\|off` | Desktop and Start menu shortcuts | 0 done, 1 failed |
+| `--stub-info` | Writes `name=`, `revision=` (`STUB_REVISION`) and `capabilities=` lines to standard output, and touches nothing. An older stub has no such command: it passes the flag to the window and prints nothing | 0 |
+| `--swap-runtime` | The swap of step 1 alone | 0 swapped, 3 nothing waiting, 4 lock held, 5 a folder could not move, 6 the journal is `applying` or unreadable, 7 the journal could not be written |
+
+Raise `STUB_REVISION` when the stub's behaviour changes: whatever replaces an installed stub compares it.
+
+### `lock_take()`
+
+The launcher lock is `data\launcher.lock` with the semantics of `launcher/locks.py` `FileLock`: an exclusive lock on
+its first byte (`msvcrt.locking` there, `LockFileEx` here). As there, a lock file that cannot be opened counts as free,
+except for a sharing violation. The stub holds the lock only while it reverts or swaps, and releases it before it
+starts anything.
+
+### `swap_runtime()`
+
+The name of the old folder, `python.old-<tick count>`, is one that does not exist. A journal with `python=next` gets it
+before anything is renamed, so a cut between the two renames can be undone and, at the next start, finished: with
+`python\` missing only the second rename is left, and a recorded name whose folder does not exist yet is used again.
+A journal that records no runtime change is left as it is. When `python\` cannot be moved aside it is in use and the
+swap is tried again at the next start.
+
+### `run_electron()`
+
+Environment of the shell: `NX2SARIA_READY_FILE` (`data\ready\<nonce>`, absolute), `NX2SARIA_ENTRY` (this program's
+path) and `NX2SARIA_LAUNCHER_ROOT`. The nonce is the journal's during a trial and a new one otherwise. A marker left
+under that name by an earlier attempt is deleted first, with the lock free.
+
+The shell starts suspended, joins a job object and runs. Every `POLL_MS` (250 ms) the stub looks for the marker and
+for the end of the process, for `NX2SARIA_CONFIRM_MS` (45000 when unset or not a whole number from 1 to 3600000). The
+marker counts however the process stands, so a window closed right after it is a confirmed start. An exit before the
+marker, with any code, or the deadline is a failure: the job is terminated, shell and children, and the stub waits for
+them to be gone, so that their lock and files are free. The job has no kill-on-close limit: after a confirmed start the
+stub ends and the shell stays.
+
+A marker whose content starts with `busy` says the shell is up but its worker found the lock held: confirmed, nothing
+committed. The shell writes that word for a `busy` handshake and nothing in particular otherwise.
+
+### `electron_up()`
+
+A trial is committed only when this start found the lock free, the marker is not `busy` and the journal still is the
+`applied` one with this nonce. The same two conditions count the start in `shell\health.json`. The marker of a trial
+stays in `data\ready\`: a second start of the same trial polls the same name. Other markers are deleted.
+
+### `electron_failed()`
+
+The lock is taken again, for up to `LOCK_AFTER_KILL_MS` (3 s, the time Windows may take to free the lock of an ended
+process). Held: nothing is reverted and Tk opens, which says that the launcher is already running. Free: a journal is
+reverted when it is `applying`, or when it is the trial this start was making; then `after_rollback()`. Without such a
+journal Tk opens that one time.
+
+### `after_rollback()`
+
+One hop: the Electron launcher of the previous version when the journal says `from_ui=electron` and the rule still
+chooses it, else Tk; a previous Electron that fails too gives Tk. Both get `--rolled-back <to_app>` and lose
+`--continue-update`, which belonged to the update that was undone.
+
+### `revert()`
+
+`launcher/activation.py` `revert()` in C, with the same order of steps, so either side can finish what the other left.
+
+### `launch()`
+
+A journal in state `applied` is a trial only when the lock was free at the start. The one start that waits for the lock
+is the relaunch after an update (`--continue-update` with an `applied` journal): the worker that applied it may still
+be letting go, and without the lock the new runtime would not be swapped in. It waits up to `RELAUNCH_LOCK_MS` (20 s).
+
+### `run_tk()`
+
+As before the Electron launcher: when the release ends within `QUICK_MS` (6 s) with exit code 86 or another failure and
+`app\previous.txt` names another complete release, `current.txt` goes back to it and it starts with
+`--rolled-back <version>`. When a trial is pending and it changed the app or the runtime, the whole journal is reverted
+instead. A start that found the lock held and a journal rolls nothing back.
+
+A Tk start that stays up neither commits nor drops a pending journal: it has not tried the shell, and the next start
+that chooses Electron is still the trial.
 
 ### `start_release()`
 
 Starts the release; returns its exit code if it ended within `QUICK_MS`, else -1 (still running).
+
+### Log lines
+
+Appended to `data\logs\launcher.log` as `HH:MM:SS stub: ...`, a few lines per start (`append_log()`); the window's own
+logger rotates the file. No line holds a path. [logging.md](../logging.md) lists them.
+
+## `launcher/native/stub_logic.h`
+
+What the stub decides without Windows: the journal's grammar, the selection rule, the small state files. It is a header
+so that `tests/launcher_stub_logic_test.py` compiles the same code on any system and compares it with
+`launcher/activation.py`. The field is `iface` and not `interface`: the Windows headers define that word.
+
+- `nx_journal_parse()`, `nx_journal_format()`: the grammar of `launcher/activation.py`, byte for byte when written
+  back. One limit it does not share: more than `NX_EXTRAS` (32) keys it does not know make the journal unreadable,
+  which leaves it alone instead of setting it aside.
+- `nx_choose()`: `choose()` of the same module, reading through a callback.
+- `nx_ui_value()`: the first `"ui"` key of a file that starts with `{`, as `write_ui()` writes it. It does not check
+  that the rest is JSON: a hand-damaged file can give its value here where Python falls back to `ask`.
+- `nx_health_read()`, `nx_health_next()`, `nx_failed_add()`: `shell\health.json` and `shell\failed.txt` as the module
+  writes them.
 
 ## `launcher/native/res.rc`
 
@@ -4559,7 +4661,7 @@ points at yet, ordered by the folder's modification time). Every other folder go
 stays for the next prune. The pointer files stay.
 
 It leaves the Python an update replaced: `python.old` on Linux (`install_staged()`), `python.old-<n>` on Windows
-(`launcher/native/nx2saria.c` `swap_python()`). On Linux the installed wrapper puts `python.old` back when the new
+(`launcher/native/nx2saria.c` `swap_runtime()`). On Linux the installed wrapper puts `python.old` back when the new
 version exits with an error within six seconds (`tools/appimage_install.py` `_write_wrapper()`). Nothing confirms the
 start: `launcher/ui/app.py` `App.start()` of the version whose window opens next removes every `python.old*` and
 `python.failed*`. Successive updates do not pile Pythons up on either path: on Linux `install_staged()` replaces a

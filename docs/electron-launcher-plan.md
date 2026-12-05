@@ -1089,7 +1089,8 @@ The stub or wrapper exports `NX2SARIA_READY_FILE` (`data/ready/<nonce>`) and `NX
 Electron main process writes the marker by atomic rename only after the worker handshake and a ready window
 (`ready-to-show` plus the renderer's first `ready`). The deadline is **45 s** (a cold Electron is slow; Tk uses 6 s),
 overridable with `NX2SARIA_CONFIRM_MS` for tests. The stub polls the process and the file; the wrapper runs Electron
-in the background and polls both. A `busy` handshake counts as confirmation without commit.
+in the background and polls both. A `busy` handshake counts as confirmation without commit: the marker's content then
+starts with `busy`.
 
 ### Revert
 

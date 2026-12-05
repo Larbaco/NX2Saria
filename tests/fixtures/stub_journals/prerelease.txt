@@ -1,0 +1,8 @@
+state=applied
+from_app=v0.30.0
+to_app=0.31.0-rc.1+build.5
+from_shell=0123456789abcdef
+to_shell=fedcba9876543210
+python=python.old-7
+nonce=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+from_ui=electron
