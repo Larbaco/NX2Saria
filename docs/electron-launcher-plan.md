@@ -1220,7 +1220,9 @@ Slices 1 to 4 come first, one at a time for review; 5 onwards later.
    files named above and list every other counter.
 3. Updater: shell staging, staged information, safe tar extraction, pruning, shell-only staging; worker tests.
 4. Pure Python module for disk layout, `launcher-ui.json`, journal and revert, with interruption tests.
-5. Linux wrapper: selection, marker, revert.
+5. Linux wrapper: selection, marker, revert. Done in `tools/appimage_install.py` `WRAPPER`, tested with fake processes in
+   `tests/launcher_wrapper_test.py`; it reads the Electron code from `app/<version>/electron/` (slice 7 puts it there)
+   and does not swap `python.next` (slice 8 writes it).
 6. Windows stub: selection, marker, `--swap-runtime`, `--stub-info`, logging.
 7. Electron: confirmation, app-sourced runtime paths and bootstrap, startup flags.
 8. Worker apply, `update_applied`, automatic install; Electron relaunch.

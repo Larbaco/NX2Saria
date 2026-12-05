@@ -24,8 +24,9 @@ window; everything that does work runs without it (`launcher/cli.py`).
 
 The files that say which launcher starts (the Electron shell or the Tk window) and that undo an update whose first
 start fails. Standard library only and no `fcntl`, so it imports on Windows and Linux. Nothing but its tests calls it
-yet. It is the reference for the native stub (`launcher/native/nx2saria.c`) and the AppImage's wrapper
-(`tools/appimage_install.py` `_write_wrapper()`), which will do the same in C and `sh`.
+yet, and the AppImage's wrapper (`tools/appimage_install.py` `WRAPPER`) does the same in `sh`, with its own tests
+against this module (`tests/launcher_wrapper_test.py`; the notes are on `docs/code/tools.md`). It is the reference for
+the native stub (`launcher/native/nx2saria.c`), which will do the same in C.
 
 | Path under the launcher folder | Holds |
 |---|---|
@@ -2005,7 +2006,7 @@ own zbic package.
 
 ### `refresh_installed_wrapper()`
 
-Writes the installed start script again from this app version, so that later starts have its rollback behaviour.
+Writes the installed start script again from this app version, so that later starts have its rollback behaviour and its choice between the Electron shell and Tk (`tools/appimage_install.py` `WRAPPER`).
 
 ### `game_running()`
 

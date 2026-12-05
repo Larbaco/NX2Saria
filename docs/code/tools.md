@@ -94,6 +94,74 @@ Installs or repairs the Python launcher from the AppImage, then starts the insta
 - The old AppImage's `out` (its `appimage.json`) is the user's existing game folder. It is adopted in place as the
   launcher's `game_dir`, and its `nup` or `dump` as the launcher's `dump`.
 
+### `WRAPPER`, `_write_wrapper()`
+
+The installed start script, `nx2saria-launcher` in the launcher's folder (the desktop entry's `Exec`), written by
+`_write_wrapper()` at install and again at each start by `launcher/platform/linux.py` `refresh_installed_wrapper()`.
+It is `sh`, with no bashism (the tests run it under `dash` and `bash`) and it holds no comment, like any code: these
+notes are its comments. `launcher/activation.py` is the reference for what it does with `shell/`, `launcher-ui.json`
+and `update-trial.txt`; `tests/launcher_wrapper_test.py` runs it against a temporary install with fake Python and fake
+Electron processes, and checks it against the module (the 34 cases of `tests/activation_selection.json`, and the
+files `activation.revert()` leaves).
+
+Why the rule is in `sh` and not a call to `python -I -m launcher.activation`: a start that ends on Tk (`--play` from
+Steam, the CLI, a launcher with no shell) then runs the command it always ran, with no extra Python start before it and
+nothing new to fail in front of it; and the revert has to work when the runtime in `python/` is the thing that is
+broken, so the wrapper needs the journal's grammar in `sh` anyway.
+
+What differs from `activation.select_ui()`:
+
+- The arguments go to Tk as they came: `--tk` is not removed (Tk's parser ignores what it does not know), so the line
+  Tk gets is byte for byte the old one. `ask` adds `--offer-electron` at the end, which Tk ignores until the offer
+  exists.
+- `launcher-ui.json` is read with `sed`, not parsed: the first `"ui"` key whose value is `auto`, `tk` or `ask`, in a
+  text that starts with `{` and ends with `}`. A file that is not JSON but looks like this one is taken as the module
+  would not; every file the launcher writes is read the same by both.
+- `no_setsid` (reason `no_setsid`): without `setsid` the wrapper cannot own the shell's process group and would not
+  be able to end its children, so the start is Tk.
+- A Tk start with no `shell/current.txt` writes no log line, so a Tk-only install's `launcher.log` is what it was.
+
+The order of a start:
+
+1. An `update-trial.txt` that is not valid goes to `update-trial.txt.bad` (one line says why).
+2. A journal in `applying` is reverted before anything else when the launcher lock is free, and the start goes on as
+   a rolled-back start (`--rolled-back <to_app>`). With the lock held a worker is still applying (a second start, a
+   double click): nothing is touched, one line says `revert skipped, lock held`, and the start is an ordinary one.
+3. A journal in `applied` with the lock free makes this start the trial: its marker is the journal's nonce. A Tk start
+   leaves the journal where it is for the next Electron start. With the lock held the start is ordinary, with a nonce
+   of its own, and commits nothing.
+4. The selection runs, one `launcher: start` line says what it saw.
+5. Tk (and `ask`) run the old block unchanged: the six-second rollback to `app/previous.txt` and `python.old`.
+6. Electron: `shell/<id>/NX2Saria-Electron app/<version>/electron <arguments>`, started in a process group of its own
+   (`setsid`) with `NX2SARIA_READY_FILE=data/ready/<nonce>` and `NX2SARIA_ENTRY=<this script>` in its environment only,
+   so Tk never sees them. The code Electron loads is the folder `app/<version>/electron/` that the plan gives the
+   app; until the app ships it no start reaches this step, because `electron/shell-accepts.txt` lives in it.
+
+The wait polls every 0.2 s, up to `NX2SARIA_CONFIRM_MS` (45000; anything but digits is the default) from the start:
+
+- the marker exists: confirmed. A trial commits (the journal goes if it is still `applied` with that nonce), the
+  streak of `shell/health.json` goes up (same file text as `activation.record_shell_start()`), and the wrapper waits
+  for Electron to end and exits with its code. Any file at the marker's path confirms: this slice
+  does not look inside it, so a busy handshake counts, and slice 7 decides what Electron writes;
+- Electron ended first (the exit status is read from `data/ready/<nonce>.exit`, because `kill -0` still succeeds on a
+  child that has not been waited for, and `/proc` is read for the zombie as well): a failure `exit:<code>`, also 0;
+- the deadline passed: a failure `timeout`. In both cases the whole group gets TERM, and KILL after 3 s if any member
+  is left;
+- the wrapper itself got INT, TERM or HUP: the group gets TERM, the wrapper exits 143, and nothing is reverted (the
+  trial stays for the next start).
+
+A failure records `streak=0` for the shell. With a journal the start was the trial of, and only when the lock is free
+(up to 3 s of grace after the group ended, for a worker that is still closing), the wrapper takes the journal back to
+a valid one (`applied`, same nonce) and reverts it as `activation.revert()` does, step for step: `failed.txt` and
+`state=applying` first for an `applied` one, then app, runtime, shell, then the journal's removal; a step that fails
+keeps the journal, and one line says which. Then the previous launcher starts through the same selection, with the
+arguments minus `--continue-update` and `--rolled-back`, plus `--rolled-back <to_app>`. That is the one hop: a failure
+of that start, which has no journal, opens Tk. With no journal, or with the lock held, a failure opens Tk once and
+reverts nothing.
+
+The wrapper does not swap `python.next` (the apply that writes `python=next` and the swap by the wrapper belong to the
+apply slice), and it writes pointers with a temporary file and `mv` without `fsync`, which `sh` cannot do.
+
 ## `tools/bench.py`
 
 Benchmark scenes: the same place, route and camera every run, every frame timed, a summary per scene. How to use it
