@@ -1105,7 +1105,9 @@ idempotently:
 
 The previous UI then starts with `--rolled-back <version>`. **One hop only**: if it also fails before the marker, Tk
 opens. Without a journal, an Electron failure opens Tk that one time and logs why. Confirmation deletes the journal.
-A journal found in state `applying` (power cut) is reverted before Python runs. The stub gains `--swap-runtime`
+A journal found in state `applying` (power cut) is reverted before Python runs, but only when the launcher lock is
+free: a held lock means a worker is still applying (a second start, a double click), so the stub or wrapper leaves the
+journal alone and starts as an ordinary start. This check is required in slices 5 and 6. The stub gains `--swap-runtime`
 (swap `python.next`, write the journal, exit with a code), testable alone and used by a normal start.
 
 ### Worker handover

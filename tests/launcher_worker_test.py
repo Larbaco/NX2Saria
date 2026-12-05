@@ -1280,6 +1280,26 @@ class WorkerTest(unittest.TestCase):
             items += request('mods_list', page=number)['items']
         return {m['name']: m for m in items}
 
+    def test_an_update_warns_about_code_only_when_the_installed_mod_had_none(self):
+        from launcher import mod_layout, worker_gamebanana
+
+        def mod(name, files):
+            folder = Path(self.tmp.name) / 'mods' / name
+            for file in files:
+                (folder / file).parent.mkdir(parents=True, exist_ok=True)
+                (folder / file).write_text('x')
+            return folder
+
+        with_code = mod_layout.classify(['romfs/a.bin', 'cheats/0100000000000000/c.txt']).roots
+        without = mod_layout.classify(['romfs/a.bin']).roots
+        self.assertTrue(any(mod_layout.has_code(r) for r in with_code))
+        plain = mod('Plain', ['romfs/a.bin'])
+        coded = mod('Coded', ['romfs/a.bin', 'cheats/0100000000000000/c.txt'])
+        self.assertTrue(worker_gamebanana.brings_new_code(plain, with_code))
+        self.assertFalse(worker_gamebanana.brings_new_code(coded, with_code))
+        self.assertFalse(worker_gamebanana.brings_new_code(plain, without))
+        self.assertTrue(worker_gamebanana.brings_new_code(Path(self.tmp.name) / 'mods' / 'Missing', with_code))
+
     def test_mod_updates_are_checked_once_and_update_in_place(self):
         import hashlib
         from launcher import mods

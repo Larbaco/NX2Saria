@@ -87,6 +87,16 @@ class Bounded:
         return self.client.mod(mod_id)
 
 
+def brings_new_code(folder, roots):
+    if not any(mod_layout.has_code(r) for r in roots):
+        return False
+    try:
+        installed = mod_layout.classify(mod_install.tree_names(folder)).roots
+    except OSError:
+        return True
+    return not any(mod_layout.has_code(r) for r in installed)
+
+
 class Bench:
     def __init__(self, ctx):
         self.thread = None
@@ -269,7 +279,8 @@ class Bench:
             mod_install.archive_suffix(file)
         except mod_install.InstallError as e:
             return {'status': 'refused', 'reason': 'not_archive', 'detail': text(str(e), 200)}
-        return {'status': 'ok', 'update': update, 'name': name, 'page': update.page, 'file': file}
+        return {'status': 'ok', 'update': update, 'name': name, 'page': update.page, 'file': file,
+                'folder': mods.mods_dir(game) / name}
 
     def update_check(self, offered):
         update, file = offered['update'], offered['file']
@@ -277,7 +288,7 @@ class Bench:
         root = mod_install.match_root(layout, update.source.get('variant', ''))
         roots = [root] if root is not None else layout.roots
         reasons = []
-        if any(mod_layout.has_code(r) for r in roots):
+        if brings_new_code(offered['folder'], roots):
             reasons.append('code')
         if not gamebanana.checked_ok(file):
             reasons.append('unchecked')

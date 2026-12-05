@@ -3762,8 +3762,10 @@ The check, the choice of the new file and the update in place are `launcher/mod_
   is not known, it is read on the lookup thread and the request is run again when it arrives, so every refusal is
   checked again at that moment; a list that cannot be read refuses with `unread`. `Bench.update_check()` computes
   `code` from the variant `match_root()` picks (all of the file's roots when none matches) and `unchecked` from
-  `checked_ok()`; without `confirmed: true` the answer is `needs_confirmation`. This differs from the Tk Updates
-  screen, which does not ask about code again.
+  `checked_ok()`; `code` counts only when the new file brings code the installed folder had none of
+  (`brings_new_code()` classifies the folder's files with `mod_layout.classify()`), so updating a mod that already ran
+  code does not ask again. Without `confirmed: true` the answer is `needs_confirmation`. The release reviewer asked
+  the Tk Updates screen for the same rule.
 - **Job.** `jobs.ModUpdateJob` as job action `mod_update`; progress, `cancel_job` and the end are those of
   `mod_install`, with `targets` the one folder name. A finished update drops the mod from `Bench.updates`.
 - **Window.** A row with files gets a `.mod-update` block: the badge `⬆ Atualização disponível` (text and sign, not
