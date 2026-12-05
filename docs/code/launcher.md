@@ -1027,6 +1027,11 @@ a mod can be added while the game runs, as Add a Mod can (the game reads the mod
 Mods screen's message; `targets` and `code` say what went in. `InstallError` and `GameBananaError` are failures with a
 plain line in the log (`PLAIN_FAILURES`), not a traceback.
 
+### `ModUpdateJob`
+
+Updates from GameBanana (`launcher/ui/app.py` `App.gb_update()`): the same four steps over `launcher/mod_install.py`
+`update()`. Its `name` is the mod's folder, which the Mods screen takes out of its list of updates when it ends.
+
 ### `UpdateDownloadJob`
 
 Before the restart: download, check and stage the release, then switch `app/current.txt` to it. A checkout runs from
@@ -1471,6 +1476,26 @@ What an archive holds, from its names: the list GameBanana gives before the down
 One line says what went in (`mods: gamebanana: mod <id> file <id> (<bytes>, MD5 OK, <n> files) installed as ...;
 code: yes|no`). `variants_on()` lists the GameBanana mods two or more of whose variants are on (by `source_of()`),
 and `variants_line()` is its line: after an install, and at each Play (`launcher/play.py` `prepare()`).
+`_refuse()` and `fetch()` are the checks, download, MD5 and unpack an install and an update share.
+
+### Updates
+
+- `check_updates()`: for each mod with a `SOURCE`, its page (the same `launcher/gamebanana.py` `Client`, so the same
+  cache and one request a second), then `find_update()`, with one line for all (`mods: gamebanana: updates checked for
+  N mod(s): ... with a new file, ... current, ... no longer offered, ... could not be read`). It returns an `Update`
+  for each mod that is not current: its name, its source, the page, the file installed, the files to offer, and why.
+- `find_update()`: the installed file still listed with the same MD5 is current; with another MD5 it was replaced in
+  place (`changed`). A file no longer listed (moved to `_aArchivedFiles`, or gone) offers the one current file of the
+  same description (the variant's name on GameBanana, `new file`), else the only file, else all of them for the
+  player to choose (`choose`). A mod no longer offered (`gone`) or without files is left as it is.
+- `match_root()`: the variant in the new file: the root of the same folder name as the one installed (the last part
+  of `variant`, in any case), else the only root. None: the variants differ, and the update says to add it again.
+- `update()`: the new file is fetched, checked and unpacked as an install is; the variant's folder gets the new
+  `SOURCE`; the mod's folder is renamed into the staging folder and the new one takes its name, so the name, and with it
+  `mods_order` and `mods_disabled`, stay as they were. A rename that fails puts the old one back. What failed before
+  the swap (the download, the MD5, the unpack, the variant) leaves the mod untouched. A mod without a `SOURCE` of that
+  page is refused. One line says from which file to which (`mods: gamebanana: <name> updated from file ... to file
+  ...`).
 
 ## `launcher/mods_job.py`
 
@@ -3572,6 +3597,16 @@ install, and the mod goes in on. The install is `launcher/jobs.py` `ModInstallJo
 screen; when it ends, the Mods screen's message says what was added. `App.mod_desc()` names the GameBanana origin of a
 mod and, while two variants of one mod are on, the other one (`App.rows_mods()` reads `variants_on()` once per
 showing, `gb_twins`).
+
+### `App.gb_check_updates()`, `App.rows_mod_updates()`, `App.gb_update()`
+
+Once a session, the first time the Mods screen shows a mod added from GameBanana, `launcher/mod_install.py`
+`check_updates()` runs on a background task (`gb_checked`); its answer fills `gb_updates` and the screen is drawn
+again. The Mods screen then has an Updates row (the count, orange), each mod with an update has ` · Update` after its
+name and a line in its description, and a mod no longer offered says so. The Updates screen lists one row per file to
+offer (a mod whose variant GameBanana now gives in several files has one row for each), and the mods no longer offered
+or not read, with why. Selecting one runs `launcher/jobs.py` `ModUpdateJob`, refused while the game runs (it reads the
+mods' files). Its code is not asked about again: the mod was added with its warning.
 
 ### `App.rows_mod_remove()`, `App.mod_remove_ask()`, `App.rows_mod_remove_ask()`, `App.do_mod_remove()`
 

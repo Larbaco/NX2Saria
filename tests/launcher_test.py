@@ -6887,7 +6887,7 @@ class WindowTest(Tmp):
         r = subprocess.run([sys.executable, '-m', 'launcher', '--root', str(self.tmp / 'w'), '--selftest'],
                            cwd=ROOT, capture_output=True, text=True, timeout=180)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn('30 screens drawn', r.stdout)
+        self.assertIn('32 screens drawn', r.stdout)
 
 
 class TelemetryHiddenTest(Tmp):
@@ -7646,6 +7646,88 @@ class GameBananaTest(Tmp):
         self.refused(4001, 41, [], 'no variant was chosen')
         self.page(4002, [self.file_entry(41, data)], _bIsTrashed=True)
         self.refused(4002, 41, ['M'], 'no longer offered')
+
+    def fresh(self):
+        self.client._cache.clear()
+
+    def test_an_update_keeps_the_name_the_order_and_the_switch(self):
+        v1 = self.archive(61, [('Tunic v1/romfs/a.bin', 'v1')])
+        self.page(6001, [self.file_entry(61, v1, _sDescription='Blue')])
+        self.install(6001, 61, ['Tunic v1'])
+        (self.game / 'mods' / 'Other' / 'romfs').mkdir(parents=True)
+        (self.game / 'mods' / 'Other' / 'romfs' / 'a.bin').write_text('o')
+        gameini.put(self.game, 'mods', 'mods_order', 'Other|Blue Tunic')
+        self.mods.set_enabled(self.game, 'Blue Tunic', False)
+        self.assertEqual(self.mi.check_updates(self.ctx, self.game, self.client), [])
+        self.assertIn('mods: gamebanana: updates checked for 1 mod(s): 0 with a new file, 1 current, 0 no longer '
+                      'offered, 0 could not be read', self.lines)
+        v2 = self.archive(62, [('Tunic v2/romfs/a.bin', 'v2'), ('Tunic v2/romfs/b.bin', 'b')])
+        self.page(6001, [self.file_entry(62, v2, _sDescription='Blue', _sVersion='2.0')],
+                  _aArchivedFiles=[self.file_entry(61, v1, _sDescription='Blue')])
+        self.fresh()
+        found = self.mi.check_updates(self.ctx, self.game, self.client)
+        self.assertEqual([(u.name, [f.id for f in u.files], u.why) for u in found], [('Blue Tunic', [62], 'new file')])
+        target, code = self.mi.update(self.ctx, self.game, 'Blue Tunic', found[0].page, found[0].files[0],
+                                      hosts={'127.0.0.1'})
+        self.assertEqual((target.name, code), ('Blue Tunic', False))
+        self.assertEqual((target / 'romfs' / 'a.bin').read_text(), 'v2')
+        self.assertEqual(json.loads((target / 'nx2saria-source.json').read_text())['file'], 62)
+        self.assertEqual(gameini.get(self.game, 'MODS_ORDER'), 'Other|Blue Tunic')
+        self.assertEqual(gameini.get(self.game, 'MODS_DISABLED'), 'Blue Tunic')
+        self.assertTrue(any(ln.startswith('mods: gamebanana: Blue Tunic updated from file 61 (1.0) to file 62 (2.0)')
+                            for ln in self.lines), self.lines)
+        self.assertEqual(sorted(p.name for p in (self.game / 'mods').iterdir()), ['Blue Tunic', 'Other'])
+        self.assertFalse(list(self.game.glob('.adding-mod*')))
+
+    def test_what_an_update_check_finds(self):
+        data = self.archive(81, [('0400486024DEC000/Red/romfs/a.bin', 'r1'), ('0400486024DEC000/Green/romfs/a.bin', 'g1')])
+        self.page(8001, [self.file_entry(81, data, _sDescription='Colours')])
+        self.install(8001, 81, ['0400486024DEC000/Red', '0400486024DEC000/Green'])
+        src = self.mi.source_of(self.game / 'mods' / 'Blue Tunic - Red')
+        page = self.client.mod(8001)
+        self.assertEqual(self.mi.find_update(page, src), ([], 'current'))
+        changed = page._replace(files=[page.files[0]._replace(md5='1' * 32)])
+        self.assertEqual(self.mi.find_update(changed, src)[1], 'changed')
+        other = [page.files[0]._replace(id=82, description='Night'), page.files[0]._replace(id=83, description='Day')]
+        self.assertEqual(self.mi.find_update(page._replace(files=other), src)[1], 'choose')
+        self.assertEqual(self.mi.find_update(page._replace(gone=True), src), ([], 'gone'))
+        self.assertEqual(self.mi.find_update(page._replace(files=[]), src), ([], 'no files'))
+        new = self.archive(84, [('0400486024DEC000/Red/romfs/a.bin', 'r2'), ('0400486024DEC000/Green/romfs/a.bin', 'g2')])
+        self.page(8001, [self.file_entry(84, new, _sDescription='Colours')])
+        self.fresh()
+        found = {u.name: u for u in self.mi.check_updates(self.ctx, self.game, self.client)}
+        self.assertEqual(sorted(found), ['Blue Tunic - Green', 'Blue Tunic - Red'])
+        u = found['Blue Tunic - Green']
+        self.mi.update(self.ctx, self.game, u.name, u.page, u.files[0], hosts={'127.0.0.1'})
+        self.assertEqual((self.game / 'mods' / 'Blue Tunic - Green' / 'romfs' / 'a.bin').read_text(), 'g2')
+        self.assertEqual((self.game / 'mods' / 'Blue Tunic - Red' / 'romfs' / 'a.bin').read_text(), 'r1')
+        bad = self.archive(85, [('0400486024DEC000/Red/romfs/a.bin', 'r3')])
+        self.page(8001, [self.file_entry(85, bad, _sDescription='Colours', _sMd5Checksum='0' * 32)])
+        self.fresh()
+        u = {x.name: x for x in self.mi.check_updates(self.ctx, self.game, self.client)}['Blue Tunic - Red']
+        with self.assertRaises(self.mi.InstallError):
+            self.mi.update(self.ctx, self.game, u.name, u.page, u.files[0], hosts={'127.0.0.1'})
+        self.assertEqual((self.game / 'mods' / 'Blue Tunic - Red' / 'romfs' / 'a.bin').read_text(), 'r1')
+        odd = self.archive(86, [('Blue/romfs/a.bin', 'x'), ('Night/romfs/a.bin', 'y')])
+        self.page(8001, [self.file_entry(86, odd, _sDescription='Colours')])
+        self.fresh()
+        u = {x.name: x for x in self.mi.check_updates(self.ctx, self.game, self.client)}['Blue Tunic - Red']
+        with self.assertRaises(self.mi.InstallError) as r:
+            self.mi.update(self.ctx, self.game, u.name, u.page, u.files[0], hosts={'127.0.0.1'})
+        self.assertIn('has no variant like the one Blue Tunic - Red holds', str(r.exception))
+        (self.game / 'mods' / 'Mine' / 'romfs').mkdir(parents=True)
+        with self.assertRaises(self.mi.InstallError):
+            self.mi.update(self.ctx, self.game, 'Mine', u.page, u.files[0], hosts={'127.0.0.1'})
+        self.assertFalse(list(self.game.glob('.adding-mod*')))
+        job = jobs.ModUpdateJob(self.ctx, self.game, 'Blue Tunic - Red', u.page, u.files[0],
+                                hosts={'127.0.0.1'}).run_inline()
+        self.assertEqual(job.result, 'failed')
+        self.page(8001, [self.file_entry(84, new, _sDescription='Colours')])
+        self.fresh()
+        page = self.client.mod(8001)
+        job = jobs.ModUpdateJob(self.ctx, self.game, 'Blue Tunic - Red', page, page.files[0],
+                                hosts={'127.0.0.1'}).run_inline()
+        self.assertEqual((job.result, job.note), ('ok', 'Blue Tunic - Red is updated.'))
 
     def test_the_install_job(self):
         data = self.archive(51, [('Mod/romfs/a.bin', 'a')])

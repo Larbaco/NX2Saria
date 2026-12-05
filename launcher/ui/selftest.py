@@ -303,6 +303,21 @@ def states(app):
     def gamebanana_code():
         app.show('mod_gb_code', 2)
 
+    def gamebanana_updates():
+        from .. import gamebanana, mod_install
+        f = gamebanana.ModFile(1909184, 'better_menus_v3.zip', 2_300_000, '0' * 32, 1795909283, 'v3.0', 'Dark',
+                               ('ok', 'clean'), 'https://gamebanana.com/dl/1909184')
+        page = gamebanana.ModPage(740938, 'Better Menus', 'An Author', 'v3.0', 1795909283,
+                                  'https://gamebanana.com/mods/740938', [f], [], False, False, False)
+        src = {'site': 'gamebanana', 'mod': 740938, 'file': 1881877, 'description': 'Dark', 'version': 'v2.1'}
+        app.gb_checked = True
+        app.gb_updates = {'Better Menus': mod_install.Update('Better Menus', src, page, 1881877, [f], 'new file'),
+                          'Classic Music': mod_install.Update('Classic Music', src, None, None, [], 'gone')}
+        app.show('mods', next(i for i, r in enumerate(app.rows_mods()) if r.label == 'Updates'))
+
+    def gamebanana_update_list():
+        app.show('mod_updates', 0)
+
     def restore_game():
         s['game_dir'] = was_game
         app.show('home', 0)
@@ -336,6 +351,7 @@ def states(app):
             ('13-customize', customize), ('14-color-scheme', color_scheme), ('15-custom-picker', custom_picker),
             ('16-first-scheme', restore_scheme), ('17-mods', mods_screen), ('18-mod-order', mod_order),
             ('18a-gamebanana', gamebanana_page), ('18b-gamebanana-code', gamebanana_code),
+            ('18c-mods-updates', gamebanana_updates), ('18d-mod-updates', gamebanana_update_list),
             ('19-home-again', restore_game), ('20-consent', consent), ('21-sent-view', sent_view),
             ('22-reports', reports), ('23-comment', comment),
             ('24-crash-offer', crash_offer_screen)]

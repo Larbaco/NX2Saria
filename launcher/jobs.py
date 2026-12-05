@@ -547,6 +547,30 @@ class ModInstallJob(Job):
             ' Its code is built into the game at the next Play, which takes a few minutes.' if self.code else '')
 
 
+class ModUpdateJob(Job):
+    kind = 'mod'
+
+    def __init__(self, ctx, game_dir, name, page, file, hosts=None):
+        super().__init__(ctx, ['mod_download', 'mod_check', 'mod_unpack', 'mod_install'])
+        self.game_dir, self.name, self.page, self.file, self.hosts = game_dir, name, page, file, hosts
+        self.title = f'Updating {name}'
+        self.task = f'the update of the mod {name}'
+        self.code = False
+
+    def run(self):
+        def step(what, sid, value=None):
+            if what == 'begin':
+                self.begin(sid)
+            else:
+                self.finish(sid, value)
+        prog = lambda d, t: self.progress('mod_download', d / max(t, 1), f'{d / 1e6:.1f} of {t / 1e6:.1f} MB')  # noqa: E731
+        _target, self.code = mod_install.update(self.ctx, self.game_dir, self.name, self.page, self.file,
+                                                progress=prog, cancel=self.cancelled, step=step,
+                                                hosts=self.hosts or gamebanana.HOSTS)
+        self.note = f'{self.name} is updated.' + (
+            ' Its code is built into the game at the next Play, which takes a few minutes.' if self.code else '')
+
+
 class UpdateDownloadJob(Job):
     kind = 'update'
     claims = ('app',)
