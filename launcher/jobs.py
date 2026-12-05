@@ -724,6 +724,9 @@ class BackgroundUpdate:
         self.job = StageJob(self.ctx, release).start()
         return 'started'
 
+    def switch(self, ver):
+        updater.install_staged(self.ctx.layout, ver, log=self.ctx.log)
+
     def install(self, game_dir, release=None, why='', asked=False, running=False):
         if not self.enabled or not (asked or self.asked or self.ctx.settings.get('auto_install')):
             return ''
@@ -740,7 +743,7 @@ class BackgroundUpdate:
             return ''
         old = versions.display(self.ctx.layout.version)
         try:
-            updater.install_staged(self.ctx.layout, ver, log=self.ctx.log)
+            self.switch(ver)
         except (OSError, updater.UpdateError) as e:
             self.error = str(e)
             self.waiting = False

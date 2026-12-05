@@ -697,6 +697,48 @@ class LockTest(Base):
         self.assertIsNone(activation.read_journal(self.layout))
 
 
+class RuntimeSwapTest(Base):
+    def old_folder(self):
+        found, = self.root.glob('python.old-*')
+        return found.name
+
+    def test_a_waiting_runtime_is_swapped_in_before_the_trial_start(self):
+        self.installed(python='next')
+        self.write_journal(python='next')
+        result = self.run_wrapper('--continue-update', OLD_APP)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        old = self.old_folder()
+        self.assertEqual((self.read('python/id'), self.read(f'{old}/id')), ('new', 'old'))
+        self.assertFalse((self.root / 'python.next').exists())
+        self.assertIsNone(activation.read_journal(self.layout))
+        self.assertTrue(self.log_has(rf'wrapper: swap runtime done old={old} trial={NONCE}$'))
+
+    def test_a_failed_trial_gets_the_swapped_out_runtime_back(self):
+        self.installed(python='next', new_mode='exit 4')
+        self.write_journal(python='next')
+        self.run_wrapper()
+        self.assertEqual((self.read('python/id'), self.read('python.failed/id')), ('old', 'new'))
+        self.assertEqual(list(self.root.glob('python.old-*')), [])
+        self.assertEqual(self.read('app/current.txt'), f'{OLD_APP}\n')
+        self.assertTrue(self.log_has('wrapper: rolled back reason=exit:4 .* python=restored '))
+
+    def test_a_tk_start_after_the_swap_records_the_folder_and_confirms(self):
+        self.installed(python='next', ui='tk')
+        self.write_journal(python='next')
+        self.assertEqual(self.run_wrapper().returncode, 0)
+        old = self.old_folder()
+        self.assertEqual(self.calls()[0]['id'], 'new')
+        self.assertTrue(self.log_has(rf'wrapper: trial {NONCE} app confirmed by Tk, shell pending .* python={old} '))
+
+    def test_a_held_lock_leaves_the_runtime_waiting(self):
+        self.installed(python='next', ui='tk')
+        self.write_journal(python='next')
+        self.hold_lock()
+        self.run_wrapper()
+        self.assertEqual((self.read('python/id'), self.read('python.next/id')), ('old', 'new'))
+        self.assertTrue(self.log_has('wrapper: swap runtime skipped: lock held'))
+
+
 class RevertTest(Base):
     VARIANTS = {
         'all together': {},
@@ -722,6 +764,11 @@ class RevertTest(Base):
                     self.prepare({**change, 'state': state})
                     twin = self.top / f'twin-{name}-{state}'.replace(' ', '_')
                     shutil.copytree(self.root, twin)
+                    if state == 'applied' and change.get('python') == 'next':
+                        os.replace(twin / 'python', twin / 'python.old-1')
+                        os.replace(twin / 'python.next', twin / 'python')
+                        activation.write_atomic(twin / 'data' / 'update-trial.txt',
+                                                activation.format_journal(journal(**{**change, 'python': 'python.old-1'})))
                     done = activation.revert(Layout(root=twin, app=twin / 'app' / OLD_APP), reason)
                     self.assertTrue(done.complete)
                     self.run_wrapper()
@@ -855,8 +902,7 @@ class TkConfirmsTest(Base):
                     'app alone, shell the same': {'python': 'same', 'to_shell': OLD_SHELL},
                     'shell alone': {'from_app': NEW_APP, 'python': 'same'},
                     'a first shell': {'from_shell': '', 'from_app': NEW_APP, 'python': 'same', 'from_ui': 'tk'},
-                    'app and a first shell': {'from_shell': ''},
-                    'python waiting': {'python': 'next'}}
+                    'app and a first shell': {'from_shell': ''}}
         for name, change in variants.items():
             with self.subTest(name):
                 self.fresh(name.replace(' ', '_').replace(',', ''))
@@ -972,10 +1018,17 @@ class TkConfirmsTest(Base):
                                      rf'app={OLD_APP}->{NEW_APP} python=same$'))
         self.assertEqual(self.read('app/current.txt'), f'{NEW_APP}\n')
 
+    @unittest.skipIf(os.geteuid() == 0, 'root ignores folder permissions')
     def test_a_runtime_still_waiting_is_not_confirmed(self):
         self.installed(python='next', ui='tk')
         self.write_journal(python='next')
+        self.put('data/logs/launcher.log')
+        self.put('data/launcher.lock')
+        self.root.chmod(0o555)
+        self.addCleanup(self.root.chmod, 0o755)
+        self.tk_start()
         before = (self.root / 'data' / 'update-trial.txt').read_bytes()
+        self.assertTrue(self.log_has('wrapper: swap runtime failed: python could not move'))
         self.tk_start()
         self.assertEqual((self.root / 'data' / 'update-trial.txt').read_bytes(), before)
         self.assertTrue(self.log_has(rf'wrapper: trial {NONCE} not confirmed by Tk: python.next is waiting$'))

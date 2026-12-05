@@ -175,9 +175,16 @@ after six seconds, because it does not wait); the next Tk start confirms it. A l
 the shell alone (`revert_journal` finds `from_app` equal to `to_app` and `python=same`): `failed.txt`, `shell/current.txt`
 and nothing else, and the previous launcher starts with `--rolled-back <to_app>` as for a first shell.
 
-The wrapper does not swap `python.next` (the apply that writes `python=next` and the swap by the wrapper belong to the
-apply slice; until then a trial with `python=next` is never confirmed by Tk), and it writes pointers with a temporary
-file and `mv` without `fsync`, which `sh` cannot do.
+`swap_runtime` runs on every start, after `recover_journal` and before anything is chosen: it does the Windows stub's
+`--swap-runtime` for a `python.next` the apply from the Electron window left. It waits up to 3 s for the lock (the
+worker that applied may still be closing) and skips while it is held, or while the journal is not `applied`. The
+runtime in place becomes `python.old-<nanoseconds>` (or the free `python.old...` name the journal already has); with a
+journal that says `python=next` the name is written there first, so a revert can bring it back. It sets the trial
+nonce of this start, which `recover_journal` could not when the lock was still held. A swap that fails leaves
+`python.next` for the next start, and such a trial is not confirmed by Tk. `run_tk`'s older rollback (a Tk start that
+fails within six seconds) restores the folder the trial names instead of `python.old`.
+
+The wrapper writes pointers with a temporary file and `mv` without `fsync`, which `sh` cannot do.
 
 ## `tools/bench.py`
 

@@ -23,8 +23,9 @@ window; everything that does work runs without it (`launcher/cli.py`).
 ## `launcher/activation.py`
 
 The files that say which launcher starts (the Electron shell or the Tk window) and that undo an update whose first
-start fails. Standard library only and no `fcntl`, so it imports on Windows and Linux. Nothing but its tests calls it
-yet. The AppImage's wrapper (`tools/appimage_install.py` `WRAPPER`) does the same in `sh`, with its own tests
+start fails. Standard library only and no `fcntl`, so it imports on Windows and Linux. `launcher/updater.py`
+`install_staged()` writes the journal of an apply from the Electron window, and `launcher/worker_update.py` refuses a
+second one while a journal is there. The AppImage's wrapper (`tools/appimage_install.py` `WRAPPER`) does the same in `sh`, with its own tests
 against this module (`tests/launcher_wrapper_test.py`; the notes are on `docs/code/tools.md`), and the native stub
 (`launcher/native/nx2saria.c`) does the same in C.
 
@@ -1276,6 +1277,8 @@ nothing to switch to: there (`enabled` false) nothing is staged or installed.
   stop. `running`: the window knows the game runs (the process it started). `game_dir`: a copy started elsewhere counts
   too (`launcher/build.py` `game_running()`). It returns the version installed, or an empty string (then `waiting` says
   whether it is worth trying again). When the stub does not start, the new version runs at the launcher's next start.
+- `BackgroundUpdate.switch()`: the step of `install()` that moves the files (`launcher/updater.py` `install_staged()`).
+  `launcher/worker_update.py` `WorkerUpdate` replaces it with the journaled apply.
 
 ## `launcher/locks.py`
 
@@ -4633,6 +4636,29 @@ is staged again.
 - `STAGED` (`staged.json`), in `app/<version>`: the background staging of that release finished.
 - `STAGED_PYTHON` (`python.staged`), in `app/<version>`: the Python the release brings, until it installs.
 
+### `install_staged(..., defer_runtime=True)`, `_install_journaled()`, `runtime_moves()`
+
+The apply of the Electron window (`launcher/worker_update.py`). Tk keeps the default (`defer_runtime=False`), which
+writes no journal. The worker runs on the Python in `python/`, so the journaled apply never swaps it, on either system:
+a new runtime goes to `python.next`, and the Windows stub or the Linux start script swaps it in before the next start.
+In this order:
+
+1. The journal, `state=applying`, `from_ui=electron`, `python=next` when `runtime_moves()`, else `same`. A pending
+   journal refuses the apply before anything moves.
+2. `app/<version>/python.staged` to `python.next`.
+3. `app/previous.txt` and `app/current.txt` (`switch_to()` with `activation.write_pointer()`, which syncs).
+4. `shell/previous.txt` and `shell/current.txt`, only when the release brings another shell. A release with no shell
+   keeps `to_shell` equal to `from_shell`.
+5. The journal again, `state=applied`.
+6. `staged.json` and the empty `python.staged` go.
+
+It returns the `applied` journal. A process cut anywhere between 1 and 5 leaves `state=applying`, which the next start
+reverts (`activation.recover_at_start()`, the stub, the start script). That revert deletes `python.next`, so a release
+that brought a runtime is staged again. An error that the process survives is undone at once: the runtime goes back to
+`python.staged`, `activation.revert(..., 'apply_failed')` restores the pointers and `UpdateError` is raised, so the
+release can be applied again without a new download. `prune()` keeps the previous app and shell, which are what the
+journal reverts to.
+
 ### `_linux_runtime()`
 
 Installed Linux runtimes have the relocatable `bin/python3` entry point of python-build-standalone.
@@ -5076,12 +5102,71 @@ A frame with the most steps, lines and escaped characters stays well under the 6
 The worker builds it when a job ends in `failed` and keeps it for the `job_report` request; the window never sees the
 lines, only the text it copies.
 
+## `launcher/worker_update.py`
+
+The update of the Electron window: `WorkerUpdate` is `launcher/jobs.py` `BackgroundUpdate` with the journaled apply
+(`launcher/updater.py` `install_staged()`), the refusals of the protocol and the automatic triggers. It is on
+(`unavailable_reason()` empty) only in an installed launcher whose environment has `NX2SARIA_ENTRY`, the path of the
+stub or start script that started Electron and that starts the new version. Off, it stages and applies nothing, and
+the handshake lists no `apply_update` capability.
+
+### Protocol
+
+| Frame | Fields |
+|---|---|
+| request `hello` | optional `continue_update` (the version the update came from) and `rolled_back` (the version that did not start); the same values as the arguments `--continue-update` and `--rolled-back`, the request's winning |
+| `hello` result | `continue_update` echoed when the update job starts right after it |
+| request `apply_update` | `version`, the staged version of `inspect`'s `update_info.staged` |
+| its result | `{"status": ...}`: `applied` (with `version`, `old`, `nonce`), `waiting` (a download runs; it applies when that ends), `game_running`, `busy` (a job, a memory question or no lock), `recovery_pending` (an unresolved build marker or a pending update journal), `not_staged`, `failed`, `unavailable`. A value that is no version answers the error `invalid_request` |
+| event `update_applied` | `sequence`, `session` 0, `version`, `old`, `nonce`; the worker then releases the lock and exits 0. Sent for a requested and for an automatic apply |
+| event `update_apply_failed` | `sequence`, `session` 0, `version`, `reason` (`stage_failed` or `apply_failed`); only after a request answered `waiting`, and `stage_failed` can come while a game or a job runs |
+
+The window relaunches through `NX2SARIA_ENTRY` with `--continue-update <old>`; the worker does not relaunch anything.
+
+### Starts after a restart
+
+A start with `continue_update` or `rolled_back` waits up to `LOCK_WAIT` (20 s) for the lock, as Tk's
+`single_instance()` does, so its `hello` can take that long to answer. `rolled_back` is stored in the settings as Tk
+stores it, before the waiting update is read, and runs no job. `continue_update` alone starts `launcher/jobs.py`
+`ContinueUpdateJob` through the worker's job path: `job_started` (session 1) follows the `hello` result at once,
+possibly in the same read, `play` answers `job_running` until it ends, and a failure or a cancel reverts nothing. It is
+not started without the lock, in a checkout or over an unresolved build marker. Neither start installs anything
+automatically at startup.
+
+### Background staging
+
+After an update check the release it found is staged as Tk stages it (`BackgroundUpdate.poll()`), while no job runs.
+The window gets no progress event for it; `uninstall` answers `busy` meanwhile, and leaving the worker cancels it.
+
+### `WorkerUpdate.startup()`, `_confirmed()`
+
+The startup install waits for the stub or start script to be done with the start, since a worker that exits before the
+confirmation marker would be taken for a failed start. Confirmed means: the file `NX2SARIA_READY_FILE` names is there,
+or `shell/health.json` changed since the worker started (the Windows stub removes the marker of a start with no trial
+as soon as it sees it, and records the start there), and in both cases no `update-trial.txt` is left (a trial is
+committed after the marker). The loop wakes every 0.5 s while it waits, up to `STARTUP_LIMIT` (120 s).
+
+### `request()`, `finish_asked()`, `auto()`
+
+`block()` gives the refusals in the order `busy`, `recovery_pending`, `game_running`. A request during a download is
+remembered (`asked`): when the download ends, the game exits or the minute tick comes, `finish_asked()` applies what is
+ready if it is the version asked for or a newer one; a game that runs then keeps it waiting. `auto()` is Tk's automatic
+install: only with `auto_install`, at the confirmed start (`why=startup`, only with a built game), when the game ends
+(`game_exit`) and at the `check_updates` request with `automatic: "minute"` (`minute`). A version whose apply failed is
+not tried again by itself until the next update check.
+
+On Linux an apply that brings a runtime first writes the start script of the running version
+(`launcher/platform/linux.py` `refresh_installed_wrapper()`), which only Tk starts did before: an older script would
+not swap `python.next`.
+
 ## `launcher/worker.py`
 
 `main()` accepts newline-delimited UTF-8 JSON over pipes. It checks the exact integer protocol version
 and the selected installation before opening the lock or constructing `Context`. The handshake returns the
 active version, capabilities, lock state and whether a complete update is waiting. The worker checks the
-installed app again under the lock and uses its Python tools. It detects staged updates without modifying them.
+installed app again under the lock and uses its Python tools, so a window left from before an apply gets
+`runtime_incompatible`. It modifies staged updates only through `launcher/worker_update.py`, which is off without
+`NX2SARIA_ENTRY`.
 Busy, incompatible and bad requests return error codes without exception details.
 
 The reader accepts integers and strings as request IDs and caps each frame at 64 KiB. It queues requests for

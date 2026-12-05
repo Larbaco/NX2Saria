@@ -17,7 +17,7 @@ from .build import game_log_path, game_log_paths
 from .context import Context, shorten_always
 from .inspect_installation import inspect_installation
 from .paths import Layout, install_folder
-from . import worker_gamebanana, worker_preferences
+from . import worker_gamebanana, worker_preferences, worker_update
 from .worker_reports import QUESTION_ANSWERS, Reports, installed_crash_offer, preview_frame
 
 PROTOCOL = 1
@@ -301,6 +301,36 @@ def drop_old_runtimes(ctx, lock_state):
     kept = sum(os.path.lexists(old) for old in found)
     ctx.log(f'worker: old runtimes found={len(found)} removed={len(found) - kept} kept={kept}'
             + (f' reason={reason}' if reason else ''))
+
+
+def record_rollback(ctx, version):
+    ctx.log(f'worker: the launcher program went back from {version} to {ctx.version}')
+    ctx.settings['rolled_back'] = versions.display(version)
+    try:
+        ctx.settings.save()
+    except OSError:
+        ctx.log('worker: the rolled back version could not be saved')
+
+
+def continue_job(ctx, lock_state, counts, old):
+    recovery, reason = None, ''
+    try:
+        if lock_state != 'held':
+            reason = 'busy'
+        elif ctx.layout.dev:
+            reason = 'development'
+        else:
+            recovery = inspect_recovery(ctx, counts, None)
+            if build_recovery.blocked(ctx.layout):
+                reason = 'recovery_pending'
+        if not reason:
+            game = ctx.settings.get('game_dir')
+            return recovery, jobs.ContinueUpdateJob(ctx, game if build.installed(game) else '', old,
+                                                    ctx.settings.get('dump'))
+    except (OSError, ValueError, RuntimeError, TypeError, AttributeError) as e:
+        reason = type(e).__name__
+    ctx.log(f'worker: update continue from={old} not started: {reason}')
+    return recovery, None
 
 
 def installation_view(ctx, recovery, counts):
@@ -824,6 +854,8 @@ def main(argv=None):
     parser.add_argument('--root', required=True)
     parser.add_argument('--parent-pid', type=int)
     parser.add_argument('--app-version')
+    parser.add_argument('--continue-update')
+    parser.add_argument('--rolled-back')
     args = parser.parse_args(argv)
     try:
         request = read_request()
@@ -861,14 +893,19 @@ def main(argv=None):
         if not parent:
             error(request['id'], 'invalid_parent')
             return 1
+    start, ignored = worker_update.start_arguments(request, args)
+    relaunched = bool(ignored) or any(start.values())
+    asked_lock = time.monotonic()
     try:
-        held = locks.FileLock(layout.instance_lock, 'the launcher worker', where=layout.root)
+        held = locks.FileLock(layout.instance_lock, 'the launcher worker',
+                              wait=worker_update.LOCK_WAIT if relaunched else 0.0, where=layout.root)
     except locks.Busy:
         if parent:
             parent.close()
         error(request['id'], 'busy')
         return 1
-    ctx = reports = run = steam_work = appearance_work = gamebanana_bench = None
+    lock_ms = int((time.monotonic() - asked_lock) * 1000)
+    ctx = reports = run = steam_work = appearance_work = gamebanana_bench = update = None
     try:
         if args.app_version:
             try:
@@ -883,6 +920,8 @@ def main(argv=None):
                 return 1
         try:
             ctx = Context(layout, electron_worker=True)
+            if start['rolled_back'] and held.key is not None:
+                record_rollback(ctx, start['rolled_back'])
             waiting = bool(updater.staged(layout, channel=ctx.settings.get('channel', 'stable'),
                                           skip=ctx.settings.get('rolled_back', '')))
         except Exception:
@@ -894,6 +933,13 @@ def main(argv=None):
         ctx.log(f'worker: started version={ctx.version} protocol={PROTOCOL} lock={lock_state} update_waiting={waiting}')
         ctx.log(f'worker: runtime={sys.executable} python={sys.version.split()[0]} app={layout.app}')
         apply_hello_versions(ctx, hello_versions(request), lock_state)
+        if relaunched:
+            ctx.log(f'worker: restart continue_update={start["continue_update"] or "none"} '
+                    f'rolled_back={start["rolled_back"] or "none"} lock_wait_ms={lock_ms}'
+                    + (f' ignored={",".join(ignored)}' if ignored else ''))
+        apply_off = worker_update.unavailable_reason(layout)
+        ctx.log('update: apply from Electron ' + (f'off ({apply_off})' if apply_off else
+                f'on auto_install={"on" if ctx.settings.get("auto_install") else "off"}'))
         ctx.rolled_back_notice = rolled_back_view(ctx)
         capabilities = ['inspect', 'play', 'install', 'rebuild', 'recovery', 'check_updates',
                         'saves', 'mods', 'gamebanana', 'mod_updates', 'settings', 'reports', 'steam', 'language', 'uninstall', 'job_report']
@@ -904,13 +950,21 @@ def main(argv=None):
             ctx.log('worker: appearance unavailable')
         else:
             capabilities.append('appearance')
+        if not apply_off:
+            capabilities.append(worker_update.CAPABILITY)
         try:
             drop_old_runtimes(ctx, lock_state)
         except OSError:
             ctx.log('worker: old runtimes cleanup failed')
-        emit({'id': request['id'], 'result': {'protocol': PROTOCOL, 'version': ctx.version, 'lock': lock_state,
-                                              'capabilities': capabilities, 'update_waiting': waiting}})
         counts = {}
+        recovery = continuing = None
+        if start['continue_update'] and not start['rolled_back']:
+            recovery, continuing = continue_job(ctx, lock_state, counts, start['continue_update'])
+        hello = {'protocol': PROTOCOL, 'version': ctx.version, 'lock': lock_state, 'capabilities': capabilities,
+                 'update_waiting': waiting}
+        if continuing:
+            hello['continue_update'] = start['continue_update']
+        emit({'id': request['id'], 'result': hello})
         reports = Reports(ctx) if lock_state == 'held' else None
         requests = queue.Queue(maxsize=64)
         input_closed = threading.Event()
@@ -932,7 +986,6 @@ def main(argv=None):
         sequence = 0
         disconnected = False
         shutdown_status = 0
-        recovery = None
         recovery_poll = None
         stopping = None
         check = None
@@ -946,7 +999,39 @@ def main(argv=None):
         appearance_source = None
         appearance_bytes = {}
         gamebanana_bench = worker_gamebanana.Bench(ctx)
+        update = worker_update.WorkerUpdate(ctx)
+        if not relaunched:
+            update.expect_start()
+
+        def apply_state():
+            return {'game': ctx.settings.get('game_dir'), 'running': run is not None,
+                    'busy': job is not None or pending is not None, 'locked': lock_state == 'held'}
+
+        def trigger_apply(why):
+            nonlocal sequence
+            if why != 'minute':
+                update.refused = None
+            reason = update.trigger(why, **apply_state())
+            if reason:
+                sequence += 1
+                emit({'event': 'update_apply_failed', 'sequence': sequence, 'session': 0, 'version': update.wanted,
+                      'reason': reason})
+
+        if continuing:
+            job, job_action = continuing, 'update'
+            winsys.keep_awake(True, ctx.log)
+            job.start()
+            session += 1
+            action_log(ctx, counts, 'update', f'continue from={start["continue_update"]} to={ctx.version} started')
+            sequence += 1
+            emit({'event': 'job_started', 'sequence': sequence, 'session': session})
         while True:
+            if update.applied:
+                sequence += 1
+                emit({'event': 'update_applied', 'sequence': sequence, 'session': 0, **update.applied})
+                ctx.log('worker: exit after the update was applied')
+                settle_network(ctx, [check and check.thread, gamebanana_bench.thread])
+                return 0
             if steam_work and steam_work.done():
                 steam_result = steam_work.result()
                 steam_work = None
@@ -964,12 +1049,23 @@ def main(argv=None):
                     settle_network(ctx, [check and check.thread, gamebanana_bench.thread])
                     return 0
             if check and check.finished is not None and not disconnected:
-                update = checked_update(ctx, check, counts, check_channel)
+                checked = checked_update(ctx, check, counts, check_channel)
+                if checked['status'] in ('available', 'up_to_date', 'no_release'):
+                    update.release = check.release
+                    update.checked()
                 check = None
-                last_check = (update, time.monotonic(), check_channel)
+                last_check = (checked, time.monotonic(), check_channel)
                 sequence += 1
-                emit({'event': 'update_checked', 'sequence': sequence, 'session': 0, 'update': update,
+                emit({'event': 'update_checked', 'sequence': sequence, 'session': 0, 'update': checked,
                       'channel': check_channel})
+            if update.enabled and not disconnected and not input_closed.is_set():
+                update.startup(**apply_state())
+                staged = update.poll(update.release, busy=lock_state != 'held' or job is not None
+                                     or build_recovery.blocked(layout))
+                if staged in ('staged', 'failed') and update.asked:
+                    trigger_apply('stage')
+                if update.applied:
+                    continue
             if recovery_poll is not None and time.monotonic() >= recovery_poll and not disconnected:
                 previous = recovery
                 recovery = inspect_recovery(ctx, counts, recovery)
@@ -1109,6 +1205,10 @@ def main(argv=None):
                       'update_waiting': waiting, 'code': code, 'alarm': end.alarm, 'message': end.message})
                 if _output_disconnected:
                     continue
+                if not input_closed.is_set():
+                    trigger_apply('game_exit')
+                if update.applied:
+                    continue
             elif run and window_log and not disconnected and window_log.focused():
                 window_log = None
                 ctx.log('worker: game window focused')
@@ -1117,7 +1217,8 @@ def main(argv=None):
             try:
                 report_active = reports and (reports.busy or reports.deadline is not None)
                 timeout = (0.2 if parent and not disconnected or report_active else
-                           0.5 if recovery_poll is not None or check else 1 if run or job else None)
+                           0.5 if recovery_poll is not None or check or update.active() else
+                           1 if run or job else None)
                 kind, request = requests.get(timeout=timeout)
             except queue.Empty:
                 if disconnected or not parent or not parent.exited():
@@ -1731,7 +1832,7 @@ def main(argv=None):
                     error(request['id'], 'invalid_uninstall_request')
                     continue
                 game = ctx.settings['game_dir']
-                if (lock_state != 'held' or run or job or pending or check or steam_work
+                if (lock_state != 'held' or run or job or pending or check or steam_work or update.staging()
                         or (appearance_work and not appearance_work.done()) or (reports and reports.busy) or build_recovery.blocked(layout)
                         or (game and saves.game_running(game))):
                     status = 'busy'
@@ -1923,6 +2024,16 @@ def main(argv=None):
                     check = jobs.CheckJob(ctx).start()
                     status = 'checking'
                 emit({'id': request['id'], 'result': {'status': status, **extra}})
+                if automatic == 'minute':
+                    trigger_apply('minute')
+            elif request.get('method') == 'apply_update':
+                version = worker_update.version_argument(request.get('version'))
+                if not version:
+                    error(request['id'], 'invalid_request')
+                    continue
+                status = update.request(version, **apply_state())
+                action_log(ctx, counts, 'apply_update', f'version={version} status={status}')
+                emit({'id': request['id'], 'result': {'status': status, **(update.applied or {})}})
             elif request.get('method') == 'recover_build':
                 action = request.get('action')
                 if lock_state != 'held' or run or job or pending or action not in ('wait', 'stop', 'confirm'):
@@ -1981,6 +2092,10 @@ def main(argv=None):
                 action_log(ctx, counts, 'unknown', 'method')
                 error(request['id'], 'unknown_method')
     finally:
+        if update:
+            stage = update.stop()
+            if stage:
+                settle_network(ctx, [stage])
         if gamebanana_bench and gamebanana_bench.check_thread:
             gamebanana_bench.stop.set()
             settle_network(ctx, [gamebanana_bench.check_thread])

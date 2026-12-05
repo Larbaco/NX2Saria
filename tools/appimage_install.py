@@ -217,6 +217,49 @@ recover_journal() {
   fi
 }
 
+swap_runtime() {
+  [ -d "$ROOT/python.next" ] || return 0
+  if ! wait_lock_free; then
+    say "wrapper: swap runtime skipped: lock held"
+    return 0
+  fi
+  swap_trial=
+  recorded=
+  if [ -e "$TRIAL" ]; then
+    if ! journal_check || [ "$J_STATE" != applied ]; then
+      say "wrapper: swap runtime skipped: update-trial.txt is not applied"
+      return 0
+    fi
+    swap_trial=$J_NONCE
+    TRIAL_NONCE=$J_NONCE
+    case "$J_PYTHON" in python.old*) if [ ! -e "$ROOT/$J_PYTHON" ]; then recorded=$J_PYTHON; fi ;; esac
+  fi
+  old=$recorded
+  [ -n "$old" ] || old="python.old-$(date +%s%N)"
+  moving=0
+  if [ -d "$ROOT/python" ]; then
+    moving=1
+    if [ -n "$swap_trial" ] && [ "$J_PYTHON" = next ]; then
+      if ! { sed "s/^python=.*/python=$old/" "$TRIAL" > "$TRIAL.tmp" && mv "$TRIAL.tmp" "$TRIAL"; }; then
+        say "wrapper: swap runtime skipped: $old could not be recorded in update-trial.txt"
+        return 0
+      fi
+    fi
+    if ! mv "$ROOT/python" "$ROOT/$old"; then
+      say "wrapper: swap runtime failed: python could not move"
+      return 0
+    fi
+  else
+    old=none
+  fi
+  if ! mv "$ROOT/python.next" "$ROOT/python"; then
+    if [ "$moving" -eq 1 ]; then mv "$ROOT/$old" "$ROOT/python"; fi
+    say "wrapper: swap runtime failed: python.next could not move"
+    return 0
+  fi
+  say "wrapper: swap runtime done old=$old trial=${swap_trial:-none}"
+}
+
 commit_trial() {
   if journal_check && [ "$J_STATE" = applied ] && [ "$J_NONCE" = "$1" ]; then
     rm -f "$TRIAL"
@@ -357,6 +400,10 @@ log_start() {
 }
 
 run_tk() {
+  kept_python=python.old
+  if [ -n "$TRIAL_NONCE" ] && journal_check && [ "$J_NONCE" = "$TRIAL_NONCE" ]; then
+    case "$J_PYTHON" in python.old-*) kept_python=$J_PYTHON ;; esac
+  fi
   started=$(date +%s%N)
   "$ROOT/python/bin/python3" -I "$ROOT/app/$VERSION/launcher/start.pyw" "$@"
   status=$?
@@ -367,7 +414,7 @@ run_tk() {
       mkdir -p "$ROOT/data/logs"
       printf "%s wrapper: %s exited %s; back to %s\n" "$(date +%H:%M:%S)" "$VERSION" "$status" "$PREVIOUS" >> "$ROOT/data/logs/launcher.log"
       if printf "%s\n" "$PREVIOUS" > "$ROOT/app/current.txt.tmp" && mv "$ROOT/app/current.txt.tmp" "$ROOT/app/current.txt"; then
-        if [ -d "$ROOT/python.old" ]; then rm -rf "$ROOT/python.failed"; mv "$ROOT/python" "$ROOT/python.failed" && mv "$ROOT/python.old" "$ROOT/python"; fi
+        if [ -d "$ROOT/$kept_python" ]; then rm -rf "$ROOT/python.failed"; mv "$ROOT/python" "$ROOT/python.failed" && mv "$ROOT/$kept_python" "$ROOT/python"; fi
         "$ROOT/python/bin/python3" -I "$ROOT/app/$PREVIOUS/launcher/start.pyw" "$@" --rolled-back "$VERSION"
         status=$?
       fi
@@ -550,6 +597,7 @@ start_rolled() {
 
 VERSION=$(cat "$ROOT/app/current.txt") || exit 1
 recover_journal
+swap_runtime
 if [ -n "$ROLLED_BACK" ]; then
   start_rolled "$ROLLED_BACK" "$@"
 fi

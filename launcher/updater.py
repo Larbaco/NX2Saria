@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import os
 import re
@@ -465,10 +466,62 @@ def staged(layout, channel='stable', skip=''):
     return best
 
 
-def install_staged(layout, ver, log=None):
+def runtime_moves(layout, info):
+    return bool(info.get('runtime')) and info['runtime'] != runtime_id(layout)
+
+
+def _install_journaled(layout, ver, info, log):
+    old = current(layout)
+    from_shell = activation.current_shell(layout)
+    to_shell = info['shell']['id'] if info.get('shell') else from_shell
+    py = layout.apps / ver / STAGED_PYTHON
+    nxt = layout.root / 'python.next'
+    moved = runtime_moves(layout, info)
+    if moved and not py.is_dir():
+        raise UpdateError(f'app/{ver} has no staged runtime left to move')
+    journal = activation.Journal(state='applying', from_app=old, to_app=ver, from_shell=from_shell, to_shell=to_shell,
+                                 python='next' if moved else 'same', nonce=activation.new_nonce(), from_ui='electron')
+    try:
+        activation.begin_trial(layout, journal, log)
+    except (OSError, activation.JournalError) as e:
+        raise UpdateError(f'the update trial could not be written: {e}') from e
+    try:
+        if moved:
+            shutil.rmtree(nxt, ignore_errors=True)
+            os.replace(py, nxt)
+        switch_to(layout, ver, write=activation.write_pointer)
+        if to_shell != from_shell:
+            if from_shell:
+                activation.write_pointer(activation.shell_previous_file(layout), from_shell)
+            else:
+                activation.shell_previous_file(layout).unlink(missing_ok=True)
+            activation.write_pointer(activation.shell_current_file(layout), to_shell)
+        journal = dataclasses.replace(journal, state='applied')
+        activation.write_journal(layout, journal, log)
+    except (OSError, UpdateError, activation.JournalError) as e:
+        try:
+            if moved and nxt.is_dir() and not py.exists():
+                os.replace(nxt, py)
+            activation.revert(layout, 'apply_failed', log)
+        except (OSError, activation.JournalError) as again:
+            if log:
+                log(f'update: apply {ver} could not be undone, the journal is left for the next start: {again}')
+        raise UpdateError(f'{ver} could not be applied: {e}') from e
+    try:
+        shutil.rmtree(py, ignore_errors=True)
+        (layout.apps / ver / STAGED).unlink(missing_ok=True)
+    except OSError as e:
+        if log:
+            log(f'update: applied {ver} but its staged marker stayed: {e}')
+    return journal
+
+
+def install_staged(layout, ver, log=None, defer_runtime=False):
     m = staged_info(layout, ver)
     if not m:
         raise UpdateError(f'app/{ver} is not a complete staged release')
+    if defer_runtime:
+        return _install_journaled(layout, ver, m, log)
     py = layout.apps / ver / STAGED_PYTHON
     nxt = layout.root / 'python.next'
     moved = bool(m.get('runtime')) and m['runtime'] != runtime_id(layout)
@@ -504,13 +557,13 @@ def install_staged(layout, ver, log=None):
     (layout.apps / ver / STAGED).unlink(missing_ok=True)
 
 
-def switch_to(layout, ver):
+def switch_to(layout, ver, write=write_text):
     if not (layout.apps / ver / 'launcher' / 'start.pyw').is_file():
         raise UpdateError(f'app/{ver} is not a complete release')
     now = current(layout)
     if now != ver:
-        write_text(layout.apps / 'previous.txt', now)
-    write_text(layout.apps / 'current.txt', ver)
+        write(layout.apps / 'previous.txt', now)
+    write(layout.apps / 'current.txt', ver)
 
 
 def rollback(layout):

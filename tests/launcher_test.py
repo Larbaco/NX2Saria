@@ -2146,6 +2146,165 @@ def bfotf(otf, key=0x1234ABCD):
                                                                              *(w ^ key for w in words))
 
 
+class Crash(BaseException):
+    pass
+
+
+class JournaledApplyTest(Tmp):
+    OLD_SHELL = '0123456789abcdef'
+    publish = ShellStageTest.publish
+
+    def setUp(self):
+        super().setUp()
+        self.srv = Server(self.tmp)
+        self.addCleanup(self.srv.close)
+        for name, value in (('running_platform', lambda: 'win32'), ('running_arch', lambda: 'x64')):
+            patch = mock.patch.object(feed, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.on = 'win32'
+        self.lines = []
+        updater._logged.clear()
+
+    def staged_install(self, name='a', runtime=True, old_shell=OLD_SHELL, with_shell=True):
+        from launcher import activation
+
+        root = self.tmp / name
+        app = root / 'app' / '0.4.0'
+        (app / 'launcher').mkdir(parents=True)
+        (app / 'launcher' / 'start.pyw').write_text('')
+        (app / 'VERSION').write_text('0.4.0\n')
+        (root / 'app' / 'current.txt').write_text('0.4.0\n')
+        (root / 'python').mkdir()
+        (root / 'python' / 'runtime-id.txt').write_text('py-1\n')
+        self.layout = Layout(root=root, app=app).ensure()
+        if old_shell:
+            folder = self.layout.shell / old_shell
+            folder.mkdir(parents=True)
+            (folder / 'shell.json').write_text('{}')
+            (folder / 'interface.txt').write_text('1\n')
+            activation.write_pointer(activation.shell_current_file(self.layout), old_shell)
+        shutil.rmtree(self.tmp / 'app-0.5.0', ignore_errors=True)
+        self.publish('0.5.0', with_shell=with_shell)
+        manifest = json.loads((self.tmp / 'm-0.5.0.json').read_text())
+        if runtime:
+            archive = self.tmp / 'NX2Saria-runtime-py-2.zip'
+            with zipfile.ZipFile(archive, 'w') as z:
+                z.writestr('python.exe', 'MZ')
+                z.writestr('runtime-id.txt', 'py-2\n')
+            manifest['runtime'] = {'id': 'py-2', 'name': archive.name, 'size': archive.stat().st_size,
+                                   'sha256': sha(archive.read_bytes())}
+        (self.tmp / 'm-0.5.0.json').write_text(json.dumps(manifest))
+        self.release = feed.latest({'type': 'url', 'url': self.srv.url + 'm-0.5.0.json'})
+        updater.stage(self.layout, self.release)
+        self.new_shell = self.release.shell()['id'] if with_shell else old_shell
+        return self.layout
+
+    def apply(self):
+        return updater.install_staged(self.layout, '0.5.0', log=self.lines.append, defer_runtime=True)
+
+    def pointers(self):
+        from launcher import activation
+
+        return (updater.current(self.layout), activation.current_shell(self.layout),
+                updater.runtime_id(self.layout), (self.layout.root / 'python.next').exists())
+
+    def test_the_apply_journals_moves_the_runtime_aside_and_switches_app_and_shell(self):
+        from launcher import activation
+
+        self.staged_install()
+        journal = self.apply()
+        self.assertEqual(journal, activation.read_journal(self.layout))
+        self.assertEqual((journal.state, journal.from_app, journal.to_app, journal.from_shell, journal.to_shell,
+                          journal.python, journal.from_ui),
+                         ('applied', '0.4.0', '0.5.0', self.OLD_SHELL, self.new_shell, 'next', 'electron'))
+        self.assertRegex(journal.nonce, r'^[0-9a-f]{32}$')
+        self.assertEqual(self.pointers(), ('0.5.0', self.new_shell, 'py-1', True))
+        self.assertEqual(updater.previous(self.layout), '0.4.0')
+        self.assertEqual(updater.shell_previous(self.layout), self.OLD_SHELL)
+        self.assertEqual(updater.read_text(self.layout.root / 'python.next' / 'runtime-id.txt'), 'py-2')
+        folder = self.layout.apps / '0.5.0'
+        self.assertFalse((folder / updater.STAGED).exists())
+        self.assertFalse((folder / updater.STAGED_PYTHON).exists())
+        with self.assertRaises(updater.UpdateError):
+            self.apply()
+        self.assertEqual(activation.read_journal(self.layout), journal)
+
+    def test_an_app_only_apply_and_a_first_shell(self):
+        from launcher import activation
+
+        self.staged_install(runtime=False, with_shell=False)
+        journal = self.apply()
+        self.assertEqual((journal.from_shell, journal.to_shell, journal.python),
+                         (self.OLD_SHELL, self.OLD_SHELL, 'same'))
+        self.assertEqual(self.pointers(), ('0.5.0', self.OLD_SHELL, 'py-1', False))
+        self.assertEqual(updater.shell_previous(self.layout), '')
+        self.staged_install('b', old_shell='')
+        journal = self.apply()
+        self.assertEqual((journal.from_shell, journal.to_shell), ('', self.new_shell))
+        activation.revert(self.layout, 'exit:1')
+        self.assertEqual(self.pointers(), ('0.4.0', '', 'py-1', False))
+
+    def test_a_pending_trial_refuses_the_apply_and_keeps_the_staged_release(self):
+        from launcher import activation
+
+        self.staged_install()
+        pending = activation.Journal('applied', '0.3.0', '0.4.0', '', '', 'same', 'b' * 32, 'electron')
+        activation.write_journal(self.layout, pending)
+        with self.assertRaisesRegex(updater.UpdateError, 'pending'):
+            self.apply()
+        self.assertEqual(activation.read_journal(self.layout), pending)
+        self.assertEqual(self.pointers(), ('0.4.0', self.OLD_SHELL, 'py-1', False))
+        self.assertIsNotNone(updater.staged_info(self.layout, '0.5.0'))
+
+    def test_an_error_during_the_apply_is_undone_and_it_can_be_applied_again(self):
+        from launcher import activation
+
+        self.staged_install()
+        with mock.patch.object(updater, 'switch_to', side_effect=OSError('disk')):
+            with self.assertRaisesRegex(updater.UpdateError, 'could not be applied'):
+                self.apply()
+        self.assertIsNone(activation.read_journal(self.layout))
+        self.assertEqual(self.pointers(), ('0.4.0', self.OLD_SHELL, 'py-1', False))
+        self.assertIsNotNone(updater.staged_info(self.layout, '0.5.0'))
+        self.assertEqual(self.apply().state, 'applied')
+
+    def test_a_cut_at_any_step_of_the_apply_is_undone_by_the_next_start(self):
+        from launcher import activation
+
+        real = os.replace
+        states, number = set(), 0
+        while True:
+            number += 1
+            self.staged_install(f'cut{number}')
+            calls = []
+
+            def replace(src, dst, *rest):
+                calls.append(dst)
+                if len(calls) == number:
+                    raise Crash()
+                return real(src, dst, *rest)
+
+            try:
+                with mock.patch.object(os, 'replace', replace):
+                    self.apply()
+            except Crash:
+                pass
+            else:
+                break
+            with self.subTest(cut=number, at=Path(calls[-1]).name):
+                found = activation.read_journal(self.layout)
+                states.add(found.state if found else 'none')
+                action, _ = activation.recover_at_start(self.layout)
+                self.assertIn(action, ('none', 'reverted'))
+                self.assertIsNone(activation.read_journal(self.layout))
+                self.assertEqual(self.pointers(), ('0.4.0', self.OLD_SHELL, 'py-1', False))
+                updater.stage(self.layout, self.release)
+                self.assertEqual(self.apply().state, 'applied')
+        self.assertGreaterEqual(number, 7)
+        self.assertEqual(states, {'none', 'applying'})
+
+
 @unittest.skipUnless(ZSTD, 'needs compression.zstd (Python 3.14)')
 class FontTest(Tmp):
     FONT = Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')

@@ -1042,7 +1042,7 @@ host permissions. A working desktop launch does not complete either Steam scenar
 
 ## Applying updates from Electron (approved design)
 
-Approved by the release reviewer; none of it is implemented yet. It takes decisions (a) to (d) under Decisions as
+Approved by the release reviewer; the slices below say what is implemented. It takes decisions (a) to (d) under Decisions as
 premises, and Steam `--play` stays in Python. Where it differs from Provisioning and handover design above, this
 section holds. Names of new functions, files and flags below are planned.
 
@@ -1134,9 +1134,8 @@ journal alone and starts as an ordinary start. This check is required in slices 
 
 Open gaps the release reviewer listed, not closed by the Tk confirmation:
 
-- The Linux wrapper does not swap `python.next`, which an apply that writes `python=next` needs (the stub does it with
-  `--swap-runtime` and at each start). Until the wrapper does, a trial with `python=next` stays unconfirmed by Tk and
-  an Electron start would run the new app on the old runtime.
+- The Linux wrapper swaps `python.next` (`swap_runtime`) as the stub does with `--swap-runtime` and at each start.
+  A trial whose swap failed stays unconfirmed by Tk until a later start swaps it.
 - `sh` cannot `fsync`: the wrapper writes the pointers, the journal and `failed.txt` with a temporary file and `mv`
   only, so a power cut can lose the last write that `launcher/activation.py` `write_atomic()` and the stub's
   `write_atomic()` (`FlushFileBuffers`, `MOVEFILE_WRITE_THROUGH`) would have kept. The journal's `applying` and
@@ -1256,7 +1255,7 @@ Slices 1 to 4 come first, one at a time for review; 5 onwards later.
 4. Pure Python module for disk layout, `launcher-ui.json`, journal and revert, with interruption tests.
 5. Linux wrapper: selection, marker, revert. Done in `tools/appimage_install.py` `WRAPPER`, tested with fake processes in
    `tests/launcher_wrapper_test.py`; it reads the Electron code from `app/<version>/electron/` (slice 7 puts it there)
-   and does not swap `python.next` (slice 8 writes it).
+   and swaps a `python.next` the apply of slice 8 left (`swap_runtime`).
 6. Windows stub: selection, marker, `--swap-runtime`, `--stub-info`, logging.
 7. Electron: confirmation, app-sourced runtime paths and bootstrap, startup flags.
    Done in `launcher-electron/src/ready-marker.ts` (the marker, written after the handshake and a ready window, `busy`
@@ -1267,7 +1266,10 @@ Slices 1 to 4 come first, one at a time for review; 5 onwards later.
    in `hello` and applies `--rolled-back`; running the `ContinueUpdateJob` is slice 8. Putting the compiled Electron files
    and `shell-entry/` into the app ZIP and the shell is slice 10 (`tools/make_shell.py` does not add `resources/app` yet).
    Both the Linux start script and the Windows program read `busy` content as "up, nothing committed".
-8. Worker apply, `update_applied`, automatic install; Electron relaunch.
+8. Worker apply, `update_applied`, automatic install; Electron relaunch. Worker part done
+   (`launcher/worker_update.py`, `launcher/updater.py` `install_staged(defer_runtime=True)`, background staging in the
+   worker, `hello` fields `continue_update`/`rolled_back`, the start script's runtime swap), tested with synthetic
+   installs and a loopback feed. The Electron relaunch through `NX2SARIA_ENTRY` is a separate change.
 9. Updates card, states, four-language messages, UI test.
 10. Provisioning: Setup with shell, AppImage, stub bridge, Tk-to-Electron migration in a scenario install.
 

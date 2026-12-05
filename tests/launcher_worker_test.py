@@ -4752,6 +4752,401 @@ class WorkerTest(unittest.TestCase):
         successor = self.run_worker({'id': 2, 'method': 'hello', 'protocol': 1})
         self.assertEqual(json.loads(successor.stdout)['result']['lock'], 'held')
 
+    def apply_install(self, **settings):
+        app = self.root / 'app' / '0.0.1'
+        (app / 'tools').mkdir(parents=True, exist_ok=True)
+        (app / 'tools' / 'make_game.py').touch()
+        (app / 'launcher').mkdir(exist_ok=True)
+        (app / 'launcher' / 'start.pyw').write_text('synthetic')
+        (app / 'VERSION').write_text('0.0.1')
+        self.update_state_fixture(**{'auto_check': False, 'auto_install': False, **settings})
+
+    def stage_release(self, version='999.0.0', shell=None):
+        staged = self.root / 'app' / version
+        (staged / 'launcher').mkdir(parents=True)
+        (staged / 'launcher' / 'start.pyw').write_text('synthetic')
+        (staged / 'VERSION').write_text(version)
+        (staged / 'staged.json').write_text(json.dumps({'version': version, 'runtime': '', 'shell': shell}))
+
+    def apply_worker(self, *args, installed=True, entry=True, env=None, patches='', url='http://127.0.0.1:9/m.json',
+                     hello=None):
+        script = ("import runpy,sys,time,subprocess\n"
+                  "from pathlib import Path\n"
+                  "from unittest import mock\n"
+                  "from launcher import build,commit,feed,jobs,mods,saves,winsys\n"
+                  "root,url,*rest=sys.argv[1:]\n"
+                  "feed.load=lambda *args,**kwargs: {'type':'url','url':url}\n"
+                  "winsys.keep_awake=lambda *args: None\n"
+                  + patches +
+                  "sys.argv=['launcher.worker','--root',root,*rest]\n"
+                  "runpy.run_module('launcher.worker',run_name='__main__')\n")
+        environment = {k: v for k, v in os.environ.items() if k not in ('NX2SARIA_ENTRY', 'NX2SARIA_READY_FILE')}
+        if entry:
+            environment['NX2SARIA_ENTRY'] = str(self.root / 'synthetic-entry')
+        environment.update(env or {})
+        command = [sys.executable, '-c', script, str(self.root), url, *args]
+        if installed:
+            command += ['--app-version', '0.0.1']
+        process = subprocess.Popen(command, cwd=ROOT, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, text=True)
+        self.addCleanup(self.stop_worker, process)
+        frames, events = queue.Queue(), []
+        threading.Thread(target=lambda: [frames.put(json.loads(line)) for line in process.stdout], daemon=True).start()
+        number = [0]
+
+        def request(method, **fields):
+            number[0] += 1
+            process.stdin.write(json.dumps({'id': number[0], 'method': method, **fields}) + '\n')
+            process.stdin.flush()
+            while True:
+                frame = frames.get(timeout=15)
+                if frame.get('id') == number[0]:
+                    return frame.get('result', frame)
+                events.append(frame)
+
+        def event(name):
+            while True:
+                for index, frame in enumerate(events):
+                    if frame['event'] == name:
+                        return events.pop(index)
+                events.append(frames.get(timeout=15))
+
+        process.request, process.event, process.events = request, event, events
+        process.hello = request('hello', protocol=1, **(hello or {}))
+        return process
+
+    def finish_worker(self, process):
+        process.stdin.close()
+        self.assertEqual(process.wait(timeout=15), 0)
+
+    def journal_of(self):
+        from launcher import activation
+        from launcher.paths import Layout
+
+        return activation.read_journal(Layout(root=self.root, app=self.root / 'app' / '0.0.1'))
+
+    def current_app(self):
+        return (self.root / 'app' / 'current.txt').read_text().strip()
+
+    def test_apply_is_offered_only_with_the_entry_in_an_installed_launcher(self):
+        self.apply_install()
+        self.stage_release()
+        for installed, entry, reason in ((True, False, 'no NX2SARIA_ENTRY'), (False, True, 'development')):
+            with self.subTest(reason=reason):
+                worker = self.apply_worker(installed=installed, entry=entry)
+                self.assertNotIn('apply_update', worker.hello['capabilities'])
+                self.assertEqual(worker.request('apply_update', version='999.0.0'), {'status': 'unavailable'})
+                self.finish_worker(worker)
+                self.assertIn(f'update: apply from Electron off ({reason})', self.launcher_log())
+        worker = self.apply_worker()
+        self.assertIn('apply_update', worker.hello['capabilities'])
+        self.assertIn('update: apply from Electron on auto_install=off', self.launcher_log())
+        self.finish_worker(worker)
+        self.assertEqual(self.current_app(), '0.0.1')
+        self.assertIsNone(self.journal_of())
+
+    def test_apply_is_refused_while_the_game_a_job_a_trial_or_nothing_staged_stands_in_the_way(self):
+        from launcher import activation
+        from launcher.paths import Layout
+
+        self.apply_install()
+        self.stage_release()
+        running, release = self.root / 'running', self.root / 'release'
+        patches = (f"build.game_running=lambda *args,**kwargs: Path({str(running)!r}).exists()\n"
+                   "def rebuild(job):\n"
+                   f" while not Path({str(release)!r}).exists() and not job.cancelled():\n"
+                   "  time.sleep(.02)\n"
+                   "jobs.RebuildJob.run=rebuild\n")
+        worker = self.apply_worker(patches=patches)
+        for bad in (None, 5, '', '../x', '1' * 70):
+            self.assertEqual(worker.request('apply_update', version=bad)['error']['code'], 'invalid_request')
+        self.assertEqual(worker.request('apply_update', version='998.0.0'), {'status': 'not_staged'})
+        running.touch()
+        for _ in range(3):
+            self.assertEqual(worker.request('apply_update', version='999.0.0'), {'status': 'game_running'})
+        running.unlink()
+        self.assertEqual(worker.request('rebuild'), {'status': 'building'})
+        self.assertEqual(worker.request('apply_update', version='999.0.0'), {'status': 'busy'})
+        release.touch()
+        self.assertEqual(worker.event('job_ended')['result'], 'ok')
+        marker = self.root / 'data' / 'job-running.json'
+        marker.write_text('{}')
+        self.assertEqual(worker.request('apply_update', version='999.0.0'), {'status': 'recovery_pending'})
+        marker.unlink()
+        layout = Layout(root=self.root, app=self.root / 'app' / '0.0.1')
+        pending = activation.Journal('applied', '0.0.0', '0.0.1', '', '', 'same', 'b' * 32, 'electron')
+        activation.write_journal(layout, pending)
+        self.assertEqual(worker.request('apply_update', version='999.0.0'), {'status': 'recovery_pending'})
+        self.finish_worker(worker)
+        self.assertEqual(self.current_app(), '0.0.1')
+        self.assertEqual(self.journal_of(), pending)
+        log = self.launcher_log()
+        self.assertEqual(log.count('update: apply 999.0.0 refused: game_running'), 1)
+        for reason in ('busy', 'recovery_pending'):
+            self.assertIn(f'update: apply 999.0.0 refused: {reason}', log)
+        self.assertIn('update: apply 998.0.0 refused: not_staged', log)
+
+    def test_apply_switches_with_a_journal_says_so_and_exits_and_the_old_version_is_refused(self):
+        sid = 'ab' * 8
+        self.apply_install()
+        shell = self.root / 'shell' / sid
+        shell.mkdir(parents=True)
+        (shell / 'shell.json').write_text('{}')
+        (shell / 'interface.txt').write_text('1\n')
+        self.stage_release(shell={'id': sid, 'interface': 1})
+        worker = self.apply_worker()
+        result = worker.request('apply_update', version='999.0.0')
+        self.assertEqual((result['status'], result['version'], result['old']), ('applied', '999.0.0', '0.0.1'))
+        event = worker.event('update_applied')
+        self.assertEqual(event, {'event': 'update_applied', 'sequence': event['sequence'], 'session': 0,
+                                 'version': '999.0.0', 'old': '0.0.1', 'nonce': result['nonce']})
+        self.assertEqual(worker.wait(timeout=15), 0)
+        journal = self.journal_of()
+        self.assertEqual((journal.state, journal.from_app, journal.to_app, journal.from_shell, journal.to_shell,
+                          journal.python, journal.nonce, journal.from_ui),
+                         ('applied', '0.0.1', '999.0.0', '', sid, 'same', result['nonce'], 'electron'))
+        self.assertEqual(self.current_app(), '999.0.0')
+        self.assertEqual((self.root / 'app' / 'previous.txt').read_text().strip(), '0.0.1')
+        self.assertEqual((self.root / 'shell' / 'current.txt').read_text().strip(), sid)
+        self.assertFalse((self.root / 'app' / '999.0.0' / 'staged.json').exists())
+        log = self.launcher_log()
+        self.assertIn(f'update: applied 999.0.0 from=0.0.1 shell=none->{sid} python=same trial={result["nonce"]}', log)
+        self.assertIn('worker: exit after the update was applied', log)
+        self.assertNotIn('auto install', log)
+        stale = subprocess.run([sys.executable, '-m', 'launcher.worker', '--root', str(self.root),
+                                '--app-version', '0.0.1'], input='{"id":1,"method":"hello","protocol":1}\n',
+                               text=True, capture_output=True, cwd=ROOT, timeout=15)
+        self.assertEqual(json.loads(stale.stdout)['error']['code'], 'runtime_incompatible')
+        successor = self.run_worker({'id': 2, 'method': 'hello', 'protocol': 1})
+        self.assertEqual(json.loads(successor.stdout)['result']['lock'], 'held')
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux start script')
+    def test_apply_leaves_a_new_runtime_waiting_for_the_start_script(self):
+        self.apply_install()
+        self.stage_release()
+        staged = self.root / 'app' / '999.0.0'
+        (staged / 'staged.json').write_text(json.dumps({'version': '999.0.0', 'runtime': 'py-2'}))
+        (staged / 'python.staged' / 'bin').mkdir(parents=True)
+        (staged / 'python.staged' / 'bin' / 'python3').write_text('new')
+        (staged / 'python.staged' / 'runtime-id.txt').write_text('py-2')
+        (self.root / 'python' / 'bin').mkdir(parents=True)
+        (self.root / 'python' / 'bin' / 'python3').write_text('old')
+        (self.root / 'python' / 'runtime-id.txt').write_text('py-1')
+        (self.root / 'app' / '0.0.1' / 'tools' / 'appimage_install.py').write_bytes(
+            (ROOT / 'tools' / 'appimage_install.py').read_bytes())
+        wrapper = self.root / 'nx2saria-launcher'
+        wrapper.write_text('an older start script')
+        worker = self.apply_worker()
+        self.assertEqual(worker.request('apply_update', version='999.0.0')['status'], 'applied')
+        self.assertEqual(worker.wait(timeout=15), 0)
+        self.assertEqual((self.root / 'python' / 'runtime-id.txt').read_text(), 'py-1')
+        self.assertEqual((self.root / 'python.next' / 'runtime-id.txt').read_text(), 'py-2')
+        self.assertEqual(self.journal_of().python, 'next')
+        self.assertIn('swap_runtime', wrapper.read_text())
+        self.assertIn('shell=none->none python=next', self.launcher_log())
+
+    def download_release(self, damaged=False):
+        import hashlib
+        import io
+        import zipfile
+
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, 'w') as archive:
+            archive.writestr('launcher/start.pyw', 'synthetic')
+            archive.writestr('VERSION', '999.0.0')
+        body = data.getvalue()
+        asked, serve = threading.Event(), threading.Event()
+        routes = {}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == '/app.zip':
+                    asked.set()
+                    serve.wait(15)
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(routes[self.path])))
+                self.end_headers()
+                self.wfile.write(routes[self.path])
+
+            def log_message(self, *_args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(serve.set)
+        url = f'http://127.0.0.1:{server.server_port}'
+        routes['/app.zip'] = body
+        routes['/manifest.json'] = json.dumps({
+            'format': 1, 'version': '999.0.0',
+            'app': {'name': 'app.zip', 'size': len(body), 'url': url + '/app.zip',
+                    'sha256': '0' * 64 if damaged else hashlib.sha256(body).hexdigest()}}).encode()
+        return url + '/manifest.json', asked, serve
+
+    def test_apply_asked_during_a_download_applies_when_it_ends(self):
+        self.apply_install()
+        url, asked, serve = self.download_release()
+        worker = self.apply_worker(url=url)
+        self.assertEqual(worker.request('check_updates')['status'], 'checking')
+        worker.event('update_checked')
+        self.assertTrue(asked.wait(15))
+        self.assertEqual(worker.request('apply_update', version='999.0.0'), {'status': 'waiting'})
+        self.assertEqual(worker.request('uninstall', remove_game=False), {'status': 'busy'})
+        self.assertEqual(self.current_app(), '0.0.1')
+        serve.set()
+        self.assertEqual(worker.event('update_applied')['version'], '999.0.0')
+        self.assertEqual(worker.wait(timeout=15), 0)
+        self.assertEqual(self.current_app(), '999.0.0')
+        log = self.launcher_log()
+        self.assertIn('background update: staging 999.0.0', log)
+        self.assertIn('update: apply 999.0.0 waits for the download of 999.0.0', log)
+        self.assertIn('update: applied 999.0.0 from=0.0.1 shell=none->none python=same', log)
+
+    def test_a_download_that_fails_after_apply_was_asked_says_so_and_applies_nothing(self):
+        self.apply_install()
+        url, asked, serve = self.download_release(damaged=True)
+        worker = self.apply_worker(url=url)
+        worker.request('check_updates')
+        worker.event('update_checked')
+        self.assertTrue(asked.wait(15))
+        self.assertEqual(worker.request('apply_update', version='999.0.0'), {'status': 'waiting'})
+        serve.set()
+        failure = worker.event('update_apply_failed')
+        self.assertEqual((failure['version'], failure['reason'], failure['session']), ('999.0.0', 'stage_failed', 0))
+        self.assertEqual(worker.request('apply_update', version='999.0.0'), {'status': 'not_staged'})
+        self.finish_worker(worker)
+        self.assertEqual(self.current_app(), '0.0.1')
+        self.assertIsNone(self.journal_of())
+
+    CONTINUE_PATCHES = ("def rebuild(job):\n"
+                        " while not Path(root,'release').exists() and not job.cancelled():\n"
+                        "  time.sleep(.02)\n"
+                        " Path(root,'continued').write_text(job.old)\n"
+                        "jobs.ContinueUpdateJob.run=rebuild\n")
+
+    def test_a_continue_update_start_runs_the_update_job_and_refuses_play_until_it_ends(self):
+        for number, (args, hello) in enumerate((((), {'continue_update': '0.0.0'}),
+                                                (('--continue-update', '0.0.0'), None))):
+            with self.subTest(args=args, hello=hello):
+                self.apply_install(auto_install=True)
+                if not number:
+                    self.stage_release()
+                (self.root / 'release').unlink(missing_ok=True)
+                (self.root / 'continued').unlink(missing_ok=True)
+                ready = self.root / 'data' / 'ready-marker'
+                ready.write_text('')
+                worker = self.apply_worker(*args, hello=hello, patches=self.CONTINUE_PATCHES,
+                                           env={'NX2SARIA_READY_FILE': str(ready)})
+                self.assertEqual(worker.hello['continue_update'], '0.0.0')
+                self.assertEqual(worker.event('job_started')['session'], 1)
+                self.assertEqual(worker.request('play')['error']['code'], 'job_running')
+                (self.root / 'release').touch()
+                ended = worker.event('job_ended')
+                self.assertEqual((ended['result'], ended['outcome']), ('ok', 'complete'))
+                time.sleep(1)
+                self.assertEqual(worker.request('inspect')['status'], 'ready')
+                self.finish_worker(worker)
+                self.assertEqual((self.root / 'continued').read_text(), '0.0.0')
+                self.assertEqual(self.current_app(), '0.0.1')
+        log = self.launcher_log()
+        self.assertIn('worker: restart continue_update=0.0.0 rolled_back=none lock_wait_ms=', log)
+        self.assertIn('worker: update continue from=0.0.0 to=0.0.1 started', log)
+        self.assertNotIn('auto install', log)
+
+    def test_a_rolled_back_start_records_it_and_runs_no_job_and_no_automatic_install(self):
+        self.apply_install(auto_install=True)
+        self.stage_release('999.0.0')
+        ready = self.root / 'data' / 'ready-marker'
+        ready.write_text('')
+        worker = self.apply_worker(hello={'rolled_back': '999.0.0', 'continue_update': '0.0.0'},
+                                   patches=self.CONTINUE_PATCHES, env={'NX2SARIA_READY_FILE': str(ready)})
+        self.assertNotIn('continue_update', worker.hello)
+        self.assertFalse(worker.hello['update_waiting'])
+        time.sleep(1)
+        inspection = worker.request('inspect')
+        self.assertEqual(inspection['rolled_back'], {'version': '999.0.0', 'current': '0.0.1'})
+        self.finish_worker(worker)
+        self.assertEqual(worker.events, [])
+        self.assertEqual(json.loads((self.root / 'data' / 'launcher.json').read_text())['rolled_back'], '999.0.0')
+        self.assertEqual(self.current_app(), '0.0.1')
+        self.assertIn('worker: the launcher program went back from 999.0.0 to 0.0.1', self.launcher_log())
+
+    def test_a_restart_waits_for_the_lock_of_the_process_before_it(self):
+        self.apply_install()
+        holder = self.start_cli_holding_lock()
+        release = threading.Timer(1.5, holder.stdin.close)
+        release.start()
+        self.addCleanup(release.cancel)
+        worker = self.apply_worker(hello={'rolled_back': '999.0.0'})
+        self.assertEqual(worker.hello['lock'], 'held')
+        self.finish_worker(worker)
+        waited = int(re.search(r'lock_wait_ms=(\d+)', self.launcher_log()).group(1))
+        self.assertGreaterEqual(waited, 500)
+
+    def test_automatic_install_waits_for_the_confirmed_start(self):
+        self.apply_install(auto_install=True)
+        self.stage_release()
+        marker = self.root / 'data' / 'ready-marker'
+        worker = self.apply_worker(env={'NX2SARIA_READY_FILE': str(marker)})
+        time.sleep(1.2)
+        self.assertEqual(worker.request('inspect')['status'], 'ready')
+        self.assertEqual(self.current_app(), '0.0.1')
+        marker.write_text('')
+        self.assertEqual(worker.event('update_applied')['old'], '0.0.1')
+        self.assertEqual(worker.wait(timeout=15), 0)
+        log = self.launcher_log()
+        self.assertIn('update: start confirmed after ', log)
+        self.assertIn('auto_install=on staged=999.0.0', log)
+        self.assertIn('update: auto install 999.0.0 (why=startup)', log)
+
+    def test_a_stub_that_records_health_and_removes_the_marker_confirms_the_start(self):
+        self.apply_install(auto_install=True)
+        self.stage_release()
+        worker = self.apply_worker()
+        time.sleep(1)
+        self.assertEqual(self.current_app(), '0.0.1')
+        (self.root / 'shell').mkdir()
+        (self.root / 'shell' / 'health.json').write_text('{"shell": "0123456789abcdef", "streak": 1}')
+        worker.event('update_applied')
+        self.assertEqual(worker.wait(timeout=15), 0)
+        self.assertIn('update: auto install 999.0.0 (why=startup)', self.launcher_log())
+
+    def test_automatic_install_on_the_minute_tick_follows_the_setting(self):
+        self.apply_install()
+        self.stage_release()
+        worker = self.apply_worker()
+        self.assertEqual(worker.request('check_updates', automatic='minute')['status'], 'idle')
+        self.assertEqual(worker.request('inspect')['status'], 'ready')
+        self.assertEqual(self.current_app(), '0.0.1')
+        worker.request('settings_preference', key='auto_install', value=True)
+        worker.request('check_updates', automatic='minute')
+        worker.event('update_applied')
+        self.assertEqual(worker.wait(timeout=15), 0)
+        self.assertIn('update: auto install 999.0.0 (why=minute)', self.launcher_log())
+
+    def test_automatic_install_follows_the_end_of_the_game(self):
+        self.apply_install(auto_install=True)
+        self.stage_release()
+        patches = ("winsys.start_game=lambda exe: subprocess.Popen([sys.executable,'-c','import time; time.sleep(1)'],"
+                   "stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)\n"
+                   "saves.game_running=lambda *args,**kwargs: False\n"
+                   "build.game_running=lambda *args,**kwargs: False\n"
+                   "mods.prepare=lambda *args,**kwargs: []\n"
+                   "build.can_rebuild=lambda *args: False\n"
+                   "commit.play_memory_request=lambda *args,**kwargs: None\n")
+        worker = self.apply_worker(patches=patches)
+        self.assertEqual(worker.request('play'), {'status': 'started'})
+        self.assertEqual(worker.request('apply_update', version='999.0.0'), {'status': 'game_running'})
+        self.assertEqual(worker.request('check_updates', automatic='minute')['status'], 'idle')
+        self.assertEqual(self.current_app(), '0.0.1')
+        ended = worker.event('game_ended')
+        self.assertTrue(ended['update_waiting'])
+        applied = worker.event('update_applied')
+        self.assertGreater(applied['sequence'], ended['sequence'])
+        self.assertEqual(worker.wait(timeout=15), 0)
+        self.assertIn('update: auto install 999.0.0 (why=game_exit)', self.launcher_log())
+
     def test_waiting_update_read_failure_is_sanitized_and_logged(self):
         script = ("import runpy,sys\n"
                   "from unittest import mock\n"
