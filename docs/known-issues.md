@@ -47,15 +47,6 @@ release notes say so. The [README](../README.md#status-and-known-issues) has the
 
 ## Shaders and pipelines
 
-- **On Windows with AMD's older driver (2.0.279: RX 470, 570, 580, Vega), a PC that ran 0.29.0-rc.5 or rc.6 can crash at
-  every start in 0.29.0**, with `amdvlk64.dll` in the crash line, while the game prepares its shaders. The shader cache
-  still holds translations those two test builds made, and 0.29.0 uses them until it has translated those shaders again.
-  Set `shader_carry = 0` in `nx2saria.ini`, or delete the `shader-cache` folder in the game folder: the next start
-  translates the shaders again. From 0.30.0-rc.3 on, the game drops those translations by itself.
-- **On Windows with a Radeon RX 5000 or RX 6000, every start builds all the pipelines again** (about 90 s on an
-  RX 6700, every time). AMD's driver for those cards compiles a pipeline with dynamic vertex input again at each start.
-  `vk_dyn_vertex = 0` in `nx2saria.ini` keeps the pipelines in the cache: after one slower start, the next ones took
-  0.3 s on that card. A later version turns it off there by itself.
 - **The first start after an install, an update or a driver update, and the first visit to an area, can pause** while
   shaders and pipelines are built. Later starts read them from the caches.
 - **On NVIDIA, an update or the first start keeps building the shaders again** (the update stays on "Built ... shaders
@@ -69,18 +60,6 @@ release notes say so. The [README](../README.md#status-and-known-issues) has the
 
 - **On the title screen, Ocarina Atlas searches the game's memory** for Link until a save is loaded. The tracker API
   holds this to about two seconds of reading a minute, and the log says once when the limit is reached.
-
-## Building the game
-
-- **On Windows, an update or a rebuild can say that `libc++.dll` was not found.** The faster compiler the launcher
-  downloads since 0.28.0 lacks that file, because MSYS2 moved it to a package of its own. Choose OK: the build goes on
-  with the other compiler, a little slower. A later version downloads the missing package.
-
-## Starting the game
-
-- **On Linux, one PC has crashed at start since 0.28.0**, in the thread that reads what the graphics driver writes to
-  the error output (`sl_drain` in the crash line). A fix is being prepared; if it happens to you, please open an issue
-  with `logs/nx2saria.log`.
 
 ## Reporting a problem
 
