@@ -1709,6 +1709,8 @@ static struct {
     volatile uint64_t turns, turn_ns, redos, chunk_ns;
 } RW = {.n = -1};
 
+int vk_replay_pipe_effective(void) { return RW.n < 0 ? -1 : RW.pipe; }
+
 static void group_take(int pool);
 
 enum { SER_DRAW, SER_MESH, SER_DISPATCH, SER_OTHER };

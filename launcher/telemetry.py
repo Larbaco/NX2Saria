@@ -29,7 +29,23 @@ SUMMARY = 'session-summary.json'
 SENT = 'session-summary.sent.json'
 HEADER = 'session-start.json'
 HEADER_LINE = b'telemetry: session header written to logs/' + HEADER.encode()
-HEADER_KEYS = ('os', 'cpu', 'ram_mb', 'gpu', 'display', 'settings', 'startup', 'patches', 'mods')
+HEADER_KEYS = ('os', 'cpu', 'ram_mb', 'gpu', 'display', 'settings', 'mesh', 'startup', 'patches', 'mods')
+
+WIRE_SHAPE = {
+    'schema': None, 'version': None, 'game_version': None,
+    'os': ('family', 'name', 'wine'),
+    'cpu': ('name', 'threads'),
+    'ram_mb': None,
+    'gpu': ('name', 'vendor', 'device', 'driver', 'vram_mb'),
+    'display': ('output', 'render_scale', 'fullscreen', 'game_aspect', 'picture'),
+    'settings': ('preset', 'upscaler', 'taa', 'dlss', 'framegen', 'fps_limit', 'vk_present'),
+    'session': ('duration_s', 'frames', 'end'),
+    'frametime': ('fps_mean', 'fps_low_1pct', 'worst_ms', 'over_25ms', 'over_100ms'),
+    'startup': ('shader_prewarm_ms', 'shaders_translated', 'pipelines_built', 'pipeline_build_ms'),
+    'patches': None,
+    'mods': ('count', 'code'),
+    'fatal': None,
+}
 
 VERSION_LINE = re.compile(r'version: NX2Saria (\S+), game (\d+\.\d+\.\d+)')
 
@@ -56,7 +72,8 @@ def empty_summary(version, game_version):
         'gpu': {'name': None, 'vendor': None, 'device': None, 'driver': None, 'vram_mb': None},
         'display': {'output': None, 'render_scale': None, 'fullscreen': None, 'game_aspect': None, 'picture': None},
         'settings': {'preset': None, 'upscaler': None, 'taa': None, 'dlss': None, 'framegen': None,
-                     'fps_limit': None, 'vk_present': None},
+                     'fps_limit': None, 'vk_present': None, 'replay_pipe': None},
+        'mesh': {'path': None, 'reason': None},
         'session': {'duration_s': None, 'frames': None, 'end': None},
         'frametime': {'fps_mean': None, 'fps_low_1pct': None, 'worst_ms': None, 'over_25ms': None,
                       'over_100ms': None},
@@ -77,13 +94,39 @@ def example_summary():
              display={'output': '1920x1080', 'render_scale': 'game', 'fullscreen': True, 'game_aspect': '16:9',
                       'picture': '2560x1440'},
              settings={'preset': 'high', 'upscaler': 'fsr', 'taa': 'dlss', 'dlss': 'dlaa', 'framegen': 'off',
-                       'fps_limit': 60, 'vk_present': 'fifo'},
+                       'fps_limit': 60, 'vk_present': 'fifo', 'replay_pipe': 2},
+             mesh={'path': 'native', 'reason': 'default'},
              session={'duration_s': 1834, 'frames': 109800, 'end': 'normal'},
              frametime={'fps_mean': 59.9, 'fps_low_1pct': 52.1, 'worst_ms': 88.4, 'over_25ms': 14, 'over_100ms': 0},
              startup={'shader_prewarm_ms': 5400, 'shaders_translated': 120, 'pipelines_built': 900,
                       'pipeline_build_ms': 3100},
              patches=['fps60', 'ostep', 'zstd'], mods={'count': 1, 'code': 0})
     return s
+
+
+def wire_summary(summary):
+    if not isinstance(summary, dict):
+        return summary
+    out = {}
+    for key, subs in WIRE_SHAPE.items():
+        got = summary.get(key)
+        if subs is None:
+            out[key] = got
+        else:
+            got = got if isinstance(got, dict) else {}
+            out[key] = {sub: got.get(sub) for sub in subs}
+    return out
+
+
+def withheld(summary):
+    if not isinstance(summary, dict):
+        return 0
+    n = sum(1 for key in summary if key not in WIRE_SHAPE)
+    for key, subs in WIRE_SHAPE.items():
+        got = summary.get(key)
+        if subs is not None and isinstance(got, dict):
+            n += sum(1 for sub in got if sub not in subs)
+    return n
 
 
 def printable(text, keep=''):
@@ -296,7 +339,7 @@ def log_tail(game_dir, lines=TAIL_LINES, limit=TAIL_LIMIT):
 
 
 def payload(summary, launcher_version):
-    return {'launcher_version': versions.display(launcher_version), 'summary': summary}
+    return {'launcher_version': versions.display(launcher_version), 'summary': wire_summary(summary)}
 
 
 def forget_install_id(settings, log=None):
@@ -333,6 +376,7 @@ class Reporter:
         self.url = server_url() if url is None else url.rstrip('/')
         self.errors = 0
         self.told_no_server = False
+        self.told_withheld = False
         self.shortened = ''
 
     def error(self, line):
@@ -397,7 +441,12 @@ class Reporter:
         summary = pending_summary(game_dir)
         if summary is None:
             return Result(False, 'no session to report')
+        held = withheld(summary)
         data = body(payload(summary, self.version))
+        if held and not self.told_withheld:
+            self.told_withheld = True
+            self.log(f'telemetry: {held} fields of the summary are kept out of the report: the server does not take '
+                     f'them yet')
         if len(data) > SESSION_LIMIT:
             mark_sent(game_dir)
             self.error(f'telemetry: session report not sent: {len(data)} bytes, more than the server takes')
@@ -436,7 +485,7 @@ class Reporter:
             return Result(False, 'no server is set up')
         lines = log_tail_lines(game_dir) if attach_log and game_dir else []
         data = {'launcher_version': self.version, 'text': text,
-                'summary': last_summary(game_dir, self.settings),
+                'summary': wire_summary(last_summary(game_dir, self.settings)),
                 'log_tail': '\n'.join(lines) + '\n' if lines else None}
         raw = body(data)
         while len(raw) > FEEDBACK_LIMIT and data['log_tail']:

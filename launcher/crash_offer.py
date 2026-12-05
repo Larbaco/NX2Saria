@@ -190,7 +190,7 @@ def joined(lines):
 
 
 def build(reporter, head, tail, whole, summary):
-    data = {'kind': 'crash', 'launcher_version': reporter.version, 'text': '', 'summary': summary,
+    data = {'kind': 'crash', 'launcher_version': reporter.version, 'text': '', 'summary': telemetry.wire_summary(summary),
             'log_tail': joined(tail), 'log_head': joined(head)}
     raw = telemetry.body(data)
     while len(raw) > BODY_LIMIT and len(tail) > 1:

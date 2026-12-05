@@ -125,13 +125,44 @@ class ConsentTest(Base):
         sent = json.loads(body)
         self.assertEqual(set(sent), {'launcher_version', 'summary'})
         self.assertEqual(sent['launcher_version'], VERSION)
-        self.assertEqual(sent['summary'], s)
+        self.assertEqual(sent['summary'], telemetry.wire_summary(s))
         self.assertLessEqual(len(body), telemetry.SESSION_LIMIT)
         self.assertFalse((self.game / 'logs' / telemetry.SUMMARY).exists())
         self.assertTrue((self.game / 'logs' / telemetry.SENT).is_file())
         self.assertIn(f'telemetry: session report sent (HTTP 200, {len(body)} bytes)', self.lines)
         self.assertFalse(self.reporter().send_session(self.game).ok)
         self.assertEqual(len(self.server.hits), 1)
+
+    def test_the_report_holds_only_the_keys_the_server_takes(self):
+        s = summary()
+        self.assertEqual(s['settings']['replay_pipe'], 2)
+        self.assertEqual(s['mesh'], {'path': 'native', 'reason': 'default'})
+        self.write_summary(s)
+        self.settings['telemetry'] = 'on'
+        r = self.reporter()
+        got = r.send_session(self.game)
+        self.assertTrue(got.ok, got.reason)
+        sent = json.loads(self.server.hits[0][3])['summary']
+        self.assertEqual(sent['schema'], 'nx2saria.session/1')
+        self.assertEqual(set(sent), set(telemetry.WIRE_SHAPE))
+        self.assertNotIn('mesh', sent)
+        for key, subs in telemetry.WIRE_SHAPE.items():
+            if subs is not None:
+                self.assertEqual(set(sent[key]), set(subs), key)
+        self.assertEqual(set(sent['settings']), {'preset', 'upscaler', 'taa', 'dlss', 'framegen', 'fps_limit',
+                                                 'vk_present'})
+        self.assertEqual(sent['settings']['upscaler'], s['settings']['upscaler'])
+        self.assertEqual(sum('are kept out of the report' in ln for ln in self.lines), 1)
+        self.assertIn('telemetry: 2 fields of the summary are kept out of the report: the server does not take '
+                      'them yet', self.lines)
+
+    def test_the_wire_shape_fills_what_an_older_summary_lacks(self):
+        old = telemetry.wire_summary(summary())
+        self.assertEqual(telemetry.withheld(old), 0)
+        self.assertEqual(telemetry.wire_summary(old), old)
+        self.assertEqual(telemetry.wire_summary({'schema': 'nx2saria.session/1'})['gpu'],
+                         dict.fromkeys(telemetry.WIRE_SHAPE['gpu']))
+        self.assertIsNone(telemetry.wire_summary(None))
 
     def test_no_id_is_made_kept_or_sent(self):
         self.write_summary()
@@ -256,7 +287,7 @@ class ServerAnswerTest(Base):
             self.assertFalse(got.ok)
             self.assertEqual(got.reason, 'no connection')
         self.assertFalse(r.send_feedback('hello', False, self.game).ok)
-        errors = self.telemetry_lines()
+        errors = [ln for ln in self.telemetry_lines() if 'are kept out of the report' not in ln]
         self.assertEqual(len(errors), telemetry.MAX_ERROR_LINES)
         self.assertTrue(all(ln.startswith('telemetry: session report not sent (no answer: no connection') for ln in errors))
         self.assertTrue((self.game / 'logs' / telemetry.SUMMARY).is_file())
@@ -286,7 +317,7 @@ class ServerAnswerTest(Base):
         sent = json.loads(body)
         self.assertEqual(set(sent), {'launcher_version', 'text', 'summary', 'log_tail'})
         self.assertEqual(sent['text'], 'The water temple\nstutters.')
-        self.assertEqual(sent['summary'], s)
+        self.assertEqual(sent['summary'], telemetry.wire_summary(s))
         self.assertIn('~/Games/NX2Saria/profile', sent['log_tail'])
         self.assertNotIn('/home/ana', sent['log_tail'])
         self.assertTrue(any(ln.startswith('telemetry: comment sent (HTTP 200, ') for ln in self.lines))
@@ -392,7 +423,7 @@ class CrashSummaryTest(Base):
         self.assertEqual(telemetry.pending_summary(self.game), s)
         self.assertEqual(self.made_line(),
                          'telemetry: the last run ended in a crash; a summary was made from its FATAL line, with the '
-                         'hardware and settings of logs/session-start.json (7 of 42 fields null)')
+                         'hardware and settings of logs/session-start.json (7 of 45 fields null)')
 
     def test_a_header_written_before_the_gpu_was_known(self):
         h = self.header(gpu=False)
@@ -402,7 +433,7 @@ class CrashSummaryTest(Base):
         self.assertEqual(s['cpu'], h['cpu'])
         self.assertEqual(s['settings'], h['settings'])
         self.assertEqual(set(s['gpu'].values()), {None})
-        self.assertIn('with the hardware and settings of logs/session-start.json (20 of 42 fields null)',
+        self.assertIn('with the hardware and settings of logs/session-start.json (20 of 45 fields null)',
                       self.made_line())
 
     def assert_today(self, reason):
@@ -413,7 +444,7 @@ class CrashSummaryTest(Base):
         self.assertIsNone(s['settings']['preset'])
         self.assertEqual(self.made_line(),
                          'telemetry: the last run ended in a crash; a summary was made from its FATAL line, without '
-                         f'hardware or settings: {reason} (36 of 42 fields null)')
+                         f'hardware or settings: {reason} (39 of 45 fields null)')
 
     def test_without_a_usable_header_the_summary_is_as_before(self):
         self.log(LOG_HEAD + self.FATAL + '\n')

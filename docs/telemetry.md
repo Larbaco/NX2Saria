@@ -65,12 +65,18 @@ is sent. A report has these fields and nothing else; the server refuses a report
 | `gpu.name`, `gpu.vendor`, `gpu.device`, `gpu.driver`, `gpu.vram_mb` | The graphics card's model and its PCI ids, the driver's name and version, its video memory | `NVIDIA GeForce RTX 3060`, `0x10de`, `0x2504`, `NVIDIA 581.57`, `12288` |
 | `display.output`, `display.render_scale`, `display.fullscreen`, `display.game_aspect`, `display.picture` | The output resolution, the render scale, fullscreen or window, the aspect ratio setting, and the size of the picture the game drew | `1920x1080`, `game`, `true`, `16:10`, `2304x1440` |
 | `settings.preset`, `settings.upscaler`, `settings.taa`, `settings.dlss`, `settings.framegen`, `settings.fps_limit`, `settings.vk_present` | The quality preset in use (`low`, `medium`, `high`, `ultra`, or `custom` when you changed one of its settings) and the main graphics options. A value that is not one of the option's own choices is sent as `other` | `high`, `fsr`, `dlss`, `dlaa`, `off`, `60`, `fifo` |
+| `settings.replay_pipe` | How many groups of draws the helper threads may record while the game carries on (the *Helpers work ahead* setting, 0 to 4), after the game's own limits | `2` |
+| `mesh.path`, `mesh.reason` | How the game's mesh draws run: `native`, `fallback` (compute passes), `emulation` or `none`, and why, from a fixed list: `default`, `setting` (you chose it), `no_mesh_shaders`, `amd_rdna12`, `intel_fog`, `radv_task_regression` | `native`, `default` |
 | `session.duration_s`, `session.frames`, `session.end` | How long the game ran, how many frames it showed, how it ended: `normal`, `fatal`, `device_lost` or `crash` | `1834`, `109800`, `normal` |
 | `frametime.fps_mean`, `frametime.fps_low_1pct`, `frametime.worst_ms`, `frametime.over_25ms`, `frametime.over_100ms` | The average frame rate of the whole session, its 1% low, the slowest frame, and how many frames took over 25 ms and over 100 ms | `59.9`, `52.1`, `88.4`, `14`, `0` |
 | `startup.shader_prewarm_ms`, `startup.shaders_translated`, `startup.pipelines_built`, `startup.pipeline_build_ms` | The time spent preparing shaders and pipelines at the start, when there was any | `5400`, `120`, `900`, `3100` |
 | `patches` | The names of the port's own patches that were on, from the list in the game's log line `patches:`. The server keeps only names it knows. A patch set built from a mod's code patches is never listed | `["fps60", "ostep", "zstd"]` |
 | `mods.count`, `mods.code` | How many mods were in use, and how many of them change the game's code. Never their names | `1`, `0` |
 | `fatal` | The game's error line, when the session ended with one, with your folders written short as in the log ([log privacy](log-privacy.md)), also when you turned that off for your own log, at most 300 characters | `null` |
+
+The game writes `settings.replay_pipe` and `mesh.*` into `logs/session-summary.json` already; the launcher leaves them
+out of what it sends until the server takes them, and logs a `telemetry:` line saying how many fields it kept out.
+**See What Is Sent** shows what goes, not the file.
 
 Names are cut at 64 characters (the system's, the processor's, the graphics card's and the driver's), control
 characters are dropped, and `version` is the release without its build suffix.

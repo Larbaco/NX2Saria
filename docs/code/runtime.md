@@ -2885,6 +2885,12 @@ The values, as the formatter takes them. A string NULL, an integer below 0 and a
 - `mods_count` and `mods_code`: the mods in use, and those of them that change the game's code
   (`runtime/patches/mods.c`). Never their names.
 - `fatal`: the FATAL line without "FATAL: ", personal folders already short.
+- `replay_pipe`: the replay helpers' effective look-ahead, 0 to 4 (`vk_replay_pipe_effective()`); above 4 or below 0 is
+  null. `mesh_path` and `mesh_reason` are tokens from a fixed set: the path is `native`, `fallback`, `emulation` or
+  `none`, the reason `default`, `setting`, `no_mesh_shaders`, `amd_rdna12`, `intel_fog` or `radv_task_regression`
+  (`runtime/vk/vk_mesh_path.h` `mesh_path_decide_tok()`). No free text: a value outside the token characters is "other".
+  The launcher keeps these keys out of what it sends until the server's schema has them
+  (`launcher/telemetry.py` `wire_summary()`).
 
 ### `ss_format()`
 
@@ -2927,6 +2933,10 @@ Strong definitions are in `runtime/vk/vk_caps.c`, `runtime/gfx/gfx_shader.c` and
 - `rt_patches_on()`: the port's own patch sets that are on (`runtime/patches/patches.c`): up to `cap` of their names
   into `names` (pointers valid for the process), not the sets a mod's ExeFS patches were built into (`mod_<hash>`).
   Their number, or -1 before `rt_patches_init()`.
+- `vk_mesh_path_tokens()`: the mesh path and its reason as tokens (`runtime/vk/vk_device.c`, stored where
+  `create_device()` decides the path): 1 once decided, 0 before. Pointers to static strings, any thread.
+- `vk_replay_pipe_effective()`: `runtime/vk/vk_exec.c`: the look-ahead `rw_init()` settled on, which is 0 when there are
+  no replay workers whatever `NX2SARIA_REPLAY_PIPE` says and is held at the number of live groups; -1 before `rw_init()`.
 - `mods_in_use()`: the mods in use this run (`runtime/patches/mods.c`: on at the scan and without a problem) and how
   many of them change the game's code with ExeFS patches. 1 once the scan ended; never scans.
 
@@ -2956,7 +2966,8 @@ The session summary's gatherer (`runtime/session_summary.h`): what the game know
 to `logs/session-summary.json` beside `logs/nx2saria.log`. The launcher reads it after the process ends; the game sends
 nothing. A hard crash writes none (`runtime/main.c` `crash_handler()`): the launcher builds that one from the log's
 FATAL line and from the header, `logs/session-start.json`, which this file writes during the run with the same
-fields as far as they are known then (`session_summary_header()`).
+fields as far as they are known then (`session_summary_header()`). The line it logs at the end names the mesh path, its
+reason and `replay_pipe` (`telemetry: session summary written to ...`), so a log tells what the report held.
 
 What cannot change during the run (the OS, CPU and RAM, the version) is read at the start, on the main thread. The rest
 is read at the end: the GPU from values `runtime/vk/vk_caps.c` stored when the device was made (no driver call, which a

@@ -152,7 +152,34 @@ static void radv_versions(void) {
           why ? why : "(none)");
 }
 
+static void expect_token(int has_mesh, int amd_sc, unsigned vendor, int radv_bug, int radv_rdna2, const char *mf,
+                         const char *me, const char *want_path, const char *want_token) {
+    const char *tok = NULL;
+    int path = mesh_path_decide_tok(has_mesh, amd_sc, vendor, radv_bug, radv_rdna2, mf, me, NULL, &tok);
+    CHECK(tok && !strcmp(mesh_path_name(path), want_path) && !strcmp(tok, want_token),
+          "mesh %d, amd_sc %d, vendor %#x, radv_bug %d, radv_rdna2 %d, mesh_fallback %s, mesh_emulation %s: %s/%s, not "
+          "%s/%s",
+          has_mesh, amd_sc, vendor, radv_bug, radv_rdna2, mf, me, mesh_path_name(path), tok ? tok : "(none)", want_path,
+          want_token);
+}
+
+static void tokens(void) {
+    expect_token(1, 0, AMD, 0, 0, "auto", "0", "native", "default");
+    expect_token(1, 0, AMD, 0, 0, "0", "0", "native", "setting");
+    expect_token(1, 0, AMD, 0, 0, "1", "0", "fallback", "setting");
+    expect_token(0, 0, AMD, 0, 0, "auto", "0", "fallback", "no_mesh_shaders");
+    expect_token(0, 0, NV, 0, 0, "auto", "1", "fallback", "no_mesh_shaders");
+    expect_token(0, 0, AMD, 0, 0, "auto", "1", "emulation", "setting");
+    expect_token(0, 0, AMD, 0, 0, "0", "0", "none", "setting");
+    expect_token(1, 1, AMD, 0, 0, "auto", "0", "fallback", "amd_rdna12");
+    expect_token(1, 0, INTEL, 0, 0, "auto", "0", "fallback", "intel_fog");
+    expect_token(1, 0, AMD, 1, 0, "auto", "0", "fallback", "radv_task_regression");
+    expect_token(1, 0, AMD, 0, 1, "auto", "0", "fallback", "radv_rdna2_hang");
+    expect_token(1, 0, AMD, 1, 1, "auto", "0", "fallback", "radv_task_regression");
+}
+
 int main(void) {
+    tokens();
     expect(1, 0, "auto", "0", MESH_PATH_NATIVE, "AMD's RDNA 3/4 driver or RADV with mesh shaders");
     expect_v(1, 0, NV, "auto", "0", MESH_PATH_NATIVE, "an NVIDIA RTX card");
     expect_v(1, 0, 0x10005, "auto", "0", MESH_PATH_NATIVE, "another vendor's device with mesh shaders");

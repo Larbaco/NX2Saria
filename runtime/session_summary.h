@@ -16,6 +16,8 @@ typedef struct {
     int64_t gpu_vendor, gpu_device, vram_mb;
     const char *output, *render_scale, *game_aspect, *picture;
     int fullscreen;
+    const char *mesh_path, *mesh_reason;
+    int64_t replay_pipe;
     const char *preset, *upscaler, *taa, *dlss, *framegen, *vk_present;
     int64_t fps_limit;
     int64_t duration_s, frames;
@@ -50,6 +52,8 @@ int vk_pipeline_boot_stats(int64_t *built, int64_t *ms);
 int wide_picture_known(unsigned *w, unsigned *h);
 int rt_patches_on(const char **names, int cap);
 int mods_in_use(int *count, int *code);
+int vk_mesh_path_tokens(const char **path, const char **reason);
+int vk_replay_pipe_effective(void);
 
 void session_summary_start(void);
 void session_summary_header(const char *at);

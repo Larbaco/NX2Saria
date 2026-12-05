@@ -27,7 +27,8 @@ SCHEMA = {
     'display': {'output': 'token', 'render_scale': 'token', 'fullscreen': 'bool', 'game_aspect': 'token',
                 'picture': 'token'},
     'settings': {'preset': 'token', 'upscaler': 'token', 'taa': 'token', 'dlss': 'token', 'framegen': 'token',
-                 'fps_limit': ('int', None), 'vk_present': 'token'},
+                 'fps_limit': ('int', None), 'vk_present': 'token', 'replay_pipe': ('int', 4)},
+    'mesh': {'path': 'token', 'reason': 'token'},
     'session': {'duration_s': ('int', 30 * 24 * 3600), 'frames': ('int', None), 'end': 'end'},
     'frametime': {'fps_mean': ('dec', 2000), 'fps_low_1pct': ('dec', 2000), 'worst_ms': ('dec', 600000),
                   'over_25ms': ('int', None), 'over_100ms': ('int', None)},
@@ -115,6 +116,8 @@ def expect(name, s):
         if s['display'] != {'output': '2560x1440', 'render_scale': 'game', 'fullscreen': True, 'game_aspect': '16:10',
                             'picture': '2304x1440'}:
             bad.append(f'full: display {s["display"]}')
+        if s['settings']['replay_pipe'] != 2 or s['mesh'] != {'path': 'fallback', 'reason': 'radv_rdna2_hang'}:
+            bad.append(f'full: replay_pipe {s["settings"]["replay_pipe"]!r}, mesh {s["mesh"]}')
         if s['patches'] != ['fps60', 'wide_hud', 'mod_1a2b3c4d', 'zstd'] or s['mods'] != {'count': 2, 'code': 1}:
             bad.append(f'full: patches {s["patches"]}, mods {s["mods"]}')
     elif name == 'all_null':

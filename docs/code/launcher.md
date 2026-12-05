@@ -2425,6 +2425,18 @@ question, no Session Reports screen, so no build without a server asks what it c
 ([telemetry.md](../telemetry.md)). `example_summary()` is the summary *See What Is Sent* shows before the game has
 written one: made-up values of a plausible PC.
 
+### `wire_summary()`, `withheld()` and `WIRE_SHAPE`
+
+The server takes exactly the keys of its schema and answers anything else with 400 (`telemetry/src/validate.ts`), and
+the game may write a summary with keys the server does not know yet (`settings.replay_pipe`, `mesh`: the player can
+read them in `logs/session-summary.json` before the server has columns for them). `WIRE_SHAPE` is the keys the
+deployed server takes, frozen; `wire_summary()` builds from it a copy with exactly those keys (a missing one null, an
+unknown one dropped) and is what `payload()`, a comment's summary (`prepare_feedback()`) and a crash log's summary
+(`launcher/crash_offer.py` `build()`) send, and what *See What Is Sent* shows. `withheld()` counts the keys it drops;
+`prepare_session()` logs that once per run of the launcher. A release that teaches the server a key adds it to
+`WIRE_SHAPE` in the same release as the server's deployment, never before. `HEADER_KEYS` has `mesh`, so a crash's
+summary made from the header carries it.
+
 ### `printable()`
 
 The text without control characters (those in `keep` stay): the server refuses them in a report.

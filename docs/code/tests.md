@@ -3732,7 +3732,8 @@ Mesh positions made Invariant (`runtime/vk/vk_pipeline.c` `spirv_mesh_invariant(
 
 ## `tests/mesh_path_check.py`
 
-Builds and runs `tests/mesh_path_check.c` on `runtime/vk/vk_mesh_path.h`: how the game's task and mesh programs are
+Builds and runs `tests/mesh_path_check.c` on `runtime/vk/vk_mesh_path.h` (its `tokens()` holds the reason tokens
+the session summary carries, one case for each): how the game's task and mesh programs are
 drawn (`runtime/vk/vk_device.c` `create_device()`): natively, through the mesh fallback, the mesh emulation or not at
 all, for each device kind and setting. No GPU, no game files, any Python.
 
@@ -5021,7 +5022,7 @@ what it printed); `Sdl3PinTest.urlopen()` serves {url: bytes} and answers 404 fo
 Builds and runs `tests/session_summary_check.c`: `runtime/session_summary_fmt.c`, the JSON text of
 `logs/session-summary.json` (`runtime/session_summary.c` writes it at the game's end). The C side writes each case's
 JSON to `<dir>/<case>.json`; the Python side parses it. Each sample summary (all fields, all null, hostile strings and
-numbers past the limits, a device-lost end) must parse as JSON with exactly the summary's keys, each value of its type
+numbers past the limits, a device-lost end; the `full` case also holds `settings.replay_pipe` and `mesh`) must parse as JSON with exactly the summary's keys, each value of its type
 and within its limits: strings printable and capped, settings and display values in `[A-Za-z0-9_.:x+-]` or "other",
 vendor and device as 0x and 4 hex digits, numbers with at most one decimal. It also checks statically that the two
 ends call the writer where they should (`runtime/gfx/gfx_present.c` `rt_exit_steps()`, `runtime/dispatch.c`
@@ -5451,6 +5452,9 @@ and without it, and whether only the steady rule made it per-frame.
   made new are rendered before the old ones come round again.
 
 ## `tests/telemetry_launcher_test.py`
+
+The report holds only `WIRE_SHAPE`'s keys, whatever the game wrote (`test_the_report_holds_only_the_keys_the_server_takes`,
+`test_the_wire_shape_fills_what_an_older_summary_lacks`).
 
 `UpdateStartBase` opens the window as the start after an update does (`--continue-update`, without `--selftest`) over a
 game folder taken as installed, with a `ContinueUpdateJob` whose `run()` waits for the test and then ends or raises; it
