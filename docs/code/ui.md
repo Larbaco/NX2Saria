@@ -3170,11 +3170,27 @@ that was taken for "elsewhere", the six went back to the game's x and the tab st
 the session (a player's log). With the bit clear, only the panes still in five places go back to the game's x (all
 six from the pause menu straight to the Minus menu; the fourth, L and R once the Minus menu has its own x for the
 other three, with a line, 16 at most); before, L and R stayed at -1100 and 1100 in the Minus menu, further out than
-the game puts them. With the bit set, a pane neither at the game's x nor ours, or the fourth's y other than 0 or R's
-other than 2, ends the five places for the session (`g_five_failed`): the six go back to the game's x if they were in
-five places, and the line says which. 150 ms after a move the fourth category's box must be centred within 3 units
-of 420 (and `NX2SARIA_PAUSE_SETTINGS_TAB_TEST=nofive` must be off); otherwise everything goes back, the line says
-what the pane holds from +0x58, and the tab keeps the place after the R icon for the session. `g_five` is read by `runtime/ui/menu_mouse.c` for its clicks on the tab row.
+the game puts them.
+
+With the bit set, the decisions are `runtime/ui/pause_tab_core.h` `pt_header_step()`'s, on what `g_hdr` (`PtHeader`)
+saw: the six x of each update and how many updates in a row they stood still (`pt_header_seen()`).
+- **The game's places, or a mix:** the five places are set (again), whatever the game wrote the update before. After
+  the Minus menu, on a player's PC at 0.30.0-rc.5, the game put the first three categories back in 11 updates in a
+  row, an animation of the header's; each time they are set again, with a mix's line (16 at most).
+- **The five places:** the fourth category's box must be centred within 3 units of 420
+  (`NX2SARIA_PAUSE_SETTINGS_TAB_TEST=nofive` must be off). It is checked once, after the header stood still
+  `PT_STILL_TICKS` (8) updates and `PT_STILL_MS` (150 ms) after the last placing. Before, the check ran 150 ms after the
+  first placing, whatever the game did meanwhile: on that PC it found the System category at the game's 690 and ended
+  the five places for the session in the middle of the animation. One line when it took (16 at most), with the still
+  updates.
+- **Other places**, or the fourth's y other than 0 or R's other than 2: waited for while they move (an animation
+  passes through them), given up once they stood still `PT_STILL_TICKS` updates.
+- **Given up** (`give_up()`, a check that failed or other places that stayed): the panes go back to the game's x and
+  the tab stands after the R icon until the pause menu opens again: an update more than `PT_OPEN_GAP_MS` (400 ms) after
+  the last (`pt_header_open()`), or the Minus menu's header between (`pt_header_hidden()`). After `PT_TRIES` (3) in a
+  session the five places stay off for it (`g_five_failed`). The line says why, what was done and the count of tries.
+
+`g_five` is read by `runtime/ui/menu_mouse.c` for its clicks on the tab row.
 
 ### `trace_header()`
 
@@ -3213,8 +3229,9 @@ At the orderly end (`runtime/gfx/gfx_present.c` `rt_exit_steps()`), with the tab
 openings (by R, by a click), closings by reason (`CLOSE_WHY`, the reasons `runtime/ui/menu.cpp` passes; anything else
 is "other"), Applies and their changes, More settings, the header's state (`g_five_state`: never shown, in five
 places, put back, left alone and why, or put back at the game's x after its panes went elsewhere), how many times the
-five places were set again after the game put panes back at its x (`g_five_again`), and how many times panes left in
-five places under the Minus menu's header went back (`g_game_again`).
+five places were set again after the game put panes back at its x (`g_five_again`), how many times panes left in
+five places under the Minus menu's header went back (`g_game_again`), and how many openings gave the five places up,
+of `PT_TRIES` (`g_hdr.fails`).
 
 ### `pause_tab_poll()`
 
@@ -3247,6 +3264,10 @@ The parts of the tab that need neither the game's memory nor the runtime, so `te
 - `pt_page_box()`: the page's box in layout units, under the header's plate (its bottom at 382) and over the footer's
   guides (their top at -939): x -1560..1560, y -880..410. With the wide menus spread (`wide_menus = full`, the default)
   it grows by the picture's extra units `u` on each side, as the game's pages do (`runtime/patches/wide_hud.c`).
+- `PtHeader`, `pt_header_open()`, `pt_header_hidden()`, `pt_header_seen()`, `pt_header_step()`,
+  `pt_header_gave_up()`: the header's placing and its check, waiting while the game animates the header (see
+  `runtime/ui/pause_tab.c` `respace()`): `PT_H_PLACE` sets the five places, `PT_H_CHECK` checks them, `PT_H_GIVE_UP`
+  gives them up for the opening, `PT_H_WAIT` and `PT_H_OFF` do nothing.
 - `PT_GAME_X`, `PT_FIVE_X`, `pt_spacing()`, `pt_at()`: the x of the four categories, L and R as the game has them
   and in five places; which of the two a reading is (within half a unit), a mix of the two (each pane at one of
   them), or neither; and the mask of the panes at one of them. `pt_five_box()`: the fifth place, x

@@ -4485,6 +4485,11 @@ the panes the tab writes and the parents it relies on are as `PT_SYSTEM_TREE` an
   fifth place between System and R, a click on each of the five, on L and R and off the row; with `--romfs` the header
   panes moved are `Pa_Category_00` to `_03`, `T_BtnL_00` and `T_BtnR_00` at the game's x and y, with the parents the
   tab checks.
+- The header animating after the Minus menu, as a player's log had it: the game puts the first three categories back
+  in 11 frames in a row; the five places are set again each time, nothing is given up, and the one check comes only
+  once the header stood still. A check that fails gives up for that opening only: the rest of it leaves the header
+  alone, the next opening (or the Minus menu between) tries again, and the third failure ends the tries for the
+  session. Other places are waited for while they move and given up once they stand still.
 - The page box at 16:9 and at 21:9, with the wide menus spread and in the middle.
 - The opacity through the parents: only those passing their alpha on multiply it, a parent not shown hides it, values
   out of range are clamped.

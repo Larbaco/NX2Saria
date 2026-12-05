@@ -92,13 +92,17 @@ to the game there. A check that fails leaves R to the game: the worst case is a 
 - `pause_tab: the header's category 3 has no box ...` (at most 4 lines): the header could not be read, and the tab
   stands where the game's layout puts the categories; the System category then keeps its plate while the tab is open.
 - `pause_tab: the header panes' own position found at +0x..`, once, or `... was not found` and the old place.
-- `pause_tab: the header's categories moved to make room for a fifth (...)`, then `pause_tab: the header's new places
-  took effect (the System category's centre at x 420.0)`; `... back where the game puts them (the Minus menu's
+- `pause_tab: the header's categories moved to make room for a fifth (...)`, then, once the header stood still a few
+  frames, `pause_tab: the header's new places took effect after 8 still frames (the System category's centre at x
+  420.0)`; `... back where the game puts them (the Minus menu's
   header)`. `pause_tab: with the fourth category shown 3 of the header's six panes were back where the game puts
   them (mask 0x7: ...): the five places set again` and `pause_tab: with the fourth category hidden (the Minus menu's
   header) 3 of the header's six panes were still in five places (mask 0x38: ...): these put back ...` (16 lines at
-  most each): the game had moved some panes by itself, and the tab put the rest right. If not: `... did not take effect (...)` or `the header's panes are at x ...` with what was done
-  to them (left alone, or all six put back where the game puts them), once.
+  most each): the game had moved some panes by itself (after the Minus menu it does so for a few frames in a row, as
+  the header animates), and the tab put them right each time. If not: `... did not take effect, the header still for
+  8 frames (...)` or `the header's panes stayed at x ...`, then `: put back where the game puts them, and the tab
+  stands after the R icon until the pause menu opens again (1 of 3 tries)`; after the third, `for the rest of the
+  session`.
 - `pause_tab: header: the System category at x 490..890, the tab at 1054..1314 (layout units); its plate found`: once,
   the first time the header shows.
 - `pause_tab: R on the System tab: the tab opens` (or `a click on the tab`), `pause_tab: the tab opened`,
@@ -110,7 +114,7 @@ to the game there. A check that fails leaves R to the game: the worst case is a 
 - At the end of the session: `pause_tab: session: the tab opened 3 time(s) (R 2, a click 1); closed by L 1, B 0,
   Plus 0, Apply 1, Discard 0, More settings 1, other 0; 1 Apply with 2 change(s); More settings 1; the header in five
   places; the five places set again 2 time(s) after the game put panes back at its x; panes left in five places under
-  the Minus menu's header put back 2 time(s)`.
+  the Minus menu's header put back 2 time(s); the five places given up for an opening 0 of 3 time(s)`.
 - `pause_tab: the tab closed (L) after 5230 ms` (or `B`, `Plus`, `Apply`, `Discard`, a failure), then `pause_tab: the
   System tab's page shown again (...)`.
 

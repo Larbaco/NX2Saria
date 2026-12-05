@@ -319,7 +319,6 @@ static volatile int32_t g_five, g_five_again, g_game_again;
 static int g_five_failed, g_five_pending, g_trans = -1;
 enum { FIVE_NOT_SEEN, FIVE_TOOK, FIVE_PUT_BACK, FIVE_ELSEWHERE, FIVE_NO_OFFSET, FIVE_SHAPE, FIVE_ELSEWHERE_BACK };
 static volatile int32_t g_five_state;
-static uint64_t g_five_ms;
 
 int pause_tab_five(void) { return __atomic_load_n(&g_five, __ATOMIC_ACQUIRE); }
 
@@ -364,6 +363,22 @@ static void trace_header(const char *what) {
     if (lines++ < 120) rt_log("pause_tab: header: %s", what);
 }
 
+static PtHeader g_hdr;
+
+static void give_up(const uint64_t p[PT_MOVED], const char *why, int state) {
+    int five = __atomic_load_n(&g_five, __ATOMIC_ACQUIRE);
+    if (five || g_five_pending) place(p, PT_GAME_X);
+    g_five_pending = 0;
+    __atomic_store_n(&g_five, 0, __ATOMIC_RELEASE);
+    int last = pt_header_gave_up(&g_hdr);
+    if (last) {
+        g_five_failed = 1;
+        __atomic_store_n(&g_five_state, state, __ATOMIC_RELAXED);
+    }
+    rt_log("pause_tab: %s: put back where the game puts them, and the tab stands after the R icon %s (%d of %d tries)",
+           why, last ? "for the rest of the session" : "until the pause menu opens again", g_hdr.fails, PT_TRIES);
+}
+
 static void respace(uint64_t s, uint64_t cats, int want) {
     static int said;
     uint64_t p[PT_MOVED];
@@ -390,7 +405,9 @@ static void respace(uint64_t s, uint64_t cats, int want) {
     snprintf(seen, sizeof seen, "x %.1f %.1f %.1f %.1f, L %.1f, R %.1f (the fourth %s)", (double)x[0], (double)x[1],
              (double)x[2], (double)x[3], (double)x[4], (double)x[5], want ? "shown" : "hidden");
     trace_header(seen);
+    pt_header_open(&g_hdr, now);
     if (!want) {
+        pt_header_hidden(&g_hdr);
         int ours = pt_at(x, PT_FIVE_X);
         if (!ours || !ys) return;
         place_some(p, PT_GAME_X, ours);
@@ -409,56 +426,56 @@ static void respace(uint64_t s, uint64_t cats, int want) {
                    (double)x[0], (double)x[1], (double)x[2], (double)x[3], (double)x[4], (double)x[5]);
         return;
     }
-    if (as == PT_AS_OTHER || !ys) {
-        int five = __atomic_load_n(&g_five, __ATOMIC_ACQUIRE);
-        g_five_failed = 1;
-        if (five) place(p, PT_GAME_X);
-        __atomic_store_n(&g_five, 0, __ATOMIC_RELEASE);
-        __atomic_store_n(&g_five_state, five ? FIVE_ELSEWHERE_BACK : FIVE_ELSEWHERE, __ATOMIC_RELAXED);
-        rt_log("pause_tab: the header's panes are at x %.1f %.1f %.1f %.1f, L %.1f, R %.1f (y %.1f, %.1f), not where the "
-               "game or this tab puts them: %s, and the tab stands after the R icon for the rest of the session",
-               (double)x[0], (double)x[1], (double)x[2], (double)x[3], (double)x[4], (double)x[5], (double)y[3],
-               (double)y[5], five ? "all six put back where the game puts them" : "they are left alone");
+    pt_header_seen(&g_hdr, x);
+    int step = pt_header_step(&g_hdr, as, ys, now);
+    if (step == PT_H_OFF || step == PT_H_WAIT) return;
+    if (step == PT_H_GIVE_UP) {
+        char why[200];
+        snprintf(why, sizeof why, "the header's panes stayed at x %.1f %.1f %.1f %.1f, L %.1f, R %.1f (y %.1f, %.1f), "
+                 "not where the game or this tab puts them", (double)x[0], (double)x[1], (double)x[2], (double)x[3],
+                 (double)x[4], (double)x[5], (double)y[3], (double)y[5]);
+        give_up(p, why, FIVE_ELSEWHERE_BACK);
         return;
     }
-    if (as == PT_AS_MIXED) {
-        static int lines;
-        int back = pt_at(x, PT_GAME_X);
-        __atomic_add_fetch(&g_five_again, 1, __ATOMIC_RELAXED);
-        if (lines++ < 16)
-            rt_log("pause_tab: with the fourth category shown %d of the header's six panes were back where the game puts "
-                   "them (mask %#x: x %.1f %.1f %.1f %.1f, L %.1f, R %.1f): the five places set again",
-                   __builtin_popcount((unsigned)back), back, (double)x[0], (double)x[1], (double)x[2], (double)x[3],
-                   (double)x[4], (double)x[5]);
-    }
-    if (as != PT_AS_FIVE) {
-        place(p, PT_FIVE_X);
-        g_five_pending = 1, g_five_ms = now;
-        if (as == PT_AS_GAME && said++ < 8)
+    if (step == PT_H_PLACE) {
+        if (as == PT_AS_MIXED) {
+            static int lines;
+            int back = pt_at(x, PT_GAME_X);
+            __atomic_add_fetch(&g_five_again, 1, __ATOMIC_RELAXED);
+            if (lines++ < 16)
+                rt_log("pause_tab: with the fourth category shown %d of the header's six panes were back where the game "
+                       "puts them (mask %#x: x %.1f %.1f %.1f %.1f, L %.1f, R %.1f): the five places set again",
+                       __builtin_popcount((unsigned)back), back, (double)x[0], (double)x[1], (double)x[2], (double)x[3],
+                       (double)x[4], (double)x[5]);
+        } else if (said++ < 8) {
             rt_log("pause_tab: the header's categories moved to make room for a fifth (x -840, -420, 0, 420; L and R at -1100 and 1100)");
-    }
-    if (g_five_pending && now - g_five_ms > 150) {
-        PtBox b;
-        g_five_pending = 0;
-        float cx = pane_box(p[3], &b) ? (b.x0 + b.x1) * 0.5f : 1e9f;
-        if (fabsf(cx - PT_FIVE_X[3]) < 3.0f && !pause_tab_test("nofive")) {
-            __atomic_store_n(&g_five, 1, __ATOMIC_RELEASE);
-            __atomic_store_n(&g_five_state, FIVE_TOOK, __ATOMIC_RELAXED);
-            rt_log("pause_tab: the header's new places took effect (the System category's centre at x %.1f)", (double)cx);
-        } else {
-            place(p, PT_GAME_X);
-            g_five_failed = 1;
-            __atomic_store_n(&g_five_state, FIVE_PUT_BACK, __ATOMIC_RELAXED);
-            float f[10];
-            memcpy(f, (const void *)(uintptr_t)(p[3] + PANE_SIZE), sizeof f);
-            rt_log("pause_tab: the header's new places did not take effect%s (the System category's centre at x %.1f, "
-                   "not %.0f; its pane from +0x58: %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f): put back, and "
-                   "the tab stands after the R icon", pause_tab_test("nofive") ? " (NX2SARIA_PAUSE_SETTINGS_TAB_TEST=nofive)" : "",
-                   (double)cx, (double)PT_FIVE_X[3], (double)f[0], (double)f[1],
-                   (double)f[2], (double)f[3], (double)f[4], (double)f[5], (double)f[6], (double)f[7], (double)f[8],
-                   (double)f[9]);
         }
+        place(p, PT_FIVE_X);
+        g_five_pending = 1;
+        return;
     }
+    PtBox b;
+    g_five_pending = 0;
+    float cx = pane_box(p[3], &b) ? (b.x0 + b.x1) * 0.5f : 1e9f;
+    if (fabsf(cx - PT_FIVE_X[3]) < 3.0f && !pause_tab_test("nofive")) {
+        if (!__atomic_exchange_n(&g_five, 1, __ATOMIC_ACQ_REL)) {
+            static int lines;
+            __atomic_store_n(&g_five_state, FIVE_TOOK, __ATOMIC_RELAXED);
+            if (lines++ < 16)
+                rt_log("pause_tab: the header's new places took effect after %d still frames (the System category's "
+                       "centre at x %.1f)", g_hdr.still, (double)cx);
+        }
+        return;
+    }
+    float f[10];
+    memcpy(f, (const void *)(uintptr_t)(p[3] + PANE_SIZE), sizeof f);
+    char why[300];
+    snprintf(why, sizeof why, "the header's new places did not take effect%s, the header still for %d frames (the "
+             "System category's centre at x %.1f, not %.0f; its pane from +0x58: %.1f %.1f %.1f %.1f %.1f %.1f %.1f "
+             "%.1f %.1f %.1f)", pause_tab_test("nofive") ? " (NX2SARIA_PAUSE_SETTINGS_TAB_TEST=nofive)" : "",
+             g_hdr.still, (double)cx, (double)PT_FIVE_X[3], (double)f[0], (double)f[1], (double)f[2], (double)f[3],
+             (double)f[4], (double)f[5], (double)f[6], (double)f[7], (double)f[8], (double)f[9]);
+    give_up(p, why, FIVE_PUT_BACK);
 }
 
 static int header_tick(uint64_t s) {
@@ -673,8 +690,10 @@ void pause_tab_exit_log(void) {
                        __atomic_load_n(&g_closed[k], __ATOMIC_RELAXED));
     rt_log("pause_tab: session: the tab opened %d time(s) (R %d, a click %d); closed by %s; %d Apply with %d change(s); "
            "More settings %d; the header %s; the five places set again %d time(s) after the game put panes back at its "
-           "x; panes left in five places under the Minus menu's header put back %d time(s)", r + c, r, c, closed,
+           "x; panes left in five places under the Minus menu's header put back %d time(s); the five places given up "
+           "for an opening %d of %d time(s)", r + c, r, c, closed,
            __atomic_load_n(&g_applies, __ATOMIC_RELAXED), __atomic_load_n(&g_changes, __ATOMIC_RELAXED),
            __atomic_load_n(&g_more_times, __ATOMIC_RELAXED), header[st],
-           __atomic_load_n(&g_five_again, __ATOMIC_RELAXED), __atomic_load_n(&g_game_again, __ATOMIC_RELAXED));
+           __atomic_load_n(&g_five_again, __ATOMIC_RELAXED), __atomic_load_n(&g_game_again, __ATOMIC_RELAXED),
+           __atomic_load_n(&g_hdr.fails, __ATOMIC_RELAXED), PT_TRIES);
 }

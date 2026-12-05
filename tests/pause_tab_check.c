@@ -91,6 +91,64 @@ static void five(void) {
     CHECK(pt_five_tab_at(0, 700) == -1 && pt_five_tab_at(1300, 1000) == -1, "off the row");
 }
 
+static int tick(PtHeader *h, float x[PT_MOVED], uint64_t now, int *placed) {
+    pt_header_open(h, now);
+    pt_header_seen(h, x);
+    int step = pt_header_step(h, pt_spacing(x), 1, now);
+    if (step == PT_H_PLACE) memcpy(x, PT_FIVE_X, sizeof(float) * PT_MOVED), ++*placed;
+    return step;
+}
+
+static void settle(void) {
+    PtHeader h;
+    memset(&h, 0, sizeof h);
+    float x[PT_MOVED];
+    memcpy(x, PT_GAME_X, sizeof x);
+    uint64_t now = 1000;
+    int placed = 0, checks = 0, gave = 0, first_check = -1;
+    for (int f = 0; f < 60; f++, now += 16) {
+        if (f < 11) memcpy(x, PT_GAME_X, sizeof(float) * 3);
+        int step = tick(&h, x, now, &placed);
+        checks += step == PT_H_CHECK, gave += step == PT_H_GIVE_UP;
+        if (step == PT_H_CHECK && first_check < 0) first_check = f;
+    }
+    CHECK(gave == 0, "the game putting panes 0 to 2 back for 11 frames is not a failure (%d give-ups)", gave);
+    CHECK(placed == 11, "the five places set again at each of the 11 frames the game put panes back (%d)", placed);
+    CHECK(checks == 1, "one check, once the header was still (%d)", checks);
+    CHECK(first_check >= 10 + PT_STILL_TICKS, "the check waits for %d still frames after the last put-back (frame %d)",
+          PT_STILL_TICKS, first_check);
+
+    memset(&h, 0, sizeof h);
+    memcpy(x, PT_GAME_X, sizeof x);
+    now = 1000;
+    placed = 0;
+    for (int f = 0; f < 3; f++, now += 16) tick(&h, x, now, &placed);
+    for (int f = 0; f < 30 && tick(&h, x, now, &placed) != PT_H_CHECK; f++) now += 16;
+    CHECK(!pt_header_gave_up(&h) && h.off, "a check that fails gives up for this opening only");
+    CHECK(tick(&h, x, now + 16, &placed) == PT_H_OFF, "and the rest of the opening leaves the header alone");
+    now += 1000;
+    memcpy(x, PT_GAME_X, sizeof x);
+    CHECK(tick(&h, x, now, &placed) == PT_H_PLACE, "the next opening of the pause menu tries again");
+    pt_header_hidden(&h);
+    CHECK(!h.off, "the Minus menu's header ends an opening too");
+    CHECK(!pt_header_gave_up(&h) && pt_header_gave_up(&h) && h.failed, "the third failure ends the tries for the session");
+    now += 1000;
+    CHECK(tick(&h, x, now, &placed) == PT_H_OFF, "after which no opening tries again");
+
+    memset(&h, 0, sizeof h);
+    now = 1000;
+    float odd[PT_MOVED] = {-700.0f, -240.0f, 220.0f, 600.0f, -1000.0f, 1000.0f};
+    int waits = 0, step = 0;
+    for (int f = 0; f < 6; f++, now += 16) {
+        odd[3] += 10.0f;
+        step = tick(&h, odd, now, &placed);
+        waits += step == PT_H_WAIT;
+    }
+    CHECK(waits == 6, "panes moving through other places are waited for (%d of 6)", waits);
+    for (int f = 0; f < PT_STILL_TICKS && step != PT_H_GIVE_UP; f++, now += 16) step = tick(&h, odd, now, &placed);
+    CHECK(step == PT_H_GIVE_UP, "other places that stay put %d frames are given up on", PT_STILL_TICKS);
+}
+
 static void trans(void) {
     float panes[PT_MOVED][44];
     const float *rows[PT_MOVED];
@@ -147,6 +205,7 @@ int main(void) {
     settled();
     trees();
     five();
+    settle();
     trans();
     alpha();
     page();
