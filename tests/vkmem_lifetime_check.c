@@ -31,6 +31,7 @@ static pthread_rwlock_t *rw_of(PlatMutex *m) {
 }
 void plat_mutex_lock(PlatMutex *m) { pthread_rwlock_wrlock(rw_of(m)); }
 void plat_mutex_unlock(PlatMutex *m) { pthread_rwlock_unlock(rw_of(m)); }
+int plat_mutex_trylock(PlatMutex *m) { return pthread_rwlock_trywrlock(rw_of(m)) == 0; }
 void plat_mutex_lock_shared(PlatMutex *m) { pthread_rwlock_rdlock(rw_of(m)); }
 void plat_mutex_unlock_shared(PlatMutex *m) { pthread_rwlock_unlock(rw_of(m)); }
 static _Thread_local int tid_self = 1;
@@ -55,6 +56,7 @@ void plat_once(PlatOnce *o, void (*fn)(void *arg), void *arg) {
 }
 uint64_t plat_now_ns(void) { return now_ns(); }
 uint64_t kern_now_ns(void) { return now_ns(); }
+void plat_commit_info(double *proc_mb, double *used_mb, double *limit_mb) { *proc_mb = *used_mb = *limit_mb = -1; }
 int cfg_bool(const char *name) { (void)name; return 0; }
 const char *cfg_get(const char *name) { (void)name; return NULL; }
 const char *cfg_env(const char *name) { (void)name; return NULL; }

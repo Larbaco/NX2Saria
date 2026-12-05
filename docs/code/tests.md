@@ -5867,6 +5867,26 @@ a character taken out of the
 glyph list; a catalog walk that no longer hands the list over: each must fail with its own message. A dropped Brazilian Portuguese string must pass and raise that language's count
 by one.
 
+## `tests/uma_budget_check.py`
+
+Builds and runs `tests/uma_budget_check.c` on `runtime/vk/vk_uma_budget.h`, the UMA budget (`runtime/vk/vk_memory.c`
+`uma_sample()`):
+- The switch: unset, empty and "auto" follow the class, 0 and 1 win over it. The RAM: the physical memory, a cgroup's
+  limit when lower, the physical memory on Windows. The reserve: a tenth of 15.2 GiB, 1,536 MiB for 8 GB, a tenth of
+  64 GiB.
+- A Radeon 890M of 15.2 GiB (device-local heap 10,923 MiB, host heap 5,461): at the boot, with 12 GB free, the driver's
+  budget stays; late in play, 3,758 MiB device-local and 2,000 MiB free, the budget is 4,202 MiB, under the driver's
+  8,236, and the use is past the 80% pressure line.
+- An APU of 8 GB: with less free than the reserve the budget is what is in use; with little in use, the floor of
+  1,024 MiB; at the boot, in use plus free less the reserve. No system figures: no budget.
+- The hysteresis: within the band no move; down only after 2 s below, to the highest reading of the run; up only after
+  5 s above; the page cache swinging 600 MiB each way at every reading for 60 s moves nothing; a reading back in the
+  band every 1.75 s starts the run again; an unknown reading changes nothing and the run goes on across it; readings
+  more than 3 s apart start the run again, readings 2 s apart (the memory budget thread's alone) still move it; before
+  any reading, the driver's budget.
+
+No game files, no GPU.
+
 ## `tests/up_defer_check.py`
 
 Builds and runs `tests/up_defer_check.c` on `runtime/vk/vk_up_defer.h`, the list of what the upscalers let go of while

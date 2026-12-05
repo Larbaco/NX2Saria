@@ -3747,8 +3747,11 @@ sample. Read by the settings menu for the line of the *Apply your changes?* box.
 Also gives the use and the budget in MiB as it measured them, for `runtime/vram_warn.c` `vram_warn_sample()`: the
 figures the notice logs are the ones the level was made from, `NX2SARIA_MEM_BUDGET_TEST_VRAM_MB` included.
 
-The video memory's room is the driver's budget (at most `MEM_BUDGET_TEST_VRAM_MB`) less this process's use. It returns 0
-while the device is not up or the driver gives no figure.
+The video memory's room is the budget `vk_mem_vram()` gives (at most `MEM_BUDGET_TEST_VRAM_MB`) less this process's
+use. On a GPU that shares the system's memory that is the UMA budget when it is lower than the driver's
+(`runtime/vk/vk_memory.c` `vk_mem_vram_driver()`), and the line says so ("the UMA budget: within the system's free memory"); the level, the menu's
+figures and the video memory notice (`runtime/vram_warn.c`) go by it too. It returns 0 while the device is not up or
+the driver gives no figure.
 
 ### `sample_ram()`
 
