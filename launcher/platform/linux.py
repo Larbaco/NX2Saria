@@ -154,7 +154,8 @@ def ended_copies(exe, skip=None, proc_root='/proc', me=None, wait=None):
 
 
 APPIMAGE_OWNED = ('nx2saria-launcher', 'nx2saria-launcher.new', 'nx2saria.png', 'nx2saria.png.new', 'app', 'python',
-                  'python.new', 'python.old', 'python.failed', 'pydeps', 'toolchain')
+                  'python.new', 'python.next', 'python.old', 'python.failed', 'shell', 'pydeps', 'toolchain')
+APPIMAGE_OWNED_PATTERNS = ('python.old-*', 'python.failed-*')
 KEPT_DATA = ('logs',)
 
 
@@ -221,6 +222,8 @@ def uninstall_plan(root, remove_game='', keep=(), entry=None, home=None):
         else:
             gone.append(Path(remove_game))
     gone += [root / name for name in APPIMAGE_OWNED]
+    for pattern in APPIMAGE_OWNED_PATTERNS:
+        gone += sorted(root.glob(pattern))
     try:
         gone += sorted(p for p in (root / 'data').iterdir() if p.name not in KEPT_DATA)
     except OSError:

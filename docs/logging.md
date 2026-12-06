@@ -294,6 +294,7 @@ Files are under `runtime/` unless stated otherwise; the first three by number of
 | `selective motion:` | Selective motion vectors for frame generation | `vk_fg_pose.inc` |
 | `SEQ` | Depth clear, copy and present sequence (vk_exec debug), no colon | `vk_exec_xfer.c`, `vk_exec.c` |
 | `set-at:` | Settings changed at a frame (vk_crumbs) | `vk_crumbs.c` |
+| `setup:` | `NX2Saria-Setup.exe`, in `launcher.log`: one line per run, `setup: version=<v> over=fresh\|existing\|newer result=ok\|failed files=<n> bytes=<n> ms=<n> shell_seed=<id\|none> shell=installed\|kept\|failed\|none`; when it installs the Electron shell it carries, `setup: shell <id> installed: sha256 ok, <n> files, <n> B in <ms> ms; launcher-ui.json ui=auto`, and when it cannot, `setup: shell <id> not installed: <why>` or `setup: not enough free space: need <n> B, free <n> B` | `launcher/native/setup.c` (outside `runtime/`) |
 | `setjmp:` | Guest setjmp buffers | `guest_setjmp.c` |
 | `sprint:` | Sprint button | `sprint.c` |
 | `stderr:` | Lines other code wrote to the error output (the Vulkan driver's), read in where it was /dev/null; the start and end lines | `stderr_log.c` |

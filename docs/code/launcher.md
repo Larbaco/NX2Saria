@@ -1875,8 +1875,8 @@ folder already holds a newer version than the setup carries, the setup leaves th
 itself) and only repairs the shortcuts.
 
 The end of the file is a trailer: "NX2NSET1", the zip's offset and size (u64 little endian) and the version (24 bytes,
-NUL padded), written by `tools/make_launcher.py`. The zip is read here with zlib's inflate, so the setup needs nothing
-from Windows beyond its own DLLs.
+NUL padded), written by `tools/make_launcher.py`. The zip is read here with zlib's inflate, and the shell's SHA-256
+comes from Windows' `bcrypt.dll`, so the setup needs nothing from Windows beyond its own DLLs.
 
 Options: `--dest DIR`, `--no-shortcuts`, `--no-launch`, `--quiet` (no window; for tests).
 
@@ -1886,13 +1886,50 @@ The `result` of the `Setup` state is 0 when all went well, else the id of an err
 
 An original three-leaf sprig in the launcher's forest palette; no artwork derived from the game.
 
+The payload may also carry the Electron shell (`tools/make_launcher.py` `seed_shell()`): `shell-seed/shell.txt`, the
+manifest's shell entry as `key=value` lines (`id`, `sha256`, `size`, `interface`), and `shell-seed/shell.zip`, the
+archive of `tools/make_shell.py`. Both are stored without compression, so the archive is hashed and unpacked straight
+from the setup's own file, with no copy of it on disk. Nothing under `shell-seed/` is installed as it is. A setup
+without these entries touches nothing under `shell/` and writes no `launcher-ui.json`.
+
+The setup appends to `data/logs/launcher.log` (prefix `setup:`, [logging.md](../logging.md)).
+
+The shell goes only into a fresh install (`fresh_install()`). Over an existing one, `shell/`, `data/launcher-ui.json`,
+`data/update-trial.txt` and `data/ready/` stay as they are: they hold what the player chose and what an update was in
+the middle of, and a launcher without a shell downloads its own.
+
+A fresh install gets `data/launcher-ui.json` with `ui: auto`, byte for byte what `launcher/activation.py` `write_ui()`
+writes, instead of the default `ask`: the question "Try the new launcher" is for a player who has been using the old
+window, and someone installing for the first time has no launcher to keep. No trial journal is written, so a shell that
+does not come up opens the old window for that start and is tried again at the next.
+
 ### `make_dirs()`
 
 Makes every folder above the path, which is a file's.
 
-### `unzip()`
+### `dir_open()`, `dir_next()`
 
-The end-of-central-directory record is read as the last 22 bytes: the zip has no comment.
+The central directory of a zip that is a window of the setup's file (the payload, or the shell archive stored inside
+it). The end-of-central-directory record is read as the last 22 bytes: neither zip has a comment.
+
+### `fresh_install()`
+
+None of `app/current.txt`, `shell/current.txt`, `data/launcher-ui.json` and `data/update-trial.txt` exists. A game
+folder or logs that an uninstall left do not make the folder an install.
+
+### `enough_space()`
+
+Before a fresh install with a shell writes anything: the unpacked size of the launcher's files and of the shell against
+what the account has free on that drive. `NX2SARIA_SETUP_FREE_BYTES` can only lower the free figure (for tests). A
+setup without a shell, and a setup over an existing install, are not checked.
+
+### `install_shell()`
+
+The order: the archive's size and SHA-256 against the entry, unpack to `shell/<id>.part` (one left by a cut run goes
+first), rename to `shell/<id>`, then `shell/current.txt` and `data/launcher-ui.json`, each written through a temporary
+file. It runs before the launcher's own files are unpacked, so a damaged or unwritable shell leaves no half install,
+and a run cut later finds a complete shell, which the next run keeps. The rename is retried for 5 s, as a virus scanner
+may still hold the new files.
 
 ### `installed_ok()`
 
@@ -1903,6 +1940,10 @@ runs on.
 
 A newer launcher (one that updated itself) stays, unless it cannot start: the stub sends the player to this setup to
 repair just that, and the setup's own release then replaces it.
+
+`fresh_install()` is asked before anything is written. The last line of a run says the version, what was there
+(`fresh`, `existing` or `newer`), what was unpacked and what happened to the shell (`installed`, `kept`, `failed`,
+`none`). Over a newer install the payload is not read, so the line says no shell.
 
 ### `wWinMain()`
 
@@ -2133,7 +2174,9 @@ The Linux services behind the launcher's compatibility surface, `launcher/winsys
 
 - `APPIMAGE_OWNED` is what the AppImage install (`tools/appimage_install.py`) puts in the launcher's folder besides
   `data/`: the start script (`_write_wrapper()` there), the menu icon, the app versions, the Python runtime and the
-  folders an install or an update leaves while it swaps it, the Python packages and the build tools.
+  folders an install or an update leaves while it swaps it, the Electron shell (`shell/`), the Python packages and the
+  build tools. `APPIMAGE_OWNED_PATTERNS` are the numbered folders of the runtime swap, `python.old-<n>` and
+  `python.failed-<n>`.
 - `KEPT_DATA` is what Uninstall keeps of `data/`: the launcher's logs, which the player may still want for a report.
 - `UNINSTALL_SCRIPT` is run by `sh` once the launcher has gone: `$1` is its process id, `$2` the `launcher.log` the
   last line goes to, then the paths to delete, `--`, and the folders to delete only when empty. The wait is cut at
@@ -4926,7 +4969,8 @@ only, starting the game and the stub, shortcuts, the uninstall entry and a gamep
 exist so the window can be developed and tested on Linux, and call into `launcher/platform/linux.py`.
 
 `OWNED` is what the launcher puts in its folder (`launcher/paths.py`, plus the stub's `python.next` and
-`python.old-<n>`). Uninstall deletes only these: the default game folder is `<root>\game`, and a folder given to the
+`python.old-<n>`). `shell/` is the Electron shell; `data/` holds `launcher-ui.json`, the update journal and
+`ready/`. Uninstall deletes only these: the default game folder is `<root>\game`, and a folder given to the
 setup with `--dest` may hold other things.
 
 The lines `os.startfile(path)` of `open_path()` and the `explorer` call of `reveal()` keep their `# noqa` comments.

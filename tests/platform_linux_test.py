@@ -210,6 +210,65 @@ class LinuxPlatformTest(unittest.TestCase):
                 appimage_install._install(bundle, root)
             self.assertFalse((root / 'app' / 'previous.txt').exists())
 
+    def test_appimage_installs_leave_the_electron_launcher_files_as_they_were(self):
+        import sys as py_sys
+        py_sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+        import appimage_install
+        shell_id, nonce = '0123456789abcdef', 'a' * 32
+        state = {f'shell/{shell_id}/interface.txt': '1\n', f'shell/{shell_id}/NX2Saria-Electron': 'binary',
+                 'shell/current.txt': f'{shell_id}\n', 'shell/previous.txt': 'fedcba9876543210\n',
+                 'shell/failed.txt': '1111111111111111\n', 'shell/health.json': '{}\n',
+                 'data/launcher-ui.json': '{"ui": "tk"}\n', 'data/update-trial.txt': 'state=applied\n',
+                 f'data/ready/{nonce}': 'busy\n'}
+        for case, installed in (('over nothing else', None), ('over an older version', '0.18.0'),
+                                ('over a newer version', '0.20.0')):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                bundle = self._installer_bundle(base)
+                root = base / 'share' / 'nx2saria'
+                for rel, text in state.items():
+                    path = root / rel
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(text)
+                    os.utime(path, (1, 1))
+                if installed:
+                    entry = root / 'app' / installed / 'launcher' / 'start.pyw'
+                    entry.parent.mkdir(parents=True)
+                    entry.write_text('')
+                    (root / 'app' / installed / 'VERSION').write_text(installed + '\n')
+                    (root / 'app' / 'current.txt').write_text(installed + '\n')
+                    (root / 'python' / 'bin').mkdir(parents=True)
+                    (root / 'python' / 'bin' / 'python3').write_text('old python')
+                with mock.patch.dict(os.environ, {'XDG_DATA_HOME': str(base / 'share'),
+                                                  'XDG_CONFIG_HOME': str(base / 'config')}), \
+                     mock.patch.object(appimage_install.shutil, 'which', return_value=None):
+                    appimage_install._install(bundle, root)
+                    appimage_install._install(bundle, root)
+                found = {p.relative_to(root).as_posix(): (p.read_text(), p.stat().st_mtime)
+                         for folder in ('shell', 'data/ready', 'data/launcher-ui.json', 'data/update-trial.txt')
+                         for p in [root / folder, *(root / folder).rglob('*')] if p.is_file()}
+                self.assertEqual(found, {rel: (text, 1) for rel, text in state.items()})
+                log = (root / 'data' / 'logs' / 'launcher.log').read_text()
+                said = ('AppImage install left 4 Electron launcher items as they were: shell, data/launcher-ui.json, '
+                        'data/update-trial.txt, data/ready')
+                self.assertEqual(said in log, installed != '0.20.0', log)
+
+    def test_an_appimage_install_creates_no_electron_launcher_files(self):
+        import sys as py_sys
+        py_sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+        import appimage_install
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            bundle = self._installer_bundle(base)
+            root = base / 'share' / 'nx2saria'
+            root.mkdir(parents=True)
+            with mock.patch.dict(os.environ, {'XDG_DATA_HOME': str(base / 'share'),
+                                              'XDG_CONFIG_HOME': str(base / 'config')}):
+                appimage_install._install(bundle, root)
+            for rel in appimage_install.LAUNCHER_STATE:
+                self.assertFalse((root / rel).exists(), rel)
+            self.assertNotIn('Electron launcher', (root / 'data' / 'logs' / 'launcher.log').read_text())
+
     def test_relative_xdg_paths_are_ignored_and_corrupt_settings_are_preserved(self):
         import sys as py_sys
         py_sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))

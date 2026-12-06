@@ -93,6 +93,10 @@ Installs or repairs the Python launcher from the AppImage, then starts the insta
   AppImage's, that one stays.
 - The old AppImage's `out` (its `appimage.json`) is the user's existing game folder. It is adopted in place as the
   launcher's `game_dir`, and its `nup` or `dump` as the launcher's `dump`.
+- An install, a repair included, never writes or deletes anything of `LAUNCHER_STATE`: `shell/`,
+  `data/launcher-ui.json`, `data/update-trial.txt` and `data/ready/`. The AppImage carries no shell; the first start of
+  the old window downloads it. When some of them are there, one line in `launcher.log` names them:
+  `AppImage install left <n> Electron launcher items as they were: ...`.
 
 ### `WRAPPER`, `_write_wrapper()`
 
@@ -3922,7 +3926,16 @@ is all there (`tools/prompt_art.py` `art_files()`), that the profile fits this c
 shell of `win32` (`make_shell.refusals()`), copied next to the other release files at the end and added to the
 manifests as `shell` (`make_shell.attach()`), and listed in `--publish`'s upload. Without it nothing changes: this is how
 releases stay as they are until `tools/electron_pin.py` `IN_RELEASE` is turned on in the change that brings the update
-bridge.
+bridge. With it on, the Setup embeds that shell too (`build_payload()`).
+
+### `seed_shell()`, `build_payload()`
+
+The Setup's payload is the launcher folder as a zip. With `--shell` and `IN_RELEASE`, two entries are appended after
+the folder's, both stored and with a fixed time: `shell-seed/shell.txt`, the `shell` manifest entry's `id`, `sha256`,
+`size` and `interface` (`SEED_KEYS`) as `key=value` lines, and `shell-seed/shell.zip`, the archive as it is.
+`launcher/native/setup.c` reads both. Otherwise the payload is byte for byte the folder's zip, and the build says why it
+embedded none. With the pinned Electron 45.4.1 the Windows archive adds 146,421,208 bytes to the Setup and takes
+326,194,911 bytes unpacked.
 
 `--shell` is also the switch of what the app needs beside a shell, so the two cannot come apart (`place_electron()`):
 

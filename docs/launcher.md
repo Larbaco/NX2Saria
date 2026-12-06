@@ -10,6 +10,10 @@ it. The code is `launcher/`, the release is made by `tools/make_launcher.py`, an
 1. Starts `NX2Saria-Setup.exe` (from the folder that holds their `.nup` dump, ideally). It installs the launcher into
    `%LOCALAPPDATA%\Programs\NX2Saria` without administrator rights, adds Start menu and Desktop shortcuts and an entry
    in Settings > Apps, and opens the launcher. Windows SmartScreen warns once: the programs are not signed.
+   Releases do not carry the new launcher window yet. Once they do, the Windows setup includes it: the download is about
+   146 MB larger and the installed launcher about 326 MB larger, and a new installation opens the new window. Running
+   the setup over an existing installation leaves the window you use, and your choice of it, as they were. The AppImage
+   does not include it; it is downloaded at the first start.
 2. The launcher finds the dump by itself in the setup's folder, Downloads, Desktop, Documents or the top of each
    drive, and proposes `<launcher>\game` as the install folder (or `X:\Games\NX2Saria` on the drive with the most
    free space when that drive has less than 40 GB). Both rows can be changed.
@@ -689,7 +693,7 @@ server. A part begun for other bytes under the same name (a release published ag
 ## Uninstalling
 
 Settings > Uninstall NX2Saria, or Settings > Apps > NX2Saria (which runs `NX2Saria.exe --uninstall`): what the launcher
-put in its folder (`NX2Saria.exe`, `python`, `app`, `pydeps`, `data`, `toolchain`; `launcher/winsys.py` `OWNED`), the
+put in its folder (`NX2Saria.exe`, `python`, `app`, `shell`, `pydeps`, `data`, `toolchain`; `launcher/winsys.py` `OWNED`), the
 external toolchain selected by this install, its shortcuts and its Apps entry go; an unused legacy `C:\NX2navi`
 toolchain is left alone. The launcher's folder itself goes
 only when that leaves it empty. The built game and its saves stay unless "Remove the Built Game" is On, also when the
@@ -697,7 +701,7 @@ game folder is the default `<launcher>\game`. The dump is never touched.
 
 On Linux, Settings > Uninstall NX2Saria removes what the AppImage install (`tools/appimage_install.py`) put in
 `~/.local/share/nx2saria` (`$XDG_DATA_HOME/nx2saria`): the `nx2saria-launcher` start script, the menu icon, `app`,
-`python` and the `python.*` folders an install leaves, `pydeps`, `toolchain` and `data` (with
+`python` and the `python.*` folders an install or an update leaves, `shell`, `pydeps`, `toolchain` and `data` (with
 `data/appimage-install.json`) except `data/logs`; and the menu entry `applications/nx2saria.desktop` when it starts
 this install's script (`launcher/platform/linux.py` `APPIMAGE_OWNED`, `uninstall_plan`). An `sh` started beside the
 launcher deletes them once the window has closed and writes `uninstall: removed N paths after the window closed, M
@@ -755,7 +759,7 @@ stays playable and Rebuild the Game, or Begin Installation, goes on from the ste
    `--shell <archive>` adds the Electron shell `tools/make_shell.py --platform win32` built from the official Electron zip
    (`tools/electron_pin.py` pins its SHA-256): the archive goes in the release folder and the manifests carry it as
    `shell`. The GitHub release workflows pass it only while `IN_RELEASE` in `tools/electron_pin.py` is `True`; until then
-   a release has ten files and no `shell`, as before. The Linux `tools/package_launcher_linux.py` takes `--shell` the same
+   a release has ten files and no `shell`, as before. With `IN_RELEASE` on, the Windows Setup embeds the archive as well. The Linux `tools/package_launcher_linux.py` takes `--shell` the same
    way.
 
    `--ffx` puts AMD's signed `amd_fidelityfx_vk.dll` (FidelityFX SDK 1.1.4) in the release for FSR 3.1.

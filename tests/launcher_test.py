@@ -471,9 +471,12 @@ class UninstallTest(Tmp):
     def test_plan_keeps_the_game_and_what_is_not_ours(self):
         from types import SimpleNamespace
         root = self.tmp / 'NX2Saria'
-        self.tree(root, ('NX2Saria.exe', 'app/current.txt', 'python.old-3/x', 'game/profile/save/1/a.sav', 'mine.txt'))
+        self.tree(root, ('NX2Saria.exe', 'app/current.txt', 'python.old-3/x', 'game/profile/save/1/a.sav', 'mine.txt',
+                         'shell/current.txt', 'data/launcher-ui.json'))
         layout = SimpleNamespace(root=root, toolchain=root / 'toolchain')
         gone, empty = winsys.uninstall_plan(layout)
+        self.assertIn(root / 'shell', gone)
+        self.assertIn(root / 'data', gone)
         self.assertNotIn(root / 'game', gone)
         self.assertNotIn(root, gone)
         self.assertIn(root / 'python.old-3', gone)
@@ -491,6 +494,7 @@ class UninstallTest(Tmp):
         from types import SimpleNamespace
         root = self.tmp / 'NX2Saria ÿ x'
         self.tree(root, ('NX2Saria.exe', 'app/1/VERSION', 'python/pythonw.exe', 'python.old-12/x', 'pydeps/z',
+                         'shell/0123456789abcdef/interface.txt', 'shell/current.txt', 'data/launcher-ui.json',
                          'data/launcher.json', 'toolchain/msys64/a', 'game/profile/save/1/a.sav', 'mine.txt'))
         layout = SimpleNamespace(root=root, toolchain=root / 'toolchain')
         script = winsys.uninstall_script(*winsys.uninstall_plan(layout)).replace('ping -n 3 127.0.0.1 >nul', 'echo')
@@ -516,6 +520,9 @@ class LinuxUninstallTest(Tmp):
         for rel in ('nx2saria-launcher', 'nx2saria.png', 'app/current.txt', 'app/0.21.1/VERSION',
                     'python/bin/python3', 'python.old/bin/python3', 'pydeps/zbic/__init__.py', 'toolchain/x',
                     'data/launcher.json', 'data/appimage-install.json', 'data/launcher.lock', 'data/cache/fonts/a',
+                    'shell/0123456789abcdef/interface.txt', 'shell/current.txt', 'python.next/bin/python3',
+                    'python.old-12/bin/python3', 'python.failed-34/bin/python3', 'data/launcher-ui.json',
+                    'data/update-trial.txt', 'data/ready/aaaa',
                     'data/downloads/a.part', 'data/logs/launcher.log', 'game/ocarina', 'game/saves/a.zip',
                     'game/profile/save/1/save.dat', 'game/logs/nx2saria.log', 'mine.txt'):
             p = root / rel
@@ -541,7 +548,9 @@ class LinuxUninstallTest(Tmp):
         self.assertEqual(kept, [(root / 'data' / 'logs', "the launcher's logs")])
         self.assertIn(entry.with_name('nx2saria.desktop.new'), gone)
         for rel in ('nx2saria-launcher', 'nx2saria.png', 'app', 'python', 'python.old', 'pydeps', 'toolchain',
-                    'data/launcher.json', 'data/appimage-install.json', 'data/cache', 'data/downloads'):
+                    'data/launcher.json', 'data/appimage-install.json', 'data/cache', 'data/downloads', 'shell',
+                    'python.next', 'python.old-12', 'python.failed-34', 'data/launcher-ui.json',
+                    'data/update-trial.txt', 'data/ready'):
             self.assertIn(root / rel, gone)
         self.assertIn(entry, gone)
         for p in (root / 'game', root / 'data' / 'logs', root / 'mine.txt', root, other):
@@ -598,7 +607,7 @@ class LinuxUninstallTest(Tmp):
         self.assertFalse(entry.exists())
         self.assertTrue(other.is_file())
         self.assertRegex((root / 'data' / 'logs' / 'launcher.log').read_text(),
-                         r'\d\d:\d\d:\d\d uninstall: removed 13 paths after the window closed, 0 could not be '
+                         r'\d\d:\d\d:\d\d uninstall: removed 20 paths after the window closed, 0 could not be '
                          r'removed\n$')
 
     def test_uninstall_with_the_game_leaves_nothing_of_ours(self):
@@ -624,7 +633,7 @@ class LinuxUninstallTest(Tmp):
         text = log.read_text()
         self.assertIn('uninstall: removing once the window has closed: ', text)
         self.assertIn(f'uninstall: kept: {root / "data" / "logs"} (the launcher\'s logs)\n', text)
-        self.assertIn('uninstall: removed 14 paths after the window closed, 0 could not be removed', text)
+        self.assertIn('uninstall: removed 21 paths after the window closed, 0 could not be removed', text)
         self.assertEqual(self.left(root), ['data', 'data/logs', 'data/logs/launcher.log'])
         self.assertFalse(entry.exists())
         self.assertTrue(other.is_file())

@@ -1298,12 +1298,14 @@ Slices 1 to 4 come first, one at a time for review; 5 onwards later.
    update job as Rebuilding (decision (d): no Play, Try Again is a rebuild), the rolled-back notice as Reverted, and
    "Não foi possível instalar" with its reason. Without the capability the card and the dialogs read as before.
 10. Provisioning: Setup with shell, AppImage, stub bridge, Tk-to-Electron migration in a scenario install.
-    Status: packaging only, behind the same switch as the shell (`tools/electron_pin.py` `IN_RELEASE`, off). The shell's
+    Status, behind the same switch as the shell (`tools/electron_pin.py` `IN_RELEASE`, off). Packaging: the shell's
     `resources/app` is `shell-entry/`; beside a shell the app ZIPs carry `electron/` with `shell-accepts.txt` and, on
     Windows, `stub/` for the bridge; the release check requires them and the release workflows compile the interface
-    (`docs/code/tools.md`, `tools/make_shell.py`). Open: the Setup embedding the shell, the AppImage side, the bridge
-    that replaces the installed stub, the Tk-to-Electron migration scenario, and a run of both workflows with the
-    switch on.
+    (`docs/code/tools.md`, `tools/make_shell.py`). Installers: the Setup carries the shell and unpacks it into a fresh
+    install with `ui: auto` (`launcher/native/setup.c`, `tools/make_launcher.py` `build_payload()`); over an existing
+    install it and the AppImage installer leave `shell/`, `launcher-ui.json`, the journal and `ready/` alone; Uninstall
+    removes them. Open: the bridge that replaces the installed stub, the Tk-to-Electron offer and choice, the
+    migration scenario end to end, and a run of both workflows with the switch on.
 
 ## Open design questions
 

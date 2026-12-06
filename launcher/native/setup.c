@@ -1,10 +1,17 @@
 #include "common.h"
+#include <bcrypt.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <zlib.h>
 
 #define TRAILER 48
 #define WM_DONE (WM_APP + 1)
+#define SEED_PREFIX "shell-seed/"
+#define SEED_INFO "shell-seed/shell.txt"
+#define SEED_ARCHIVE "shell-seed/shell.zip"
+#define DAMAGED L"The setup is damaged. Download it again."
+#define NOT_WRITTEN L"%ls could not be written. Close NX2Saria if it is open, then run the setup again."
 
 typedef struct {
     wchar_t exe[PATHN], dest[PATHN], src_dir[PATHN];
@@ -14,6 +21,9 @@ typedef struct {
     int result;
     wchar_t error[512];
     uint64_t written;
+    unsigned long files;
+    char seed[17];
+    const char *shell;
 } Setup;
 
 static Setup S;
@@ -55,6 +65,23 @@ static void fail_msg(const wchar_t *fmt, const wchar_t *arg)
 }
 
 typedef struct { HANDLE f; uint64_t base, size; } Src;
+
+typedef struct {
+    char name[PATHN];
+    uint64_t local;
+    uint32_t csize, usize, crc;
+    uint16_t method;
+} Entry;
+
+typedef struct {
+    unsigned char *data;
+    uint32_t size, count, at, index;
+} Dir;
+
+typedef struct {
+    char id[17], sha256[65];
+    uint64_t size;
+} Seed;
 
 static int src_read(Src *s, uint64_t at, void *buf, DWORD n)
 {
@@ -168,46 +195,57 @@ static int extract_entry(Src *z, uint64_t local, uint32_t csize, uint32_t usize,
     return ok && total == usize && check == crc;
 }
 
-static int unzip(void)
+static int dir_open(Src *z, Dir *d)
 {
-    Src z;
     unsigned char eocd[22];
-    z.f = CreateFileW(S.exe, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (z.f == INVALID_HANDLE_VALUE) { fail_msg(L"The setup cannot read itself.", NULL); return 0; }
-    z.base = S.off;
-    z.size = S.size;
-    if (!src_read(&z, z.size - 22, eocd, 22) || le32(eocd) != 0x06054b50) {
-        CloseHandle(z.f);
-        fail_msg(L"The setup is damaged. Download it again.", NULL);
-        return 0;
-    }
-    uint32_t count = le16(eocd + 10), cd_size = le32(eocd + 12), cd_off = le32(eocd + 16);
-    unsigned char *cd = malloc(cd_size);
-    if (!cd || !src_read(&z, cd_off, cd, cd_size)) {
-        free(cd);
-        CloseHandle(z.f);
-        fail_msg(L"The setup is damaged. Download it again.", NULL);
-        return 0;
-    }
+    memset(d, 0, sizeof *d);
+    if (z->size < 22 || !src_read(z, z->size - 22, eocd, 22) || le32(eocd) != 0x06054b50) return 0;
+    d->count = le16(eocd + 10);
+    d->size = le32(eocd + 12);
+    d->data = malloc(d->size ? d->size : 1);
+    if (d->data && src_read(z, le32(eocd + 16), d->data, d->size)) return 1;
+    free(d->data);
+    d->data = NULL;
+    return 0;
+}
+
+static int dir_next(Dir *d, Entry *e)
+{
+    if (d->index == d->count) return 0;
+    const unsigned char *c = d->data + d->at;
+    if (d->at + 46 > d->size || le32(c) != 0x02014b50) return -1;
+    uint16_t nlen = le16(c + 28), xlen = le16(c + 30), clen = le16(c + 32);
+    e->method = le16(c + 10);
+    e->crc = le32(c + 16);
+    e->csize = le32(c + 20);
+    e->usize = le32(c + 24);
+    e->local = le32(c + 42);
+    if (nlen >= PATHN || d->at + 46 + nlen > d->size || (e->method != 0 && e->method != 8)) return -1;
+    memcpy(e->name, c + 46, nlen);
+    e->name[nlen] = 0;
+    d->at += 46 + nlen + xlen + clen;
+    d->index++;
+    return 1;
+}
+
+static void dir_close(Dir *d) { free(d->data); }
+
+static int seed_name(const char *name) { return !strncmp(name, SEED_PREFIX, sizeof SEED_PREFIX - 1); }
+
+static int unpack(Src *z, const wchar_t *dest)
+{
+    Dir d;
+    Entry e;
+    if (!dir_open(z, &d)) { fail_msg(DAMAGED, NULL); return 0; }
     wchar_t target[PATHN], wname[PATHN];
-    char name[PATHN];
-    uint32_t at = 0;
-    int ok = 1;
-    for (uint32_t i = 0; ok && i < count; i++) {
-        if (at + 46 > cd_size || le32(cd + at) != 0x02014b50) { ok = 0; break; }
-        uint16_t method = le16(cd + at + 10), nlen = le16(cd + at + 28), xlen = le16(cd + at + 30),
-                 clen = le16(cd + at + 32);
-        uint32_t crc = le32(cd + at + 16), csize = le32(cd + at + 20), usize = le32(cd + at + 24),
-                 local = le32(cd + at + 42);
-        if (nlen >= PATHN || at + 46 + nlen > cd_size || (method != 0 && method != 8)) { ok = 0; break; }
-        memcpy(name, cd + at + 46, nlen);
-        name[nlen] = 0;
-        at += 46 + nlen + xlen + clen;
-        if (!safe_name(name)) { ok = 0; break; }
-        MultiByteToWideChar(CP_UTF8, 0, name, -1, wname, PATHN);
+    int ok = 1, more = 0;
+    for (uint32_t i = 0; ok && (more = dir_next(&d, &e)) > 0; i++) {
+        if (seed_name(e.name)) continue;
+        if (!safe_name(e.name)) { ok = 0; break; }
+        MultiByteToWideChar(CP_UTF8, 0, e.name, -1, wname, PATHN);
         for (wchar_t *p = wname; *p; p++)
             if (*p == L'/') *p = L'\\';
-        swprintf(target, PATHN, L"%ls\\%ls", S.dest, wname);
+        swprintf(target, PATHN, L"%ls\\%ls", dest, wname);
         size_t tl = wcslen(target);
         if (tl && target[tl - 1] == L'\\') {
             target[tl - 1] = 0;
@@ -215,17 +253,313 @@ static int unzip(void)
             continue;
         }
         if (!make_dirs(target)) { ok = 0; break; }
-        if (!extract_entry(&z, local, csize, usize, method, crc, target)) {
-            fail_msg(L"%ls could not be written. Close NX2Saria if it is open, then run the setup again.", target);
-            free(cd);
-            CloseHandle(z.f);
+        if (!extract_entry(z, e.local, e.csize, e.usize, e.method, e.crc, target)) {
+            fail_msg(NOT_WRITTEN, target);
+            dir_close(&d);
             return 0;
         }
+        S.files++;
         if (g_wnd && (i & 31) == 0) InvalidateRect(g_wnd, NULL, FALSE);
     }
-    free(cd);
+    dir_close(&d);
+    if (!ok || more < 0) { fail_msg(DAMAGED, NULL); return 0; }
+    return 1;
+}
+
+static int find_entry(Src *z, const char *name, Entry *out)
+{
+    Dir d;
+    int more, found = 0;
+    if (!dir_open(z, &d)) return -1;
+    while (!found && (more = dir_next(&d, out)) > 0) found = !strcmp(out->name, name);
+    dir_close(&d);
+    return found ? 1 : more < 0 ? -1 : 0;
+}
+
+static int unpacked_size(Src *z, uint64_t *out)
+{
+    Dir d;
+    Entry e;
+    int more;
+    if (!dir_open(z, &d)) return 0;
+    while ((more = dir_next(&d, &e)) > 0)
+        if (!seed_name(e.name)) *out += e.usize;
+    dir_close(&d);
+    return !more;
+}
+
+static int stored_window(Src *z, const Entry *e, Src *out)
+{
+    unsigned char lh[30];
+    if (e->method != 0 || e->csize != e->usize) return 0;
+    if (!src_read(z, e->local, lh, 30) || le32(lh) != 0x04034b50) return 0;
+    uint64_t data = e->local + 30 + le16(lh + 26) + le16(lh + 28);
+    if (data + e->csize > z->size) return 0;
+    out->f = z->f;
+    out->base = z->base + data;
+    out->size = e->csize;
+    return 1;
+}
+
+static int sha256_hex(Src *s, char hex[65])
+{
+    static unsigned char buf[1 << 16];
+    unsigned char digest[32];
+    BCRYPT_ALG_HANDLE alg = NULL;
+    BCRYPT_HASH_HANDLE hash = NULL;
+    int ok = !BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, NULL, 0) &&
+             !BCryptCreateHash(alg, &hash, NULL, 0, NULL, 0, 0);
+    for (uint64_t at = 0; ok && at < s->size;) {
+        DWORD n = (DWORD)(s->size - at < sizeof buf ? s->size - at : sizeof buf);
+        ok = src_read(s, at, buf, n) && !BCryptHashData(hash, buf, n, 0);
+        at += n;
+    }
+    ok = ok && !BCryptFinishHash(hash, digest, sizeof digest, 0);
+    if (hash) BCryptDestroyHash(hash);
+    if (alg) BCryptCloseAlgorithmProvider(alg, 0);
+    for (int i = 0; ok && i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", digest[i]);
+    return ok;
+}
+
+static int lower_hex(const char *s, size_t want)
+{
+    return strlen(s) == want && strspn(s, "0123456789abcdef") == want;
+}
+
+static int seed_value(const char *text, const char *key, char *out, size_t cap)
+{
+    size_t k = strlen(key);
+    for (const char *at = text; *at;) {
+        size_t len = strcspn(at, "\n");
+        if (len > k && !strncmp(at, key, k) && at[k] == '=' && len - k - 1 < cap) {
+            memcpy(out, at + k + 1, len - k - 1);
+            out[len - k - 1] = 0;
+            return 1;
+        }
+        at += len + (at[len] == '\n');
+    }
+    return 0;
+}
+
+static int seed_parse(Src *s, Seed *seed)
+{
+    char text[512], size[24], *end;
+    if (!s->size || s->size >= sizeof text || !src_read(s, 0, text, (DWORD)s->size)) return 0;
+    text[s->size] = 0;
+    if (!seed_value(text, "id", seed->id, sizeof seed->id) ||
+        !seed_value(text, "sha256", seed->sha256, sizeof seed->sha256) ||
+        !seed_value(text, "size", size, sizeof size))
+        return 0;
+    seed->size = strtoull(size, &end, 10);
+    return end != size && !*end && lower_hex(seed->id, 16) && lower_hex(seed->sha256, 64) &&
+           !strncmp(seed->id, seed->sha256, 16);
+}
+
+static void setup_log(const char *format, ...)
+{
+    char line[512];
+    wchar_t path[PATHN];
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    int n = snprintf(line, sizeof line, "%02u:%02u:%02u setup: ", now.wHour, now.wMinute, now.wSecond);
+    va_list ap;
+    va_start(ap, format);
+    vsnprintf(line + n, sizeof line - n - 2, format, ap);
+    va_end(ap);
+    line[sizeof line - 3] = 0;
+    strcat(line, "\r\n");
+    swprintf(path, PATHN, L"%ls\\data\\logs\\launcher.log", S.dest);
+    if (!make_dirs(path)) return;
+    HANDLE f = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD put = 0;
+    WriteFile(f, line, (DWORD)strlen(line), &put, NULL);
+    CloseHandle(f);
+}
+
+static int under_dest(wchar_t *out, const wchar_t *relative)
+{
+    int n = swprintf(out, PATHN, L"%ls\\%ls", S.dest, relative);
+    return n > 0 && n < PATHN;
+}
+
+static int dest_has(const wchar_t *relative)
+{
+    wchar_t p[PATHN];
+    return under_dest(p, relative) && path_exists(p);
+}
+
+static int fresh_install(void)
+{
+    return !dest_has(L"app\\current.txt") && !dest_has(L"shell\\current.txt") &&
+           !dest_has(L"data\\launcher-ui.json") && !dest_has(L"data\\update-trial.txt");
+}
+
+static void drop_tree(const wchar_t *path)
+{
+    DWORD a = GetFileAttributesW(path);
+    if (a == INVALID_FILE_ATTRIBUTES) return;
+    if (a & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(path, a & ~FILE_ATTRIBUTE_READONLY);
+    if (!(a & FILE_ATTRIBUTE_DIRECTORY)) {
+        DeleteFileW(path);
+        return;
+    }
+    if (!(a & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        wchar_t *child = malloc(PATHN * sizeof *child);
+        WIN32_FIND_DATAW found;
+        if (!child) return;
+        swprintf(child, PATHN, L"%ls\\*", path);
+        HANDLE find = FindFirstFileW(child, &found);
+        if (find != INVALID_HANDLE_VALUE) {
+            do {
+                if (!wcscmp(found.cFileName, L".") || !wcscmp(found.cFileName, L"..")) continue;
+                int n = swprintf(child, PATHN, L"%ls\\%ls", path, found.cFileName);
+                if (n > 0 && n < PATHN) drop_tree(child);
+            } while (FindNextFileW(find, &found));
+            FindClose(find);
+        }
+        free(child);
+    }
+    RemoveDirectoryW(path);
+}
+
+static int move_into_place(const wchar_t *from, const wchar_t *to)
+{
+    for (int attempt = 0; attempt < 100; attempt++) {
+        if (MoveFileExW(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return 1;
+        Sleep(50);
+    }
+    return 0;
+}
+
+static int write_whole(const wchar_t *relative, const char *text)
+{
+    wchar_t path[PATHN], tmp[PATHN];
+    if (!under_dest(path, relative) || !make_dirs(path)) return 0;
+    int n = swprintf(tmp, PATHN, L"%ls.tmp", path);
+    if (n <= 0 || n >= PATHN) return 0;
+    HANDLE f = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    DWORD put = 0, len = (DWORD)strlen(text);
+    BOOL ok = WriteFile(f, text, len, &put, NULL) && put == len && FlushFileBuffers(f);
+    CloseHandle(f);
+    if (ok && move_into_place(tmp, path)) return 1;
+    DeleteFileW(tmp);
+    return 0;
+}
+
+static uint64_t free_bytes(void)
+{
+    ULARGE_INTEGER avail;
+    uint64_t have = GetDiskFreeSpaceExW(S.dest, &avail, NULL, NULL) ? avail.QuadPart : UINT64_MAX;
+    wchar_t text[32];
+    DWORD got = GetEnvironmentVariableW(L"NX2SARIA_SETUP_FREE_BYTES", text, 32);
+    if (got && got < 32) {
+        uint64_t cap = wcstoull(text, NULL, 10);
+        if (cap < have) have = cap;
+    }
+    return have;
+}
+
+static int enough_space(Src *payload, Src *archive)
+{
+    uint64_t need = 0;
+    if (!unpacked_size(payload, &need) || !unpacked_size(archive, &need)) {
+        fail_msg(DAMAGED, NULL);
+        return 0;
+    }
+    uint64_t have = free_bytes();
+    if (have >= need) return 1;
+    swprintf(S.error, 512, L"Not enough free space: NX2Saria needs %llu MB and the drive has %llu MB free. "
+             L"Free some space, then run the setup again.", (unsigned long long)((need + 0xfffff) >> 20),
+             (unsigned long long)(have >> 20));
+    S.error[511] = 0;
+    S.result = 1;
+    setup_log("not enough free space: need %llu B, free %llu B", (unsigned long long)need, (unsigned long long)have);
+    return 0;
+}
+
+static int install_shell(Src *archive, const Seed *seed)
+{
+    wchar_t id[17], relative[64], part[PATHN], final[PATHN];
+    char digest[65], pointer[24];
+    ULONGLONG began = GetTickCount64();
+    unsigned long files = S.files;
+    uint64_t written = S.written;
+    if (archive->size != seed->size || !sha256_hex(archive, digest) || strcmp(digest, seed->sha256)) {
+        setup_log("shell %s not installed: size or sha256 differ from the setup's entry", seed->id);
+        fail_msg(DAMAGED, NULL);
+        return 0;
+    }
+    MultiByteToWideChar(CP_UTF8, 0, seed->id, -1, id, 17);
+    swprintf(relative, 64, L"shell\\%ls.part", id);
+    int fits = under_dest(part, relative);
+    swprintf(relative, 64, L"shell\\%ls", id);
+    if (!fits || !under_dest(final, relative)) {
+        setup_log("shell %s not installed: the folder's path is too long", seed->id);
+        fail_msg(L"The folder %ls cannot be created.", S.dest);
+        return 0;
+    }
+    drop_tree(part);
+    if (!unpack(archive, part)) {
+        drop_tree(part);
+        setup_log("shell %s not installed: it could not be unpacked", seed->id);
+        return 0;
+    }
+    drop_tree(final);
+    snprintf(pointer, sizeof pointer, "%s\n", seed->id);
+    if (!move_into_place(part, final)) {
+        drop_tree(part);
+        setup_log("shell %s not installed: its folder could not be renamed", seed->id);
+        fail_msg(NOT_WRITTEN, final);
+        return 0;
+    }
+    if (!write_whole(L"shell\\current.txt", pointer) ||
+        !write_whole(L"data\\launcher-ui.json", "{\n \"ui\": \"auto\"\n}\n")) {
+        setup_log("shell %s unpacked but shell/current.txt or launcher-ui.json could not be written", seed->id);
+        fail_msg(NOT_WRITTEN, final);
+        return 0;
+    }
+    setup_log("shell %s installed: sha256 ok, %lu files, %llu B in %llu ms; launcher-ui.json ui=auto", seed->id,
+              S.files - files, (unsigned long long)(S.written - written),
+              (unsigned long long)(GetTickCount64() - began));
+    return 1;
+}
+
+static int seed_shell(Src *payload, int fresh)
+{
+    Entry info, archive;
+    Src info_data, archive_data;
+    Seed seed;
+    int has_info = find_entry(payload, SEED_INFO, &info), has_archive = find_entry(payload, SEED_ARCHIVE, &archive);
+    if (!has_info && !has_archive) return 1;
+    if (has_info != 1 || has_archive != 1 || !stored_window(payload, &info, &info_data) ||
+        !stored_window(payload, &archive, &archive_data) || !seed_parse(&info_data, &seed)) {
+        setup_log("shell not installed: the setup's files or its shell entry are damaged");
+        fail_msg(DAMAGED, NULL);
+        return 0;
+    }
+    memcpy(S.seed, seed.id, sizeof S.seed);
+    if (!fresh) {
+        S.shell = "kept";
+        return 1;
+    }
+    S.shell = "failed";
+    if (!enough_space(payload, &archive_data) || !install_shell(&archive_data, &seed)) return 0;
+    S.shell = "installed";
+    return 1;
+}
+
+static int unzip(int fresh)
+{
+    Src z;
+    z.f = CreateFileW(S.exe, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (z.f == INVALID_HANDLE_VALUE) { fail_msg(L"The setup cannot read itself.", NULL); return 0; }
+    z.base = S.off;
+    z.size = S.size;
+    int ok = seed_shell(&z, fresh) && unpack(&z, S.dest);
     CloseHandle(z.f);
-    if (!ok) fail_msg(L"The setup is damaged. Download it again.", NULL);
     return ok;
 }
 
@@ -244,12 +578,21 @@ static DWORD WINAPI work(void *arg)
     (void)arg;
     swprintf(cur, PATHN, L"%ls\\app\\current.txt", S.dest);
     int newer_installed = read_line(cur, have, 64) && version_cmp(have, S.version) > 0 && installed_ok(S.dest, have);
+    int fresh = fresh_install();
+    ULONGLONG began = GetTickCount64();
     wchar_t probe[PATHN];
     swprintf(probe, PATHN, L"%ls\\x", S.dest);
+    S.shell = "none";
     if (!make_dirs(probe)) {
         fail_msg(L"The folder %ls cannot be created.", S.dest);
-    } else if (!newer_installed) {
-        unzip();
+    } else {
+        if (!newer_installed) unzip(fresh);
+        char version[96];
+        if (!WideCharToMultiByte(CP_UTF8, 0, S.version, -1, version, sizeof version, NULL, NULL)) version[0] = 0;
+        setup_log("version=%s over=%s result=%s files=%lu bytes=%llu ms=%llu shell_seed=%s shell=%s", version,
+                  newer_installed ? "newer" : fresh ? "fresh" : "existing", S.result ? "failed" : "ok", S.files,
+                  (unsigned long long)S.written, (unsigned long long)(GetTickCount64() - began),
+                  S.seed[0] ? S.seed : "none", S.shell);
     }
     if (!S.result) {
         if (S.shortcuts) {

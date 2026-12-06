@@ -605,6 +605,9 @@ begin_start "$@"
 '''
 
 
+LAUNCHER_STATE = ('shell', 'data/launcher-ui.json', 'data/update-trial.txt', 'data/ready')
+
+
 def _xdg(name, fallback):
     value = os.environ.get(name, '')
     path = Path(value) if value else Path(fallback)
@@ -796,6 +799,9 @@ def _install(bundle, root):
         _replace_if_different(icon, bundled_icon.read_bytes(), 0o644)
     _write_install_manifest(root, app, py, version, _appimage_identity())
     _log(root, f'AppImage installed launcher {version} in {root}')
+    kept = [name for name in LAUNCHER_STATE if (root / name).exists()]
+    if kept:
+        _log(root, f'AppImage install left {len(kept)} Electron launcher items as they were: {", ".join(kept)}')
     if cfg:
         _log(root, 'Adopted existing AppImage settings for dump and game folder')
     return root, pyexe, entry

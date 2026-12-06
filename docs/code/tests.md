@@ -2098,6 +2098,17 @@ unchanged; the journals the module refuses, and 1500 randomly damaged ones, are 
 `tests/activation_selection.json` and 500 random installs and command lines; `failed.txt`, `health.json` and
 `NX2SARIA_CONFIRM_MS`. A new journal variant goes into `VARIANTS` and its file.
 
+## `tests/launcher_setup_test.py`
+
+The compiled Setup (`launcher/native/setup.c`) run quietly against scratch folders, with a payload that
+`tools/make_launcher.py` composes around a synthetic shell: a fresh install (shell unpacked and byte for byte the
+archive's, `shell/current.txt`, `launcher-ui.json`, the log lines), a damaged archive and too little free space
+(nothing installed), a setup without a shell, and a setup over an existing, a repaired and a newer install (the shell,
+the choice, the journal and `ready/` keep their bytes and times). It needs `x86_64-w64-mingw32-gcc`, wine and the mingw
+zlib headers and `libz.a`; `NX2SARIA_MINGW_ZLIB` names a prefix with `include/` and `lib/` when the compiler does not
+find them. Under wine the prefix is `WINEPREFIX`, else `build/test/wine-setup`. On Windows it runs only with
+`NX2SARIA_SETUP_TEST_REGISTRY=1`, because the Setup writes the account's Apps entry. Skipped otherwise.
+
 ## `tests/launcher_stub_test.py`
 
 The compiled stub (`launcher/native/nx2saria.c`) as a whole, on Windows or on Linux through wine with
@@ -3347,6 +3358,12 @@ none). No network, no game files. `stopped()` gives (the value, '') of a call, o
   Linux system without SDL3, asking for a package Ubuntu 24.04 does not have. The zip kit lists it, and the AppImage's
   kit copies all of `tools/` (`tools/make_appimage.py`) and carries the files besides.
 - The build log's line names the compiler, its version and where SDL3 came from.
+
+## `tests/make_launcher_test.py`
+
+The Setup's payload as `tools/make_launcher.py` `build_payload()` composes it, on a small folder and a synthetic shell:
+byte for byte the folder's zip without `--shell` or with `IN_RELEASE` off, and with it on the two stored `shell-seed/`
+entries after the folder's, the same bytes on a second run. Standard library only.
 
 ## `tests/make_shell_test.py`
 

@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import build_shaders  # noqa: E402
 import check_content  # noqa: E402
 import dlss_pin  # noqa: E402
+import electron_pin  # noqa: E402
 import make_shell  # noqa: E402
 import pgo  # noqa: E402
 import prompt_art  # noqa: E402
@@ -41,6 +42,8 @@ SKIP_DIRS = {'__pycache__', '.pytest_cache', 'native'}
 SKIP_SUFFIXES = {'.o', '.obj', '.pyc', '.exe', '.dll', '.a', '.lib'}
 TCLTK_FILES = ('_tkinter.pyd', 'tcl90.dll', 'tcl9tk90.dll', 'zlib1.dll', 'libtommath.dll')
 DEFAULT_FEED = 'Larbaco/NX2Saria'
+SEED_FOLDER = 'shell-seed'
+SEED_KEYS = ('id', 'sha256', 'size', 'interface')
 
 
 def say(msg):
@@ -302,8 +305,8 @@ def build_native(work, cc, windres):
     stub = work / 'NX2Saria.exe'
     setup = work / 'setup-stub.exe'
     run([*cc, *flags, ROOT / 'launcher' / 'native' / 'nx2saria.c', res, '-o', stub, '-lshell32', '-lole32', '-luuid'])
-    run([*cc, *flags, ROOT / 'launcher' / 'native' / 'setup.c', res, '-o', setup, '-l:libz.a', '-lshell32',
-         '-lole32', '-luuid', '-ladvapi32'])
+    run([*cc, *flags, ROOT / 'launcher' / 'native' / 'setup.c', res, '-o', setup, '-l:libz.a', '-lbcrypt',
+         '-lshell32', '-lole32', '-luuid', '-ladvapi32'])
     return stub, setup
 
 
@@ -321,6 +324,30 @@ def zip_dir(src, dest, prefix=''):
         for p in sorted(src.rglob('*')):
             if p.is_file():
                 z.write(p, (Path(prefix) / p.relative_to(src)).as_posix())
+    return dest
+
+
+def seed_shell(payload, shell):
+    entry = make_shell.manifest_entry(shell)
+    text = ''.join(f'{key}={entry[key]}\n' for key in SEED_KEYS).encode('ascii')
+    with zipfile.ZipFile(payload, 'a') as z:
+        z.writestr(zipfile.ZipInfo(f'{SEED_FOLDER}/shell.txt', make_shell.STAMP), text, zipfile.ZIP_STORED)
+        info = zipfile.ZipInfo(f'{SEED_FOLDER}/shell.zip', make_shell.STAMP)
+        info.file_size = entry['size']
+        with open(shell, 'rb') as src, z.open(info, 'w') as out:
+            shutil.copyfileobj(src, out, 1 << 20)
+    return entry
+
+
+def build_payload(folder, dest, shell=None):
+    zip_dir(folder, dest)
+    if not shell:
+        say('Setup: no Electron shell embedded (no --shell)')
+    elif not electron_pin.IN_RELEASE:
+        say('Setup: no Electron shell embedded (tools/electron_pin.py IN_RELEASE is off)')
+    else:
+        entry = seed_shell(dest, shell)
+        say(f'Setup: Electron shell {entry["id"]} embedded, {entry["size"]} bytes, interface {entry["interface"]}')
     return dest
 
 
@@ -385,7 +412,8 @@ def main():
     ap.add_argument('--shell', type=Path, metavar='ARCHIVE',
                     help='the Windows Electron shell tools/make_shell.py built: it is copied beside the release files '
                          'and the manifests carry it as "shell" (without it they carry none); the app then also carries '
-                         'the compiled interface in electron/ and this launcher program in stub/')
+                         'the compiled interface in electron/ and this launcher program in stub/, and while IN_RELEASE of '
+                         'tools/electron_pin.py is on, the Setup embeds the shell too')
     ap.add_argument('--electron-dist', type=Path, metavar='FOLDER',
                     help='with --shell: the compiled interface (npm run build in launcher-electron) instead of '
                          'launcher-electron/dist')
@@ -463,7 +491,7 @@ def main():
     check_folder(folder)
     app_zip = zip_dir(folder / 'app' / ver, out / f'NX2Saria-app-{ver}.zip')
     rt_zip = zip_dir(folder / 'python', out / f'NX2Saria-runtime-{runtime_id()}.zip')
-    payload = zip_dir(folder, out / 'native' / 'payload.zip')
+    payload = build_payload(folder, out / 'native' / 'payload.zip', a.shell)
     setup = make_setup(setup_stub, payload, out / f'NX2Saria-Setup-{ver}.exe', ver)
     notes = a.notes.read_text(encoding='utf-8') if a.notes else ''
     manifest = {'format': 1, 'version': ver, 'build': build, 'notes': notes,
