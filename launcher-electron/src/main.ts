@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain } from 'electron';
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { startupArguments, updateArguments } from './command-line';
+import { playWindowArgument, startupArguments, updateArguments } from './command-line';
 import { createConfirmation } from './ready-marker';
 import { localeChoice, systemLocale, translateMessage, type LanguageChoice } from './locale';
 import { messageTables } from './messages';
@@ -82,6 +82,9 @@ app.whenReady().then(() => {
     }
   }
   const updateLine = updateArguments(process.argv.slice(app.isPackaged ? 1 : 2));
+  const playWindowLine = playWindowArgument(process.argv.slice(app.isPackaged ? 1 : 2));
+  let playWindowReason: string | null = playWindowLine.reason;
+  let playWindowOutcome = false;
   let pendingStartup: WorkerStartup | null = updateLine.continueUpdate || updateLine.rolledBack
     ? { continueUpdate: updateLine.continueUpdate, rolledBack: updateLine.rolledBack } : null;
   const confirmation = createConfirmation({
@@ -92,6 +95,7 @@ app.whenReady().then(() => {
   });
   let argumentsLoggedFor: DevelopmentLog | null = null;
   let updateArgumentsLoggedFor: DevelopmentLog | null = null;
+  let playWindowLoggedFor: DevelopmentLog | null = null;
   let sourceLoggedFor: DevelopmentLog | null = null;
   let identityLoggedFor: DevelopmentLog | null = null;
   function applyWindowIdentity(appFolder: string) {
@@ -131,6 +135,10 @@ app.whenReady().then(() => {
       updateArgumentsLoggedFor = log;
       const shown = (value: string | null, state: string) => state === 'accepted' ? value : state;
       log.write('args', `continue_update=${shown(updateLine.continueUpdate, updateLine.continueUpdateState)} rolled_back=${shown(updateLine.rolledBack, updateLine.rolledBackState)}`);
+    }
+    if (playWindowLoggedFor !== log && playWindowLine.state !== 'absent') {
+      playWindowLoggedFor = log;
+      log.write('args', `play_window=${playWindowLine.reason ?? playWindowLine.state}`);
     }
   }
   function logSource(kind: string) {
@@ -333,6 +341,7 @@ app.whenReady().then(() => {
         playing = false;
         restoreWindow();
         log?.write('play', 'worker_disconnected');
+        windowOutcome('worker_disconnected');
         notifyPlayEnded({ error: 'worker_disconnected', outcome: gameSpawned ? 'monitor_lost' : undefined });
         gameSpawned = false;
       });
@@ -395,6 +404,7 @@ app.whenReady().then(() => {
             return;
           }
           log?.write('play', `job_ended outcome=${frame.outcome}`);
+          if (frame.outcome !== 'resume') windowOutcome(`job_${frame.outcome}`);
           if (frame.outcome !== 'resume') {
             playing = false;
             try { state = parseInspection(await active.request('inspect')); } catch { state = null; }
@@ -406,6 +416,7 @@ app.whenReady().then(() => {
             if (decision.status !== 'memory') throw new Error('Invalid decision');
             const result = await answerMemory(active, decision);
             log?.write('play', `resumed result=${result.status}`);
+            windowOutcome(`resumed_${result.status}`);
             if (result.status !== 'started') {
               playing = false;
               notifyPlayEnded(result.status === 'rebuild_required' ? await rebuildRefusal(active) : { error: result.status });
@@ -413,15 +424,18 @@ app.whenReady().then(() => {
           } catch {
             playing = false;
             log?.write('play', 'resumed result=worker_failed');
+            windowOutcome('resumed_worker_failed');
             notifyPlayEnded({ error: 'worker_failed' });
           }
         } else if (frame.event === 'play_failed') {
           playing = false;
           const needsRebuild = frame.reason === 'rebuild_required';
           log?.write('play', needsRebuild ? 'resumed result=rebuild_required' : 'resumed result=play_failed');
+          windowOutcome(needsRebuild ? 'resumed_rebuild_required' : 'resumed_play_failed');
           notifyPlayEnded(needsRebuild ? await rebuildRefusal(active) : { error: 'play_failed' });
         } else if (frame.event === 'game_started') {
           gameSpawned = true;
+          windowOutcome('started');
         } else if (frame.event === 'game_window_ready' && !window.isDestroyed()) {
           log?.write('play', 'window_ready');
           window.webContents.send('game-window-ready');
@@ -1341,11 +1355,29 @@ app.whenReady().then(() => {
     cardLogged.add(key);
     log?.write('update', `card state=${shown.state}${shown.version ? ` version=${shown.version}` : ''}`);
   });
+  function windowOutcome(outcome: string, last = true) {
+    if (!playWindowOutcome) return;
+    if (last) playWindowOutcome = false;
+    log?.write('play', `window outcome=${outcome}`);
+  }
+  ipcMain.handle('play-window', event => {
+    if (event.sender !== window.webContents) return { reason: null };
+    const reason = playWindowReason;
+    playWindowReason = null;
+    return { reason };
+  });
+  ipcMain.on('play-window-action', (event, reason, action) => {
+    if (event.sender !== window.webContents) return;
+    if ((reason !== 'no_game' && reason !== 'mods_build') || (action !== 'build_then_play' && action !== 'home')) return;
+    log?.write('play', `window reason=${reason} action=${action}`);
+    playWindowOutcome = action === 'build_then_play';
+  });
   ipcMain.handle('play', async event => {
     if (event.sender !== window.webContents) return { error: 'unavailable' };
     log?.write('play', 'requested');
     if (!worker || playing) {
       log?.write('play', 'result=unavailable');
+      windowOutcome('unavailable');
       return playRefused('unavailable');
     }
     const active = worker;
@@ -1358,11 +1390,12 @@ app.whenReady().then(() => {
         : parsePlayResult(await active.request('play'));
       if (result.status === 'memory') result = await answerMemory(active, result);
       log?.write('play', `result=${result.status}`);
+      windowOutcome(result.status, result.status !== 'building');
       if (result.status === 'rebuild_required') return rebuildRefusal(active);
       if (result.status === 'building') return { started: true, building: true };
       if (result.status !== 'started') { playing = false; return playRefused(result.status); }
       return { started: true };
-    } catch { playing = false; log?.write('play', 'result=unavailable'); return playRefused('unavailable'); }
+    } catch { playing = false; log?.write('play', 'result=unavailable'); windowOutcome('unavailable'); return playRefused('unavailable'); }
   });
   ipcMain.handle('cancel-job', async event => {
     if (event.sender !== window.webContents || !worker || !playing) return { error: 'unavailable' };

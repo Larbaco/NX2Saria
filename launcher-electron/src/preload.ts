@@ -74,6 +74,8 @@ contextBridge.exposeInMainWorld('launcher', {
   onUpdateRestart: (callback: (result: unknown) => void) => ipcRenderer.on('update-restart', (_event, result) => callback(result)),
   onUpdateApplyFailed: (callback: (result: unknown) => void) => ipcRenderer.on('update-apply-failed', (_event, result) => callback(result)),
   play: () => ipcRenderer.invoke('play'),
+  playWindow: () => ipcRenderer.invoke('play-window'),
+  playWindowAction: (reason: string, action: string) => ipcRenderer.send('play-window-action', reason, action),
   cancelJob: () => ipcRenderer.invoke('cancel-job'),
   copyJobReport: () => ipcRenderer.invoke('copy-job-report'),
   onBuildEnded: (callback: (result: unknown) => void) => ipcRenderer.on('build-ended', (_event, result) => callback(result)),

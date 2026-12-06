@@ -6917,6 +6917,218 @@ class WhilePlayingTest(Tmp):
         self.assertEqual(app.last_fatal(self.tmp), '')
 
 
+class PlayWindowTest(Tmp):
+    SHELL = '0123456789abcdef'
+
+    def put(self, rel, text):
+        path = self.layout.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+
+    def electron_ready(self, ui='auto', accepts='1\n'):
+        version = updater.current(self.layout)
+        self.put(f'shell/{self.SHELL}/interface.txt', '1\n')
+        self.put('shell/current.txt', self.SHELL + '\n')
+        if accepts is not None:
+            self.put(f'app/{version}/electron/shell-accepts.txt', accepts)
+        else:
+            (self.layout.root / 'app' / version / 'electron' / 'shell-accepts.txt').unlink(missing_ok=True)
+        self.put('data/launcher-ui.json', json.dumps({'ui': ui}))
+
+    def lines(self, log):
+        return [c.args[0] for c in log.call_args_list]
+
+    def window(self, reason, ui='auto', entry=True, restart=True, **ready):
+        from launcher.ui import app
+        self.electron_ready(ui, **ready)
+        ctx = mock.MagicMock()
+        ctx.layout = self.layout
+        with mock.patch.object(app.winsys, 'can_restart', return_value=entry), \
+                mock.patch.object(app.winsys, 'restart', side_effect=None if restart else OSError('no way')) as again:
+            opened = app.open_play_window(ctx, reason)
+        return opened, again, self.lines(ctx.log)
+
+    def test_play_from_steam_without_a_built_game_asks_for_a_window(self):
+        try:
+            from launcher.ui import app
+        except ImportError as e:
+            self.skipTest(f'no window toolkit: {e}')
+        ctx = mock.MagicMock()
+        ctx.settings = {'game_dir': str(self.tmp / 'nothing')}
+        ctx.layout = self.layout
+        with mock.patch.object(app.winsys, 'start_game') as start:
+            needed = app.play_only(ctx)
+        self.assertIsInstance(needed, app.WindowNeeded)
+        self.assertEqual(needed.reason, 'no_game')
+        start.assert_not_called()
+        ctx.settings = {}
+        self.assertEqual(app.play_only(ctx).reason, 'no_game')
+
+    def test_play_from_steam_with_a_mods_code_to_build_asks_for_a_window(self):
+        try:
+            from launcher.ui import app
+        except ImportError as e:
+            self.skipTest(f'no window toolkit: {e}')
+        (self.tmp / GAME_EXE).write_bytes(b'MZ')
+        ctx = mock.MagicMock()
+        ctx.settings = {'game_dir': str(self.tmp)}
+        ctx.layout = self.layout
+        with mock.patch.object(app.winsys, 'start_game') as start, \
+                mock.patch.object(app.saves, 'game_running', return_value=False), \
+                mock.patch.object(app.mods, 'prepare', return_value=[]), \
+                mock.patch.object(app.build, 'can_rebuild', return_value=True), \
+                mock.patch.object(app.mods, 'code_waiting', return_value=['Cheats', 'Maps']):
+            needed = app.play_only(ctx)
+        self.assertIsInstance(needed, app.WindowNeeded)
+        self.assertEqual(needed.reason, 'mods_build')
+        start.assert_not_called()
+        ctx.log.assert_called_once_with('play from Steam: the game is built again first for the code of Cheats, Maps')
+
+    def test_a_game_that_does_not_start_still_opens_the_window_of_this_launcher(self):
+        try:
+            from launcher.ui import app
+        except ImportError as e:
+            self.skipTest(f'no window toolkit: {e}')
+        (self.tmp / GAME_EXE).write_bytes(b'MZ')
+        ctx = mock.MagicMock()
+        ctx.settings = {'game_dir': str(self.tmp)}
+        ctx.layout = self.layout
+        with mock.patch.object(app.winsys, 'start_game', side_effect=PermissionError(13, 'no')), \
+                mock.patch.object(app.saves, 'game_running', return_value=False), \
+                mock.patch.object(app.mods, 'prepare', return_value=[]), \
+                mock.patch.object(app.build, 'can_rebuild', return_value=False), \
+                mock.patch.object(app.commit, 'confirm_play_memory', return_value=True):
+            self.assertIsNone(app.play_only(ctx))
+
+    def test_the_window_is_electron_when_a_start_would_choose_it(self):
+        for reason in ('no_game', 'mods_build'):
+            opened, again, lines = self.window(reason)
+            self.assertTrue(opened)
+            again.assert_called_once_with(self.layout, ['--play-window', reason])
+            self.assertIn(f'launcher: play needs a window ui=electron reason={reason}', lines)
+            self.assertTrue(any(line.startswith('activation: start ui=electron reason=selected ') for line in lines))
+
+    def test_the_window_stays_tk_when_a_start_would_not_choose_electron(self):
+        cases = (('the setting is tk', dict(ui='tk'), 'setting_tk'),
+                 ('the setting still asks', dict(ui='ask'), 'setting_ask'),
+                 ('the app accepts no interface of the shell', dict(accepts='2\n'), 'interface'),
+                 ('the app lists no interface', dict(accepts=None), 'no_accepts'))
+        for name, ready, why in cases:
+            with self.subTest(name):
+                opened, again, lines = self.window('mods_build', **ready)
+                self.assertFalse(opened)
+                again.assert_not_called()
+                self.assertIn('launcher: play needs a window ui=tk reason=mods_build', lines)
+                self.assertTrue(any(f'reason={why} ' in line for line in lines if line.startswith('activation:')))
+
+    def test_a_shell_that_failed_before_is_not_chosen(self):
+        self.put('shell/failed.txt', self.SHELL + '\n')
+        opened, again, lines = self.window('no_game')
+        self.assertFalse(opened)
+        again.assert_not_called()
+        self.assertIn('launcher: play needs a window ui=tk reason=no_game', lines)
+
+    def test_there_is_no_restart_without_a_start_entry(self):
+        opened, again, lines = self.window('no_game', entry=False)
+        self.assertFalse(opened)
+        again.assert_not_called()
+        self.assertIn('launcher: play needs a window ui=tk reason=no_game', lines)
+
+    def test_a_restart_that_fails_leaves_the_window_to_tk(self):
+        opened, again, lines = self.window('mods_build', restart=False)
+        self.assertFalse(opened)
+        again.assert_called_once()
+        self.assertEqual(lines[-1], 'launcher: play window: the restart failed: no way; the window is Tk')
+
+    def main_with(self, needed, opens):
+        from launcher.ui import app
+
+        class Stop(Exception):
+            pass
+        ctx = mock.MagicMock()
+        ctx.layout = self.layout
+        with mock.patch.object(app, 'Context', return_value=ctx), mock.patch.object(app.winsys, 'dpi_aware'), \
+                mock.patch.object(app.winsys, 'app_id'), mock.patch.object(app, 'play_only', return_value=needed), \
+                mock.patch.object(app, 'open_play_window', return_value=opens) as window, \
+                mock.patch.object(app, 'single_instance', side_effect=Stop) as instance:
+            try:
+                result = app.main(['--root', str(self.layout.root), '--play'])
+            except Stop:
+                result = 'tk'
+        return result, window, instance
+
+    def test_main_leaves_when_the_window_was_restarted_and_opens_tk_when_not(self):
+        try:
+            from launcher.ui import app
+        except ImportError as e:
+            self.skipTest(f'no window toolkit: {e}')
+        result, window, instance = self.main_with(app.WindowNeeded('mods_build'), True)
+        self.assertEqual(result, 0)
+        window.assert_called_once()
+        self.assertEqual(window.call_args.args[1], 'mods_build')
+        instance.assert_not_called()
+        result, window, instance = self.main_with(app.WindowNeeded('no_game'), False)
+        self.assertEqual(result, 'tk')
+        instance.assert_called_once()
+        result, window, instance = self.main_with(None, True)
+        self.assertEqual(result, 'tk')
+        window.assert_not_called()
+        result, window, instance = self.main_with(0, True)
+        self.assertEqual(result, 0)
+        window.assert_not_called()
+        instance.assert_not_called()
+
+    def start(self, game, reason, installed=True):
+        game = made_up_game(game) if installed else game
+        App, a = mock_app(self, game)
+        a.args.selftest = False
+        a.args.play = False
+        a.args.play_window = reason
+        a.ctx.zstd_missing = ''
+        a.log_play_window = lambda action: App.log_play_window(a, action)
+        App.start(a)
+        a.ctx._file.flush()
+        log = (self.layout.logs / 'launcher.log').read_text(encoding='utf-8')
+        return a, log
+
+    def test_tk_builds_the_mods_and_plays_for_a_play_window_with_mods_to_build(self):
+        a, log = self.start(self.tmp / 'game', 'mods_build')
+        a.play.assert_called_once_with()
+        a.show.assert_called_once_with('home')
+        self.assertIn('launcher: play window ui=tk reason=mods_build action=build_then_play\n', log)
+
+    def test_tk_goes_home_for_a_play_window_that_has_no_mods_to_build(self):
+        a, log = self.start(self.tmp / 'game', 'no_game')
+        a.play.assert_not_called()
+        self.assertIn('launcher: play window ui=tk reason=no_game action=home\n', log)
+
+    def test_tk_goes_to_the_first_run_for_a_play_window_without_a_game(self):
+        a, log = self.start(self.tmp / 'nothing yet', 'no_game', installed=False)
+        a.play.assert_not_called()
+        a.show.assert_called_once_with('first_run')
+        self.assertIn('launcher: play window ui=tk reason=no_game action=home\n', log)
+        a, log = self.start(self.tmp / 'still nothing', 'mods_build', installed=False)
+        a.play.assert_not_called()
+        self.assertIn('launcher: play window ui=tk reason=mods_build action=home\n', log)
+
+    def test_a_start_without_the_argument_or_with_an_unknown_reason_logs_no_play_window(self):
+        for reason in ('', 'other'):
+            a, log = self.start(self.tmp / f'game{len(reason)}', reason)
+            a.play.assert_not_called()
+            self.assertNotIn('play window', log)
+
+    def test_the_argument_is_read_with_its_reason(self):
+        try:
+            from launcher.ui import app
+        except ImportError as e:
+            self.skipTest(f'no window toolkit: {e}')
+        self.assertEqual(app.parse_args(['--play-window', 'mods_build']).play_window, 'mods_build')
+        self.assertEqual(app.parse_args(['--play-window=no_game']).play_window, 'no_game')
+        self.assertEqual(app.parse_args([]).play_window, '')
+        both = app.parse_args(['--play', '--play-window', 'no_game'])
+        self.assertTrue(both.play)
+
+
 class InterleavedFatalLine(Tmp):
     def fatal(self, text):
         log = self.tmp / 'logs' / 'nx2saria.log'

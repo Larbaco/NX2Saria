@@ -330,11 +330,11 @@ electron_args() {
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --uninstall) shift ;;
-      --from|--continue-update|--rolled-back)
+      --from|--continue-update|--rolled-back|--play-window)
         [ "$#" -ge 2 ] || return 1
         case "$2" in ''|--*) return 1 ;; esac
         shift 2 ;;
-      --from=*|--continue-update=*|--rolled-back=*)
+      --from=*|--continue-update=*|--rolled-back=*|--play-window=*)
         case "${1#*=}" in ''|--*) return 1 ;; esac
         shift ;;
       *) return 1 ;;

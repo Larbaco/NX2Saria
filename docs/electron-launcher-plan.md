@@ -1089,7 +1089,7 @@ The app lists accepted interfaces in `electron/shell-accepts.txt`. Linux extract
 outside links, devices or setuid, and `chrome-sandbox` never gains setuid.
 
 Stub and wrapper apply the same rule in order: `--tk` (removed from the line; Tk accepts it as a no-op); `--play`,
-CLI and any shortcut or Steam argument keep the Python path; `ui: tk`; then Tk if there is no valid current shell, no
+CLI and any shortcut or Steam argument keep the Python path (one exception is proposed under "Window of Play from Steam"); `ui: tk`; then Tk if there is no valid current shell, no
 accept list, an interface not on it or an id in `failed.txt`. Otherwise Electron. The Tk path does not change.
 
 ### Startup confirmation
@@ -1245,6 +1245,35 @@ against the 45 s deadline with antivirus, a real rebuild, Steam Deck, Flatpak St
 - (3) The bridge may replace the Windows stub, under the atomic rename, retention and journal revert above.
 - (4) Electron code in the writable `app/<v>/electron/` without asar is accepted: integrity comes from the manifest
   SHA-256 and the release attestation.
+
+### Window of Play from Steam (proposed change, awaiting the release reviewer)
+
+This is a proposal, not an approved decision. It changes one premise above, and only for the window: Steam `--play` stays in
+Python, and `launcher/ui/app.py` `play_only()` still starts the game without any window. What changes is the window that
+opens when `play_only()` cannot start the game: there is no built game, or a mod's code has to be built in first. Until now
+that window was always Tk, even for a player whose choice is the Electron launcher, the last visible path left in Tk.
+
+- `play_only()` reports which of the two it is (`no_game` or `mods_build`) and `open_play_window()` restarts through the
+  start entry (`winsys.restart()`, as `restart_for_choice()` does) with `--play-window <reason>`, only when a start with that
+  argument would pick Electron: the setting is `auto`, the shell is usable and not failed, the app accepts its interface.
+  Under `ask` or `tk`, with no start entry, or if the restart fails, the window stays Tk as today.
+- `--play-window <reason>` is not `--play`. It is a value flag the rule accepts like `--from`, so the stub or the wrapper
+  choose with the trial, the 45 s confirmation and the revert of every other start, and an Electron that does not come up
+  falls back to Tk with the same argument. The rule changes in `launcher/activation.py`, `launcher/native/stub_logic.h`
+  and `tools/appimage_install.py`, with cases in `tests/activation_selection.json`; `STUB_REVISION` goes to 5. A stub older
+  than that sends the argument to Tk, which accepts it, so nothing is lost until the stub is replaced.
+- Electron with `mods_build` and a ready installation does what a click on Play does: the worker's mods build as a job,
+  the job card, then the game. With `no_game`, or any state that is not ready, it opens as a normal start: the first-run view
+  or Home, nothing started. Tk does the same for the argument (`App.start()`).
+- Log lines: `launcher: play needs a window ui=<electron|tk> reason=<no_game|mods_build>`, `electron: play window
+  reason=<...> action=<build_then_play|home>` and `electron: play window outcome=<...>`, and in Tk
+  `launcher: play window ui=tk reason=<...> action=<...>`.
+- Open for the reviewer: Steam follows the process it started. On Linux the restart replaces the process with the entry,
+  which waits for Electron, so Steam keeps seeing the shortcut as running. On Windows the stub starts detached and ends
+  once Electron is up, so after the restart the window, the build and the game belong to a process that Steam did not
+  start, and Steam may stop showing the shortcut as running while the game plays. The Tk window kept it running because
+  the game was its child. The proposal accepts that for these two starts on Windows; the alternative is to keep Tk
+  there for `mods_build` and use Electron only for `no_game`.
 
 ### Implementation slices
 

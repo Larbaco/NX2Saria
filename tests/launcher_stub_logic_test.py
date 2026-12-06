@@ -300,7 +300,7 @@ class SelectionParityTest(Base):
         failed = [None, '', SHELL + '\n', OTHER + '\n', f'x\n{SHELL}\r\n', SHELL.upper() + '\n']
         words = ['--tk', '--play', '--uninstall', '--uninstall=1', '--from', '--from=D:', '--from=', '--rolled-back',
                  '0.31.0', '--continue-update', '--continue-update=0.30.0', '--offer-electron', '--x', 'C:/dump',
-                 '--', '-h', 'rebuild', '--tk=1']
+                 '--', '-h', 'rebuild', '--tk=1', '--play-window', 'mods_build', '--play-window=no_game']
         seen = set()
         for number in range(500):
             folder = self.root / str(number)

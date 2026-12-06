@@ -49,7 +49,7 @@ The pure rule, in this order; the first that applies wins. It returns the UI, a 
 |---|---|---|
 | `--tk` is there (it is removed from the arguments) | `tk` | `flag_tk` |
 | `--play` is anywhere | `tk` | `play` |
-| An argument other than `--uninstall`, `--from X`, `--continue-update X`, `--rolled-back X` (also `--from=X` and so on), or one of the last three without a value or with a value starting `--` | `tk` | `argument` |
+| An argument other than `--uninstall`, `--from X`, `--continue-update X`, `--rolled-back X`, `--play-window X` (also `--from=X` and so on), or one of the last four without a value or with a value starting `--` | `tk` | `argument` |
 | `launcher-ui.json` says `tk` | `tk` | `setting_tk` |
 | No valid `shell/current.txt` (an id whose folder has a readable `interface.txt`) | `tk` | `no_shell` |
 | The app has no readable `shell-accepts.txt` | `tk` | `no_accepts` |
@@ -57,6 +57,13 @@ The pure rule, in this order; the first that applies wins. It returns the UI, a 
 | The shell's id is in `failed.txt` | `tk` | `failed` |
 | `launcher-ui.json` says `ask` | `ask` | `setting_ask` |
 | Otherwise | `electron` | `selected` |
+
+`--play-window <reason>` (`no_game` or `mods_build`, `PLAY_WINDOW_REASONS`) is the one value flag that is not a start
+flag of its own: Play from Steam passes it when it needs a window (`launcher/ui/app.py` `open_play_window()`). It is
+not `--play`, so the rule treats it as any other start and the stub or the wrapper pick the UI with the trial, the
+confirmation and the revert of every start. The stub (`nx_electron_arguments()`), the wrapper (`electron_args()` of
+`tools/appimage_install.py`) and `_electron_arguments()` here take it alike; a stub older than revision 5 does not and
+starts Tk with it, which `App.start()` also accepts.
 
 `ask` only comes out when Electron could start. `tests/activation_selection.json` holds the cases as data (`argv`,
 `ui`, `shell`, `interface`, `accepts`, `failed`, then `want`, `reason`, `args`), for the stub's and the wrapper's
@@ -1872,7 +1879,8 @@ The commands of its own, each given alone except the first two:
 | `--stub-info` | Writes `name=`, `revision=` (`STUB_REVISION`) and `capabilities=` lines to standard output, and touches nothing. An older stub has no such command: it passes the flag to the window and prints nothing | 0 |
 | `--swap-runtime` | The swap of step 1 alone | 0 swapped, 3 nothing waiting, 4 lock held, 5 a folder could not move, 6 the journal is `applying` or unreadable, 7 the journal could not be written |
 
-Raise `STUB_REVISION` when the stub's behaviour changes: whatever replaces an installed stub compares it. It is 4 since
+Raise `STUB_REVISION` when the stub's behaviour changes: whatever replaces an installed stub compares it. It is 5 since
+the stub takes `--play-window <reason>` as an argument that starts Electron, and was 4 since
 the stub restores the program it replaced (`stub=old` in the journal); `launcher/stub_bridge.py` `MIN_REVISION` refuses
 to install an older one over another. The capability line names it `stub-bridge`.
 
@@ -3611,8 +3619,12 @@ logs tells a closed window from one that died, whose log ends without it, and fo
 - When the launcher was stopped in a job, the message says so. `tools/make_game.py` keeps the old executable until the
   new one is linked and records each finished step, so the game folder is playable and a rebuild goes on from there;
   the player is told that it is due.
-- `--play` with a built game reaches here only for Play from Steam with a mod's code to build in first
-  (`play_only()`).
+- `--play` with a built game reaches here only for Play from Steam when the start through the entry could not open the
+  Electron window (`open_play_window()`), and then only with a mod's code to build in first (`play_only()`).
+- `--play-window <reason>` is Play from Steam's second start, through the start entry. With `mods_build` and a built game
+  it builds the mods' code in and starts the game as `--play` does; with `no_game`, or with no built game whatever the
+  reason, it opens on the first-run screen as a normal start. `App.log_play_window()` writes `launcher: play window
+  ui=tk reason=<reason> action=<build_then_play|home>`, only for a known reason. A reason that is neither is ignored.
 
 ### `App.bridge_stub()`
 
@@ -4049,6 +4061,28 @@ continue an update twice. A hello with either field has 30 s to be answered inst
 "Starts after a restart" of `launcher/worker_update.py` below.
 `electron: args continue_update=<v|absent|invalid> rolled_back=<v|absent|invalid>` is the main process's line, once per
 log, when either flag was given.
+
+`--play-window <reason>` (or `=`), from Play from Steam (`launcher/ui/app.py` `open_play_window()`): `command-line.ts`
+`playWindowArgument()` accepts `no_game` or `mods_build`, once, and anything else is `invalid`. `electron: args
+play_window=<no_game|mods_build|invalid>` is the line, once per log. The renderer asks for it once before the first
+inspection (`launcher-electron/src/main.ts`, IPC `play-window`, which answers the reason only the first time), and when
+`loadSelection()` has the installation (`renderer.ts` `takePlayWindow()`) it tells the main process the action:
+
+- `build_then_play`: the reason is `mods_build` and the installation is `ready`, with no job marker, no running game and
+  no build to recover. The window does what Play does (`startPlay()`, the `play` IPC and the worker's `play`): the worker
+  starts the mods' build as a job with the game to start after it and the job card shows it, then the game starts, as
+  after a click. It skips the automatic update check and the reports question of Home, as Tk does for `--play`.
+- `home`: any other state, or the reason `no_game`. The window opens as for a normal start: on the first-run view when
+  there is no built game, on Home otherwise, with Play enabled and nothing started.
+
+`electron: play window reason=<no_game|mods_build> action=<build_then_play|home>` is written once, and for
+`build_then_play` the outcome follows: `electron: play window outcome=<status>`, where the status is the worker's answer to Play (`started`, `building`,
+`rebuild_required`, `own_game`, `external_game`, `not_built`, `declined`, ...), `unavailable`, `job_<failed|cancelled>` or
+`resumed_<result>` after the job, or `worker_disconnected`: `building` first, and the final one (`started` once the
+worker told the game started) after the job ends. The first-run view itself is not logged again.
+Tests: `launcher-electron/ui-tests/play-window-synthetic.cjs` (the mods' build runs without a click and the game
+starts, `no_game`, `mods_build` with no game, an invalid reason, and a start without the argument),
+`launcher-electron/tests/command-line.test.cjs`.
 
 Tests: `launcher-electron/tests/ready-marker.test.cjs` (path rules on both platforms, atomic write, `busy`, no write
 before the three conditions in every order, once only, an invalid path), `launcher-electron/tests/runtime-paths.test.cjs`,
@@ -4718,19 +4752,41 @@ goes to the terminal that started the launcher.
 
 `--play`, from the Steam shortcut (`launcher/steam.py`): the game starts from its folder with its console hidden, as
 Play starts it, and this process waits until it and the copies its own Restart starts have ended, so Steam shows the
-game as running all that time. `None` when there is no built game: the launcher's window opens instead.
+game as running all that time. It returns a `WindowNeeded` with `reason` `no_game` (there is no built game) or
+`mods_build` (a mod's code is waiting) when the launcher's window has to open instead, and `None` when the game did not
+start (`winsys.start_game()` failed): `main()` then goes on to Tk's window as it always did.
 
 - The window or a command may run a job in the game folder meanwhile (a rebuild, an update's install, the mods'
   build): the game started now would be the build that job is replacing, which then fails to replace it, and
   `launcher/mods.py` `prepare()` would unpack into the folder the job reads. Such a job holds the launcher folder's
   lock and leaves the `MARKER` of `launcher/jobs.py`. The lock is only tried, and let go at once: held, it would keep
   the window from opening.
-- With a mod's code waiting, it returns `None`: the window builds the mods' code in, then starts the game
-  (`App.start()` with `--play`).
+- With a mod's code waiting, it returns `WindowNeeded('mods_build')`: the window builds the mods' code in, then starts
+  the game (`App.start()` with `--play`, or with `--play-window mods_build`).
 - The end is told as Play's is (`App.watch_game()`), with no window: a box for an end worth one. The logs come first,
   since the box waits for OK and Steam may end this process meanwhile.
 - The crash summary is made (`launcher/telemetry.py` `synthesize_crash()`) before the note ends the log's run; the
   window sends it when it opens.
+
+### `open_play_window()`
+
+Where the window of Play from Steam opens, when `play_only()` returns a `WindowNeeded` (a proposed change, in
+[electron-launcher-plan.md](../electron-launcher-plan.md) "Window of Play from Steam"). It asks `launcher/activation.py`
+`choose()` what a start with `--play-window <reason>` would pick, and restarts through the start entry
+(`launcher/winsys.py` `restart()`, with `can_restart()`) only when that is `electron`: the setting is `auto`, the shell is
+usable and not failed, and the app accepts its interface. Under `ask` or `tk`, with no start entry, with no shell, and
+when `restart()` fails, the window stays this process's Tk window. It returns `True` when the restart was made (on Linux
+`os.execv()` does not return, on Windows the new process starts detached), and `main()` then returns 0 without taking the
+launcher's lock, which the restarted start takes.
+
+- `launcher: play needs a window ui=<electron|tk> reason=<no_game|mods_build>` is written before the restart, so it
+  stays when `os.execv()` replaces the process; `ui` is the window that is going to open. The `activation:` line of
+  `choose()` says why Tk was kept. A failed restart adds `launcher: play window: the restart failed: <why>; the window is
+  Tk`.
+- The restarted start goes through the stub or the wrapper, so the first Electron start of a new shell is still on
+  trial, with the 45 s confirmation and the revert, and an Electron that does not come up falls back to Tk, which the
+  `--play-window` argument also drives.
+- A start that does not come from Play from Steam never has the argument, so none of this applies to it.
 
 ### `main()`
 

@@ -32,5 +32,14 @@
  {"name": "app lists no interface", "argv": [], "ui": "auto", "shell": "0123456789abcdef", "interface": 1, "accepts": null, "failed": [], "want": "tk", "reason": "no_accepts", "args": []},
  {"name": "interface not accepted", "argv": [], "ui": "auto", "shell": "0123456789abcdef", "interface": 2, "accepts": [1], "failed": [], "want": "tk", "reason": "interface", "args": []},
  {"name": "shell failed before", "argv": [], "ui": "auto", "shell": "0123456789abcdef", "interface": 1, "accepts": [1], "failed": ["fedcba9876543210", "0123456789abcdef"], "want": "tk", "reason": "failed", "args": []},
- {"name": "failed shell under ask", "argv": [], "ui": "ask", "shell": "0123456789abcdef", "interface": 1, "accepts": [1], "failed": ["0123456789abcdef"], "want": "tk", "reason": "failed", "args": []}
+ {"name": "failed shell under ask", "argv": [], "ui": "ask", "shell": "0123456789abcdef", "interface": 1, "accepts": [1], "failed": ["0123456789abcdef"], "want": "tk", "reason": "failed", "args": []},
+ {"name": "--play-window", "argv": ["--play-window", "mods_build"], "ui": "auto", "shell": "0123456789abcdef", "interface": 1, "accepts": [1], "failed": [], "want": "electron", "reason": "selected", "args": ["--play-window", "mods_build"]},
+ {"name": "--play-window=", "argv": ["--play-window=no_game"], "ui": "auto", "shell": "0123456789abcdef", "interface": 1, "accepts": [1], "failed": [], "want": "electron", "reason": "selected", "args": ["--play-window=no_game"]},
+ {"name": "--play-window under ask", "argv": ["--play-window", "no_game"], "ui": "ask", "shell": "0123456789abcdef", "interface": 1, "accepts": [1], "failed": [], "want": "ask", "reason": "setting_ask", "args": ["--play-window", "no_game"]},
+ {"name": "--play-window under tk", "argv": ["--play-window", "no_game"], "ui": "tk", "shell": "0123456789abcdef", "interface": 1, "accepts": [1], "failed": [], "want": "tk", "reason": "setting_tk", "args": ["--play-window", "no_game"]},
+ {"name": "--play-window without a value", "argv": ["--play-window"], "ui": "auto", "shell": "0123456789abcdef", "interface": 1, "accepts": [1], "failed": [], "want": "tk", "reason": "argument", "args": ["--play-window"]},
+ {"name": "--play-window= empty", "argv": ["--play-window="], "ui": "auto", "shell": "0123456789abcdef", "interface": 1, "accepts": [1], "failed": [], "want": "tk", "reason": "argument", "args": ["--play-window="]},
+ {"name": "--play-window before a flag", "argv": ["--play-window", "--uninstall"], "ui": "auto", "shell": "0123456789abcdef", "interface": 1, "accepts": [1], "failed": [], "want": "tk", "reason": "argument", "args": ["--play-window", "--uninstall"]},
+ {"name": "--play-window with --play", "argv": ["--play-window", "mods_build", "--play"], "ui": "auto", "shell": "0123456789abcdef", "interface": 1, "accepts": [1], "failed": [], "want": "tk", "reason": "play", "args": ["--play-window", "mods_build", "--play"]},
+ {"name": "--tk wins over --play-window", "argv": ["--play-window", "mods_build", "--tk"], "ui": "auto", "shell": "0123456789abcdef", "interface": 1, "accepts": [1], "failed": [], "want": "tk", "reason": "flag_tk", "args": ["--play-window", "mods_build"]}
 ]

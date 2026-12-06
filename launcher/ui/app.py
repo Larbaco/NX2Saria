@@ -805,9 +805,11 @@ class App:
                 self.render()
             if self.install_staged('a staged update waited for the launcher to start'):
                 return
-            if a.play:
+            if a.play or a.play_window == 'mods_build':
+                self.log_play_window('build_then_play')
                 self.play()
                 return
+            self.log_play_window('home')
             if self.settings.get('auto_check'):
                 self.check_now()
             self.home_reports()
@@ -819,6 +821,12 @@ class App:
             self.log_first_run()
             self.find_dumps()
             self.offer_new_launcher()
+            self.log_play_window('home')
+
+    def log_play_window(self, action):
+        reason = self.args.play_window
+        if reason in activation.PLAY_WINDOW_REASONS:
+            self.ctx.log(f'launcher: play window ui=tk reason={reason} action={action}')
 
     def home_reports(self, after=''):
         if self.reports_started or self.args.selftest or self.screen != 'home':
@@ -3919,6 +3927,8 @@ def parse_args(argv):
                     help='open this screen of the session reports at once (looking at it, screenshots)')
     ap.add_argument('--play', action='store_true',
                     help='start the game without the window and wait for it (the Steam shortcut, launcher/steam.py)')
+    ap.add_argument('--play-window', metavar='REASON', default='',
+                    help='Play from Steam needs this window (no_game or mods_build): the start entry passes it on')
     a, _unknown = ap.parse_known_args(argv)
     return a
 
@@ -3942,11 +3952,16 @@ def tell(text):
         print(text, file=sys.stderr)
 
 
+class WindowNeeded:
+    def __init__(self, reason):
+        self.reason = reason
+
+
 def play_only(ctx):
     gd = ctx.settings.get('game_dir')
     exe = game_executable(gd) if gd else None
     if not exe or not exe.is_file():
-        return None
+        return WindowNeeded('no_game')
     try:
         locks.FileLock(ctx.layout.instance_lock, 'play from Steam', where=ctx.layout.root).release()
     except locks.Busy:
@@ -3967,7 +3982,7 @@ def play_only(ctx):
         waiting = []
     if waiting:
         ctx.log(f'play from Steam: the game is built again first for the code of {", ".join(waiting)}')
-        return None
+        return WindowNeeded('mods_build')
     if not commit.confirm_play_memory(gd, ctx.log, settings=ctx.settings):
         return 0
     started = time.time()
@@ -4001,7 +4016,10 @@ def main(argv=None):
     ctx = Context(Layout(root=a.root) if a.root else None)
     if a.play and not a.selftest:
         code = play_only(ctx)
-        if code is not None:
+        if isinstance(code, WindowNeeded):
+            if open_play_window(ctx, code.reason):
+                return 0
+        elif code is not None:
             return code
     lock = None
     if not a.selftest:
@@ -4049,6 +4067,20 @@ def main(argv=None):
     if app is not None and app.relaunch is not None:
         start_again(ctx, app.relaunch)
     return code
+
+
+def open_play_window(ctx, reason):
+    args = ['--play-window', reason]
+    chosen = activation.choose(ctx.layout, args, updater.current(ctx.layout), ctx.log)
+    restart = chosen.ui == 'electron' and winsys.can_restart(ctx.layout)
+    ctx.log(f'launcher: play needs a window ui={"electron" if restart else "tk"} reason={reason}')
+    if not restart:
+        return False
+    try:
+        return winsys.restart(ctx.layout, args)
+    except OSError as e:
+        ctx.log(f'launcher: play window: the restart failed: {e}; the window is Tk')
+        return False
 
 
 def start_again(ctx, args):

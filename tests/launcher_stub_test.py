@@ -195,7 +195,7 @@ class Base(unittest.TestCase):
 class CommandTest(Base):
     def test_stub_info_prints_and_touches_nothing(self):
         self.assertEqual(self.start('--stub-info'), 0)
-        self.assertEqual(self.stdout.splitlines(), ['name=NX2Saria-stub', 'revision=4',
+        self.assertEqual(self.stdout.splitlines(), ['name=NX2Saria-stub', 'revision=5',
                                                     'capabilities=electron ready-marker journal-revert swap-runtime '
                                                     'stub-bridge'])
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), ['NX2Saria.exe', 'stdout.txt'])
@@ -530,7 +530,7 @@ class StubBridgeTest(Base):
         self.assertEqual(self.stubs(), {'NX2Saria.exe': new})
         self.assertIsNone(self.journal())
         self.said(f'trial {NONCE} confirmed by Tk, nothing pending app={OLD_APP}->{OLD_APP} python=same stub=old')
-        self.said(f'stub bridge confirmed revision=4 old removed=1 kept=0 trial={NONCE}')
+        self.said(f'stub bridge confirmed revision=5 old removed=1 kept=0 trial={NONCE}')
 
     def test_a_tk_start_that_stays_up_confirms_the_new_stub_and_leaves_the_shell_on_trial(self):
         self.shell(NEW_SHELL)
@@ -547,7 +547,7 @@ class StubBridgeTest(Base):
         self.assertEqual(self.stubs(), {'NX2Saria.exe': new})
         self.assertIsNone(self.journal())
         self.said(f'trial {NONCE} confirmed in ')
-        self.said(f'stub bridge confirmed revision=4 old removed=1 kept=0 trial={NONCE}')
+        self.said(f'stub bridge confirmed revision=5 old removed=1 kept=0 trial={NONCE}')
 
     def test_a_failed_tk_start_puts_the_old_stub_back(self):
         new = self.swapped(tk='exit 1\n')
@@ -608,14 +608,14 @@ class StubBridgeTest(Base):
         lines = []
         layout = Layout(root=self.root, app=self.root / 'app' / OLD_APP)
         stub_bridge.Bridge(layout, lines.append, 'tk', windows=True, ask=ask).run()
-        self.assertIn('launcher: stub bridge revision 0->4 result=updated names=NX2Saria.exe', lines[-1])
+        self.assertIn('launcher: stub bridge revision 0->5 result=updated names=NX2Saria.exe', lines[-1])
         self.assertEqual(self.stubs(), {'NX2Saria.exe': new, 'NX2Saria.exe.old': OLD_STUB})
         lines.clear()
         self.assertEqual(self.start(), 0)
         self.assertEqual(self.stubs(), {'NX2Saria.exe': new})
         self.assertIsNone(self.journal())
         stub_bridge.Bridge(layout, lines.append, 'tk', windows=True, ask=ask).run()
-        self.assertEqual(lines, ['launcher: stub bridge revision 4->4 result=current'])
+        self.assertEqual(lines, ['launcher: stub bridge revision 5->5 result=current'])
 
 
 class TkPathTest(Base):

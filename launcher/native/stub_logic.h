@@ -404,14 +404,14 @@ static unsigned long nx_confirm_ms(const char *text, unsigned long fallback)
 
 static int nx_electron_arguments(int argc, char **argv)
 {
-    static const char *const valued[3] = {"--from", "--continue-update", "--rolled-back"};
+    static const char *const valued[4] = {"--from", "--continue-update", "--rolled-back", "--play-window"};
     for (int i = 0; i < argc; i++) {
         const char *arg = argv[i];
         if (!strcmp(arg, "--uninstall")) continue;
         const char *equals = strchr(arg, '=');
         size_t name = equals ? (size_t)(equals - arg) : strlen(arg);
         int known = 0;
-        for (int k = 0; k < 3; k++)
+        for (int k = 0; k < 4; k++)
             if (strlen(valued[k]) == name && !memcmp(valued[k], arg, name)) known = 1;
         if (!known) return 0;
         const char *value = equals ? equals + 1 : ++i < argc ? argv[i] : "";

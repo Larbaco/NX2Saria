@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { startupArguments, updateArguments } = require('../dist/command-line');
+const { startupArguments, updateArguments, playWindowArgument } = require('../dist/command-line');
 
 test('reads the uninstall flag and one absolute dump folder', () => {
   assert.deepEqual(startupArguments([], 'linux'), { uninstall: 'absent', from: null, fromState: 'absent' });
@@ -44,4 +44,17 @@ test('refuses missing, repeated, malformed and oversized versions', () => {
   const rolled = updateArguments(['--rolled-back', 'x', '--continue-update', '0.1']);
   assert.deepEqual([rolled.rolledBack, rolled.rolledBackState, rolled.continueUpdate], [null, 'invalid', '0.1']);
   assert.equal(updateArguments(['--rolled-backs', '1.0']).rolledBackState, 'absent');
+});
+
+test('reads the play window reason in both spellings and refuses any other', () => {
+  assert.deepEqual(playWindowArgument([]), { reason: null, state: 'absent' });
+  assert.deepEqual(playWindowArgument(['--no-sandbox', '.', '--play-window', 'mods_build']), { reason: 'mods_build', state: 'accepted' });
+  assert.deepEqual(playWindowArgument(['--play-window=no_game']), { reason: 'no_game', state: 'accepted' });
+  assert.deepEqual(playWindowArgument(['--play']), { reason: null, state: 'absent' });
+  for (const args of [['--play-window'], ['--play-window='], ['--play-window', 'other'], ['--play-window', '--uninstall'],
+    ['--play-window', 'no_game', '--play-window=mods_build'], ['--play-window=mods_build\n']]) {
+    assert.deepEqual(playWindowArgument(args), { reason: null, state: 'invalid' }, args.join(' '));
+  }
+  assert.deepEqual(startupArguments(['--play-window', 'mods_build'], 'linux'), startupArguments([], 'linux'));
+  assert.deepEqual(updateArguments(['--play-window', 'mods_build']), updateArguments([]));
 });

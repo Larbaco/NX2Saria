@@ -116,7 +116,7 @@ The installed start script, `nx2saria-launcher` in the launcher's folder (the de
 It is `sh`, with no bashism (the tests run it under `dash` and `bash`) and it holds no comment, like any code: these
 notes are its comments. `launcher/activation.py` is the reference for what it does with `shell/`, `launcher-ui.json`
 and `update-trial.txt`; `tests/launcher_wrapper_test.py` runs it against a temporary install with fake Python and fake
-Electron processes, and checks it against the module (the 34 cases of `tests/activation_selection.json`, and the
+Electron processes, and checks it against the module (the 43 cases of `tests/activation_selection.json`, and the
 files `activation.revert()` leaves).
 
 Why the rule is in `sh` and not a call to `python -I -m launcher.activation`: a start that ends on Tk (`--play` from

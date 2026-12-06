@@ -40,3 +40,18 @@ export function updateArguments(args: readonly string[]): UpdateArguments {
   const rolled = versionValue(args, '--rolled-back');
   return { continueUpdate: continued.value, continueUpdateState: continued.state, rolledBack: rolled.value, rolledBackState: rolled.state };
 }
+
+export type PlayWindowReason = 'no_game' | 'mods_build';
+export type PlayWindowArgument = { reason: PlayWindowReason | null; state: ValueState };
+
+export function playWindowArgument(args: readonly string[]): PlayWindowArgument {
+  const values: (string | undefined)[] = [];
+  args.forEach((arg, index) => {
+    if (arg === '--play-window') values.push(args[index + 1]);
+    else if (arg.startsWith('--play-window=')) values.push(arg.slice('--play-window='.length));
+  });
+  if (!values.length) return { reason: null, state: 'absent' };
+  const [value] = values;
+  const accepted = values.length === 1 && (value === 'no_game' || value === 'mods_build');
+  return { reason: accepted ? value as PlayWindowReason : null, state: accepted ? 'accepted' : 'invalid' };
+}
