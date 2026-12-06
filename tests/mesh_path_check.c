@@ -13,7 +13,7 @@ enum { AMD = 0x1002, NV = MESH_VENDOR_NVIDIA, INTEL = MESH_VENDOR_INTEL };
 static void expect_v(int has_mesh, int amd_sc, unsigned vendor, const char *mf, const char *me, int want,
                      const char *what) {
     const char *why = NULL;
-    int got = mesh_path_decide(has_mesh, amd_sc, vendor, 0, mf, me, &why);
+    int got = mesh_path_decide(has_mesh, amd_sc, vendor, 0, 0, mf, me, &why);
     CHECK(got == want, "%s (mesh shaders %d, AMD RDNA 1/2 driver %d, vendor %#x, mesh_fallback %s, mesh_emulation %s): "
           "%s, not %s", what, has_mesh, amd_sc, vendor, mf, me, names[got], names[want]);
     CHECK(why && *why, "%s: no reason for the boot line", what);
@@ -29,9 +29,17 @@ static void expect(int has_mesh, int amd_sc, const char *mf, const char *me, int
 
 static void expect_radv(int has_mesh, const char *mf, const char *me, int want, const char *what) {
     const char *why = NULL;
-    int got = mesh_path_decide(has_mesh, 0, AMD, 1, mf, me, &why);
+    int got = mesh_path_decide(has_mesh, 0, AMD, 1, 0, mf, me, &why);
     CHECK(got == want, "%s (RADV inside the task shader regression, mesh shaders %d, mesh_fallback %s, mesh_emulation "
           "%s): %s, not %s", what, has_mesh, mf, me, names[got], names[want]);
+    CHECK(why && *why, "%s: no reason for the boot line", what);
+}
+
+static void expect_rdna2(int has_mesh, const char *mf, const char *me, int want, const char *what) {
+    const char *why = NULL;
+    int got = mesh_path_decide(has_mesh, 0, AMD, 0, 1, mf, me, &why);
+    CHECK(got == want, "%s (RADV RDNA 2 hang path, mesh shaders %d, mesh_fallback %s, mesh_emulation %s): %s, not %s",
+          what, has_mesh, mf, me, names[got], names[want]);
     CHECK(why && *why, "%s: no reason for the boot line", what);
 }
 
@@ -39,6 +47,21 @@ static void expect_range(const MeshRadvSeries *t, int n, unsigned driver, unsign
     int got = mesh_radv_task_in(t, n, driver, v, NULL);
     CHECK(got == want, "%s (driver id %u, version %u.%u.%u): %s the range, expected %s", what, driver, v >> 22,
           v >> 12 & 0x3ff, v & 0xfff, got ? "inside" : "outside", want ? "inside" : "outside");
+}
+
+static void radv_rdna2_names(void) {
+    enum { RADV = MESH_DRIVER_RADV, AMD_OWN = 1 };
+    CHECK(mesh_radv_rdna2(RADV, "AMD Radeon RX 6700 (RADV NAVI22)"), "RX 6700 NAVI22 is RDNA 2");
+    CHECK(mesh_radv_rdna2(RADV, "AMD Radeon RX 6900 XT (RADV NAVI21)"), "RX 6900 XT NAVI21 is RDNA 2");
+    CHECK(mesh_radv_rdna2(RADV, "AMD Radeon RX 6600 (RADV NAVI23)"), "RX 6600 NAVI23 is RDNA 2");
+    CHECK(mesh_radv_rdna2(RADV, "AMD Radeon RX 6500 XT (RADV NAVI24)"), "RX 6500 XT NAVI24 is RDNA 2");
+    CHECK(!mesh_radv_rdna2(RADV, "AMD Radeon RX 7900 XTX (RADV NAVI31)"), "NAVI31 is not RDNA 2");
+    CHECK(!mesh_radv_rdna2(RADV, "AMD Radeon RX 5700 XT (RADV NAVI10)"), "NAVI10 is not RDNA 2");
+    CHECK(!mesh_radv_rdna2(RADV, "AMD Radeon Graphics (RADV VANGOGH)"), "Steam Deck is not discrete RDNA 2");
+    CHECK(!mesh_radv_rdna2(RADV, "AMD Radeon Graphics (RADV REMBRANDT)"), "Rembrandt APU is not discrete RDNA 2");
+    CHECK(!mesh_radv_rdna2(RADV, NULL), "a null device name is not RDNA 2");
+    CHECK(!mesh_radv_rdna2(AMD_OWN, "AMD Radeon RX 6700 (RADV NAVI22)"), "AMD's own driver id is not RADV");
+    CHECK(!mesh_radv_rdna2(RADV, "AMD Radeon RX 580 (RADV POLARIS10)"), "Polaris is not RDNA 2");
 }
 
 static void radv_versions(void) {
@@ -98,17 +121,35 @@ static void radv_versions(void) {
     expect_radv(0, "0", "0", MESH_PATH_NONE, "an RX 580 with mesh_fallback = 0");
     expect_radv(0, "auto", "1", MESH_PATH_EMULATION, "an RX 580 with mesh_emulation = 1");
     const char *why = NULL;
-    mesh_path_decide(1, 0, AMD, 1, "auto", "0", &why);
+    mesh_path_decide(1, 0, AMD, 1, 0, "auto", "0", &why);
     CHECK(why && strstr(why, "RADV") && strstr(why, "task shaders") && strstr(why, "mesh_fallback = 0"),
           "the RADV default's reason does not name the driver, the task shaders or how to turn it off: %s", why ? why : "(none)");
-    mesh_path_decide(0, 0, AMD, 1, "auto", "0", &why);
+    mesh_path_decide(0, 0, AMD, 1, 0, "auto", "0", &why);
     CHECK(why && !strstr(why, "RADV"), "an RX 580's reason names the regression it cannot meet: %s", why ? why : "(none)");
-    int p = mesh_path_decide(1, 0, AMD, 1, "auto", "0", NULL);
-    CHECK(mesh_path_fallback_default(p, 1, 0, AMD, 1, "0"), "RADV inside the range, mesh_fallback = auto: not the default");
-    p = mesh_path_decide(1, 0, AMD, 1, "1", "0", NULL);
-    CHECK(mesh_path_fallback_default(p, 1, 0, AMD, 1, "0"), "RADV inside the range, mesh_fallback = 1: not the default");
-    p = mesh_path_decide(1, 0, AMD, 1, "0", "0", NULL);
-    CHECK(!mesh_path_fallback_default(p, 1, 0, AMD, 1, "0"), "RADV inside the range, mesh_fallback = 0: counted as the default fallback");
+    int p = mesh_path_decide(1, 0, AMD, 1, 0, "auto", "0", NULL);
+    CHECK(mesh_path_fallback_default(p, 1, 0, AMD, 1, 0, "0"), "RADV inside the range, mesh_fallback = auto: not the default");
+    p = mesh_path_decide(1, 0, AMD, 1, 0, "1", "0", NULL);
+    CHECK(mesh_path_fallback_default(p, 1, 0, AMD, 1, 0, "0"), "RADV inside the range, mesh_fallback = 1: not the default");
+    p = mesh_path_decide(1, 0, AMD, 1, 0, "0", "0", NULL);
+    CHECK(!mesh_path_fallback_default(p, 1, 0, AMD, 1, 0, "0"), "RADV inside the range, mesh_fallback = 0: counted as the default fallback");
+
+    expect_rdna2(1, "auto", "0", MESH_PATH_FALLBACK, "an RX 6700 on RADV outside the task regression");
+    expect_rdna2(1, "", "0", MESH_PATH_FALLBACK, "an RX 6700 with an empty mesh_fallback");
+    expect_rdna2(1, "0", "0", MESH_PATH_NATIVE, "an RX 6700 with mesh_fallback = 0");
+    expect_rdna2(1, "1", "0", MESH_PATH_FALLBACK, "an RX 6700 with mesh_fallback = 1");
+    expect_rdna2(0, "auto", "0", MESH_PATH_FALLBACK, "RDNA 2 flag without mesh shaders");
+    mesh_path_decide(1, 0, AMD, 0, 1, "auto", "0", &why);
+    CHECK(why && strstr(why, "RADV") && strstr(why, "RDNA 2") && strstr(why, "mesh_fallback = 0"),
+          "the RADV RDNA 2 reason does not name RADV, RDNA 2 or how to turn it off: %s", why ? why : "(none)");
+    p = mesh_path_decide(1, 0, AMD, 0, 1, "auto", "0", NULL);
+    CHECK(mesh_path_fallback_default(p, 1, 0, AMD, 0, 1, "0"), "RADV RDNA 2, mesh_fallback = auto: not the default");
+    p = mesh_path_decide(1, 0, AMD, 0, 1, "0", "0", NULL);
+    CHECK(!mesh_path_fallback_default(p, 1, 0, AMD, 0, 1, "0"), "RADV RDNA 2, mesh_fallback = 0: counted as the default");
+    p = mesh_path_decide(1, 0, AMD, 1, 1, "auto", "0", NULL);
+    CHECK(p == MESH_PATH_FALLBACK, "task regression wins over RDNA 2 when both apply");
+    mesh_path_decide(1, 0, AMD, 1, 1, "auto", "0", &why);
+    CHECK(why && strstr(why, "task shaders"), "when both apply the reason names the task regression: %s",
+          why ? why : "(none)");
 }
 
 int main(void) {
@@ -144,35 +185,36 @@ int main(void) {
     expect(1, 1, "", "0", MESH_PATH_FALLBACK, "an RX 6000 card with an empty mesh_fallback");
     expect(1, 0, "yes", "0", MESH_PATH_NATIVE, "a card with mesh shaders and mesh_fallback = yes");
     const char *why = NULL;
-    mesh_path_decide(1, 1, 0, 0, "auto", "0", &why);
+    mesh_path_decide(1, 1, 0, 0, 0, "auto", "0", &why);
     CHECK(why && strstr(why, "mesh_fallback = 0"), "the RX 6000 default's reason does not say how to turn it off: %s", why ? why : "(none)");
 
-    mesh_path_decide(0, 0, 1, 0, "auto", "1", &why);
+    mesh_path_decide(0, 0, 1, 0, 0, "auto", "1", &why);
     CHECK(why && strstr(why, "mesh_emulation"), "a GTX 10 card with mesh_emulation = 1: the reason does not name it: %s",
           why ? why : "(none)");
 
-    mesh_path_decide(1, 0, INTEL, 0, "auto", "0", &why);
+    mesh_path_decide(1, 0, INTEL, 0, 0, "auto", "0", &why);
     CHECK(why && strstr(why, "Intel") && strstr(why, "fog") && strstr(why, "mesh_fallback = 0"),
           "the Intel default's reason does not name the fog or how to turn it off: %s", why ? why : "(none)");
-    mesh_path_decide(1, 0, NV, 0, "auto", "0", &why);
+    mesh_path_decide(1, 0, NV, 0, 0, "auto", "0", &why);
     CHECK(why && !strcmp(why, "VK_EXT_mesh_shader"), "an RTX card's reason: %s", why ? why : "(none)");
 
     int p;
-    p = mesh_path_decide(1, 1, 0x1002, 0, "auto", "0", NULL);
-    CHECK(mesh_path_fallback_default(p, 1, 1, 0x1002, 0, "0"), "AMD's RDNA 1/2 driver, mesh_fallback = auto: not the default");
-    p = mesh_path_decide(1, 1, 0x1002, 0, "1", "0", NULL);
-    CHECK(mesh_path_fallback_default(p, 1, 1, 0x1002, 0, "0"), "AMD's RDNA 1/2 driver, mesh_fallback = 1: not the default");
-    p = mesh_path_decide(1, 0, MESH_VENDOR_INTEL, 0, "auto", "0", NULL);
-    CHECK(mesh_path_fallback_default(p, 1, 0, MESH_VENDOR_INTEL, 0, "0"), "Intel, mesh_fallback = auto: not the default");
-    p = mesh_path_decide(0, 0, 0x1002, 0, "auto", "0", NULL);
-    CHECK(mesh_path_fallback_default(p, 0, 0, 0x1002, 0, "0"), "no mesh shaders, mesh_fallback = auto: not the default");
-    p = mesh_path_decide(1, 0, 0x1002, 0, "1", "0", NULL);
-    CHECK(p == MESH_PATH_FALLBACK && !mesh_path_fallback_default(p, 1, 0, 0x1002, 0, "0"),
+    p = mesh_path_decide(1, 1, 0x1002, 0, 0, "auto", "0", NULL);
+    CHECK(mesh_path_fallback_default(p, 1, 1, 0x1002, 0, 0, "0"), "AMD's RDNA 1/2 driver, mesh_fallback = auto: not the default");
+    p = mesh_path_decide(1, 1, 0x1002, 0, 0, "1", "0", NULL);
+    CHECK(mesh_path_fallback_default(p, 1, 1, 0x1002, 0, 0, "0"), "AMD's RDNA 1/2 driver, mesh_fallback = 1: not the default");
+    p = mesh_path_decide(1, 0, MESH_VENDOR_INTEL, 0, 0, "auto", "0", NULL);
+    CHECK(mesh_path_fallback_default(p, 1, 0, MESH_VENDOR_INTEL, 0, 0, "0"), "Intel, mesh_fallback = auto: not the default");
+    p = mesh_path_decide(0, 0, 0x1002, 0, 0, "auto", "0", NULL);
+    CHECK(mesh_path_fallback_default(p, 0, 0, 0x1002, 0, 0, "0"), "no mesh shaders, mesh_fallback = auto: not the default");
+    p = mesh_path_decide(1, 0, 0x1002, 0, 0, "1", "0", NULL);
+    CHECK(p == MESH_PATH_FALLBACK && !mesh_path_fallback_default(p, 1, 0, 0x1002, 0, 0, "0"),
           "RADV with mesh shaders, mesh_fallback = 1 forced: counted as the default");
-    p = mesh_path_decide(1, 0, 0x1002, 0, "auto", "0", NULL);
-    CHECK(!mesh_path_fallback_default(p, 1, 0, 0x1002, 0, "0"), "RADV with mesh shaders (native): counted as the default");
-    p = mesh_path_decide(1, 1, 0x1002, 0, "0", "0", NULL);
-    CHECK(!mesh_path_fallback_default(p, 1, 1, 0x1002, 0, "0"), "mesh_fallback = 0: counted as the default fallback");
+    p = mesh_path_decide(1, 0, 0x1002, 0, 0, "auto", "0", NULL);
+    CHECK(!mesh_path_fallback_default(p, 1, 0, 0x1002, 0, 0, "0"), "RADV with mesh shaders (native): counted as the default");
+    p = mesh_path_decide(1, 1, 0x1002, 0, 0, "0", "0", NULL);
+    CHECK(!mesh_path_fallback_default(p, 1, 1, 0x1002, 0, 0, "0"), "mesh_fallback = 0: counted as the default fallback");
+    radv_rdna2_names();
     radv_versions();
     printf("mesh_path_check: %s\n", fails ? "FAILED" : "passed");
     return fails ? 1 : 0;

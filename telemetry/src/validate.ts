@@ -62,7 +62,15 @@ const bool = (): Spec => ({ kind: "bool", nullable: true });
 const token = (): Spec => str(32, { pattern: TOKEN_RE });
 
 export const MESH_PATHS = ["native", "fallback", "emulation", "none"] as const;
-export const MESH_REASONS = ["default", "setting", "no_mesh_shaders", "amd_rdna12", "intel_fog", "radv_task_regression"] as const;
+export const MESH_REASONS = [
+  "default",
+  "setting",
+  "no_mesh_shaders",
+  "amd_rdna12",
+  "intel_fog",
+  "radv_task_regression",
+  "radv_rdna2_hang",
+] as const;
 const MAX_REPLAY_PIPE = 4;
 
 export const SESSION_ENDS = ["normal", "fatal", "device_lost", "crash"] as const;

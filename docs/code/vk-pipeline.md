@@ -3654,6 +3654,12 @@ Header only, so that `tests/mesh_path_check.c` checks the decision without a dev
   `runtime/vk/vk_exec_draw.c`); never on an NVIDIA card (below).
 - **none**: a device without mesh shaders with both off: mesh draws are skipped.
 
+### `mesh_radv_rdna2()`
+
+1 when the driver is RADV (`MESH_DRIVER_RADV`) and the device's name holds a discrete RDNA 2 chip name RADV prints
+(`NAVI21`, `NAVI22`, `NAVI23` or `NAVI24`). 0 for RDNA 1 (`NAVI10`), RDNA 3 and newer (`NAVI31`…), APUs (`VANGOGH`,
+`REMBRANDT`, …), another driver id, or a null name. Used only as the `radv_rdna2` argument of `mesh_path_decide()`.
+
 ### `mesh_radv_task_in()`, `mesh_radv_task_regression()`
 
 Whether a RADV release is one whose task shaders lose the device.
@@ -3688,8 +3694,9 @@ Whether a RADV release is one whose task shaders lose the device.
 ### `mesh_path_decide()`
 
 `has_mesh`: the device has `VK_EXT_mesh_shader` with task and mesh shaders; `amd_sc`: AMD's Windows driver for RDNA 1
-and 2; `vendor`: the device's `vendorID`; `fallback`: the `mesh_fallback` setting ("auto", "0", "1"; anything else
-reads as auto); `emulation`: `mesh_emulation` ("0" off). `*why`: the reason, for the boot line.
+and 2; `vendor`: the device's `vendorID`; `radv_task_bug`: `mesh_radv_task_regression()`; `radv_rdna2`:
+`mesh_radv_rdna2()`; `fallback`: the `mesh_fallback` setting ("auto", "0", "1"; anything else reads as auto);
+`emulation`: `mesh_emulation` ("0" off). `*why`: the reason, for the boot line.
 
 - **AMD's Windows driver for RDNA 1 and 2.** `mesh_fallback = auto` (the default) takes the fallback on a device
   without mesh shaders, and on AMD's Windows driver for RDNA 1 and 2 (`vk_caps.amd_sc`), which has them on RDNA 2. That
@@ -3721,7 +3728,16 @@ reads as auto); `emulation`: `mesh_emulation` ("0" off). `*why`: the reason, for
 `radv_task_bug` is `mesh_radv_task_regression()`'s answer. It is read after the settings and after the cases that hold
 on any driver, so `mesh_fallback = 1` and `mesh_fallback = 0` act as on every device, and a card without mesh shaders
 is drawn for as before. With `mesh_fallback = auto` it takes the fallback, and `mesh_path_fallback_default()` counts it
-as the device's default.
+as the device's default. When both the task-shader regression and the RDNA 2 hang case apply, the regression's reason
+is the one the boot line names.
+
+`radv_rdna2` is `mesh_radv_rdna2()`'s answer. With `mesh_fallback = auto` on a discrete RDNA 2 card under RADV it takes
+the fallback on every Mesa (there is no known fixed release for this hang). Native mesh draws stopped the GPU in play
+on an RX 6700 (RADV NAVI22, Mesa 25.2.8) in Hyrule Field, with the same post-mortem marks across sessions: the last
+finished mark was a compute dispatch, the next never started, and between them only mesh draw counts and unmarked
+groups of draws from the replay workers. No Mesa version gate yet; when a fix is published the call can gain a series
+table like `mesh_radv_task_series`. `mesh_fallback = 0` draws them natively again. Session-report token:
+`radv_rdna2_hang` (with the mesh path fields of the summary).
 
 The log says what was read and what followed from it (`create_device()`, on RADV with mesh shaders only):
 
@@ -3729,18 +3745,21 @@ The log says what was read and what followed from it (`create_device()`, on RADV
   = auto takes the mesh fallback|draws mesh programs natively`. It also says whether the series has a fixed release,
   and from which: inside, "no release of this series has the fix yet" or the fixed one; outside past the fix, "this
   series has it from 26.2.8".
-- `vk: mesh path: WARNING: mesh_fallback = 0 draws mesh programs natively on this RADV release all the same: the device
-  can be lost within seconds`, when the player's setting forces the native path inside the range.
+- `vk: mesh path: RADV on RDNA 2 (discrete NAVI2x): mesh_fallback = auto takes the mesh fallback (native mesh draws
+  lost the device in play)`, when `mesh_radv_rdna2()` is 1.
+- `vk: mesh path: WARNING: mesh_fallback = 0 draws mesh programs natively on this RADV device all the same: the device
+  can be lost within seconds`, when the player's setting forces the native path inside the task-shader range or on
+  RDNA 2.
 - The `vk: mesh fallback:` line that follows gives the reason as for the other defaults.
 
-`tests/mesh_path_check.py` checks the range release by release and the decision.
+`tests/mesh_path_check.py` checks the range release by release, the NAVI2x names, and the decision.
 
 ### `mesh_path_fallback_default()`
 
 1 when `path` is the fallback and `mesh_fallback = auto` would choose it on this device too (AMD's Windows driver for
-RDNA 1 and 2, Intel, a device without mesh shaders): the fallback is the device's default, whether or not
-`mesh_fallback = 1` also asks for it; 0 where `mesh_fallback = 1` forces it on a device that draws mesh programs
-natively. `NX2SARIA_MESH_FALLBACK_BATCH = auto` batches where this is 1.
+RDNA 1 and 2, Intel, RADV's task-shader regression, RADV on discrete RDNA 2, a device without mesh shaders): the
+fallback is the device's default, whether or not `mesh_fallback = 1` also asks for it; 0 where `mesh_fallback` = 1
+forces it on a device that draws mesh programs natively. `NX2SARIA_MESH_FALLBACK_BATCH = auto` batches where this is 1.
 
 ## `runtime/vk/vk_mesh_fb.c`
 

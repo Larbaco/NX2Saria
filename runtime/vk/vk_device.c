@@ -757,10 +757,12 @@ static int create_device(void) {
         unsigned radv_fixed = MESH_RADV_NO_FIX;
         const uint32_t dv = g_vk.props.driverVersion;
         int radv_bug = mesh_radv_task_regression(vk_caps.driver_id, dv, &radv_fixed);
-        int path = mesh_path_decide(g_vk.has_mesh_shader, vk_caps.amd_sc, g_vk.props.vendorID, radv_bug, mf, me, &why);
+        int radv_rdna2 = mesh_radv_rdna2(vk_caps.driver_id, g_vk.props.deviceName);
+        int path = mesh_path_decide(g_vk.has_mesh_shader, vk_caps.amd_sc, g_vk.props.vendorID, radv_bug, radv_rdna2, mf,
+                                    me, &why);
         g_vk.mesh_fallback = path == MESH_PATH_FALLBACK;
         g_vk.mesh_fallback_default = mesh_path_fallback_default(path, g_vk.has_mesh_shader, vk_caps.amd_sc,
-                                                                g_vk.props.vendorID, radv_bug, me);
+                                                                g_vk.props.vendorID, radv_bug, radv_rdna2, me);
         if (vk_caps.driver_id == MESH_DRIVER_RADV && g_vk.has_mesh_shader) {
             char until[64] = "";
             if (radv_bug && radv_fixed == MESH_RADV_NO_FIX)
@@ -771,8 +773,11 @@ static int create_device(void) {
                    "before their fix%s): mesh_fallback = auto %s", dv >> 22, dv >> 12 & 0x3ff, dv & 0xfff,
                    radv_bug ? "inside" : "outside", until,
                    radv_bug ? "takes the mesh fallback" : "draws mesh programs natively");
-            if (radv_bug && path == MESH_PATH_NATIVE)
-                rt_log("vk: mesh path: WARNING: mesh_fallback = 0 draws mesh programs natively on this RADV release all "
+            if (radv_rdna2)
+                rt_log("vk: mesh path: RADV on RDNA 2 (discrete NAVI2x): mesh_fallback = auto takes the mesh fallback "
+                       "(native mesh draws lost the device in play)");
+            if ((radv_bug || radv_rdna2) && path == MESH_PATH_NATIVE)
+                rt_log("vk: mesh path: WARNING: mesh_fallback = 0 draws mesh programs natively on this RADV device all "
                        "the same: the device can be lost within seconds");
         }
         g_vk.mesh_emulation = path == MESH_PATH_EMULATION;

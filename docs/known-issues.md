@@ -33,6 +33,10 @@ release notes say so. The [README](../README.md#status-and-known-issues) has the
   other such objects cost some frame rate, and appear a moment late the first time they are seen in a run. The log's
   `vk: mesh path:` line says when it does. Mesa 26.2.8 has the fix, and the game draws natively there again; no 26.3
   release has it yet. `mesh_fallback = 0` in `nx2saria.ini` draws natively on any Mesa.
+- **On Linux with RADV on Radeon RX 6000 (RDNA 2), the game draws mesh programs through the mesh fallback.** Native
+  mesh draws have lost the GPU in play (the kernel resets the card and the desktop session can end). Seen on an RX
+  6700 with Mesa 25.2.8 in Hyrule Field. The game takes the fallback by itself on discrete NAVI21–NAVI24; the log's
+  `vk: mesh path:` and `vk: mesh fallback:` lines say when it does. `mesh_fallback = 0` draws them natively again.
 - **On Linux, the game can end with "the GPU device was lost" on Radeon RX 400 and RX 500 cards.** Session reports
   show it on RX 480 and RX 580 with Mesa 26.2 and 26.3, seconds or minutes into a session, and far more often at 45
   frames per second and above than at 30. The cause is not known yet. *Frame rate limit* at 30 makes it rarer. If it
