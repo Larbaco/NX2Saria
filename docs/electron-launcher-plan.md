@@ -1307,7 +1307,9 @@ Slices 1 to 4 come first, one at a time for review; 5 onwards later.
     Installers: the Setup carries the shell and unpacks it into a fresh install with `ui: auto` and a first-shell trial
     journal, so that the first Electron start is a trial and a shell that cannot start goes to `failed.txt` once
     (`launcher/native/setup.c` `shell_trial_journal()`, `tools/make_launcher.py` `build_payload()`); over an existing
-    install the Setup leaves `shell/`, `launcher-ui.json`, the journal and `ready/` alone, and the AppImage installer
+    install the Setup leaves `shell/`, `launcher-ui.json` and `ready/` alone and, when it replaces the app and the
+    runtime, settles the journal and `python.next` as the AppImage installer does, in C under the launcher lock
+    (`launcher/native/setup.c` `settle_install()`, `launcher/native/stub_logic.h` `nx_settle()`), and the AppImage installer
     leaves `shell/`, `launcher-ui.json` and `ready/` alone and, when it replaces the app and the runtime, drops a
     `python.next` and the journal of what it replaced, keeping a shell on trial as a trial of the shell alone
     (`launcher/activation.py` `settle_install()`); Uninstall removes them. Stub bridge: `launcher/stub_bridge.py`, with the `stub=old` journal key in `launcher/activation.py`,

@@ -359,10 +359,22 @@ pick() {
   REASON=$2
 }
 
-select_ui() {
-  SETTING=-
+read_shell() {
   SHELL_ID=
   IFACE=
+  found=$(read_pointer "$SHELLS/current.txt")
+  if matches "$SHELL_RE" "$found"; then
+    iface=$({ tr -d "$BOM" < "$SHELLS/$found/interface.txt"; } 2>/dev/null | sed "$TRIM")
+    if [ "$(printf '%s\n' "$iface" | wc -l)" -eq 1 ] && matches "$IFACE_RE" "$iface"; then
+      SHELL_ID=$found
+      IFACE=$iface
+    fi
+  fi
+}
+
+select_ui() {
+  SETTING=-
+  read_shell
   for arg in "$@"; do
     if [ "$arg" = --tk ]; then pick tk flag_tk; return 0; fi
   done
@@ -372,14 +384,6 @@ select_ui() {
   if ! electron_args "$@"; then pick tk argument; return 0; fi
   read_ui
   if [ "$SETTING" = tk ]; then pick tk setting_tk; return 0; fi
-  found=$(read_pointer "$SHELLS/current.txt")
-  if matches "$SHELL_RE" "$found"; then
-    iface=$({ tr -d "$BOM" < "$SHELLS/$found/interface.txt"; } 2>/dev/null | sed "$TRIM")
-    if [ "$(printf '%s\n' "$iface" | wc -l)" -eq 1 ] && matches "$IFACE_RE" "$iface"; then
-      SHELL_ID=$found
-      IFACE=$iface
-    fi
-  fi
   if [ -z "$SHELL_ID" ]; then pick tk no_shell; return 0; fi
   accepts=
   if matches "$APP_RE" "$VERSION"; then

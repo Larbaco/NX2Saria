@@ -135,6 +135,12 @@ What differs from `activation.select_ui()`:
 - `no_setsid` (reason `no_setsid`): without `setsid` the wrapper cannot own the shell's process group and would not
   be able to end its children, so the start is Tk.
 - A Tk start with no `shell/current.txt` writes no log line, so a Tk-only install's `launcher.log` is what it was.
+- The `start` line names the current shell and its interface for every reason, including `setting_tk` and the three
+  reasons that are decided from the arguments (`flag_tk`, `play`, `argument`): `read_shell()` reads them before the
+  arguments are looked at, only for the line, and nothing else changes with them. `activation.choose()` logs them in
+  every case, so the two lines carry the same `shell=` and `interface=`; `tests/launcher_wrapper_test.py` compares them
+  for every shared case. The `setting=` field stays `-` where the script has not read `launcher-ui.json` (the three
+  argument reasons), where the module reads it first.
 
 The order of a start:
 

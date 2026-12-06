@@ -257,6 +257,13 @@ class SelectionTest(Base):
         self.assertEqual(self.calls()[0]['args'][1:], ['--from', 'C:\\a "b"\\'])
         self.said('start ui=tk reason=flag_tk')
 
+    def test_a_tk_setting_over_a_current_shell_still_names_the_shell(self):
+        self.ordinary(ui='tk')
+        self.assertEqual(self.start(), 0)
+        self.assertEqual(self.who(), [(PYTHON, 'old')])
+        self.assertIn(f'start ui=tk reason=setting_tk setting=tk app={OLD_APP} shell={OLD_SHELL} interface=1 '
+                      'trial=none lock=free', self.log())
+
     def test_ask_starts_tk_with_the_offer_flag(self):
         self.ordinary(ui='ask')
         self.assertEqual(self.start(), 0)

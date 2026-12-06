@@ -64,6 +64,27 @@ static void confirmations(int count, char **paths)
     }
 }
 
+static void settlements(const char *path, const char *version, const char *shell)
+{
+    static char data[NX_JOURNAL_TEXT], again[NX_JOURNAL_TEXT];
+    static nx_journal journal;
+    nx_settlement settled;
+    int n = load(path, data, sizeof data);
+    const char *problem = n < 0 ? "cannot be read" : nx_journal_parse(data, (size_t)n, &journal);
+    if (problem) {
+        printf("%s\n", problem);
+        return;
+    }
+    nx_settle(&journal, version, shell, &settled);
+    int len = nx_journal_format(&journal, again, sizeof again);
+    char out[4096];
+    snprintf(out, sizeof out, "%s.out", path);
+    FILE *f = fopen(out, "wb");
+    if (f && len >= 0) fwrite(again, 1, (size_t)len, f);
+    if (f) fclose(f);
+    printf("%s %d %d %d\n", settled.action, settled.write, settled.remove, settled.revert_shell);
+}
+
 int main(int argc, char **argv)
 {
     static char text[NX_FILE_MAX], next[NX_FILE_MAX];
@@ -74,6 +95,10 @@ int main(int argc, char **argv)
     }
     if (!strcmp(argv[1], "confirm")) {
         confirmations(argc - 2, argv + 2);
+        return 0;
+    }
+    if (!strcmp(argv[1], "settle") && argc == 5) {
+        settlements(argv[2], argv[3], argv[4]);
         return 0;
     }
     if (!strcmp(argv[1], "select") && argc >= 4) {

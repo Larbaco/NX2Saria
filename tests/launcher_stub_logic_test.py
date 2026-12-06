@@ -189,6 +189,71 @@ class ConfirmCoreParityTest(Base):
         self.assertEqual({self.python_confirms(c)[0] for c in cases.values()}, {'0', '1', '2'})
 
 
+class SettleParityTest(Base):
+    INSTALLED = '0.31.0'
+    ACTIONS = {'narrowed': 'shell_only', 'left': 'shell_only', 'dropped': 'removed'}
+
+    def python_settles(self, change, current):
+        root = self.root / 'twin'
+        shutil.rmtree(root, ignore_errors=True)
+        layout = Layout(root=root, app=root / 'app' / self.INSTALLED)
+        for shell in {SHELL, OTHER}:
+            (root / 'shell' / shell).mkdir(parents=True)
+            (root / 'shell' / shell / 'interface.txt').write_text('1\n')
+        (root / 'shell' / 'previous.txt').write_text(f'{SHELL}\n')
+        if current:
+            (root / 'shell' / 'current.txt').write_text(f'{current}\n')
+        activation.write_journal(layout, journal(**change))
+        outcome, touched = activation.settle_install(layout, self.INSTALLED)
+        action = 'restored_shell' if 'shell' in touched else self.ACTIONS[outcome]
+        after = activation.trial_file(layout).read_bytes() if activation.trial_file(layout).exists() else None
+        return action, after
+
+    def c_settles(self, change, current, version=None):
+        (self.root / 'j').write_bytes(activation.format_journal(journal(**change)))
+        said = self.run_driver('settle', 'j', self.INSTALLED if version is None else version, current).split()
+        out = (self.root / 'j.out').read_bytes()
+        action, write, remove, revert = said[0], *map(int, said[1:])
+        return action, None if remove else out, bool(revert)
+
+    def test_the_golden_settled_journal_is_what_both_write_from_the_applied_one(self):
+        golden = (GOLDEN / 'confirmed_core.txt').read_bytes()
+        for name in ('applied', 'stub_old', 'python_old'):
+            with self.subTest(name):
+                data = (GOLDEN / f'{name}.txt').read_bytes()
+                (self.root / 'j').write_bytes(data)
+                self.assertEqual(self.run_driver('settle', 'j', self.INSTALLED, OTHER).split(), ['shell_only', '1', '0', '0'])
+                self.assertEqual((self.root / 'j.out').read_bytes(), golden)
+                self.assertEqual(self.python_settles(activation.parse_journal(data).__dict__ | {'extra': ()}, OTHER),
+                                 ('shell_only', golden))
+
+    def test_both_settle_alike(self):
+        seen = set()
+        for name, change in VARIANTS.items():
+            for current in (SHELL, OTHER, '', 'ffffffffffffffff'):
+                with self.subTest(name, current=current):
+                    python = self.python_settles(change, current)
+                    action, data, revert = self.c_settles(change, current)
+                    self.assertEqual((action, data), python)
+                    self.assertEqual(revert, action == 'restored_shell')
+                    seen.add(action)
+        self.assertEqual(seen, {'shell_only', 'restored_shell', 'removed'})
+
+    def test_a_journal_already_narrowed_is_not_written_again(self):
+        data = (GOLDEN / 'confirmed_core.txt').read_bytes()
+        (self.root / 'j').write_bytes(data)
+        self.assertEqual(self.run_driver('settle', 'j', self.INSTALLED, OTHER).split(), ['shell_only', '0', '0', '0'])
+        self.assertEqual((self.root / 'j.out').read_bytes(), data)
+
+    def test_a_version_the_journal_cannot_name_leaves_it_as_it_is(self):
+        for version in ('', 'x y', '1.', 'v', '9' * 70):
+            with self.subTest(version):
+                self.assertEqual(self.c_settles({}, OTHER, version)[0], 'kept_invalid')
+                said = self.run_driver('settle', 'j', version, OTHER).split()
+                self.assertEqual(said, ['kept_invalid', '0', '0', '0'])
+                self.assertEqual((self.root / 'j.out').read_bytes(), activation.format_journal(journal()))
+
+
 class SelectionParityTest(Base):
     def install(self, folder, ui, shell, interface, accepts, failed):
         def put(rel, text):

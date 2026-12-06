@@ -69,6 +69,54 @@ static inline int write_line(const wchar_t *path, const wchar_t *text)
     return ok && put == (DWORD)len;
 }
 
+static inline int read_file(const wchar_t *path, char *out, size_t cap)
+{
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, 0, NULL);
+    out[0] = 0;
+    if (f == INVALID_HANDLE_VALUE) {
+        DWORD error = GetLastError();
+        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? -1 : -2;
+    }
+    size_t used = 0;
+    DWORD got = 0;
+    BOOL ok = TRUE;
+    while (used < cap - 1 && (ok = ReadFile(f, out + used, (DWORD)(cap - 1 - used), &got, NULL)) && got) used += got;
+    CloseHandle(f);
+    out[used] = 0;
+    return !ok || used >= cap - 1 ? -2 : (int)used;
+}
+
+static inline int lock_file_take(const wchar_t *path, DWORD wait_ms, HANDLE *out)
+{
+    ULONGLONG start = GetTickCount64();
+    *out = INVALID_HANDLE_VALUE;
+    for (;;) {
+        HANDLE f = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                               OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (f == INVALID_HANDLE_VALUE) {
+            if (GetLastError() != ERROR_SHARING_VIOLATION) return 1;
+        } else {
+            OVERLAPPED at = {0};
+            if (LockFileEx(f, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &at)) {
+                *out = f;
+                return 1;
+            }
+            CloseHandle(f);
+        }
+        if (GetTickCount64() - start >= wait_ms) return 0;
+        Sleep(100);
+    }
+}
+
+static inline void lock_file_release(HANDLE f)
+{
+    if (f == INVALID_HANDLE_VALUE) return;
+    OVERLAPPED at = {0};
+    UnlockFileEx(f, 0, 1, 0, &at);
+    CloseHandle(f);
+}
+
 static inline int version_cmp(const wchar_t *a, const wchar_t *b)
 {
     for (;;) {

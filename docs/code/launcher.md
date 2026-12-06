@@ -1829,6 +1829,12 @@ small files, shortcuts and the uninstall entry. Wide-character Win32 throughout,
 carries it is the one the taskbar groups and pins the window under, with the shortcut's icon.
 
 - `read_line()`: the first line of a small UTF-8 text file, trimmed, as wide text; 0 when absent or empty.
+- `read_file()`: a whole small file as bytes: its length, -1 when it is not there, -2 when it cannot be read or does not
+  fit.
+- `lock_file_take()`, `lock_file_release()`: the launcher lock (`data\launcher.lock`, one locked byte), which the stub
+  and the setup take the same way and `launcher/locks.py` takes from Python. Taking it waits up to the time asked for
+  and says whether it got it; a folder that cannot hold the file counts as taken, so a damaged install is not stopped by
+  its own lock.
 - `version_cmp()`: compares dotted versions ("0.3.11" > "0.3.9"); build metadata after `+` is ignored.
 - `make_shortcut()`: a `.lnk` that starts the target (with its own icon).
 - `shortcut_path()`: the Desktop or Start menu shortcut's path.
@@ -1984,7 +1990,20 @@ so that `tests/launcher_stub_logic_test.py` compiles the same code on any system
 - `nx_core_pending()`, `nx_confirm_core()`: `core_pending()` and the journal rewrite of `confirm_core()`. The function
   changes the journal in place and says what it did (`NX_CONFIRM_NONE`, `NX_CONFIRM_SHELL_PENDING`,
   `NX_CONFIRM_DONE` for a journal to delete); the checks that need files (nonce, `python.next`) stay in the stub.
-- `nx_choose()`: `choose()` of the same module, reading through a callback.
+- `nx_choose()`: `choose()` of the same module, reading through a callback. It reads the current shell and its
+  interface for every reason it gives, `setting_tk` and the three flag reasons included, so the stub's `start` line
+  names them as `choose()`'s does (the start script of `tools/appimage_install.py` does the same: `read_shell()`).
+- `nx_current_shell()`: `current_shell()` and `shell_interface()` together: the id of `shell/current.txt` when
+  `shell/<id>/interface.txt` holds a valid interface, and that interface.
+- `nx_settle()`: what `settle_install()` does to the journal, as a decision the caller carries out: `remove`, `write`
+  (the journal changed in place and is to be written back) and `revert_shell` (the pointers go back to `from_shell`
+  first), and the name of the action (`removed`, `shell_only`, `restored_shell`). An `applying` journal is removed, with
+  the pointers put back when it had moved the shell; an `applied` one whose shell is on trial and is still the current
+  shell becomes the journal of that shell alone (`from_app` and `to_app` the installed version, `python` `same`, no
+  `stub`) and is written only when that changes it; any other is removed. A version the journal cannot name leaves the
+  journal as it is (`kept_invalid`); Python raises there. `tests/launcher_stub_logic_test.py` runs both on the ten golden
+  journals against four current shells and compares the files they leave; `confirmed_core.txt` is the golden result of
+  settling `applied.txt` for `0.31.0` with the second shell current.
 - `nx_ui_value()`: the first `"ui"` key of a file that starts with `{`, as `write_ui()` writes it. It does not check
   that the rest is JSON: a hand-damaged file can give its value here where Python falls back to `ask`.
 - `nx_health_read()`, `nx_health_next()`, `nx_failed_add()`: `shell\health.json` and `shell\failed.txt` as the module
@@ -2027,10 +2046,10 @@ without these entries touches nothing under `shell/` and writes no `launcher-ui.
 
 The setup appends to `data/logs/launcher.log` (prefix `setup:`, [logging.md](../logging.md)).
 
-The shell goes only into a fresh install (`fresh_install()`). Over an existing one, `shell/`, `data/launcher-ui.json`,
-`data/update-trial.txt` and `data/ready/` stay as they are: they hold what the player chose and what an update was in
-the middle of, and a launcher without a shell downloads its own. A repair run (the same setup again) also finds the
-first-shell journal there and leaves it.
+The shell goes only into a fresh install (`fresh_install()`). Over an existing one, `shell/`, `data/launcher-ui.json`
+and `data/ready/` stay as they are: they hold what the player chose, and a launcher without a shell downloads its own.
+`data/update-trial.txt` and `python.next` are what `settle_install()` below decides. A repair run (the same setup again)
+finds the first-shell journal there, already the one of a shell alone, and leaves it.
 
 A fresh install gets `data/launcher-ui.json` with `ui: auto`, byte for byte what `launcher/activation.py` `write_ui()`
 writes, instead of the default `ask`: the question "Try the new launcher" is for a player who has been using the old
@@ -2084,6 +2103,35 @@ no journal. It runs before the launcher's own files are unpacked, so a damaged o
 and a run cut later finds a complete shell, which the next run keeps. The rename is retried for 5 s, as a virus scanner
 may still hold the new files.
 
+### `settle_install()`, `settle_trial()`
+
+What the setup does, when it replaces the current version over an existing install, to the trial and the runtime that
+install had in flight: the same rule `launcher/activation.py` `settle_install()` gives the AppImage installer (see
+`### settle_install()` above). The setup is the player's decision, and the app and the runtime it put in place must not
+be undone by a journal for the ones it replaced or by a `python.next` swapped over the new runtime.
+
+- It runs under the launcher lock, taken before anything is unpacked (`LOCK_WAIT_MS`, 3 s) and held until the run's last
+  line. A launcher or a game that holds it (the Tk window and the worker hold it while they run) stops the setup with
+  "NX2Saria is open. Close it, then run the setup again." and `setup: another launcher holds the lock: nothing
+  installed`; nothing under the install changes. Only an existing install that the setup will replace takes the lock: a
+  fresh install has no launcher to wait for, and an install that is newer is not touched.
+- `python.next` is removed first (`setup: python.next removed`), the journal after, as in Python, so a cut leaves a
+  journal that still names the runtime and not a `python.next` that no journal names.
+- The journal goes through `nx_settle()` of `stub_logic.h` with the current shell as `nx_current_shell()` reads it, and
+  `setup: settled trial <nonce> action=<removed|shell_only|restored_shell|kept_invalid>` says what was done:
+  `removed` (an app or runtime trial, a shell no longer current, or an `applying` journal that moved no shell),
+  `shell_only` (the journal of the shell alone, written or already so), `restored_shell` (a cut apply: the pointers
+  `shell/current.txt` and `shell/previous.txt` put back as `activation.revert()` does for them, then the journal
+  removed), `kept_invalid` (a journal that cannot be read or is invalid: it stays for the stub to set aside, and has no
+  nonce to name, so the line says `unknown`). No journal says nothing. A failed write says `setup: trial <nonce> not
+  settled: its files could not be changed`.
+- A fresh install settles nothing: the only journal there is the first-shell one the setup has just written. Over a
+  newer install, and when the run failed (damaged setup, no space, files that could not be written), nothing was
+  replaced and the line is `setup: trial left as it was`. A fresh install writes no such line.
+- The pointers, the journal and the removal are written as the stub writes them (`nx_journal_format()`, a temporary file
+  and a rename); `tests/launcher_setup_test.py` `SettlesTheTrial` runs the setup over an install in each of these
+  states, in a copy of that install `settle_install()` settles, and compares the journal and the pointers byte for byte.
+
 ### `installed_ok()`
 
 Whether the installed release can start: its launcher (`launcher/native/nx2saria.c` `release_ok()`) and the Python it
@@ -2094,7 +2142,8 @@ runs on.
 A newer launcher (one that updated itself) stays, unless it cannot start: the stub sends the player to this setup to
 repair just that, and the setup's own release then replaces it.
 
-`fresh_install()` is asked before anything is written. The last line of a run says the version, what was there
+`fresh_install()` is asked before anything is written. Before the unpacking an existing install takes the launcher lock,
+and once it is unpacked `settle_install()` settles the trial and `python.next`. The last line of a run says the version, what was there
 (`fresh`, `existing` or `newer`), what was unpacked and what happened to the shell (`installed`, `kept`, `failed`,
 `none`). Over a newer install the payload is not read, so the line says no shell.
 
@@ -3005,6 +3054,16 @@ Results: `updated names=<list> trial=<nonce>`, `current`, `no_payload`, `no_inst
 `deferred reason=<job|game_running|build_marker|lock_held|lock_unavailable|trial_pending|journal_unreadable>`, and
 `failed reason=<installed_unreadable|payload_unmarked|revert_incomplete|stub_info=<n|none>|error name>`, with
 ` undone=<yes|no>` when files had been moved. The stub's own lines say how the trial ended.
+
+The results that leave things as they are, `current`, `no_payload`, `no_installed_stub`, `unsupported` and
+`skipped reason=failed_before` (`STEADY`), are logged once for each pair of revisions, not at every start: with the
+switch off the app carries no stub, and `revision 4->none result=no_payload` at every start of the launcher said nothing
+new. `data/stub-bridge.txt` (`STATE_FILE`) holds the text after `launcher: stub bridge ` of the last such line that was
+logged, and the next one is written only when it differs: another installed stub, an app that begins or stops carrying
+one, or another result. So the log shows once whether the bridge is on (a payload revision) or off (`none`) and shows it
+again when that changes. A file that cannot be read or written only makes the line come every time. What changes
+something or is put off (`updated`, `failed`, `deferred`, `awaiting_confirmation`) is logged at every start that reaches
+it, once for each reason in a run, and does not touch the file. It is under `data/`, so uninstalling removes it.
 
 ## `launcher/telemetry.py`
 

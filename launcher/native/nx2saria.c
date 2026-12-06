@@ -1,7 +1,10 @@
 #include "common.h"
 #include <stdarg.h>
 #include <stdlib.h>
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
 #include "stub_logic.h"
+#pragma GCC diagnostic pop
 
 #define STARTUP_FAILED 86
 #define QUICK_MS 6000
@@ -79,24 +82,6 @@ static void append_log(const wchar_t *root, const char *format, ...)
     CloseHandle(f);
 }
 
-static int read_file(const wchar_t *path, char *out, size_t cap)
-{
-    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-                           OPEN_EXISTING, 0, NULL);
-    out[0] = 0;
-    if (f == INVALID_HANDLE_VALUE) {
-        DWORD error = GetLastError();
-        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? -1 : -2;
-    }
-    size_t used = 0;
-    DWORD got = 0;
-    BOOL ok = TRUE;
-    while (used < cap - 1 && (ok = ReadFile(f, out + used, (DWORD)(cap - 1 - used), &got, NULL)) && got) used += got;
-    CloseHandle(f);
-    out[used] = 0;
-    return !ok || used >= cap - 1 ? -2 : (int)used;
-}
-
 static int read_relative(void *context, const char *relative, char *out, size_t cap)
 {
     wchar_t p[PATHN];
@@ -169,32 +154,12 @@ static int lock_take(const wchar_t *root, DWORD wait_ms, HANDLE *out)
     wchar_t path[PATHN];
     make_dir(root, "data");
     under(path, root, "data/launcher.lock");
-    ULONGLONG start = GetTickCount64();
-    *out = INVALID_HANDLE_VALUE;
-    for (;;) {
-        HANDLE f = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
-                               OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (f == INVALID_HANDLE_VALUE) {
-            if (GetLastError() != ERROR_SHARING_VIOLATION) return 1;
-        } else {
-            OVERLAPPED at = {0};
-            if (LockFileEx(f, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &at)) {
-                *out = f;
-                return 1;
-            }
-            CloseHandle(f);
-        }
-        if (GetTickCount64() - start >= wait_ms) return 0;
-        Sleep(100);
-    }
+    return lock_file_take(path, wait_ms, out);
 }
 
 static void lock_release(HANDLE f)
 {
-    if (f == INVALID_HANDLE_VALUE) return;
-    OVERLAPPED at = {0};
-    UnlockFileEx(f, 0, 1, 0, &at);
-    CloseHandle(f);
+    lock_file_release(f);
 }
 
 static int journal_load(const wchar_t *root, nx_journal *j, const char **why)

@@ -16,6 +16,8 @@
 #define SEED_ARCHIVE "shell-seed/shell.zip"
 #define DAMAGED L"The setup is damaged. Download it again."
 #define NOT_WRITTEN L"%ls could not be written. Close NX2Saria if it is open, then run the setup again."
+#define LOCK_HELD L"NX2Saria is open. Close it, then run the setup again."
+#define LOCK_WAIT_MS 3000
 
 typedef struct {
     wchar_t exe[PATHN], dest[PATHN], src_dir[PATHN];
@@ -453,6 +455,71 @@ static int write_whole(const wchar_t *relative, const char *text)
     return 0;
 }
 
+static int read_dest(void *context, const char *relative, char *out, size_t cap)
+{
+    wchar_t wide[PATHN], path[PATHN];
+    (void)context;
+    if (!MultiByteToWideChar(CP_UTF8, 0, relative, -1, wide, PATHN)) return -1;
+    for (wchar_t *p = wide; *p; p++)
+        if (*p == L'/') *p = L'\\';
+    return under_dest(path, wide) && read_file(path, out, cap) >= 0 ? 0 : -1;
+}
+
+static int remove_dest_file(const wchar_t *relative)
+{
+    wchar_t path[PATHN];
+    if (!under_dest(path, relative)) return 0;
+    if (DeleteFileW(path)) return 1;
+    DWORD error = GetLastError();
+    return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+}
+
+static int revert_shell_pointers(const nx_journal *j)
+{
+    char pointer[NX_VALUE + 2];
+    snprintf(pointer, sizeof pointer, "%s\n", j->from_shell);
+    return (j->from_shell[0] ? write_whole(L"shell\\current.txt", pointer) : remove_dest_file(L"shell\\current.txt")) &&
+           remove_dest_file(L"shell\\previous.txt");
+}
+
+static void settle_trial(const char *version)
+{
+    static char text[NX_JOURNAL_TEXT], out[NX_JOURNAL_TEXT];
+    static nx_journal journal;
+    nx_settlement settled;
+    char shell[17];
+    wchar_t path[PATHN];
+    if (!under_dest(path, L"data\\update-trial.txt")) return;
+    int n = read_file(path, text, sizeof text);
+    if (n == -1) return;
+    const char *problem = n < 0 ? "cannot be read" : nx_journal_parse(text, (size_t)n, &journal);
+    if (problem) {
+        setup_log("settled trial unknown action=kept_invalid");
+        return;
+    }
+    nx_current_shell(read_dest, NULL, shell);
+    nx_settle(&journal, version, shell, &settled);
+    int done = 1;
+    if (settled.revert_shell) done = revert_shell_pointers(&journal);
+    if (done && settled.remove) done = remove_dest_file(L"data\\update-trial.txt");
+    if (done && settled.write) {
+        int len = nx_journal_format(&journal, out, sizeof out);
+        done = len > 0 && write_whole(L"data\\update-trial.txt", out);
+    }
+    if (done) setup_log("settled trial %s action=%s", journal.nonce, settled.action);
+    else setup_log("trial %s not settled: its files could not be changed", journal.nonce);
+}
+
+static void settle_install(const char *version)
+{
+    wchar_t waiting[PATHN];
+    if (under_dest(waiting, L"python.next") && path_exists(waiting)) {
+        drop_tree(waiting);
+        setup_log("python.next removed");
+    }
+    settle_trial(version);
+}
+
 static uint64_t free_bytes(void)
 {
     ULARGE_INTEGER avail;
@@ -623,9 +690,22 @@ static DWORD WINAPI work(void *arg)
     if (!make_dirs(probe)) {
         fail_msg(L"The folder %ls cannot be created.", S.dest);
     } else {
-        if (!newer_installed) unzip(fresh);
         char version[96];
+        HANDLE lock = INVALID_HANDLE_VALUE;
+        int replaces = !newer_installed && !fresh;
         if (!WideCharToMultiByte(CP_UTF8, 0, S.version, -1, version, sizeof version, NULL, NULL)) version[0] = 0;
+        if (replaces) {
+            wchar_t lock_path[PATHN];
+            if (!under_dest(lock_path, L"data\\launcher.lock") || !make_dirs(lock_path) ||
+                !lock_file_take(lock_path, LOCK_WAIT_MS, &lock)) {
+                fail_msg(LOCK_HELD, NULL);
+                setup_log("another launcher holds the lock: nothing installed");
+            }
+        }
+        if (!newer_installed && !S.result) unzip(fresh);
+        if (replaces && !S.result) settle_install(version);
+        else if (!fresh) setup_log("trial left as it was");
+        lock_file_release(lock);
         setup_log("version=%s over=%s result=%s files=%lu bytes=%llu ms=%llu shell_seed=%s shell=%s", version,
                   newer_installed ? "newer" : fresh ? "fresh" : "existing", S.result ? "failed" : "ok", S.files,
                   (unsigned long long)S.written, (unsigned long long)(GetTickCount64() - began),

@@ -12,6 +12,8 @@ RETRY_AFTER = 60
 TRIES = 5
 ASK_TIMEOUT = 20
 REVISION = re.compile(r'[1-9][0-9]{0,8}')
+STEADY = ('current', 'no_payload', 'no_installed_stub', 'unsupported', 'skipped reason=failed_before')
+STATE_FILE = 'stub-bridge.txt'
 
 
 class BridgeError(Exception):
@@ -61,11 +63,29 @@ class Bridge:
         self.said = set()
 
     def _say(self, old, new, result):
-        line = (f'launcher: stub bridge revision {"unknown" if old is None else old}->'
-                f'{"none" if new is None else new} result={result}')
-        if line not in self.said:
-            self.said.add(line)
-            self.log(line)
+        state = f'revision {"unknown" if old is None else old}->{"none" if new is None else new} result={result}'
+        line = f'launcher: stub bridge {state}'
+        if line in self.said:
+            return
+        self.said.add(line)
+        steady = result in STEADY
+        if steady and self._last_state() == state:
+            return
+        self.log(line)
+        if steady:
+            self._remember(state)
+
+    def _last_state(self):
+        try:
+            return (self.layout.data / STATE_FILE).read_text(encoding='ascii').strip()
+        except (OSError, UnicodeDecodeError):
+            return ''
+
+    def _remember(self, state):
+        try:
+            activation.write_atomic(self.layout.data / STATE_FILE, f'{state}\n'.encode('ascii'))
+        except OSError:
+            pass
 
     def run(self, busy=''):
         if not self.enabled:

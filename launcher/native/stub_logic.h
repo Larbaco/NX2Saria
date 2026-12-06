@@ -33,6 +33,11 @@ typedef struct {
     long iface;
 } nx_selection;
 
+typedef struct {
+    int write, remove, revert_shell;
+    const char *action;
+} nx_settlement;
+
 typedef int (*nx_reader)(void *context, const char *relative, char *out, size_t cap);
 
 static const char *const nx_journal_keys[NX_JOURNAL_KEYS] = {"state", "from_app", "to_app", "from_shell",
@@ -213,6 +218,40 @@ static int nx_confirm_core(nx_journal *j)
     strcpy(j->python, "same");
     j->stub[0] = 0;
     return strcmp(j->from_shell, j->to_shell) ? NX_CONFIRM_SHELL_PENDING : NX_CONFIRM_DONE;
+}
+
+static void nx_settle(nx_journal *j, const char *version, const char *current_shell, nx_settlement *s)
+{
+    nx_journal before = *j;
+    int shell_pending = strcmp(j->from_shell, j->to_shell) != 0;
+    memset(s, 0, sizeof *s);
+    if (!strcmp(j->state, "applying")) {
+        s->remove = 1;
+        s->revert_shell = shell_pending;
+        s->action = shell_pending ? "restored_shell" : "removed";
+        return;
+    }
+    if (!shell_pending || strcmp(j->to_shell, current_shell)) {
+        s->remove = 1;
+        s->action = "removed";
+        return;
+    }
+    s->action = "shell_only";
+    if (strlen(version) >= NX_VALUE) {
+        s->action = "kept_invalid";
+        return;
+    }
+    strcpy(j->from_app, version);
+    strcpy(j->to_app, version);
+    strcpy(j->python, "same");
+    j->stub[0] = 0;
+    if (nx_journal_problem(j)) {
+        *j = before;
+        s->action = "kept_invalid";
+        return;
+    }
+    s->write = strcmp(before.from_app, j->from_app) || strcmp(before.to_app, j->to_app) ||
+               strcmp(before.python, j->python) || before.stub[0];
 }
 
 static const char *nx_skip_bom(const char *s)
@@ -401,21 +440,29 @@ static void nx_select(int argc, char **argv, int accepts, int failed, nx_selecti
     else s->ui = "electron", s->reason = "selected";
 }
 
-static void nx_choose(nx_reader read, void *context, const char *version, int argc, char **argv, nx_selection *s)
+static long nx_current_shell(nx_reader read, void *context, char shell[17])
 {
     static char text[NX_FILE_MAX];
     char path[NX_PATH], id[32];
+    long iface = 0;
+    shell[0] = 0;
+    if (read(context, "shell/current.txt", text, sizeof text) < 0) return 0;
+    nx_first_line(text, id, sizeof id);
+    if (!nx_is_shell_id(id)) return 0;
+    snprintf(path, sizeof path, "shell/%s/interface.txt", id);
+    if (read(context, path, text, sizeof text) >= 0) iface = nx_shell_interface(text);
+    if (iface) memcpy(shell, id, 17);
+    return iface;
+}
+
+static void nx_choose(nx_reader read, void *context, const char *version, int argc, char **argv, nx_selection *s)
+{
+    static char text[NX_FILE_MAX];
+    char path[NX_PATH];
     int accepts = -1, failed = 0;
     memset(s, 0, sizeof *s);
     s->setting = read(context, "data/launcher-ui.json", text, sizeof text) >= 0 ? nx_ui_value(text) : "ask";
-    if (read(context, "shell/current.txt", text, sizeof text) >= 0) {
-        nx_first_line(text, id, sizeof id);
-        if (nx_is_shell_id(id)) {
-            snprintf(path, sizeof path, "shell/%s/interface.txt", id);
-            if (read(context, path, text, sizeof text) >= 0) s->iface = nx_shell_interface(text);
-            if (s->iface) memcpy(s->shell, id, 17);
-        }
-    }
+    s->iface = nx_current_shell(read, context, s->shell);
     if (strlen(version) < NX_VALUE && nx_is_version(version)) {
         snprintf(path, sizeof path, "app/%s/electron/shell-accepts.txt", version);
         if (read(context, path, text, sizeof text) >= 0) accepts = nx_accepts(text, s->iface);

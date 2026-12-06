@@ -1,6 +1,7 @@
 import dataclasses
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -135,6 +136,49 @@ class BridgeTest(Base):
         self.put('NX2Saria.exe', program(3))
         self.run_bridge()
         self.assertEqual(self.said(), ['launcher: stub bridge revision 3->none result=no_payload'])
+
+    def test_a_steady_result_is_logged_once_until_the_revisions_change(self):
+        self.put('NX2Saria.exe', program(3))
+        for _ in range(3):
+            self.run_bridge()
+        self.assertEqual(self.said(), ['launcher: stub bridge revision 3->none result=no_payload'])
+        self.assertEqual(self.read('data/stub-bridge.txt'), b'revision 3->none result=no_payload\n')
+        self.lines.clear()
+        self.put('NX2Saria.exe', program(5))
+        self.run_bridge()
+        self.run_bridge()
+        self.assertEqual(self.said(), ['launcher: stub bridge revision 5->none result=no_payload'])
+        self.lines.clear()
+        self.payload(4)
+        self.run_bridge()
+        self.run_bridge()
+        self.assertEqual(self.said(), ['launcher: stub bridge revision 5->4 result=current'])
+        self.lines.clear()
+        shutil.rmtree(self.root / 'app' / VERSION / 'stub')
+        self.run_bridge()
+        self.assertEqual(self.said(), ['launcher: stub bridge revision 5->none result=no_payload'])
+
+    def test_a_marker_that_cannot_be_read_or_written_logs_every_time(self):
+        self.put('NX2Saria.exe', program(3))
+        self.put('data/stub-bridge.txt', b'\xff\xfe')
+        self.run_bridge()
+        self.assertEqual(len(self.said()), 1)
+        (self.root / 'data' / 'stub-bridge.txt').unlink()
+        (self.root / 'data' / 'stub-bridge.txt').mkdir()
+        for _ in range(2):
+            self.run_bridge()
+        self.assertEqual(len(self.said()), 3)
+
+    def test_what_is_done_or_put_off_is_logged_at_every_start(self):
+        self.put('NX2Saria.exe', PRE_INFO)
+        self.payload()
+        self.run_bridge(busy='game_running')
+        self.run_bridge(busy='game_running')
+        self.assertEqual(len(self.said()), 2)
+        self.assertFalse((self.root / 'data' / 'stub-bridge.txt').exists())
+        self.run_bridge()
+        self.assertIn('result=updated', self.said()[-1])
+        self.assertFalse((self.root / 'data' / 'stub-bridge.txt').exists())
 
     def test_it_is_windows_only_and_never_a_checkout(self):
         self.put('NX2Saria.exe', PRE_INFO)

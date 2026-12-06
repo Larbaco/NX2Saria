@@ -278,6 +278,49 @@ class SelectionTest(Base):
                 else:
                     self.assertEqual(self.log(), [])
 
+    def test_the_start_line_names_the_shell_as_activation_choose_does(self):
+        seen = set()
+        for number, case in enumerate(CASES):
+            if not case['shell']:
+                continue
+            with self.subTest(case['name']):
+                self.fresh(f'parity{number}')
+                self.app(OLD_APP, None if case['accepts'] is None else ''.join(f'{i}\n' for i in case['accepts']))
+                self.put('app/current.txt', f'{OLD_APP}\n')
+                self.put('data/launcher-ui.json', json.dumps({'ui': case['ui']}))
+                self.put('shell/current.txt', case['shell'] + '\n')
+                self.shell(case['shell'], interface=f'{case["interface"]}\n')
+                self.put('shell/failed.txt', ''.join(f'{i}\n' for i in case['failed']))
+                said = []
+                chosen = activation.choose(self.layout, case['argv'], OLD_APP, said.append)
+                self.assertEqual(self.run_wrapper(*case['argv']).returncode, 0)
+                start, = [line for line in self.log() if 'launcher: start ' in line]
+                fields = r'ui=(\S+) reason=(\S+) setting=(\S+) app=(\S+) shell=(\S+) interface=(\S+)'
+                wrapper = re.search(fields, start).groups()
+                module = re.search(fields, said[-1]).groups()
+                self.assertEqual(wrapper[:2], (chosen.ui, chosen.reason))
+                self.assertEqual(wrapper[4:], module[4:])
+                if chosen.reason not in ('flag_tk', 'play', 'argument'):
+                    self.assertEqual(wrapper, module)
+                seen.add((chosen.reason, module[4] != 'none'))
+        self.assertEqual(seen, {(reason, True) for reason in ('flag_tk', 'play', 'argument', 'setting_tk',
+                                                              'no_accepts', 'interface', 'failed', 'setting_ask',
+                                                              'selected')})
+
+    def test_a_tk_setting_over_a_current_shell_still_names_the_shell(self):
+        self.installed()
+        self.put('data/launcher-ui.json', json.dumps({'ui': 'tk'}))
+        before = snapshot(self.root)
+        self.assertEqual(self.run_wrapper().returncode, 0)
+        self.assertEqual([c['args'] for c in self.calls()], [self.tk_args(NEW_APP)])
+        self.assertEqual(snapshot(self.root), before)
+        self.assertIn(f'launcher: start ui=tk reason=setting_tk setting=tk app={NEW_APP} shell={NEW_SHELL} interface=1',
+                      self.log()[0])
+        said = []
+        activation.choose(self.layout, [], NEW_APP, said.append)
+        self.assertEqual(said[-1].removeprefix('activation: '),
+                         f'start ui=tk reason=setting_tk setting=tk app={NEW_APP} shell={NEW_SHELL} interface=1')
+
     def test_a_tk_install_without_a_shell_writes_no_log(self):
         self.app(OLD_APP)
         self.put('app/current.txt', f'{OLD_APP}\n')

@@ -18,12 +18,15 @@ sys.path.insert(0, str(ROOT / 'tests'))
 import electron_pin  # noqa: E402
 import make_launcher  # noqa: E402
 import make_shell  # noqa: E402
-from launcher import activation  # noqa: E402
+from launcher import activation, locks  # noqa: E402
 from launcher.paths import Layout  # noqa: E402
 from make_shell_test import fixture_pin, source_zip  # noqa: E402
 
 VERSION = '1.2.0'
+OLDER = '1.1.0'
 OTHER = 'fedcba9876543210'
+FIRST = '0123456789abcdef'
+NONCE = 'a' * 32
 GOLDEN = ROOT / 'tests' / 'fixtures' / 'stub_journals' / 'first_shell.txt'
 ELECTRON = 'NX2Saria-Electron.exe'
 BUILT = {}
@@ -241,7 +244,8 @@ class OverAnExistingInstall(Base):
         self.assertEqual(self.snapshot('shell', 'data/launcher-ui.json', 'data/update-trial.txt', 'data/ready'), before)
         self.assertEqual((self.root / 'NX2Saria.exe').read_text(), 'new stub')
         self.assertEqual((self.root / 'app' / 'current.txt').read_text(), f'{VERSION}\n')
-        line, = self.log()
+        settled, line = self.log()
+        self.assertEqual(settled, 'settled trial unknown action=kept_invalid')
         self.assertRegex(line, rf'over=existing result=ok .* shell_seed={self.id} shell=kept$')
 
     def test_an_install_without_a_shell_gets_neither_shell_nor_choice(self):
@@ -275,8 +279,194 @@ class OverAnExistingInstall(Base):
         self.assertEqual(self.run_setup(self.setup_exe()), 0)
         self.assertEqual(self.snapshot('shell', 'data/launcher-ui.json', 'data/update-trial.txt', 'data/ready'), before)
         self.assertEqual((self.root / 'NX2Saria.exe').read_text(), 'old stub')
-        line, = self.log()
+        left, line = self.log()
+        self.assertEqual(left, 'trial left as it was')
         self.assertRegex(line, r'over=newer result=ok files=0 bytes=0 .* shell_seed=none shell=none$')
+
+
+class SettlesTheTrial(Base):
+    def existing(self, current_shell=OTHER):
+        self.put(self.root, 'app/current.txt', f'{OLDER}\n')
+        self.put(self.root, f'app/{OLDER}/launcher/start.pyw')
+        self.put(self.root, 'python/pythonw.exe', 'old python')
+        self.put(self.root, 'NX2Saria.exe', 'old stub')
+        self.put(self.root, 'python.next/pythonw.exe', 'waiting')
+        for shell in (FIRST, OTHER):
+            self.put(self.root, f'shell/{shell}/interface.txt', '1\n')
+        if current_shell:
+            self.put(self.root, 'shell/current.txt', f'{current_shell}\n')
+        self.put(self.root, 'shell/previous.txt', f'{FIRST}\n')
+
+    def trial(self, **change):
+        base = dict(state='applied', from_app='1.0.0', to_app=OLDER, from_shell=OTHER, to_shell=OTHER,
+                    python='python.old-3', nonce=NONCE, from_ui='electron')
+        return activation.Journal(**{**base, **change})
+
+    def put_trial(self, **change):
+        activation.write_journal(self.layout, self.trial(**change))
+        return (self.root / 'data' / 'update-trial.txt').read_bytes()
+
+    def pointers(self):
+        return {rel: (self.root / rel).read_text(encoding='utf-8') if (self.root / rel).exists() else None
+                for rel in ('shell/current.txt', 'shell/previous.txt')}
+
+    def same_files_as_python(self, before, **change):
+        twin = self.dir / 'twin'
+        shutil.rmtree(twin, ignore_errors=True)
+        for rel, text in before.items():
+            if text is not None:
+                self.put(twin, rel, text)
+        for shell in (FIRST, OTHER):
+            self.put(twin, f'shell/{shell}/interface.txt', '1\n')
+        layout = Layout(root=twin, app=twin / 'app' / VERSION)
+        activation.write_journal(layout, self.trial(**change))
+        activation.settle_install(layout, VERSION)
+        want = twin / 'data' / 'update-trial.txt'
+        file = self.root / 'data' / 'update-trial.txt'
+        self.assertEqual(file.read_bytes() if file.exists() else None, want.read_bytes() if want.exists() else None)
+        self.assertEqual(self.pointers(), {rel: (twin / rel).read_text(encoding='utf-8') if (twin / rel).exists()
+                                           else None for rel in before})
+
+    def test_an_app_trial_and_a_python_next_go_with_the_install(self):
+        self.existing()
+        self.put_trial()
+        self.assertEqual(self.run_setup(self.setup_exe()), 0)
+        self.assertFalse((self.root / 'data' / 'update-trial.txt').exists())
+        self.assertFalse((self.root / 'python.next').exists())
+        self.assertEqual((self.root / 'shell' / 'current.txt').read_text(), f'{OTHER}\n')
+        self.assertEqual((self.root / 'python' / 'pythonw.exe').read_text(), 'new python')
+        python_next, settled, summary = self.log()
+        self.assertEqual((python_next, settled), ('python.next removed', f'settled trial {NONCE} action=removed'))
+        self.assertRegex(summary, r'over=existing result=ok ')
+
+    def test_a_shell_on_trial_becomes_a_trial_of_the_shell_alone(self):
+        for number, change in enumerate(({'from_shell': FIRST}, {'from_shell': ''},
+                                         {'from_shell': FIRST, 'python': 'python.old', 'stub': 'old'})):
+            with self.subTest(change):
+                self.root = self.dir / f'installed-{number}'
+                self.layout = Layout(root=self.root, app=self.root / 'app' / VERSION)
+                self.existing()
+                self.put_trial(**change)
+                before = self.pointers()
+                self.assertEqual(self.run_setup(self.setup_exe()), 0)
+                kept = activation.read_journal(self.layout)
+                self.assertEqual((kept.state, kept.from_app, kept.to_app, kept.python, kept.stub, kept.nonce,
+                                  kept.from_shell, kept.to_shell), ('applied', VERSION, VERSION, 'same', '', NONCE,
+                                                                    change['from_shell'], OTHER))
+                self.same_files_as_python(before, **change)
+                self.assertFalse((self.root / 'python.next').exists())
+                self.assertEqual(self.log()[:2], ['python.next removed', f'settled trial {NONCE} action=shell_only'])
+
+    def test_a_shell_trial_that_is_already_the_shell_alone_is_left_as_it_is(self):
+        self.existing()
+        data = self.put_trial(from_shell=FIRST, from_app=VERSION, to_app=VERSION, python='same')
+        self.assertEqual(self.run_setup(self.setup_exe()), 0)
+        self.assertEqual((self.root / 'data' / 'update-trial.txt').read_bytes(), data)
+        self.assertEqual(self.log()[:2], ['python.next removed', f'settled trial {NONCE} action=shell_only'])
+
+    def test_a_trial_for_a_shell_that_is_no_longer_current_is_removed(self):
+        self.existing(current_shell=FIRST)
+        self.put_trial(from_shell='')
+        before = self.pointers()
+        self.assertEqual(self.run_setup(self.setup_exe()), 0)
+        self.assertFalse((self.root / 'data' / 'update-trial.txt').exists())
+        self.assertEqual((self.root / 'shell' / 'current.txt').read_text(), f'{FIRST}\n')
+        self.same_files_as_python(before, from_shell='')
+        self.assertEqual(self.log()[1], f'settled trial {NONCE} action=removed')
+
+    def test_a_cut_apply_puts_the_shell_pointers_back(self):
+        for number, from_shell in enumerate((FIRST, '')):
+            with self.subTest(from_shell):
+                self.root = self.dir / f'installed-{number}'
+                self.layout = Layout(root=self.root, app=self.root / 'app' / VERSION)
+                self.existing()
+                self.put_trial(state='applying', python='next', from_shell=from_shell)
+                before = self.pointers()
+                self.assertEqual(self.run_setup(self.setup_exe()), 0)
+                self.assertFalse((self.root / 'data' / 'update-trial.txt').exists())
+                self.assertEqual((self.root / 'shell' / 'current.txt').exists(), bool(from_shell))
+                self.assertFalse((self.root / 'shell' / 'previous.txt').exists())
+                self.assertFalse((self.root / 'shell' / 'failed.txt').exists())
+                self.same_files_as_python(before, state='applying', python='next', from_shell=from_shell)
+                self.assertEqual(self.log()[1], f'settled trial {NONCE} action=restored_shell')
+
+    def test_an_applying_journal_that_moved_no_shell_is_only_removed(self):
+        self.existing()
+        self.put_trial(state='applying')
+        self.assertEqual(self.run_setup(self.setup_exe()), 0)
+        self.assertFalse((self.root / 'data' / 'update-trial.txt').exists())
+        self.assertEqual((self.root / 'shell' / 'previous.txt').read_text(), f'{FIRST}\n')
+        self.assertEqual(self.log()[1], f'settled trial {NONCE} action=removed')
+
+    def test_a_journal_that_cannot_be_used_stays_for_the_start_script(self):
+        self.existing()
+        self.put(self.root, 'data/update-trial.txt', 'state=applied\n')
+        self.assertEqual(self.run_setup(self.setup_exe()), 0)
+        self.assertEqual((self.root / 'data' / 'update-trial.txt').read_bytes(), b'state=applied\n')
+        self.assertFalse((self.root / 'python.next').exists())
+        self.assertEqual(self.log()[:2], ['python.next removed', 'settled trial unknown action=kept_invalid'])
+
+    def test_with_no_trial_and_no_python_next_it_says_nothing(self):
+        self.existing()
+        shutil.rmtree(self.root / 'python.next')
+        self.assertEqual(self.run_setup(self.setup_exe()), 0)
+        self.assertFalse((self.root / 'data' / 'update-trial.txt').exists())
+        line, = self.log()
+        self.assertRegex(line, r'over=existing result=ok ')
+
+    def test_a_newer_install_keeps_its_trial_and_python_next(self):
+        self.existing()
+        self.put(self.root, 'app/current.txt', '9.0.0\n')
+        self.put(self.root, 'app/9.0.0/launcher/start.pyw')
+        data = self.put_trial(from_shell=FIRST)
+        self.assertEqual(self.run_setup(self.setup_exe()), 0)
+        self.assertEqual((self.root / 'data' / 'update-trial.txt').read_bytes(), data)
+        self.assertEqual((self.root / 'python.next' / 'pythonw.exe').read_text(), 'waiting')
+        self.assertEqual(self.log()[0], 'trial left as it was')
+
+    def test_a_fresh_install_settles_nothing_and_keeps_its_own_trial(self):
+        self.assertEqual(self.run_setup(self.setup_exe()), 0)
+        self.assertEqual(sum(line.startswith(('settled', 'python.next', 'trial left')) for line in self.log()), 0)
+        self.assertEqual(activation.read_journal(self.layout).to_shell, self.id)
+
+    def test_a_launcher_that_holds_the_lock_stops_the_setup_before_anything_changes(self):
+        self.existing()
+        data = self.put_trial(from_shell=FIRST)
+        before = self.snapshot('python.next', 'python', 'shell', 'data/update-trial.txt', 'app', 'NX2Saria.exe')
+        release = self.hold_lock()
+        started = time.monotonic()
+        self.assertEqual(self.run_setup(self.setup_exe()), 2)
+        self.assertGreaterEqual(time.monotonic() - started, 2.5)
+        release()
+        self.assertEqual(self.snapshot('python.next', 'python', 'shell', 'data/update-trial.txt', 'app', 'NX2Saria.exe'),
+                         before)
+        self.assertEqual((self.root / 'data' / 'update-trial.txt').read_bytes(), data)
+        lock, left, summary = self.log()
+        self.assertEqual((lock, left), ('another launcher holds the lock: nothing installed', 'trial left as it was'))
+        self.assertRegex(summary, r'over=existing result=failed files=0 bytes=0 ')
+
+    def hold_lock(self):
+        lock = self.root / 'data' / 'launcher.lock'
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        if not BUILT['runner']:
+            held = locks.FileLock(lock, 'the test')
+            self.addCleanup(held.release)
+            return held.release
+        held, stop = self.dir / 'held', self.dir / 'stop'
+        holder = subprocess.Popen([*BUILT['runner'], str(BUILT['fake']), '--hold', str(lock), str(held), str(stop)],
+                                  env=BUILT['env'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def release():
+            stop.write_text('stop')
+            holder.wait(timeout=90)
+
+        self.addCleanup(release)
+        deadline = time.monotonic() + 60
+        while not held.exists():
+            self.assertIsNone(holder.poll(), 'the lock holder ended')
+            self.assertLess(time.monotonic(), deadline, 'the lock was not taken')
+            time.sleep(0.05)
+        return release
 
 
 class FirstStart(Base):
