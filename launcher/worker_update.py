@@ -75,7 +75,7 @@ class WorkerUpdate(jobs.BackgroundUpdate):
     def block(self, game, running, busy, locked):
         if not locked or busy:
             return 'busy'
-        if build_recovery.blocked(self.ctx.layout) or activation.trial_file(self.ctx.layout).exists():
+        if build_recovery.blocked(self.ctx.layout) or activation.apply_blocked(self.ctx.layout):
             return 'recovery_pending'
         if running or (game and build.game_running(game)):
             return 'game_running'

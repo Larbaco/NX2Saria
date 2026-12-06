@@ -10,6 +10,7 @@ on:
       - tests/launcher_worker_test.py
       - tests/launcher_stub_logic_test.py
       - tests/launcher_stub_test.py
+      - tests/launcher_stub_bridge_test.py
       - tests/launcher_activation_test.py
       - tests/activation_selection.json
       - tests/fixtures/stub_fake_ui.c
@@ -86,6 +87,8 @@ jobs:
           "NX2_TEST_HELD_GAME=$held" >> $env:GITHUB_ENV
       - name: Stub logic tests
         run: python tests/launcher_stub_logic_test.py
+      - name: Stub bridge tests
+        run: python tests/launcher_stub_bridge_test.py
       - name: Windows stub tests
         if: runner.os == 'Windows'
         run: python tests/launcher_stub_test.py -v

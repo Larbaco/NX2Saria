@@ -1188,11 +1188,12 @@ download fails, the app update is not offered and the next check retries.
 - **Existing Tk install**: an ordinary update delivers the bridge app. On a normal check, even when current, the
   bridge stages only the newest shell its app accepts, without touching app or Python. The next idle start opens
   Electron as a trial (`from_ui=tk`); failure records the shell as failed and opens Tk.
-- **Windows stub**: the bridge ZIP carries the new stub and its version. Tk, 10 s after opening, atomically renames
-  the running stub to `NX2Saria.exe.old`, copies the new one and checks it with `--stub-info`. The old stub is kept
-  until the new start confirms and is restored through the journal otherwise. An old stub with a new app never picks
-  Electron; an install without the bridge stays on Tk. The new Linux wrapper arrives at the first bridge start, and
-  Electron at the second.
+- **Windows stub**: the bridge ZIP carries the new stub and its version (`app/<v>/stub/`). Tk, or the Electron
+  worker, 10 s after starting, renames the stub to `NX2Saria.exe.old` (and an `NX2navi.exe` copy likewise), puts the new
+  one in its place and checks it with `--stub-info`. The old stub is kept until the first start through the new one
+  confirms, then deleted; a failed first start restores it through the journal (`stub=old`). An old stub with a new app
+  never picks Electron; an install without the bridge stays on Tk. The new Linux wrapper arrives at the first bridge
+  start, and Electron at the second.
 - The previous shell is pruned after 3 successful starts of the new one, with no process using it and no pending
   journal. A shell that no retained app accepts is pruned with them.
 
@@ -1304,8 +1305,11 @@ Slices 1 to 4 come first, one at a time for review; 5 onwards later.
     (`docs/code/tools.md`, `tools/make_shell.py`). Installers: the Setup carries the shell and unpacks it into a fresh
     install with `ui: auto` (`launcher/native/setup.c`, `tools/make_launcher.py` `build_payload()`); over an existing
     install it and the AppImage installer leave `shell/`, `launcher-ui.json`, the journal and `ready/` alone; Uninstall
-    removes them. Open: the bridge that replaces the installed stub, the Tk-to-Electron offer and choice, the
-    migration scenario end to end, and a run of both workflows with the switch on.
+    removes them. Stub bridge: `launcher/stub_bridge.py`, with the `stub=old` journal key in `launcher/activation.py`,
+    the stub (revision 4) and the start script, tested with stand-in programs (`tests/launcher_stub_bridge_test.py`) and
+    with the compiled stub (`tests/launcher_stub_test.py`). Open: the Tk-to-Electron offer and choice, the migration
+    scenario end to end, a run of both workflows with the switch on, and a stub swap on a real Windows installation with
+    antivirus, from a stub older than `--stub-info`.
 
 ## Open design questions
 

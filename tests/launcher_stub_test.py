@@ -10,9 +10,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / 'tools'))
 
-from launcher import activation, locks  # noqa: E402
+from launcher import activation, locks, stub_bridge  # noqa: E402
 from launcher.paths import Layout  # noqa: E402
+import make_shell  # noqa: E402
 
 CASES = json.loads((ROOT / 'tests' / 'activation_selection.json').read_text(encoding='utf-8'))
 OLD_APP, NEW_APP = '0.30.0', '0.31.0'
@@ -193,8 +195,9 @@ class Base(unittest.TestCase):
 class CommandTest(Base):
     def test_stub_info_prints_and_touches_nothing(self):
         self.assertEqual(self.start('--stub-info'), 0)
-        self.assertEqual(self.stdout.splitlines(), ['name=NX2Saria-stub', 'revision=3',
-                                                    'capabilities=electron ready-marker journal-revert swap-runtime'])
+        self.assertEqual(self.stdout.splitlines(), ['name=NX2Saria-stub', 'revision=4',
+                                                    'capabilities=electron ready-marker journal-revert swap-runtime '
+                                                    'stub-bridge'])
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), ['NX2Saria.exe', 'stdout.txt'])
 
     def test_swap_runtime_with_nothing_waiting(self):
@@ -497,6 +500,115 @@ class ApplyingTest(Base):
         self.assertEqual(self.read('data/update-trial.txt.bad'), 'state=applied\n')
         self.assertIsNone(self.read('data/update-trial.txt'))
         self.said('update-trial.txt is invalid (a key is missing)')
+
+
+OLD_STUB = b'MZ the stub that was replaced'
+
+
+class StubBridgeTest(Base):
+    def swapped(self, tk=None, ui='tk', electron='marker\n', **change):
+        self.ordinary(ui=ui, electron=electron, tk=tk)
+        (self.root / 'NX2Saria.exe.old').write_bytes(OLD_STUB)
+        values = {'state': 'applied', 'from_app': OLD_APP, 'to_app': OLD_APP, 'from_shell': OLD_SHELL,
+                  'to_shell': OLD_SHELL, 'python': 'same', 'nonce': NONCE, 'from_ui': 'tk', 'stub': 'old', **change}
+        activation.begin_trial(self.layout, activation.Journal(**values))
+        return BUILT['stub'].read_bytes()
+
+    def stubs(self):
+        return {p.name: p.read_bytes() for p in self.root.glob('NX2*.exe*')}
+
+    def test_a_tk_start_that_ends_well_confirms_the_new_stub(self):
+        new = self.swapped()
+        self.assertEqual(self.start(), 0)
+        self.assertEqual(self.stubs(), {'NX2Saria.exe': new})
+        self.assertIsNone(self.journal())
+        self.said(f'trial {NONCE} confirmed by Tk, nothing pending app={OLD_APP}->{OLD_APP} python=same stub=old')
+        self.said(f'stub bridge confirmed revision=4 old removed=1 kept=0 trial={NONCE}')
+
+    def test_a_tk_start_that_stays_up_confirms_the_new_stub_and_leaves_the_shell_on_trial(self):
+        self.shell(NEW_SHELL)
+        new = self.swapped(tk='sleep 9000\n', to_shell=NEW_SHELL)
+        self.assertEqual(self.start(), 0)
+        self.assertEqual(self.stubs(), {'NX2Saria.exe': new})
+        self.assertEqual((self.journal().stub, self.journal().to_shell), ('', NEW_SHELL))
+        self.said(f'trial {NONCE} app confirmed by Tk, shell pending app={OLD_APP}->{OLD_APP} python=same stub=old')
+        time.sleep(4)
+
+    def test_an_electron_start_confirms_the_new_stub(self):
+        new = self.swapped(ui='auto')
+        self.assertEqual(self.start(), 0)
+        self.assertEqual(self.stubs(), {'NX2Saria.exe': new})
+        self.assertIsNone(self.journal())
+        self.said(f'trial {NONCE} confirmed in ')
+        self.said(f'stub bridge confirmed revision=4 old removed=1 kept=0 trial={NONCE}')
+
+    def test_a_failed_tk_start_puts_the_old_stub_back(self):
+        new = self.swapped(tk='exit 1\n')
+        self.assertEqual(self.start(), 1)
+        self.assertEqual(self.stubs(), {'NX2Saria.exe': OLD_STUB, 'NX2Saria.exe.failed': new})
+        self.assertIsNone(self.journal())
+        self.assertEqual(self.who(), [(PYTHON, 'old')])
+        line = self.said('rolled back reason=exit:1 ')
+        self.assertTrue(line.endswith(f'failed=none trial={NONCE} stub=restored'), line)
+
+    def test_a_failed_electron_start_puts_the_old_stub_back_and_opens_tk_without_a_rollback_notice(self):
+        new = self.swapped(ui='auto', electron='exit 3\n')
+        self.assertEqual(self.start(), 0)
+        self.assertEqual(self.stubs(), {'NX2Saria.exe': OLD_STUB, 'NX2Saria.exe.failed': new})
+        self.assertIsNone(self.journal())
+        self.assertEqual(self.who(), [(ELECTRON, OLD_SHELL), (PYTHON, 'old')])
+        self.assertEqual(self.calls()[1]['args'][1:], [])
+        self.said('start ui=tk reason=electron_failed only the stub was on trial, this once')
+
+    def test_a_failed_update_over_a_new_stub_takes_both_back(self):
+        self.updated(new='exit 1\n', stub='old')
+        (self.root / 'NX2Saria.exe.old').write_bytes(OLD_STUB)
+        (self.root / 'NX2navi.exe').write_bytes(b'MZ the new legacy copy')
+        (self.root / 'NX2navi.exe.old').write_bytes(OLD_STUB)
+        new = BUILT['stub'].read_bytes()
+        self.assertEqual(self.start(), 0)
+        self.assert_reverted()
+        self.assertEqual(self.stubs(), {'NX2Saria.exe': OLD_STUB, 'NX2Saria.exe.new': new,
+                                        'NX2navi.exe': OLD_STUB, 'NX2navi.exe.new': b'MZ the new legacy copy'})
+        self.assertTrue(self.said('rolled back reason=exit:1 ').endswith(' stub=restored'))
+        self.assertEqual(self.who(), [(ELECTRON, NEW_SHELL), (ELECTRON, OLD_SHELL)])
+        self.assertEqual(self.calls()[1]['args'], ['--rolled-back', NEW_APP])
+
+    def test_a_swap_that_never_finished_is_undone_before_anything_runs(self):
+        new = self.swapped(state='applying')
+        self.assertEqual(self.start(), 0)
+        self.assertEqual(self.stubs(), {'NX2Saria.exe': OLD_STUB, 'NX2Saria.exe.new': new})
+        self.assertIsNone(self.journal())
+        self.assertTrue(self.said('rolled back reason=applying ').endswith(' stub=restored'))
+
+    def test_the_bridge_replaces_an_old_stub_with_the_built_one_which_then_confirms_itself(self):
+        self.app(OLD_APP)
+        self.put('app/current.txt', f'{OLD_APP}\n')
+        self.python()
+        self.put('data/launcher-ui.json', '{"ui": "tk"}')
+        new = BUILT['stub'].read_bytes()
+        (self.root / 'NX2Saria.exe').write_bytes(OLD_STUB)
+        for name, data in make_shell.stub_files(BUILT['stub']):
+            path = self.root / 'app' / OLD_APP / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(data)
+
+        def ask(path):
+            done = subprocess.run([*BUILT['runner'], str(path), '--stub-info'], env=BUILT['env'],
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=90)
+            return done.stdout.decode('ascii', 'replace') if done.returncode == 0 else ''
+
+        lines = []
+        layout = Layout(root=self.root, app=self.root / 'app' / OLD_APP)
+        stub_bridge.Bridge(layout, lines.append, 'tk', windows=True, ask=ask).run()
+        self.assertIn('launcher: stub bridge revision 0->4 result=updated names=NX2Saria.exe', lines[-1])
+        self.assertEqual(self.stubs(), {'NX2Saria.exe': new, 'NX2Saria.exe.old': OLD_STUB})
+        lines.clear()
+        self.assertEqual(self.start(), 0)
+        self.assertEqual(self.stubs(), {'NX2Saria.exe': new})
+        self.assertIsNone(self.journal())
+        stub_bridge.Bridge(layout, lines.append, 'tk', windows=True, ask=ask).run()
+        self.assertEqual(lines, ['launcher: stub bridge revision 4->4 result=current'])
 
 
 class TkPathTest(Base):

@@ -173,6 +173,7 @@ static inline int set_shortcut(const wchar_t *root, int desktop, int on)
         return a && b;
     }
     swprintf(target, PATHN, L"%ls\\NX2Saria.exe", root);
+    if (!path_exists(target)) swprintf(target, PATHN, L"%ls\\NX2navi.exe", root);
     int ok = make_shortcut(lnk, target, root, L"Play and update NX2Saria");
     if (ok && have_legacy) DeleteFileW(legacy);
     return ok;

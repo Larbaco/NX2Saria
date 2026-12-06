@@ -15,6 +15,8 @@ HEALTHY_STARTS = 3
 ELECTRON_FLAGS = ('--uninstall',)
 ELECTRON_VALUE_FLAGS = ('--from', '--continue-update', '--rolled-back')
 JOURNAL_KEYS = ('state', 'from_app', 'to_app', 'from_shell', 'to_shell', 'python', 'nonce', 'from_ui')
+STUB_KEY, STUB_OLD = 'stub', 'old'
+STUB_NAMES = ('NX2Saria.exe', 'NX2navi.exe')
 
 SHELL_ID = re.compile(r'[0-9a-f]{16}')
 NONCE = re.compile(r'[0-9a-f]{32}')
@@ -40,6 +42,7 @@ class Journal:
     nonce: str
     from_ui: str
     extra: tuple = ()
+    stub: str = ''
 
 
 @dataclasses.dataclass(frozen=True)
@@ -302,11 +305,11 @@ def _journal_problem(j):
               ('from_shell', not j.from_shell or SHELL_ID.fullmatch(j.from_shell)),
               ('to_shell', SHELL_ID.fullmatch(j.to_shell) if j.to_shell else not j.from_shell),
               ('python', PYTHON_STEP.fullmatch(j.python)), ('nonce', NONCE.fullmatch(j.nonce)),
-              ('from_ui', j.from_ui in FROM_UIS))
+              ('from_ui', j.from_ui in FROM_UIS), (STUB_KEY, j.stub in ('', STUB_OLD)))
     for key, ok in checks:
         if not ok or not VALUE.fullmatch(getattr(j, key)):
             return f'bad {key}'
-    seen = set(JOURNAL_KEYS)
+    seen = {*JOURNAL_KEYS, STUB_KEY}
     for key, value in j.extra:
         if not KEY.fullmatch(key) or not VALUE.fullmatch(value) or key in seen:
             return 'bad extra key'
@@ -318,7 +321,9 @@ def format_journal(journal):
     problem = _journal_problem(journal)
     if problem:
         raise JournalError(problem)
-    pairs = [(key, getattr(journal, key)) for key in JOURNAL_KEYS] + list(journal.extra)
+    pairs = [(key, getattr(journal, key)) for key in JOURNAL_KEYS]
+    pairs += [(STUB_KEY, journal.stub)] if journal.stub else []
+    pairs += list(journal.extra)
     return ''.join(f'{key}={value}\n' for key, value in pairs).encode('ascii')
 
 
@@ -343,8 +348,11 @@ def parse_journal(data):
     missing = [key for key in JOURNAL_KEYS if key not in values]
     if missing:
         raise JournalError('no ' + ', '.join(missing))
+    stub = values.pop(STUB_KEY, None)
+    if stub is not None and stub != STUB_OLD:
+        raise JournalError('bad stub')
     extra = tuple((k, v) for k, v in values.items() if k not in JOURNAL_KEYS)
-    journal = Journal(**{key: values[key] for key in JOURNAL_KEYS}, extra=extra)
+    journal = Journal(**{key: values[key] for key in JOURNAL_KEYS}, extra=extra, stub=stub or '')
     problem = _journal_problem(journal)
     if problem:
         raise JournalError(problem)
@@ -371,7 +379,8 @@ def runtimes_to_keep(layout):
 
 def _journal_text(j):
     return (f'trial {j.nonce} state={j.state} app={j.from_app}->{j.to_app} '
-            f'shell={j.from_shell or "none"}->{j.to_shell or "none"} python={j.python} from_ui={j.from_ui}')
+            f'shell={j.from_shell or "none"}->{j.to_shell or "none"} python={j.python} from_ui={j.from_ui}'
+            + (f' stub={j.stub}' if j.stub else ''))
 
 
 def write_journal(layout, journal, log=None):
@@ -379,10 +388,56 @@ def write_journal(layout, journal, log=None):
     _say(log, _journal_text(journal))
 
 
+def stub_only(journal):
+    return bool(journal.stub) and journal.from_app == journal.to_app and journal.python == 'same' \
+        and journal.from_shell == journal.to_shell
+
+
+def pending_stub_trial(layout):
+    try:
+        journal = read_journal(layout)
+    except (OSError, JournalError):
+        return None
+    return journal if journal and journal.state == 'applied' and stub_only(journal) else None
+
+
+def apply_blocked(layout):
+    return trial_file(layout).exists() and pending_stub_trial(layout) is None
+
+
 def begin_trial(layout, journal, log=None):
     if trial_file(layout).exists():
-        raise JournalError('a trial is already pending')
+        carried = pending_stub_trial(layout)
+        if carried is None:
+            raise JournalError('a trial is already pending')
+        journal = dataclasses.replace(journal, stub=carried.stub)
+        _say(log, f'trial {journal.nonce} takes over the stub of trial {carried.nonce}')
     write_journal(layout, journal, log)
+    return journal
+
+
+def drop_journal(layout, log=None):
+    _remove(trial_file(layout))
+    _say(log, 'update-trial.txt removed')
+
+
+def stub_file(layout, name, suffix=''):
+    return layout.root / (name + suffix)
+
+
+def drop_old_stubs(layout, log=None):
+    removed, kept = 0, 0
+    for name in STUB_NAMES:
+        old = stub_file(layout, name, '.old')
+        if not old.is_file():
+            continue
+        try:
+            _remove(old)
+            removed += 1
+        except OSError:
+            kept += 1
+    if removed or kept:
+        _say(log, f'old stubs removed={removed} kept={kept}')
 
 
 def new_nonce():
@@ -405,11 +460,13 @@ def commit(layout, nonce, log=None):
         return False
     _remove(trial_file(layout))
     _say(log, f'trial {nonce} committed app={journal.to_app} shell={journal.to_shell or "none"}')
+    if journal.stub:
+        drop_old_stubs(layout, log)
     return True
 
 
 def core_pending(journal):
-    return journal.from_app != journal.to_app or journal.python != 'same'
+    return journal.from_app != journal.to_app or journal.python != 'same' or bool(journal.stub)
 
 
 def confirm_core(layout, nonce, log=None):
@@ -427,16 +484,21 @@ def confirm_core(layout, nonce, log=None):
     if (layout.root / 'python.next').exists():
         _say(log, f'trial {nonce} not confirmed by Tk: python.next is waiting')
         return ''
-    kept = f'app={journal.from_app}->{journal.to_app} python={journal.python}'
+    kept = (f'app={journal.from_app}->{journal.to_app} python={journal.python}'
+            + (f' stub={journal.stub}' if journal.stub else ''))
     if journal.from_shell == journal.to_shell:
         _remove(trial_file(layout))
         _say(log, f'trial {nonce} confirmed by Tk, nothing pending {kept}')
-        return 'committed'
-    confirmed = dataclasses.replace(journal, from_app=journal.to_app, python='same')
-    write_atomic(trial_file(layout), format_journal(confirmed))
-    _say(log, f'trial {nonce} app confirmed by Tk, shell pending {kept} '
-              f'shell={journal.from_shell or "none"}->{journal.to_shell}')
-    return 'confirmed'
+        result = 'committed'
+    else:
+        confirmed = dataclasses.replace(journal, from_app=journal.to_app, python='same', stub='')
+        write_atomic(trial_file(layout), format_journal(confirmed))
+        _say(log, f'trial {nonce} app confirmed by Tk, shell pending {kept} '
+                  f'shell={journal.from_shell or "none"}->{journal.to_shell}')
+        result = 'confirmed'
+    if journal.stub:
+        drop_old_stubs(layout, log)
+    return result
 
 
 def _revert_app(layout, journal):
@@ -484,6 +546,29 @@ def _revert_shell(layout, journal):
     return 'restored'
 
 
+def _revert_stub(layout, journal):
+    if not journal.stub:
+        return 'kept'
+    suffix = '.failed' if journal.state == 'applied' and stub_only(journal) else '.new'
+    result = 'unchanged'
+    for name in STUB_NAMES:
+        live, old = stub_file(layout, name), stub_file(layout, name, '.old')
+        if not old.is_file():
+            continue
+        aside = stub_file(layout, name, suffix)
+        if live.exists():
+            os.replace(live, aside)
+        try:
+            os.replace(old, live)
+        except OSError:
+            if aside.exists() and not live.exists():
+                os.replace(aside, live)
+            raise
+        result = 'restored'
+    _sync_folder(layout.root)
+    return result
+
+
 def revert(layout, reason, log=None):
     journal = read_journal(layout)
     if journal is None:
@@ -506,11 +591,12 @@ def revert(layout, reason, log=None):
     app = step('app', lambda: _revert_app(layout, journal))
     python = step('python', lambda: _revert_python(layout, journal.python))
     shell = step('shell', lambda: _revert_shell(layout, journal))
+    stub = step('stub', lambda: _revert_stub(layout, journal))
     if not problems:
         step('journal', lambda: _remove(trial_file(layout)))
     _say(log, f'trial {journal.nonce} rolled back reason={reason} app={journal.from_app}<-{journal.to_app}:{app} '
               f'python={python} shell={journal.from_shell or "none"}<-{journal.to_shell or "none"}:{shell} '
-              f'failed={failed or "none"}')
+              f'failed={failed or "none"}' + (f' stub={stub}' if journal.stub else ''))
     if problems:
         _say(log, f'trial {journal.nonce} rollback incomplete, journal kept for the next start: '
                   + '; '.join(problems))

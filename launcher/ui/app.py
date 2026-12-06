@@ -12,9 +12,9 @@ import tkinter as tk
 import tkinter.font as tkfont
 from pathlib import Path
 
-from .. import (NAME, activation, build, commit, crash_offer, feed, gamebanana, gameini, gamefiles, game_session, jobs, locks,
-               mod_install, mod_layout, mods, mods_job, saves, steam, telemetry, toolchain, versions, winsys,
-               play as play_core)
+from .. import (NAME, activation, build, build_recovery, commit, crash_offer, feed, gamebanana, gameini, gamefiles,
+               game_session, jobs, locks, mod_install, mod_layout, mods, mods_job, saves, steam, stub_bridge, telemetry,
+               toolchain, versions, winsys, play as play_core)
 from ..build import FATAL_TAIL, game_log_path, last_fatal  # noqa: F401 (FATAL_TAIL: tests)
 from ..context import Context
 from ..game_session import (ASKED_SIGNALS, EXIT_CODES, FATAL_CODES, FATAL_SHOWN, GameEnd, GameRun, LOG_CUT_LINE,
@@ -229,6 +229,9 @@ class App:
         self.draw_static()
         self.bind_input()
         self.start()
+        self.bridge = stub_bridge.Bridge(self.layout, ctx.log, 'tk')
+        if self.bridge.enabled and not args.selftest and not args.uninstall:
+            self.root.after(stub_bridge.FIRST_AFTER * 1000, self.bridge_stub)
         if getattr(args, 'screen', None):
             self.open_screen(args.screen)
         self.root.after(80, self.animate)
@@ -238,6 +241,16 @@ class App:
         self.center()
         self.framed = not winsys.frameless(root)
         self.root.after(60, self.native_window)
+
+    def bridge_stub(self):
+        if self.job and self.job.result is None:
+            busy = 'job'
+        elif self.game_busy(self.settings.get('game_dir')):
+            busy = 'game_running'
+        else:
+            busy = 'build_marker' if build_recovery.blocked(self.layout) else ''
+        if self.bridge.run(busy):
+            self.root.after(stub_bridge.RETRY_AFTER * 1000, self.bridge_stub)
 
     def compute_scale(self):
         try:

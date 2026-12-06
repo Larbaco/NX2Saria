@@ -111,6 +111,7 @@ journal_check() {
   matches "$STEP_RE" "$J_PYTHON" || { JERR='bad python'; return 1; }
   matches "$NONCE_RE" "$J_NONCE" || { JERR='bad nonce'; return 1; }
   case "$J_FROM_UI" in tk|electron) ;; *) JERR='bad from_ui'; return 1 ;; esac
+  if tr -d '\r' < "$TRIAL" | grep -q '^stub=' && [ "$(jget stub)" != old ]; then JERR='bad stub'; return 1; fi
   return 0
 }
 

@@ -375,6 +375,29 @@ class RevertTest(Base):
         self.assertEqual(self.state(), self.reverted())
 
 
+class StubKeyTest(Base):
+    def test_the_key_is_written_after_the_eight_and_read_back(self):
+        j = journal(stub='old', extra=(('added', '1'),))
+        data = activation.format_journal(j)
+        self.assertTrue(data.endswith(b'from_ui=electron\nstub=old\nadded=1\n'), data)
+        self.assertEqual(activation.parse_journal(data), j)
+
+    def test_only_old_is_understood(self):
+        good = activation.format_journal(journal()).decode()
+        for tail in ('stub=\n', 'stub=new\n', 'stub=old\nstub=old\n'):
+            self.assertRaises(activation.JournalError, activation.parse_journal, (good + tail).encode())
+        self.assertRaises(activation.JournalError, activation.format_journal, journal(stub='new'))
+        self.assertRaises(activation.JournalError, activation.format_journal, journal(extra=(('stub', 'old'),)))
+
+    def test_a_trial_of_the_stub_alone(self):
+        alone = journal(from_app=NEW_APP, to_shell=OLD_SHELL, python='same', stub='old')
+        self.assertTrue(activation.stub_only(alone))
+        self.assertTrue(activation.core_pending(alone))
+        for change in ({'from_app': OLD_APP}, {'to_shell': NEW_SHELL}, {'python': 'next'}, {'stub': ''}):
+            self.assertFalse(activation.stub_only(dataclasses.replace(alone, **change)), change)
+        self.assertEqual(activation.runtimes_to_keep(self.layout), set())
+
+
 class ConfirmCoreTest(Base):
     def confirmed(self, **change):
         return journal(**{'from_app': NEW_APP, 'python': 'same', **change})

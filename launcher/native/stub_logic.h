@@ -19,7 +19,7 @@
 
 typedef struct {
     char state[NX_VALUE], from_app[NX_VALUE], to_app[NX_VALUE], from_shell[NX_VALUE], to_shell[NX_VALUE],
-        python[NX_VALUE], nonce[NX_VALUE], from_ui[NX_VALUE];
+        python[NX_VALUE], nonce[NX_VALUE], from_ui[NX_VALUE], stub[NX_VALUE];
     int extras;
     char extra_key[NX_EXTRAS][NX_KEY];
     char extra_value[NX_EXTRAS][NX_VALUE];
@@ -124,6 +124,7 @@ static const char *nx_journal_problem(const nx_journal *j)
     if (!nx_is_python_step(j->python)) return "bad python";
     if (!nx_is_nonce(j->nonce)) return "bad nonce";
     if (strcmp(j->from_ui, "tk") && strcmp(j->from_ui, "electron")) return "bad from_ui";
+    if (j->stub[0] && strcmp(j->stub, "old")) return "bad stub";
     return NULL;
 }
 
@@ -138,6 +139,12 @@ static const char *nx_journal_line(nx_journal *j, int *seen, const char *line, s
         if (seen[i]) return "a key repeats";
         seen[i] = 1;
         memcpy(nx_journal_field(j, i), equals + 1, value);
+        return NULL;
+    }
+    if (key == 4 && !memcmp(line, "stub", 4)) {
+        if (j->stub[0]) return "a key repeats";
+        if (value != 3 || memcmp(equals + 1, "old", 3)) return "bad stub";
+        memcpy(j->stub, "old", 4);
         return NULL;
     }
     for (int i = 0; i < j->extras; i++)
@@ -176,10 +183,11 @@ static int nx_journal_format(const nx_journal *j, char *out, size_t cap)
     nx_journal copy = *j;
     size_t used = 0;
     if (nx_journal_problem(j)) return -1;
-    for (int i = 0; i < NX_JOURNAL_KEYS + j->extras; i++) {
-        int extra = i - NX_JOURNAL_KEYS;
-        const char *key = extra < 0 ? nx_journal_keys[i] : j->extra_key[extra];
-        const char *value = extra < 0 ? nx_journal_field(&copy, i) : j->extra_value[extra];
+    int stub = j->stub[0] != 0;
+    for (int i = 0; i < NX_JOURNAL_KEYS + stub + j->extras; i++) {
+        int extra = i - NX_JOURNAL_KEYS - stub;
+        const char *key = i < NX_JOURNAL_KEYS ? nx_journal_keys[i] : extra < 0 ? "stub" : j->extra_key[extra];
+        const char *value = i < NX_JOURNAL_KEYS ? nx_journal_field(&copy, i) : extra < 0 ? j->stub : j->extra_value[extra];
         int n = snprintf(out + used, cap - used, "%s=%s\n", key, value);
         if (n < 0 || (size_t)n >= cap - used) return -1;
         used += (size_t)n;
@@ -187,13 +195,23 @@ static int nx_journal_format(const nx_journal *j, char *out, size_t cap)
     return (int)used;
 }
 
-static int nx_core_pending(const nx_journal *j) { return strcmp(j->from_app, j->to_app) || strcmp(j->python, "same"); }
+static int nx_core_pending(const nx_journal *j)
+{
+    return strcmp(j->from_app, j->to_app) || strcmp(j->python, "same") || j->stub[0];
+}
+
+static int nx_stub_only(const nx_journal *j)
+{
+    return j->stub[0] && !strcmp(j->from_app, j->to_app) && !strcmp(j->python, "same") &&
+           !strcmp(j->from_shell, j->to_shell);
+}
 
 static int nx_confirm_core(nx_journal *j)
 {
     if (strcmp(j->state, "applied") || !nx_core_pending(j)) return NX_CONFIRM_NONE;
     memcpy(j->from_app, j->to_app, sizeof j->from_app);
     strcpy(j->python, "same");
+    j->stub[0] = 0;
     return strcmp(j->from_shell, j->to_shell) ? NX_CONFIRM_SHELL_PENDING : NX_CONFIRM_DONE;
 }
 

@@ -17,7 +17,7 @@ from .build import game_log_path, game_log_paths
 from .context import Context, shorten_always
 from .inspect_installation import inspect_installation
 from .paths import Layout, install_folder
-from . import worker_gamebanana, worker_preferences, worker_update
+from . import stub_bridge, worker_gamebanana, worker_preferences, worker_update
 from .worker_reports import QUESTION_ANSWERS, Reports, installed_crash_offer, preview_frame
 
 PROTOCOL = 1
@@ -983,6 +983,9 @@ def main(argv=None):
         update = worker_update.WorkerUpdate(ctx)
         if not relaunched:
             update.expect_start()
+        bridge = stub_bridge.Bridge(layout, ctx.log, 'electron')
+        bridge_at = (time.monotonic() + stub_bridge.FIRST_AFTER
+                     if bridge.enabled and lock_state == 'held' else None)
 
         def apply_state():
             return {'game': ctx.settings.get('game_dir'), 'running': run is not None,
@@ -1047,6 +1050,15 @@ def main(argv=None):
                     trigger_apply('stage')
                 if update.applied:
                     continue
+            if bridge_at is not None and time.monotonic() >= bridge_at and update.deadline is None and not disconnected:
+                game = ctx.settings.get('game_dir')
+                if job or pending:
+                    busy = 'job'
+                elif run or (game and saves.game_running(game)):
+                    busy = 'game_running'
+                else:
+                    busy = 'build_marker' if build_recovery.blocked(layout) else ''
+                bridge_at = time.monotonic() + stub_bridge.RETRY_AFTER if bridge.run(busy) else None
             if recovery_poll is not None and time.monotonic() >= recovery_poll and not disconnected:
                 previous = recovery
                 recovery = inspect_recovery(ctx, counts, recovery)
@@ -1198,7 +1210,7 @@ def main(argv=None):
             try:
                 report_active = reports and (reports.busy or reports.deadline is not None)
                 timeout = (0.2 if parent and not disconnected or report_active else
-                           0.5 if recovery_poll is not None or check or update.active() else
+                           0.5 if recovery_poll is not None or check or update.active() or bridge_at is not None else
                            1 if run or job else None)
                 kind, request = requests.get(timeout=timeout)
             except queue.Empty:

@@ -90,7 +90,8 @@ value   = [A-Za-z0-9._+-]{0,64}
 ```
 
 The last line ends with LF. Blank lines are skipped, a key appears once, keys it does not know are kept. The writer
-uses LF and this order. All eight keys are required:
+uses LF and this order: the eight keys below, then `stub` when it is there, then the keys it does not know. All eight
+keys are required:
 
 | Key | Value |
 |---|---|
@@ -100,6 +101,11 @@ uses LF and this order. All eight keys are required:
 | `python` | `same` (no new runtime), `next` (it waits in `python.next`), or the folder that holds the old one: `python.old` or `python.old-<digits>` |
 | `nonce` | 32 hex digits, the name of the marker under `data/ready/` |
 | `from_ui` | `tk` or `electron`, the UI to return to |
+
+One optional key: `stub=old` says that the program at the launcher folder's root was replaced and the one before it
+waits beside it as `<name>.old` (`launcher/stub_bridge.py`). Any other value makes the journal invalid, for
+`parse_journal()`, the stub's `nx_journal_line()` and the AppImage's start script alike; the script otherwise ignores
+the key, having no program to restore.
 
 What a writer must do so that a cut at any point can be undone:
 
@@ -115,6 +121,14 @@ wrapper or launcher that knows nothing of the confirmation reverts exactly the s
 `from_app` and the `python.old...` name are gone from it on purpose: nothing can ask for them back, and
 `runtimes_to_keep()` stops keeping that folder.
 
+### `stub_only()`, `pending_stub_trial()`, `apply_blocked()`, `begin_trial()`, `drop_journal()`
+
+A trial of the stub alone has `stub=old`, the same app and shell on both sides and `python=same`. It is no update, so it
+does not stop one: `apply_blocked()` is false while it is the only thing pending (`launcher/worker_update.py`
+`WorkerUpdate.block()`), and `begin_trial()` takes its `stub` into the journal of the new trial, which it returns (the
+caller keeps writing that one). The first start after both then tries them together. `begin_trial()` refuses every other
+pending journal. `drop_journal()` removes a journal nothing could ever confirm.
+
 ### `write_atomic()`
 
 A temporary file beside the target, `fsync`, rename, then `fsync` of the folder (not on Windows). LF on both systems.
@@ -126,8 +140,9 @@ the Tk window, the app and the runtime have been shown to start; leaving them in
 unrelated failure of the Electron shell, days after, put the old app and runtime back. `confirm_core(layout, nonce)`
 is the rule the stub and the wrapper apply when their Tk start counts as started (see their sections):
 
-- `core_pending()` is true when `from_app` differs from `to_app` or `python` is not `same`. A journal for which it is
-  false (a first shell, or one already confirmed) is left alone and `''` comes back.
+- `core_pending()` is true when `from_app` differs from `to_app`, `python` is not `same` or `stub` is there: a Tk
+  start has also shown that the new stub starts it. A journal for which it is false (a first shell, or one already
+  confirmed) is left alone and `''` comes back.
 - The journal must be valid, `applied` and carry the nonce of the start; another one is left alone (`''`).
 - A `python.next` still waiting means the new runtime has not been swapped in: nothing is confirmed (`''`), because
   setting `python` to `same` would leave that folder to be swapped later with no journal to undo it.
@@ -135,6 +150,8 @@ is the rule the stub and the wrapper apply when their Tk start counts as started
   `from_app` set to `to_app` and `python` set to `same` (`'confirmed'`): a later `revert()` restores the shell, marks
   its id failed, and keeps app and runtime. When the shell does not change there is nothing left to undo and the
   journal is deleted (`'committed'`), which also lets the next update begin.
+- Either way `stub` leaves the journal and the `.old` stubs are removed (`drop_old_stubs()`), after the journal is
+  written, so that a cut leaves a stray file rather than a journal naming a file that is gone.
 - No lock is taken. A Tk window that stays up holds the launcher lock, so asking for it would make the confirmation
   impossible; the write is a monotonic narrowing of what a revert can undo, made only when the journal still is the
   `applied` one of this start.
@@ -142,7 +159,7 @@ is the rule the stub and the wrapper apply when their Tk start counts as started
 ### `commit()`
 
 Deletes the journal of a confirmed trial. It takes the nonce and refuses another one or an `applying` journal: a new
-apply may have started between the confirmation and the commit.
+apply may have started between the confirmation and the commit. A journal with `stub` also loses the `.old` stubs.
 
 ### `revert()`
 
@@ -155,6 +172,11 @@ An `applying` journal marks nothing failed: a crash during the apply says nothin
 - Runtime: the folder `python` names comes back, the one in place becomes `python.failed`; a `python.next` still
   waiting is deleted.
 - Shell: `shell/current.txt` gets `from_shell` (removed when empty), `shell/previous.txt` goes.
+- Stub, with `stub=old`: for each of `NX2Saria.exe` and `NX2navi.exe` that has a `.old` beside it, the program in place
+  moves aside and `.old` takes its name back. It moves to `.failed` when the journal was `applied` and tried the stub
+  alone, so that the same program is not installed again (`launcher/stub_bridge.py`), and to `.new` otherwise: a swap
+  that did not finish says nothing about the program, and a failed update tried the app too. A running program can be
+  renamed on NTFS, so the stub does this to itself.
 
 A step that fails (a folder in use) keeps the journal, so the next start runs the revert again. Every step can run
 twice.
@@ -175,7 +197,9 @@ with no journal pending. Whether a process still runs from it is for the caller 
 
 All start with `activation:` and go where the caller's `log` goes (`data/logs/launcher.log`): the choice at a start,
 `launcher-ui.json` written or invalid, each write of the journal, commit or its refusal, one line per rollback with
-what each part did and one more when it is incomplete, a shell marked failed, the streak, an invalid `health.json`, and
+what each part did (`stub=<kept\|restored\|unchanged\|failed>` at its end when the journal has `stub`) and one more when
+it is incomplete, a shell marked failed, the streak, an invalid `health.json`, `trial <nonce> takes over the stub of
+trial <nonce>`, `update-trial.txt removed`, `old stubs removed=<n> kept=<n>`, and
 `trial <nonce> app confirmed by Tk, shell pending app=<a>-><b> python=<step> shell=<a>-><b>` (or `confirmed by Tk,
 nothing pending`, or `not confirmed by Tk: <why>`) for `confirm_core()`.
 
@@ -1719,7 +1743,8 @@ carries it is the one the taskbar groups and pins the window under, with the sho
 - `shortcut_path()`: the Desktop or Start menu shortcut's path.
 - `shortcut_in_root()`: a legacy shortcut may belong to a separate install, so it is replaced or removed only when it
   points into this root.
-- `set_shortcut()`: creates (`on`) or removes the Desktop or the Start menu shortcut to `root\NX2Saria.exe`.
+- `set_shortcut()`: creates (`on`) or removes the Desktop or the Start menu shortcut to `root\NX2Saria.exe`, or to
+  `root\NX2navi.exe` where only that one exists: an old installation whose stub was replaced keeps its name.
 - `write_uninstall_entry()`: the entry in Settings > Apps that runs `NX2Saria.exe --uninstall`.
 
 ## `launcher/native/nx2saria.c`
@@ -1750,7 +1775,9 @@ The commands of its own, each given alone except the first two:
 | `--stub-info` | Writes `name=`, `revision=` (`STUB_REVISION`) and `capabilities=` lines to standard output, and touches nothing. An older stub has no such command: it passes the flag to the window and prints nothing | 0 |
 | `--swap-runtime` | The swap of step 1 alone | 0 swapped, 3 nothing waiting, 4 lock held, 5 a folder could not move, 6 the journal is `applying` or unreadable, 7 the journal could not be written |
 
-Raise `STUB_REVISION` when the stub's behaviour changes: whatever replaces an installed stub compares it. It is 3 since the Tk start confirms the app and runtime of a pending trial.
+Raise `STUB_REVISION` when the stub's behaviour changes: whatever replaces an installed stub compares it. It is 4 since
+the stub restores the program it replaced (`stub=old` in the journal); `launcher/stub_bridge.py` `MIN_REVISION` refuses
+to install an older one over another. The capability line names it `stub-bridge`.
 
 ### `lock_take()`
 
@@ -1806,6 +1833,20 @@ chooses it, else Tk; a previous Electron that fails too gives Tk. Both get `--ro
 
 `launcher/activation.py` `revert()` in C, with the same order of steps, so either side can finish what the other left.
 
+### `revert_stub()`, `stub_confirmed()`
+
+A trial with `stub=old` is the first start through a replaced stub. When it fails, `revert_stub()` renames the running
+program aside and `.old` back, as `launcher/activation.py` `revert()` says. The process goes on with the code it was
+started with, and Windows still reports the path it was started from, which now holds the old program, so
+`NX2SARIA_ENTRY` stays right. When the start confirms, `stub_confirmed()` deletes the `.old` programs. They are not
+kept for the shell's streak of three starts: once the journal is gone nothing would ever bring them back, and the new
+stub has already done what it is for. A `.old` that cannot be deleted is counted (`kept=`) and removed by the bridge
+at a later start.
+
+A journal that tried only the stub undoes nothing the player would see, so a failure ends differently: `run_tk()` goes
+on to the ordinary rollback to `app\previous.txt`, and `electron_failed()` opens Tk with the arguments it was given.
+Neither passes `--rolled-back`.
+
 ### `launch()`
 
 A journal in state `applied` is a trial only when the lock was free at the start. The one start that waits for the lock
@@ -1848,6 +1889,7 @@ so that `tests/launcher_stub_logic_test.py` compiles the same code on any system
 - `nx_journal_parse()`, `nx_journal_format()`: the grammar of `launcher/activation.py`, byte for byte when written
   back. One limit it does not share: more than `NX_EXTRAS` (32) keys it does not know make the journal unreadable,
   which leaves it alone instead of setting it aside.
+- `nx_stub_only()`: `stub_only()`.
 - `nx_core_pending()`, `nx_confirm_core()`: `core_pending()` and the journal rewrite of `confirm_core()`. The function
   changes the journal in place and says what it did (`NX_CONFIRM_NONE`, `NX_CONFIRM_SHELL_PENDING`,
   `NX_CONFIRM_DONE` for a journal to delete); the checks that need files (nonce, `python.next`) stay in the stub.
@@ -2800,6 +2842,56 @@ sentence the launcher shows.
 
 Writes one Linux non-Steam shortcut per account, with Steam closed, and a backup before each atomic update.
 
+## `launcher/stub_bridge.py`
+
+The stub is not part of an update's app files in place: it sits at the launcher folder's root, where the Setup put it.
+This module replaces it with the one the current app carries, `app\<current>\stub\NX2Saria.exe` with
+`stub\stub-version.txt` beside it (its `STUB_REVISION`, one whole number). An app without them leaves the installation as
+it is, and an installation that never gets them keeps its stub: an old stub never starts Electron, so it stays on Tk.
+
+It runs on Windows in an installed launcher only (`Bridge.enabled`), from the Tk window (`launcher/ui/app.py`
+`App.bridge_stub()`) or the Electron worker (`launcher/worker.py` `main()`), `FIRST_AFTER` (10 s) after their start.
+By then the stub that started them has ended or only waits: it holds a Tk start for 6 s (`QUICK_MS`). It needs the
+launcher lock and no job, game or unresolved build marker, and it waits for a pending update's journal to be gone. A
+start that finds one of these tries again every `RETRY_AFTER` (60 s), `TRIES` (5) times, and logs each reason once.
+
+### Which revision is installed
+
+`installed_revision()` reads the program before it runs it. Only a program holding `name=NX2Saria-stub` is asked with
+`--stub-info`; any other is revision 0. A stub older than that command passes the flag on to the window, so asking it
+would start a second launcher. When it does hold the text but does not answer, nothing is replaced
+(`installed_unreadable`). The lowest revision among `NX2Saria.exe` and the `NX2navi.exe` copy counts, and each name
+older than the app's is replaced under its own name, so shortcuts and Steam entries keep working.
+
+### The swap
+
+In this order, so that a cut at any point can be undone:
+
+1. A stray `.old` goes and the new program is written to `<name>.new`.
+2. The journal is written with `state=applying` and `stub=old` (the same app and shell on both sides).
+3. For each name, `<name>` is renamed to `<name>.old` (NTFS allows it for a running program) and `<name>.new` to
+   `<name>`. Between the two renames the name does not exist; a cut there leaves no program to start, which only the
+   other name or the Setup recovers.
+4. Each new program must answer `--stub-info` with the revision of `stub-version.txt`.
+5. The journal gets `state=applied`. The next start through the new stub confirms it or puts the old one back
+   (`launcher/native/nx2saria.c` `revert_stub()`).
+
+A failure in 3 to 5 reverts at once (`launcher/activation.py` `revert()`). A journal left `applying` by a cut is
+reverted by the next run, or by the stub's next start. An `applied` one whose installed programs are all older than
+`MIN_REVISION` can never be confirmed (the Setup put an old stub back, for instance) and is dropped.
+
+A program that failed its trial alone stays as `<name>.failed`, and a payload with the same bytes is not installed again
+(`skipped reason=failed_before`): without that, every other start would fail. A release with another program is tried.
+
+### Log lines
+
+`launcher: stub bridge revision <installed>-><app's> result=<result>`, with `unknown` or `none` for a revision not read.
+Results: `updated names=<list> trial=<nonce>`, `current`, `no_payload`, `no_installed_stub`, `unsupported`,
+`skipped reason=failed_before`, `awaiting_confirmation trial=<nonce>`,
+`deferred reason=<job|game_running|build_marker|lock_held|lock_unavailable|trial_pending|journal_unreadable>`, and
+`failed reason=<installed_unreadable|payload_unmarked|revert_incomplete|stub_info=<n|none>|error name>`, with
+` undone=<yes|no>` when files had been moved. The stub's own lines say how the trial ended.
+
 ## `launcher/telemetry.py`
 
 Session reports and comments ([telemetry.md](../telemetry.md)): what the launcher sends to the project's own server,
@@ -3348,6 +3440,11 @@ logs tells a closed window from one that died, whose log ends without it, and fo
   the player is told that it is due.
 - `--play` with a built game reaches here only for Play from Steam with a mod's code to build in first
   (`play_only()`).
+
+### `App.bridge_stub()`
+
+Replaces the Windows stub with the one the app carries (`launcher/stub_bridge.py`), 10 s after the window opens and
+not in a selftest or an uninstall. A job that runs, a running game or an unresolved build marker puts it off.
 
 ### `App.home_reports()`
 
@@ -4969,8 +5066,9 @@ only, starting the game and the stub, shortcuts, the uninstall entry and a gamep
 exist so the window can be developed and tested on Linux, and call into `launcher/platform/linux.py`.
 
 `OWNED` is what the launcher puts in its folder (`launcher/paths.py`, plus the stub's `python.next` and
-`python.old-<n>`). `shell/` is the Electron shell; `data/` holds `launcher-ui.json`, the update journal and
-`ready/`. Uninstall deletes only these: the default game folder is `<root>\game`, and a folder given to the
+`python.old-<n>`, and the `.old`, `.new` and `.failed` programs `launcher/stub_bridge.py` can leave beside
+`NX2Saria.exe` and `NX2navi.exe`). `shell/` is the Electron shell; `data/` holds `launcher-ui.json`, the update journal
+and `ready/`. Uninstall deletes only these: the default game folder is `<root>\game`, and a folder given to the
 setup with `--dest` may hold other things.
 
 The lines `os.startfile(path)` of `open_path()` and the `explorer` call of `reveal()` keep their `# noqa` comments.
@@ -5238,7 +5336,7 @@ the handshake lists no `apply_update` capability.
 | request `hello` | optional `continue_update` (the version the update came from) and `rolled_back` (the version that did not start); the same values as the arguments `--continue-update` and `--rolled-back`, the request's winning |
 | `hello` result | `continue_update` echoed when the update job starts right after it |
 | request `apply_update` | `version`, the staged version of `inspect`'s `update_info.staged` |
-| its result | `{"status": ...}`: `applied` (with `version`, `old`, `nonce`), `waiting` (a download runs; it applies when that ends), `game_running`, `busy` (a job, a memory question or no lock), `recovery_pending` (an unresolved build marker or a pending update journal), `not_staged`, `failed`, `unavailable`. A value that is no version answers the error `invalid_request` |
+| its result | `{"status": ...}`: `applied` (with `version`, `old`, `nonce`), `waiting` (a download runs; it applies when that ends), `game_running`, `busy` (a job, a memory question or no lock), `recovery_pending` (an unresolved build marker or a pending update journal; a journal that tries only the stub does not count, `launcher/activation.py` `apply_blocked()`), `not_staged`, `failed`, `unavailable`. A value that is no version answers the error `invalid_request` |
 | event `update_applied` | `sequence`, `session` 0, `version`, `old`, `nonce`; the worker then releases the lock and exits 0. Sent for a requested and for an automatic apply |
 | event `update_apply_failed` | `sequence`, `session` 0, `version`, `reason` (`stage_failed` or `apply_failed`); only after a request answered `waiting`, and `stage_failed` can come while a game or a job runs |
 
@@ -5310,6 +5408,11 @@ the main loop. The worker sends frames as bytes through one output lock and dire
 stderr. Repeated action logs are limited to ten per category, followed by one suppression line. Idle EOF
 releases the lock. On EOF, parent exit or a broken output pipe during a game, the worker follows the game
 through completion. During a job it requests cancellation and waits for marker, lock and claim cleanup.
+
+In an installed Windows launcher whose worker holds the lock, `main()` also runs `launcher/stub_bridge.py` `Bridge`
+once `FIRST_AFTER` has passed and the wait for the start's confirmation is over (`WorkerUpdate.deadline`), with no
+job, memory question, game or unresolved build marker; its loop wakes for it. A journal the bridge wrote before that
+would read as a start not yet confirmed, and the automatic install at startup would not happen.
 
 `inspect` uses the read-only installation check, with the notices of "Electron startup, notices and command line"
 added by `installation_view()`. `set_hide_while_playing` accepts a boolean while idle

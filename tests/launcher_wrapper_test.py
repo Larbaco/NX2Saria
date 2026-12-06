@@ -391,6 +391,33 @@ class ElectronStartTest(Base):
         self.assertTrue(self.log_has(rf'wrapper: trial {NONCE} confirmed in \d+ ms app={NEW_APP} shell={NEW_SHELL}$'))
         self.assertTrue(self.log_has(rf'wrapper: shell {NEW_SHELL} start confirmed=yes streak=1/3$'))
 
+    def test_the_stub_key_of_a_trial_is_accepted_and_ignored(self):
+        self.installed(new_mode='ok 0.4 0')
+        self.write_journal(stub='old')
+        self.put('NX2Saria.exe.old', 'x')
+        self.assertEqual(self.run_wrapper().returncode, 0)
+        self.assertIsNone(self.read('data/update-trial.txt'))
+        self.assertIsNone(self.read('data/update-trial.txt.bad'))
+        self.assertEqual(self.read('NX2Saria.exe.old'), 'x')
+        self.assertTrue(self.log_has(rf'wrapper: trial {NONCE} confirmed in \d+ ms '))
+
+    def test_a_failed_start_with_the_stub_key_reverts_everything_else(self):
+        self.installed(new_mode='exit 4')
+        self.write_journal(stub='old')
+        self.put('NX2Saria.exe.old', 'x')
+        self.assertEqual(self.run_wrapper().returncode, 0)
+        self.assertIsNone(self.read('data/update-trial.txt'))
+        self.assertEqual(self.read('app/current.txt'), f'{OLD_APP}\n')
+        self.assertEqual(self.read('shell/current.txt'), f'{OLD_SHELL}\n')
+        self.assertEqual(self.read('NX2Saria.exe.old'), 'x')
+        self.assertFalse((self.root / 'NX2Saria.exe').exists())
+
+    def test_an_unknown_stub_value_sets_the_journal_aside(self):
+        self.installed()
+        self.put('data/update-trial.txt', activation.format_journal(journal()).decode() + 'stub=new\n')
+        self.assertEqual(self.run_wrapper().returncode, 0)
+        self.assertTrue(self.log_has(r'wrapper: update-trial.txt is invalid \(bad stub\); set aside'))
+
     def test_a_busy_marker_confirms_the_start_but_commits_and_reverts_nothing(self):
         self.installed(new_mode='busy 0.4 0')
         self.write_journal()

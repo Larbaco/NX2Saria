@@ -10,7 +10,7 @@
 #define KILL_WAIT_MS 10000
 #define LOCK_AFTER_KILL_MS 3000
 #define RELAUNCH_LOCK_MS 20000
-#define STUB_REVISION 3
+#define STUB_REVISION 4
 #define CMDN 32768
 
 enum { JOURNAL_NONE, JOURNAL_OK, JOURNAL_BAD, JOURNAL_UNREADABLE };
@@ -285,6 +285,43 @@ static const char *revert_shell(const wchar_t *root, const nx_journal *j)
     return remove_file(root, "shell/previous.txt") ? "restored" : "failed";
 }
 
+static const wchar_t *const stub_names[2] = {L"NX2Saria.exe", L"NX2navi.exe"};
+
+static const char *revert_stub(const wchar_t *root, const nx_journal *j)
+{
+    wchar_t live[PATHN], old[PATHN], aside[PATHN];
+    const char *result = "unchanged";
+    if (!j->stub[0]) return "kept";
+    const wchar_t *suffix = !strcmp(j->state, "applied") && nx_stub_only(j) ? L".failed" : L".new";
+    for (int i = 0; i < 2; i++) {
+        swprintf(live, PATHN, L"%ls\\%ls", root, stub_names[i]);
+        swprintf(old, PATHN, L"%ls\\%ls.old", root, stub_names[i]);
+        swprintf(aside, PATHN, L"%ls\\%ls%ls", root, stub_names[i], suffix);
+        if (!path_exists(old)) continue;
+        if (path_exists(live) && !MoveFileExW(live, aside, MOVEFILE_REPLACE_EXISTING)) return "failed";
+        if (!MoveFileExW(old, live, 0)) {
+            MoveFileExW(aside, live, 0);
+            return "failed";
+        }
+        result = "restored";
+    }
+    return result;
+}
+
+static void stub_confirmed(const wchar_t *root, const char *nonce)
+{
+    wchar_t old[PATHN];
+    int removed = 0, kept = 0;
+    for (int i = 0; i < 2; i++) {
+        swprintf(old, PATHN, L"%ls\\%ls.old", root, stub_names[i]);
+        if (!path_exists(old)) continue;
+        if (DeleteFileW(old)) removed++;
+        else kept++;
+    }
+    append_log(root, "stub bridge confirmed revision=%d old removed=%d kept=%d trial=%s", STUB_REVISION, removed, kept,
+               nonce);
+}
+
 static void confirm_core(const wchar_t *root, const nx_journal *trial)
 {
     static nx_journal now;
@@ -301,7 +338,9 @@ static void confirm_core(const wchar_t *root, const nx_journal *trial)
         append_log(root, "trial %s not confirmed by Tk: python.next is waiting", trial->nonce);
         return;
     }
-    snprintf(kept, sizeof kept, "app=%s->%s python=%s", now.from_app, now.to_app, now.python);
+    int stub = now.stub[0] != 0;
+    snprintf(kept, sizeof kept, "app=%s->%s python=%s%s", now.from_app, now.to_app, now.python,
+             stub ? " stub=old" : "");
     snprintf(shell, sizeof shell, "%s->%s", now.from_shell[0] ? now.from_shell : "none", now.to_shell);
     int result = nx_confirm_core(&now);
     int ok = result == NX_CONFIRM_DONE ? remove_file(root, "data/update-trial.txt") : journal_write(root, &now);
@@ -311,6 +350,7 @@ static void confirm_core(const wchar_t *root, const nx_journal *trial)
         append_log(root, "trial %s confirmed by Tk, nothing pending %s", trial->nonce, kept);
     else
         append_log(root, "trial %s app confirmed by Tk, shell pending %s shell=%s", trial->nonce, kept, shell);
+    if (ok && stub) stub_confirmed(root, trial->nonce);
 }
 
 static void revert(const wchar_t *root, const nx_journal *journal, const char *reason)
@@ -329,11 +369,13 @@ static void revert(const wchar_t *root, const nx_journal *journal, const char *r
     const char *app = revert_app(root, journal);
     const char *python = revert_python(root, journal);
     const char *shell = revert_shell(root, journal);
-    problems += !strcmp(app, "failed") + !strcmp(python, "failed") + !strcmp(shell, "failed");
+    const char *stub = revert_stub(root, journal);
+    problems += !strcmp(app, "failed") + !strcmp(python, "failed") + !strcmp(shell, "failed") + !strcmp(stub, "failed");
     if (!problems) problems += !remove_file(root, "data/update-trial.txt");
-    append_log(root, "rolled back reason=%s app %s<-%s:%s shell %s<-%s:%s python %s failed=%s trial=%s", reason,
+    append_log(root, "rolled back reason=%s app %s<-%s:%s shell %s<-%s:%s python %s failed=%s trial=%s%s%s", reason,
                journal->from_app, journal->to_app, app, journal->from_shell[0] ? journal->from_shell : "none",
-               journal->to_shell[0] ? journal->to_shell : "none", shell, python, failed, journal->nonce);
+               journal->to_shell[0] ? journal->to_shell : "none", shell, python, failed, journal->nonce,
+               journal->stub[0] ? " stub=" : "", journal->stub[0] ? stub : "");
     if (problems)
         append_log(root, "rollback incomplete (%d steps), journal kept for the next start trial=%s", problems,
                    journal->nonce);
@@ -505,13 +547,14 @@ static int run_tk(const wchar_t *root, const wchar_t *ver, const wchar_t *args, 
             failed = 0;
         } else {
             int pending = journal_load(root, &now, NULL) == JOURNAL_OK && !strcmp(now.nonce, trial->nonce);
+            int stub_alone = pending && nx_stub_only(&now);
             if (pending) {
                 snprintf(reason, sizeof reason, "exit:%ld", code);
                 revert(root, &now, reason);
             }
             lock_release(lock);
             wchar_t restored[128];
-            if (pending && current_release(root, restored, 128)) {
+            if (pending && !stub_alone && current_release(root, restored, 128)) {
                 swprintf(back, 160, L"--rolled-back %hs", now.to_app);
                 start_release(root, restored, args, back);
                 return 0;
@@ -618,9 +661,10 @@ static void electron_up(const wchar_t *root, const char *shell, const char *nonc
     } else {
         if (trial) {
             if (journal_load(root, &now, NULL) == JOURNAL_OK && !strcmp(now.nonce, nonce) &&
-                !strcmp(now.state, "applied") && remove_file(root, "data/update-trial.txt"))
+                !strcmp(now.state, "applied") && remove_file(root, "data/update-trial.txt")) {
                 append_log(root, "trial %s confirmed in %lu ms", nonce, result->ms);
-            else
+                if (now.stub[0]) stub_confirmed(root, nonce);
+            } else
                 append_log(root, "trial %s up in %lu ms but not committed: update-trial.txt changed or stayed", nonce,
                            result->ms);
         } else {
@@ -734,8 +778,9 @@ static int electron_failed(const wchar_t *root, int argc, wchar_t **argv, const 
                (!strcmp(now.state, "applying") || (trial && !strcmp(now.nonce, trial->nonce)));
     if (undo) revert(root, &now, result->reason);
     lock_release(lock);
-    if (undo) return after_rollback(root, argc, argv, &now);
-    append_log(root, "start ui=tk reason=electron_failed no trial of this start is pending, this once");
+    if (undo && !nx_stub_only(&now)) return after_rollback(root, argc, argv, &now);
+    append_log(root, "start ui=tk reason=electron_failed %s, this once",
+               undo ? "only the stub was on trial" : "no trial of this start is pending");
     return run_tk(root, ver, args, L"", NULL, 1);
 }
 
@@ -814,7 +859,7 @@ static void print_stub_info(void)
     char text[256];
     int n = snprintf(text, sizeof text,
                      "name=NX2Saria-stub\nrevision=%d\n"
-                     "capabilities=electron ready-marker journal-revert swap-runtime\n",
+                     "capabilities=electron ready-marker journal-revert swap-runtime stub-bridge\n",
                      STUB_REVISION);
     DWORD put = 0;
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);

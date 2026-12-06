@@ -30,6 +30,8 @@ VARIANTS = {
     'python_old': {'python': 'python.old'},
     'prerelease': {'to_app': '0.31.0-rc.1+build.5', 'from_app': 'v0.30.0'},
     'extra_keys': {'extra': (('added', 'later_1'), ('empty', ''), ('long_key_' + 'k' * 23, 'x' * 64))},
+    'stub_old': {'stub': 'old'},
+    'stub_only': {'from_app': '0.31.0', 'to_shell': SHELL, 'python': 'same', 'from_ui': 'tk', 'stub': 'old'},
 }
 
 
@@ -112,7 +114,8 @@ class JournalParityTest(Base):
                good.replace('python=python.old-7', 'python=python'), good.replace('python=python.old-7', 'python='),
                good.replace('a' * 32, 'a' * 31), good.replace('from_app=0.30.0', 'from_app=..'),
                good.replace('from_app=0.30.0', 'from_app='), good.replace('from_app=0.30.0', 'from_app=1.'),
-               good.replace(f'to_shell={OTHER}', 'to_shell='), good.replace(SHELL, SHELL.upper()), '', '\n']
+               good.replace(f'to_shell={OTHER}', 'to_shell='), good.replace(SHELL, SHELL.upper()), '', '\n',
+               good + 'stub=\n', good + 'stub=new\n', good + 'stub=olde\n', good + 'stub=old\nstub=old\n']
         datas = [text.encode('utf-8') for text in bad]
         self.assertEqual([python_reads(d) for d in datas], [None] * len(datas))
         self.assertEqual(self.c_journals(datas), [None] * len(datas))
@@ -125,7 +128,7 @@ class JournalParityTest(Base):
     def test_random_damage_is_judged_alike(self):
         rng = random.Random(6)
         pieces = ['=', '\n', '\r', ' ', 'a', 'Z', '0', '.', '-', '_', '+', '/', '"', '\0', 'é', 'v', 'python.old-',
-                  'state=applying\n', 'next', 'same', '']
+                  'state=applying\n', 'next', 'same', 'stub=old\n', 'stub=', 'old', '']
         good = [activation.format_journal(journal(**change)).decode() for change in VARIANTS.values()]
         datas = []
         for _ in range(1500):
@@ -172,7 +175,10 @@ class ConfirmCoreParityTest(Base):
                  'shell only': {'from_app': '0.31.0', 'python': 'same'},
                  'a first shell only': {'from_app': '0.31.0', 'python': 'same', 'from_shell': '', 'from_ui': 'tk'},
                  'a first shell and the app': {'from_shell': ''}, 'applying': {'state': 'applying'},
-                 'extra keys': {'extra': (('added', 'later_1'), ('empty', ''))}}
+                 'extra keys': {'extra': (('added', 'later_1'), ('empty', ''))},
+                 'a stub alone': {'from_app': '0.31.0', 'python': 'same', 'stub': 'old', **shell_same},
+                 'a stub under a shell': {'from_app': '0.31.0', 'python': 'same', 'stub': 'old'},
+                 'a stub and an app': {'stub': 'old', 'extra': (('added', '1'),)}}
         for name, change in cases.items():
             with self.subTest(name):
                 python = self.python_confirms(change)

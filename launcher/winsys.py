@@ -503,7 +503,9 @@ def background_thread():
         return False
 
 
-OWNED = ('NX2Saria.exe', 'NX2navi.exe', 'app', 'python', 'python.next', 'shell', 'pydeps', 'data', 'toolchain')
+OWNED = ('NX2Saria.exe', 'NX2navi.exe', 'NX2Saria.exe.old', 'NX2navi.exe.old', 'NX2Saria.exe.new', 'NX2navi.exe.new',
+         'NX2Saria.exe.failed', 'NX2navi.exe.failed', 'app', 'python', 'python.next', 'shell', 'pydeps', 'data',
+         'toolchain')
 
 
 def uninstall_plan(layout, remove_game=''):

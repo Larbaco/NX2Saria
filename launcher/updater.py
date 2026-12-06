@@ -482,7 +482,7 @@ def _install_journaled(layout, ver, info, log):
     journal = activation.Journal(state='applying', from_app=old, to_app=ver, from_shell=from_shell, to_shell=to_shell,
                                  python='next' if moved else 'same', nonce=activation.new_nonce(), from_ui='electron')
     try:
-        activation.begin_trial(layout, journal, log)
+        journal = activation.begin_trial(layout, journal, log)
     except (OSError, activation.JournalError) as e:
         raise UpdateError(f'the update trial could not be written: {e}') from e
     try:

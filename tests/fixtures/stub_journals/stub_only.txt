@@ -1,0 +1,9 @@
+state=applied
+from_app=0.31.0
+to_app=0.31.0
+from_shell=0123456789abcdef
+to_shell=0123456789abcdef
+python=same
+nonce=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+from_ui=tk
+stub=old
