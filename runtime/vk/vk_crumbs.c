@@ -16,7 +16,7 @@ static VmaAllocation alloc;
 static volatile uint32_t *words;
 
 int vk_pass_marks_on;
-static int pm_amd;
+static int pm_amd, gm_on;
 static PFN_vkCmdSetCheckpointNV set_checkpoint;
 static void pass_marks_init(VkCtx *c);
 static void pass_times_init(VkCtx *c);
@@ -111,6 +111,11 @@ static void pass_marks_init(VkCtx *c) {
     else
         rt_log("vk: pass marks off (%s)", off ? "NX2SARIA_PASS_CRUMBS=0"
                                               : "no VK_AMD_buffer_marker; NX2SARIA_PASS_CRUMBS=1 asks for NVIDIA checkpoints");
+    gm_on = pm_amd;
+    rt_log(gm_on ? "vk: group marks on: each group of draws the replay workers record gets a mark at its start and at "
+                   "its end, so a lost device names the group"
+                 : "vk: group marks off (%s): a lost device names the marks around the replay workers' groups only",
+           off ? "NX2SARIA_PASS_CRUMBS=0" : "no VK_AMD_buffer_marker");
     vk_draw_marks_on = pm_amd && cfg_bool("NX2SARIA_DRAW_CRUMBS");
     if (vk_draw_marks_on)
         rt_log("vk: draw marks on (NX2SARIA_DRAW_CRUMBS): a mark at every change of shaders inside a pass, so a lost "
@@ -134,6 +139,12 @@ void vk_draw_mark(VkCommandBuffer cb, const VkPassMark *m, const GfxShader *vs, 
 }
 
 void vk_pass_mark_cmd(VkCommandBuffer cb, uint32_t id, int end) {
+    if (end >= 3) {
+        if (pm_amd)
+            write_marker(cb, end == 4 ? VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, buf,
+                         end == 4 ? 12 : 8, id);
+        return;
+    }
     if (end == 2) {
         if (!pm_amd) return;
         write_marker(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, buf, 16, id);
@@ -571,6 +582,22 @@ void vk_pass_mark_end(VkCommandBuffer cb, const VkPassMark *m) {
     gap_now = 0;
 }
 
+VkPassMark *vk_group_mark_new(uint64_t fence) {
+    if (!gm_on) return NULL;
+    uint32_t id = ++seq;
+    if (!id) id = ++seq;
+    VkPassMark *m = &ring[id & (VK_PASS_MARKS - 1)];
+    memset(m, 0, sizeof *m);
+    m->id = id, m->kind = VK_MARK_GROUP, m->fence = fence;
+    m->gap = gap_now & ~(1u << VK_GAP_GROUP), gap_now = 0;
+    if (pt_pool) pt_timed[id & (VK_PASS_MARKS - 1)] = 2;
+    return m;
+}
+
+void vk_group_mark_cmd(VkCommandBuffer cb, uint32_t id, int end) {
+    if (id && cb) rec_pass_mark(cb, id, end ? 4 : 3);
+}
+
 int vk_pass_marks_read(uint32_t *started, uint32_t *finished) {
     if (!pm_amd) return 0;
     *started = words[2], *finished = words[3];
@@ -603,6 +630,21 @@ static void describe_mark(uint32_t id, char *o, size_t size) {
     if (m->kind == VK_MARK_DISPATCH) {
         snprintf(o, size, "dispatch %u of submission %llu: %ux%ux%u groups%s, cs %016llx", m->step,
                  (unsigned long long)m->fence, m->w, m->h, m->d, m->w ? "" : " (indirect)", shader_id(m->first[0]));
+        return;
+    }
+    if (m->kind == VK_MARK_GROUP) {
+        size_t n = (size_t)snprintf(o, size, "group %u of submission %llu: %u draws the replay workers recorded in %u "
+                                    "command buffer%s, its draws begun on %ux%u, %u layer%s, colour formats",
+                                    m->step, (unsigned long long)m->fence, m->draws, (unsigned)m->chunks,
+                                    m->chunks == 1 ? "" : "s", m->w, m->h, m->d, m->d == 1 ? "" : "s");
+        for (int i = 0; i < m->ncolor && i < 8 && n < size; i++)
+            n += (size_t)snprintf(o + n, size - n, "%s%d", i ? "," : " ", (int)m->color[i]);
+        if (!m->ncolor && n < size) n += (size_t)snprintf(o + n, size - n, " none");
+        if (n < size) n += (size_t)snprintf(o + n, size - n, ", depth format %d", (int)m->depth);
+        if (n < size)
+            snprintf(o + n, size - n, m->mesh || m->mesh_ind ? "; %u mesh draws, %u of them with the GPU's count"
+                                                             : "; no mesh draws",
+                     (unsigned)m->mesh + m->mesh_ind, (unsigned)m->mesh_ind);
         return;
     }
     size_t n = (size_t)snprintf(o, size, "pass %u of submission %llu: %ux%u, %u layer%s, colour formats", m->step,
@@ -763,6 +805,9 @@ void vk_pass_marks_hung(char *o, size_t size) {
     if (!m) snprintf(o, size, "%s a pass whose record is gone", at);
     else if (m->kind == VK_MARK_DISPATCH)
         snprintf(o, size, "%s a dispatch, cs %016llx", at, (unsigned long long)gp_shader_hash(m->first[0]));
+    else if (m->kind == VK_MARK_GROUP)
+        snprintf(o, size, "%s a group of %u draws the replay workers recorded, %u of them mesh draws", at, m->draws,
+                 (unsigned)m->mesh + m->mesh_ind);
     else {
         const GfxShader *const *s = m->draws && m->draws != UINT32_MAX ? m->last : m->first;
         snprintf(o, size, "%s a pass, fs %016llx vs %016llx", at, (unsigned long long)gp_shader_hash(s[1]),

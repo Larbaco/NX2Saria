@@ -164,7 +164,8 @@ NVIDIA checkpoints (the extension is enabled at device creation); 0, none.
   - `uint32_t id`: the mark this record belongs to (0: never written).
   - `uint8_t kind`: `VK_MARK_*`.
   - `uint8_t ncolor`: colour attachments.
-  - `uint32_t step`: index of the pass, or of the dispatch, within its submission, from 0.
+  - `uint8_t chunks`: a group: the command buffers its chunks were recorded into.
+  - `uint32_t step`: index of the pass, the dispatch or the group within its submission, from 0.
   - `uint32_t w, h, d`: render area and layers; a dispatch: group counts (0 0 0: indirect).
   - `uint32_t draws`: draws recorded in the pass; `UINT32_MAX` until its end is recorded.
   - `uint32_t vw, vh`: the largest viewport a draw of the pass set (dynamic resolution draws in part).
@@ -185,7 +186,8 @@ NVIDIA checkpoints (the extension is enabled at device creation); 0, none.
   unknown). Outside the timed frames the first does nothing and the second only notes the kind for the next pass mark
   (`VkPassMark.gap`, a lost device's report). Replay thread only.
   - `VK_GAP_GROUP`: a group of draws the replay workers recorded (`runtime/vk/vk_exec.c` `group_start()`): passes
-    without marks.
+    without marks. With group marks on, the group has a mark of its own (`vk_group_mark_new()`), so it is a gap only
+    for the timed passes.
 - `vk_gpu_passes_fence()`: Result points (`NX2SARIA_GPU_PASSES`): the submission whose parts follow
   (`runtime/vk/vk_sync.c`), a result just recorded (`VK_RES_*` bits, `vk_exec_note_results`), a submission the game's
   wait after a frame's first submission waited for.
@@ -198,6 +200,10 @@ NVIDIA checkpoints (the extension is enabled at device creation); 0, none.
   returns its ring record, id, kind and fence set, for the caller to fill. NULL when pass marks are off. Replay thread
   only.
 - `vk_pass_mark_end()`: records the end of mark m into cb.
+- `vk_group_mark_new()`, `vk_group_mark_cmd()`: group marks: a mark for a group of draws the replay workers record
+  (`VK_MARK_GROUP`), made by the submitting thread before it hands the group out (`runtime/vk/vk_exec.c`
+  `group_start()`, which fills its record), and written by the workers into the group's first and last command buffers
+  (`chunk_record()`). NULL and 0 when they are off.
 - `vk_pass_mark_cmd()`: The recorder thread's side of both (`runtime/vk/vk_rec.c`): the marker and checkpoint commands
   themselves.
 - `vk_pass_marks_read()`: AMD only: the last mark the GPU started and the last it finished (0: none); 0 without buffer
@@ -2798,7 +2804,8 @@ The groups whose every chunk is done, in order (Q.done), once a group's last chu
 
 ### `chunk_record()`
 
-Records chunk c with the command pool `pool` (a worker's index; the submitting thread's is `RW.n`).
+Records chunk c with the command pool `pool` (a worker's index; the submitting thread's is `RW.n`). With group marks
+on, chunk 0 writes the group's start mark first, and the last chunk its end mark last (see Group marks).
 
 1. A chunk other than chunk 0 waits until chunk 0 began its first pass (the group's `hooks` flag, set when that pass
    begins, or at chunk 0's end when it began none: step 5). Chunk 0 waits for the group before's hooks when
@@ -8205,6 +8212,26 @@ each a marker write or a checkpoint. Per draw nothing, except that the branch of
 already precedes every pass and dispatch (`runtime/vk/vk_exec.c` `vk_exec_pass_begin()`, `runtime/vk/vk_exec_draw.c`
 `op_dispatch()`), so the end-of-pipe write adds no wait. `seq` counts the marks made; only the replay thread writes it.
 
+### Group marks
+
+The passes the replay workers record have no marks (a worker's `ex->mark` stays NULL: its pass ends would otherwise
+write ends into a ring only the submitting thread writes). A lost device inside one of their groups was reported as "the
+GPU stopped after mark N and before the next one ... recorded between the two: ... groups of draws the replay workers
+recorded": on an RX 6700 with `replay_pipe = 3` and native mesh draws (0.31.0-rc.2), the stop was between two compute
+dispatches with such groups between them, and the report could not say which group or what was in it.
+
+Each group now gets one mark, on when the buffer marks are (`gm_on`, `VK_AMD_buffer_marker`; `NX2SARIA_PASS_CRUMBS=0`
+turns both off), with one line at start. `runtime/vk/vk_exec.c` `group_start()` makes it on the submitting thread
+before the group goes to the workers, so its number falls between the marks recorded before and after the group, as
+the group's command buffers fall in the submission (`vk_sync_append_later()` keeps their place). Its record holds the
+submission, the group's index among the submission's marks, its draws and chunks, the targets its draws begin on (the
+submitting thread's targets when the group starts) and its mesh draws, counted from its ops. The first chunk writes the
+start (`TOP_OF_PIPE`) as the first command of its command buffer, the last chunk the end (`BOTTOM_OF_PIPE`) after its
+last barrier (`chunk_record()`): two marker writes a group, no timestamp and no NVIDIA checkpoint (`vk_pass_mark_cmd()`
+ends 3 and 4), and the pass timer leaves the slot alone. A hang inside a group then reads "last started: group ..."
+with the mark before it as the last finished, and the FATAL line names "a group of N draws the replay workers
+recorded, M of them mesh draws". A mark inside a group (the draw marks of `NX2SARIA_DRAW_CRUMBS`) is unchanged.
+
 ### `vk_pass_marks_want_nv()`, `pass_marks_init()`
 
 `NX2SARIA_PASS_CRUMBS`: unset, buffer marks where `VK_AMD_buffer_marker` exists; 1, also NVIDIA checkpoints; 0, neither.
@@ -8324,7 +8351,8 @@ The first 8 bytes of the shader's input id (`runtime/gfx/gfx_shader.c`), the sta
 
 ### `describe_mark()`
 
-The text names the mesh draws among a pass's draws: the RX 6000 losses whose marks named a pass were in passes that
+A group mark names its draws, its command buffers, the targets its draws begin on and its mesh draws (see Group
+marks). The text names the mesh draws among a pass's draws: the RX 6000 losses whose marks named a pass were in passes that
 start with one, and whether a pass held any (and how many took their count from the GPU) is what tells such a loss from
 another.
 
