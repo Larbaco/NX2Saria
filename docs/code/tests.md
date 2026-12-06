@@ -7033,8 +7033,8 @@ launcher", and the test answers it after the one-second guard of the screen.
 - **broken-entry**: the same with a good shell and an installed `electron/main.js` that throws. Electron shows an error
   dialog and writes no marker, so the failure is `reason=timeout` at the deadline (`NX2SARIA_CONFIRM_MS`, 20000).
 - **keep**: "Keep This One" (Down, Return) writes `launcher-ui.json` `tk`, with no journal. The next start logs
-  `launcher: start ui=tk reason=setting_tk` (with `shell=none interface=none`: the start script settles `tk` before it
-  reads the shell) and opens Tk without `--offer-electron`. The feed then offers a different shell, and the test checks
+  `launcher: start ui=tk reason=setting_tk`, naming the adopted shell and its interface as `activation.choose()` does,
+  and opens Tk without `--offer-electron`. The feed then offers a different shell, and the test checks
   that the window's check fetches only the manifest: `poll_shell()` stops on the choice, so nothing is staged.
 
 What the code does after a failed trial, as `broken-shell` and `broken-entry` check it: the revert removes

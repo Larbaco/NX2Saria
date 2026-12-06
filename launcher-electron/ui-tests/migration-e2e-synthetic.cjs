@@ -344,7 +344,7 @@ async function keepsTk(scenario) {
   await delay(4000);
   const text = await p.worker();
   ordered(text, [
-    new RegExp(`launcher: start ui=tk reason=setting_tk setting=tk app=${VERSION} shell=none interface=none`),
+    new RegExp(`launcher: start ui=tk reason=setting_tk setting=tk app=${VERSION} shell=${id} interface=\\d+`),
     new RegExp(`--- NX2Saria launcher ${VERSION} \\(AppImage install, started from its menu entry or script\\)`),
     new RegExp(`update check: ${VERSION}`),
   ]);
