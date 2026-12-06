@@ -4071,6 +4071,9 @@ def main(argv=None):
 
 def open_play_window(ctx, reason):
     args = ['--play-window', reason]
+    if os.name == 'nt' and reason == 'mods_build':
+        ctx.log(f'launcher: play needs a window ui=tk reason={reason} keep=steam_tracking')
+        return False
     chosen = activation.choose(ctx.layout, args, updater.current(ctx.layout), ctx.log)
     restart = chosen.ui == 'electron' and winsys.can_restart(ctx.layout)
     ctx.log(f'launcher: play needs a window ui={"electron" if restart else "tk"} reason={reason}')

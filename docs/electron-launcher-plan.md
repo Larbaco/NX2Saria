@@ -1272,8 +1272,9 @@ that window was always Tk, even for a player whose choice is the Electron launch
   which waits for Electron, so Steam keeps seeing the shortcut as running. On Windows the stub starts detached and ends
   once Electron is up, so after the restart the window, the build and the game belong to a process that Steam did not
   start, and Steam may stop showing the shortcut as running while the game plays. The Tk window kept it running because
-  the game was its child. The proposal accepts that for these two starts on Windows; the alternative is to keep Tk
-  there for `mods_build` and use Electron only for `no_game`.
+  the game was its child. So on Windows `mods_build` keeps the Tk window (`launcher: play needs a window ui=tk
+  reason=mods_build keep=steam_tracking`) and only `no_game`, where nothing plays, restarts into Electron. Making the
+  stub wait for Electron with this argument would let Electron take `mods_build` on Windows too; that is left open.
 
 ### Implementation slices
 

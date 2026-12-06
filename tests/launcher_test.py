@@ -7000,6 +7000,14 @@ class PlayWindowTest(Tmp):
                 mock.patch.object(app.commit, 'confirm_play_memory', return_value=True):
             self.assertIsNone(app.play_only(ctx))
 
+    def test_a_mods_build_on_windows_keeps_the_tk_window_steam_follows(self):
+        from launcher.ui import app
+        with mock.patch.object(app.os, 'name', 'nt'):
+            opened, again, lines = self.window('mods_build')
+            self.assertFalse(opened)
+            again.assert_not_called()
+            self.assertIn('launcher: play needs a window ui=tk reason=mods_build keep=steam_tracking', lines)
+
     def test_the_window_is_electron_when_a_start_would_choose_it(self):
         for reason in ('no_game', 'mods_build'):
             opened, again, lines = self.window(reason)

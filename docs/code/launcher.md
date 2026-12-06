@@ -3620,7 +3620,9 @@ logs tells a closed window from one that died, whose log ends without it, and fo
   new one is linked and records each finished step, so the game folder is playable and a rebuild goes on from there;
   the player is told that it is due.
 - `--play` with a built game reaches here only for Play from Steam when the start through the entry could not open the
-  Electron window (`open_play_window()`), and then only with a mod's code to build in first (`play_only()`).
+  Electron window (`open_play_window()`), and then only with a mod's code to build in first (`play_only()`). On Windows
+  `open_play_window()` always leaves `mods_build` here: the stub ends once Electron is up, so after a restart Steam
+  would no longer follow the game, which is this process's child.
 - `--play-window <reason>` is Play from Steam's second start, through the start entry. With `mods_build` and a built game
   it builds the mods' code in and starts the game as `--play` does; with `no_game`, or with no built game whatever the
   reason, it opens on the first-run screen as a normal start. `App.log_play_window()` writes `launcher: play window
