@@ -3684,17 +3684,18 @@ package come from the active app, `app/<version>/`, so the worker, its tools and
 
 - **Where the files are.** `app/<version>/electron/` holds what `launcher-electron/dist/` holds (`main.js`,
   `preload.js`, `renderer.js`, `index.html`, `style.css` and the other compiled files, `build-id.txt`) and
-  `shell-accepts.txt`. `app/<version>/launcher/` is the worker's package. Building the app ZIP to carry them is the
-  provisioning slice: until then only development and private test packages exist, and they keep their code in
-  `resources/` (`resources/launcher` for the worker).
-- **The shell's entry.** `launcher-electron/shell-entry/` (`package.json` and `main.js`) is what the shell's `resources/app`
-  will hold. `main.js` `resolveEntry()` names `app/<version>/electron/main.js` from the first absolute argument that ends
-  in `app/<version>/electron` (the Linux start script passes one) or else from `NX2SARIA_LAUNCHER_ROOT` and
-  `app/current.txt` (the Windows program sets the variable and passes no path). The version must be a version, and
-  `main.js` and `shell-accepts.txt` must be files there; otherwise the shell writes `nx2saria shell: no_app` or
-  `no_entry` to stderr and exits with 78, which is a start that never confirms. Run as the main script it requires that
-  `main.js`. Its `package.json` has the name of `launcher-electron/package.json`, so Electron keeps the same user data
-  folder. `launcher-electron/tests/shell-entry.test.cjs` covers it.
+  `shell-accepts.txt`. `app/<version>/launcher/` is the worker's package. The release packagers put `electron/` into
+  the app ZIP only beside a shell (`tools/make_shell.py` `app_files()`), which the release workflows build only while
+  `tools/electron_pin.py` `IN_RELEASE` is on; development and private test packages keep their code in `resources/`
+  (`resources/launcher` for the worker).
+- **The shell's entry.** `launcher-electron/shell-entry/` (`package.json` and `main.js`) is the shell's `resources/app`
+  (`tools/make_shell.py` `plan()`). `main.js` `resolveEntry()` names `app/<version>/electron/main.js` from the first
+  absolute argument that ends in `app/<version>/electron` (the Linux start script passes one) or else from
+  `NX2SARIA_LAUNCHER_ROOT` and `app/current.txt` (the Windows program sets the variable and passes no path). The version
+  must be a version, and `main.js` and `shell-accepts.txt` must be files there; otherwise the shell writes `nx2saria
+  shell: no_app` or `no_entry` to stderr and exits with 78, which is a start that never confirms. Run as the main script
+  it requires that `main.js`. Its `package.json` has the name of `launcher-electron/package.json`, so Electron keeps the
+  same user data folder. `launcher-electron/tests/shell-entry.test.cjs` covers it.
 - **Runtime paths.** `launcher-electron/src/runtime-paths.ts` `runtimePaths()` returns `source` and `sourceKind`:
   `development` for a checkout, `app` (the active app folder) when `appCarriesLauncher()` finds
   `app/<version>/launcher/worker.py` and `app/<version>/electron/shell-accepts.txt`, and `resources` otherwise (a

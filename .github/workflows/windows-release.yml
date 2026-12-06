@@ -7,7 +7,8 @@
 # checked against their SHA-256; NVIDIA's DLSS and Streamline files are downloaded and checked by the pins in tools/.
 # The Electron shell (tools/make_shell.py) is built and attached only while tools/electron_pin.py says IN_RELEASE; a
 # test build started by hand can force it either way with its `shell` input. The official Electron zip is the pin's
-# own file, checked against its SHA-256 before anything is unpacked.
+# own file, checked against its SHA-256 before anything is unpacked. With the switch on, Node builds the launcher's
+# interface from this commit and the app zip carries it with the stub.
 # No cache is read or written: a release is built from the tag's sources and the pinned downloads alone.
 name: Windows release files
 
@@ -96,6 +97,21 @@ jobs:
           case "$on" in true|false) ;; *) echo "::error::shell must be true or false, not '$on'"; exit 1 ;; esac
           echo "shell=$on" >> "$GITHUB_OUTPUT"
           echo "Electron shell in this build: $on"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: steps.switch.outputs.shell == 'true'
+        with:
+          node-version: '24.22.3'
+      - name: Electron interface
+        # The JavaScript the app zip carries in electron/ (tools/make_shell.py app_files()), compiled from this commit
+        # with the packages package-lock.json pins by their integrity; the Electron binary is not downloaded here
+        if: steps.switch.outputs.shell == 'true'
+        working-directory: launcher-electron
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          cat dist/build-id.txt
       - name: Notes
         # Called by the release workflow: docs/releases/<tag>.md of the tag's commit, which must exist (the manifest
         # keeps these notes for good). Started by hand: docs/releases/<tag>.md from notes_ref; for a branch, or a tag

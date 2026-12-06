@@ -3,8 +3,10 @@ import gzip
 import io
 import json
 import os
+import re
 import shutil
 import stat
+import subprocess
 import sys
 import tarfile
 import zipfile
@@ -16,13 +18,26 @@ import electron_pin  # noqa: E402
 
 DESCRIPTION = ('Build the Electron shell of a release for one platform: the official Electron zip of the version '
                'tools/electron_pin.py pins, checked against its SHA-256, with only the en-US, pt-BR, ru and zh-CN '
-               'locales, its binary renamed, shell.json and interface.txt added, and packed so that the same input '
-               'always gives the same bytes. Prints the file name, size, sha256 and id.')
+               'locales, its binary renamed, shell.json, interface.txt and the launcher entry (resources/app) added, and '
+               'packed so that the same input always gives the same bytes. Prints the file name, size, sha256 and id.')
 STAMP = (1980, 1, 1, 0, 0, 0)
 STAMP_EPOCH = 315532800
 SHELL_FORMAT = 1
 NODE_MARKER = b'Node.js'
 EXTRA = ('shell.json', 'interface.txt')
+ENTRY_DIR = ROOT / 'launcher-electron' / 'shell-entry'
+ENTRY_FILES = ('main.js', 'package.json')
+ENTRY_PREFIX = 'resources/app/'
+ENTRY_NAMES = tuple(ENTRY_PREFIX + n for n in ENTRY_FILES)
+OVERRIDES_ENTRY = 'resources/app.asar'
+ELECTRON_SOURCES = ROOT / 'launcher-electron' / 'src'
+ELECTRON_DIST = ROOT / 'launcher-electron' / 'dist'
+DIST_ASSETS = ('index.html', 'style.css')
+BUILD_ID = 'build-id.txt'
+APP_ELECTRON = 'electron'
+STUB_SOURCE = ROOT / 'launcher' / 'native' / 'nx2saria.c'
+STUB_NAME = 'stub/NX2Saria.exe'
+STUB_VERSION = 'stub/stub-version.txt'
 
 
 class ShellError(Exception):
@@ -52,7 +67,9 @@ def source_members(zf, platform):
         kind = stat.S_IFMT(info.external_attr >> 16)
         if kind and kind != stat.S_IFREG:
             raise ShellError(f'{p.zip_name}: the entry {info.filename!r} is not a regular file')
-        if info.filename in members or info.filename in EXTRA:
+        if info.filename == OVERRIDES_ENTRY:
+            raise ShellError(f'{p.zip_name}: {OVERRIDES_ENTRY} would be loaded instead of the launcher entry')
+        if info.filename in members or info.filename in EXTRA or info.filename.startswith(ENTRY_PREFIX):
             raise ShellError(f'{p.zip_name}: the entry {info.filename!r} appears twice or is a name the shell adds')
         if keep(info.filename):
             members[info.filename] = info
@@ -93,6 +110,8 @@ def plan(zf, platform, source_sha256):
         entries[out] = (executable, info)
     entries['shell.json'] = (False, shell_json(platform, source_sha256))
     entries['interface.txt'] = (False, interface_txt())
+    for name in ENTRY_FILES:
+        entries[ENTRY_PREFIX + name] = (False, (ENTRY_DIR / name).read_bytes())
     return sorted(entries.items(), key=lambda kv: kv[0].encode('utf-8'))
 
 
@@ -199,9 +218,11 @@ def problems(path):
         notice = read_member(path, 'LICENSES.chromium.html') if 'LICENSES.chromium.html' in names else b''
     except (OSError, KeyError, ValueError, tarfile.TarError, zipfile.BadZipFile, AttributeError) as e:
         return [f'{name}: cannot be read as a shell ({e.__class__.__name__}: {e})']
-    for need in (*electron_pin.NOTICE_FILES, *EXTRA):
+    for need in (*electron_pin.NOTICE_FILES, *EXTRA, *ENTRY_NAMES):
         if need not in names:
             bad.append(f'{name}: no {need}')
+    if OVERRIDES_ENTRY in names:
+        bad.append(f'{name}: {OVERRIDES_ENTRY} would be loaded instead of the launcher entry')
     if names != sorted(names, key=lambda n: n.encode('utf-8')) or len(set(names)) != len(names):
         bad.append(f'{name}: its entries are not unique and in sorted order')
     in_locales = [n for n in names if n.startswith('locales/')]
@@ -240,6 +261,51 @@ def attach(shell, platform, out_dir):
     if shell.resolve() != (out_dir / shell.name).resolve():
         shutil.copyfile(shell, out_dir / shell.name)
     return manifest_entry(out_dir / shell.name)
+
+
+def dist_names():
+    compiled = [f'{p.stem}.js' for p in ELECTRON_SOURCES.glob('*.ts')]
+    return sorted([*compiled, *DIST_ASSETS, BUILD_ID])
+
+
+def head_build():
+    r = subprocess.run(['git', '-C', str(ROOT), 'rev-parse', '--short=8', 'HEAD'], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ''
+
+
+def dist_problems(dist):
+    dist = Path(dist)
+    how = 'build it with npm ci and npm run build in launcher-electron'
+    if not dist.is_dir():
+        return [f'{dist}: no compiled Electron interface ({how})']
+    present = {p.relative_to(dist).as_posix() for p in dist.rglob('*') if p.is_file()}
+    want = set(dist_names())
+    bad = [f'{dist}: no {n} ({how})' for n in sorted(want - present)]
+    bad += [f'{dist}: {n} is not a file of this checkout\'s interface ({how})' for n in sorted(present - want)]
+    head = head_build()
+    if head and BUILD_ID in present:
+        built = (dist / BUILD_ID).read_text(encoding='utf-8', errors='replace').strip()
+        if built != head:
+            bad.append(f'{dist}: built from {built!r}, this checkout is at {head} ({how})')
+    return bad
+
+
+def app_files(dist):
+    dist = Path(dist)
+    files = [(f'{APP_ELECTRON}/{n}', (dist / n).read_bytes()) for n in dist_names()]
+    files.append((f'{APP_ELECTRON}/shell-accepts.txt', interface_txt()))
+    return files
+
+
+def stub_revision():
+    found = re.findall(r'^#define STUB_REVISION ([1-9]\d*)$', STUB_SOURCE.read_text(encoding='utf-8'), re.M)
+    if len(found) != 1:
+        raise ShellError(f'{STUB_SOURCE.name} does not define STUB_REVISION once as a whole number')
+    return int(found[0])
+
+
+def stub_files(stub):
+    return [(STUB_NAME, Path(stub).read_bytes()), (STUB_VERSION, f'{stub_revision()}\n'.encode('utf-8'))]
 
 
 def main(argv=None):

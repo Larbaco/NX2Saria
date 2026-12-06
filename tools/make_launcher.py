@@ -307,6 +307,15 @@ def build_native(work, cc, windres):
     return stub, setup
 
 
+def place_electron(app, dist, stub):
+    files = [*make_shell.app_files(dist), *make_shell.stub_files(stub)]
+    for name, data in files:
+        (app / name).parent.mkdir(parents=True, exist_ok=True)
+        (app / name).write_bytes(data)
+    say(f'Electron interface in the app: {len(files)} files, stub revision {make_shell.stub_revision()}, '
+        f'shell interface {make_shell.interface_txt().decode().strip()}')
+
+
 def zip_dir(src, dest, prefix=''):
     with zipfile.ZipFile(dest, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for p in sorted(src.rglob('*')):
@@ -375,7 +384,11 @@ def main():
                          'of building it here')
     ap.add_argument('--shell', type=Path, metavar='ARCHIVE',
                     help='the Windows Electron shell tools/make_shell.py built: it is copied beside the release files '
-                         'and the manifests carry it as "shell" (without it they carry none)')
+                         'and the manifests carry it as "shell" (without it they carry none); the app then also carries '
+                         'the compiled interface in electron/ and this launcher program in stub/')
+    ap.add_argument('--electron-dist', type=Path, metavar='FOLDER',
+                    help='with --shell: the compiled interface (npm run build in launcher-electron) instead of '
+                         'launcher-electron/dist')
     ap.add_argument('--out', type=Path, default=MAIN_ROOT / 'build' / 'launcher-release')
     ap.add_argument('--feed', default=DEFAULT_FEED, help='the GitHub repository the launcher looks for releases in')
     ap.add_argument('--notes', type=Path, help='release notes (markdown) for the manifest and the GitHub release')
@@ -403,11 +416,19 @@ def main():
     shell = make_shell.refusals(a.shell, 'win32') if a.shell else []
     if shell:
         sys.exit('the Electron shell is refused:\n  ' + '\n  '.join(shell))
+    if a.electron_dist and not a.shell:
+        sys.exit('--electron-dist goes with --shell')
+    dist = (a.electron_dist or make_shell.ELECTRON_DIST) if a.shell else None
+    unbuilt = make_shell.dist_problems(dist) if dist else []
+    if unbuilt:
+        sys.exit('the Electron interface is refused:\n  ' + '\n  '.join(unbuilt))
     if a.dlssg:
         check_dlssg(a.dlssg)
     out = a.out
     if a.shell and out.resolve() in a.shell.resolve().parents:
         sys.exit(f'{a.shell} is inside {out}, which this build deletes first: build the shell in another folder')
+    if dist and out.resolve() in (dist.resolve(), *dist.resolve().parents):
+        sys.exit(f'{dist} is inside {out}, which this build deletes first')
     shutil.rmtree(out, ignore_errors=True)
     folder = out / 'NX2Saria'
     t0 = time.time()
@@ -437,6 +458,8 @@ def main():
     build_runtime_lib(folder, ver, out, a.wine)
     stub, setup_stub = build_native(out / 'native', cc, windres)
     shutil.copy2(stub, folder / 'NX2Saria.exe')
+    if dist:
+        place_electron(folder / 'app' / ver, dist, stub)
     check_folder(folder)
     app_zip = zip_dir(folder / 'app' / ver, out / f'NX2Saria-app-{ver}.zip')
     rt_zip = zip_dir(folder / 'python', out / f'NX2Saria-runtime-{runtime_id()}.zip')

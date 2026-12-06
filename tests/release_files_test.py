@@ -23,13 +23,16 @@ def repo(tmp, version, notes=NOTES, tag=None):
     return root
 
 
-def app_zip(accepts):
+def app_zip(accepts, platform='win32', drop=(), stub_version='3\n'):
     import io
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, 'w') as z:
         z.writestr('launcher/start.pyw', 'x')
         if accepts is not None:
             z.writestr(rf.SHELL_ACCEPTS, accepts)
+            for name in rf.SHELL_APP_FILES[platform]:
+                if name not in drop:
+                    z.writestr(name, stub_version if name == rf.STUB_VERSION else 'x')
     return buf.getvalue()
 
 
@@ -61,7 +64,7 @@ def release(tmp, ver, notes=NOTES, runtime='NX2Saria-runtime-py3.14.9-1.zip', sh
     for key, name in (('app', f'NX2Saria-app-linux-x86_64-{ver}.zip'),
                       ('runtime', 'NX2Saria-runtime-linux-x86_64-py3.14.9-16aa56671d40.zip'),
                       ('appimage', f'NX2Saria-Linux-{ver}-x86_64.AppImage')):
-        data = app_zip(accepts) if key == 'app' and accepts is not None else f'linux {key} of {ver}'.encode()
+        data = app_zip(accepts, 'linux') if key == 'app' and accepts is not None else f'linux {key} of {ver}'.encode()
         (d / name).write_bytes(data)
         linux_entries[key] = {'name': name, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
     linux_entries['runtime']['id'] = 'linux-x86_64-py3.14.9-16aa56671d40'
@@ -244,6 +247,32 @@ class Shell(unittest.TestCase):
         out = rf.check_files('v0.19.0', self.notes, d)
         self.assertEqual(out[-1], 'SHA256SUMS.txt: 9 files')
         self.assertEqual(len([line for line in out if 'no shell' in line]), 2)
+
+    def replace_app(self, d, platform, data):
+        def change(m):
+            (d / m['app']['name']).write_bytes(data)
+            m['app'].update(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+        self.edit(d, platform, change)
+
+    def test_the_app_of_a_shell_release_carries_what_the_shell_runs(self):
+        self.assertEqual(rf.SHELL_APP_FILES,
+                         {'win32': ('electron/main.js', 'stub/NX2Saria.exe', 'stub/stub-version.txt'),
+                          'linux': ('electron/main.js',)})
+        for platform, wanted in rf.SHELL_APP_FILES.items():
+            for name in wanted:
+                with self.subTest(platform=platform, missing=name), tempfile.TemporaryDirectory() as tmp:
+                    d = release(tmp, '0.19.0', shell=True)
+                    self.replace_app(d, platform, app_zip('1\n', platform, drop=(name,)))
+                    with self.assertRaisesRegex(rf.Problem, f'has no {name}'):
+                        rf.check_files('v0.19.0', self.notes, d)
+
+    def test_a_stub_version_that_is_not_a_revision_is_refused(self):
+        for text in ('', '0\n', 'three\n', '3 4\n'):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as tmp:
+                d = release(tmp, '0.19.0', shell=True)
+                self.replace_app(d, 'win32', app_zip('1\n', stub_version=text))
+                with self.assertRaisesRegex(rf.Problem, 'is not a stub revision'):
+                    rf.check_files('v0.19.0', self.notes, d)
 
     def test_require_shell_refuses_a_release_without_one(self):
         d = release(self.tmp.name, '0.19.0')

@@ -5,7 +5,8 @@
 # of a tag or a branch, kept as an artifact for 14 days.
 # appimagetool and the AppImage runtime are pinned releases checked against their SHA-256. No cache is read or written.
 # The Electron shell (tools/make_shell.py) is built and attached only while tools/electron_pin.py says IN_RELEASE; a
-# test build started by hand can force it either way with its `shell` input.
+# test build started by hand can force it either way with its `shell` input. With the switch on, Node builds the
+# launcher's interface from this commit and the app zip carries it.
 name: Linux AppImage
 
 on:
@@ -112,6 +113,21 @@ jobs:
           .venv/bin/python tools/make_shell.py --platform linux --out "$RUNNER_TEMP/shell"
           .venv/bin/python tests/shipped_notices_check.py --shell \
             "$RUNNER_TEMP/shell/$(.venv/bin/python tools/electron_pin.py shell-name linux)"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: steps.switch.outputs.shell == 'true'
+        with:
+          node-version: '24.22.3'
+      - name: Electron interface
+        # The JavaScript the app zip carries in electron/ (tools/make_shell.py app_files()), compiled from this commit
+        # with the packages package-lock.json pins by their integrity; the Electron binary is not downloaded here
+        if: steps.switch.outputs.shell == 'true'
+        working-directory: launcher-electron
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          cat dist/build-id.txt
       - name: AppImage
         env:
           SHELL_ON: ${{ steps.switch.outputs.shell }}

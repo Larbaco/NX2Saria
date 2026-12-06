@@ -5,7 +5,7 @@ from typing import NamedTuple
 VERSION = '45.4.1'
 CHROMIUM = '156.0.8078.100'
 NODE = '24.22.3'
-REVISION = 1
+REVISION = 2
 INTERFACE = 1
 IN_RELEASE = False
 LICENSE_URL = f'https://github.com/electron/electron/blob/v{VERSION}/LICENSE'

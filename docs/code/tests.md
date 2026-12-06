@@ -10,6 +10,22 @@ check has a `compiler()`, it takes `$CC`, else MSYS2 UCRT64's clang, else the cl
 `tests/diff/common.py` picks it but without needing Unicorn. "No GPU, no game files" is said once per section where it
 holds.
 
+## `tests/app_package_test.py`
+
+What `tools/make_launcher.py` and `tools/package_launcher_linux.py` put in the app zip beside a shell. Standard library
+only, with a synthetic compiled interface and shell: nothing is downloaded, compiled or run with Node.
+
+- Both packagers' `main()` run twice, without and with `--shell`. Without it the app zip holds no `electron/` or
+  `stub/` and the manifest no `shell`; with it the zip holds every earlier entry unchanged plus `electron/` with
+  `shell-accepts.txt` and, on Windows, `stub/NX2Saria.exe` and `stub/stub-version.txt`, and nothing else. The Windows
+  run replaces the downloads, the compilers and the other slow steps with stand-ins.
+- An interface that is missing, incomplete, has a left-over file or another commit's `build-id.txt` is refused before
+  anything is written or deleted, and so is `--electron-dist` without `--shell`.
+- `dist_names()` covers the scripts `index.html` loads; the stub version is the source's `STUB_REVISION`; the files
+  pass `tools/release_files.py` `check_app_files()`; the app holds the worker's package.
+- `windows-release.yml` and `linux-appimage.yml` build the interface only with the switch on, before packaging, with
+  the pinned Node and `npm ci --ignore-scripts`.
+
 ## `tests/run.py`
 
 `EXTRA` lists the tests whose names do not end in `_check` or `_test`. `tests/maxwell_warp_emu.py` is not among them:
@@ -3342,13 +3358,14 @@ Electron binary is needed. Standard library only.
   other order and other times) gives identical bytes on both platforms; the tar's header and every member's owner,
   time and mode, the zip's stamps, `create_system` and modes, and the sorted order are as `tools/make_shell.py`
   `write_targz()` and `write_zip()` fix them; `chrome-sandbox` never gets a setuid bit.
+- `resources/app` holds exactly the two files of `launcher-electron/shell-entry/`, byte for byte and with LF line ends.
 - The locale filter, the renamed binary, `shell.json` and `interface.txt` contents, the `shell` manifest entry
   (`id` is the first 16 digits of the sha256) and the file names.
 - Refusals: a zip that is not the pin's (the real pin against the stand-in, a flipped byte, a longer file, a missing
   file, from the command line too) stops before anything is written; a source without `LICENSE`,
-  `LICENSES.chromium.html`, its Node.js section, the binary or a kept locale, of another version, with an unsafe name or a
-  link, or with a name the shell adds; `attach()` of the wrong platform's shell, of an unreadable one and of one with
-  `problems()` findings.
+  `LICENSES.chromium.html`, its Node.js section, the binary or a kept locale, of another version, with an unsafe name or
+  a link, with a name the shell adds (also under `resources/app/`) or with a `resources/app.asar`; `attach()` of the
+  wrong platform's shell, of an unreadable one and of one with `problems()` findings.
 - The real pins are complete (SHA-256 shape, URLs, names), the `electron` of `launcher-electron/package.json` is the
   pinned version, and `electron_pin.py in-release` and `shell-name` print what the workflows read.
 
@@ -4621,7 +4638,9 @@ on a second run over its own `SHA256SUMS.txt`; a pre-release's body holds "Pre-r
 only, no second one on top. `Shell`: a release with both shells gets its sums (11 lines);
 a release without them is accepted as before unless `--require-shell` is given or the app lists the interfaces it
 accepts (`electron/shell-accepts.txt`); a shell on one platform only, a missing or changed shell file, an interface
-the app does not accept, an app without the list, a bad list, and each shell field wrong on each platform are refused.
+the app does not accept, an app without the list, a bad list, and each shell field wrong on each platform are refused,
+as are an app of a shell release without one of the files that shell runs (`SHELL_APP_FILES`) and a
+`stub/stub-version.txt` that is not a whole number from 1.
 
 ## `tests/replay_hazard_check.py`
 
@@ -5142,10 +5161,11 @@ AppImage") or in "Shipped in both releases". It builds and downloads nothing; `t
 `--with-self-test` (the check, then the planted cases), and `--self-test` runs the planted cases alone.
 
 `--shell ARCHIVE [ARCHIVE ...]` opens built Electron shells instead (`tools/make_shell.py`) and requires, in each,
-`LICENSE`, `LICENSES.chromium.html` with its Node.js section, `shell.json` and `interface.txt`, only the four locales,
-and the Electron version of `shell.json` equal to the file `version` and to `tools/electron_pin.py`. The Windows and Linux
-release workflows run it on the shell they build; `--self-test` runs it on small archives, one good and five with a
-planted fault (no `LICENSE`, no `LICENSES.chromium.html`, a fifth locale, a missing locale, another Electron).
+`LICENSE`, `LICENSES.chromium.html` with its Node.js section, `shell.json` and `interface.txt`, the launcher entry in
+`resources/app`, only the four locales, and the Electron version of `shell.json` equal to the file `version` and to
+`tools/electron_pin.py`. The Windows and Linux release workflows run it on the shell they build; `--self-test` runs it
+on small archives, one good and six with a planted fault (no `LICENSE`, no `LICENSES.chromium.html`, a fifth locale, a
+missing locale, no launcher entry, another Electron).
 
 ### `components()`
 

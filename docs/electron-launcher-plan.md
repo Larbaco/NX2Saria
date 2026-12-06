@@ -1,6 +1,6 @@
 # Electron launcher replacement plan
 
-Status: the overall plan is approved. The Electron branch has synthetic coverage for Play, first-run operations, installed-game settings, mod removal and Add from GameBanana, the job card and the startup parity items on both platforms (CI run ids for the newest slices are not yet recorded). The design for applying updates from Electron is approved; slices 1 to 9 are implemented, 10 is not (see Applying updates from Electron).
+Status: the overall plan is approved. The Electron branch has synthetic coverage for Play, first-run operations, installed-game settings, mod removal and Add from GameBanana, the job card and the startup parity items on both platforms (CI run ids for the newest slices are not yet recorded). The design for applying updates from Electron is approved; slices 1 to 9 and the packaging part of 10 are implemented, the rest of 10 is not (see Applying updates from Electron).
 
 Maintain `docs/electron-launcher-plan-visual.html` alongside this plan: update the visual page whenever this plan changes, preserving decisions, open questions and validation limits.
 
@@ -184,8 +184,8 @@ Update decisions of the release reviewer. Electron still cannot apply updates; t
   artefact addressed by digest.
 
 The approved design for the whole handover, with its recorded decisions, is
-in [Applying updates from Electron](#applying-updates-from-electron-approved-design). Slices 1 to 9 are implemented; the
-provisioning slice 10 is not.
+in [Applying updates from Electron](#applying-updates-from-electron-approved-design). Slices 1 to 9 and the packaging
+part of provisioning slice 10 are implemented; the rest of slice 10 is not.
 
 ## Replacement gate
 
@@ -1264,8 +1264,8 @@ Slices 1 to 4 come first, one at a time for review; 5 onwards later.
    (code from `app/<version>` when it carries the launcher and `electron/shell-accepts.txt`, else `resources`),
    `src/command-line.ts` (`--continue-update`, `--rolled-back`) and `shell-entry/` (the shell's `resources/app`, which
    requires `app/<version>/electron/main.js`; the Windows program passes no app folder). The window sends the two flags
-   as the `hello` fields of slice 8. Putting the compiled Electron files and `shell-entry/` into the app ZIP and the
-   shell is slice 10 (`tools/make_shell.py` does not add `resources/app` yet).
+   as the `hello` fields of slice 8. Slice 10 puts the compiled Electron files into the app ZIP and `shell-entry/` into
+   the shell.
    Both the Linux start script and the Windows program read `busy` content as "up, nothing committed".
 8. Worker apply, `update_applied`, automatic install; Electron relaunch. Worker part done
    (`launcher/worker_update.py`, `launcher/updater.py` `install_staged(defer_runtime=True)`, background staging in the
@@ -1298,6 +1298,12 @@ Slices 1 to 4 come first, one at a time for review; 5 onwards later.
    update job as Rebuilding (decision (d): no Play, Try Again is a rebuild), the rolled-back notice as Reverted, and
    "Não foi possível instalar" with its reason. Without the capability the card and the dialogs read as before.
 10. Provisioning: Setup with shell, AppImage, stub bridge, Tk-to-Electron migration in a scenario install.
+    Status: packaging only, behind the same switch as the shell (`tools/electron_pin.py` `IN_RELEASE`, off). The shell's
+    `resources/app` is `shell-entry/`; beside a shell the app ZIPs carry `electron/` with `shell-accepts.txt` and, on
+    Windows, `stub/` for the bridge; the release check requires them and the release workflows compile the interface
+    (`docs/code/tools.md`, `tools/make_shell.py`). Open: the Setup embedding the shell, the AppImage side, the bridge
+    that replaces the installed stub, the Tk-to-Electron migration scenario, and a run of both workflows with the
+    switch on.
 
 ## Open design questions
 

@@ -48,7 +48,9 @@ that (`docs/install.md` "Verify your download"). Nobody uploads, replaces or edi
      tag's commit) and `linux-appimage.yml` (the AppImage), built from that commit with read access only and no cache.
      While `IN_RELEASE` in `tools/electron_pin.py` is `True`, each also builds the Electron shell of its platform
      (`tools/make_shell.py`, from the official Electron zip the pin checks) and uploads it with its other files; the
-     manifests then carry it as `shell`.
+     manifests then carry it as `shell`. It also compiles the launcher's interface from that commit
+     (`npm ci` and `npm run build` in `launcher-electron`), which the app zip carries in `electron/`, with the launcher
+     program in `stub/` on Windows.
    - `attest`: the files are exactly the release's, the manifests give their real sizes and SHA-256 and carry the
      tag's notes; it writes `SHA256SUMS.txt` and a provenance attestation (`actions/attest-build-provenance`) over
      all the files: ten, or twelve with the two shells. Only this job can sign attestations.
@@ -100,10 +102,10 @@ writes a cache.
 
 | Pinned by | What |
 |---|---|
-| Commit SHA (version in a comment) | every action: checkout, setup-dotnet, setup-uv, setup-python, upload- and download-artifact, attest-build-provenance |
-| SHA-256 | AMD's FSR 3.1 and FSR 4 libraries (the workflow), NVIDIA's DLSS (`tools/dlss_pin.py`), the Streamline SDK (`tools/streamline_pin.py`), the Vulkan headers (`tools/vulkan_pin.py`), SDL3 (`tools/sdl3_pin.py`), python.org's embeddable Python 3.14.9 and Tcl/Tk (`tools/make_launcher.py` `PINS`), the MSYS2 packages of the release's toolchain lock, which the build resolves on its day and records with their SHA-256 (`launcher/toolchain.py`), uv 0.13.9 (setup-uv `checksum`), appimagetool 1.9.1, type2-runtime 20251108, LunarG's Vulkan SDK 1.4.363.1 (used only when Ubuntu's archive fails), Pillow 13.0.0 (`tools/ci_requirements_linux.txt`, `--require-hashes`), CPython 3.14.9's source archive and python-build-standalone 20261021's full archive, whose licence texts of the Python each release ships go into `licenses/python/` (`tools/python_licences.py`) |
+| Commit SHA (version in a comment) | every action: checkout, setup-dotnet, setup-uv, setup-python, setup-node, upload- and download-artifact, attest-build-provenance |
+| SHA-256 | AMD's FSR 3.1 and FSR 4 libraries (the workflow), NVIDIA's DLSS (`tools/dlss_pin.py`), the Streamline SDK (`tools/streamline_pin.py`), the Vulkan headers (`tools/vulkan_pin.py`), SDL3 (`tools/sdl3_pin.py`), python.org's embeddable Python 3.14.9 and Tcl/Tk (`tools/make_launcher.py` `PINS`), the MSYS2 packages of the release's toolchain lock, which the build resolves on its day and records with their SHA-256 (`launcher/toolchain.py`), uv 0.13.9 (setup-uv `checksum`), appimagetool 1.9.1, type2-runtime 20251108, LunarG's Vulkan SDK 1.4.363.1 (used only when Ubuntu's archive fails), Pillow 13.0.0 (`tools/ci_requirements_linux.txt`, `--require-hashes`), the npm packages of the Electron interface's build (`launcher-electron/package-lock.json` integrity, `npm ci`), CPython 3.14.9's source archive and python-build-standalone 20261021's full archive, whose licence texts of the Python each release ships go into `licenses/python/` (`tools/python_licences.py`) |
 | Version, checked by the pinned uv | the CPython 3.14.9 and 3.12 builds uv installs (uv checks each download against the SHA-256 it carries) |
-| Version only | numpy 2.5.5 on Windows (`uv run --with` does not check a hash: pending), the .NET SDK `10.0.x` (the newest patch), the NuGet packages of the shader translator's build (the versions its projects name) |
+| Version only | Node.js 24.22.3 (setup-node `node-version`, only with the Electron shell), numpy 2.5.5 on Windows (`uv run --with` does not check a hash: pending), the .NET SDK `10.0.x` (the newest patch), the NuGet packages of the shader translator's build (the versions its projects name) |
 | The runner's package manager, by name | the Linux runner's `glslc` and `spirv-tools` (Ubuntu's signed archive) and the Windows runner's MSYS2 `shaderc` and `spirv-tools` (MSYS2's signed repository), at their versions of the day; the runner images themselves |
 
 ## Version numbers

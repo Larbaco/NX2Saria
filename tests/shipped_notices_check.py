@@ -221,11 +221,14 @@ def shell_self_test():
     import tempfile
     import zipfile
     import electron_pin
+    import make_shell
     names = {'LICENSE': b'MIT', 'LICENSES.chromium.html': b'<html>Node.js</html>', 'version': b'45.4.1\n',
              'interface.txt': b'1\n', 'NX2Saria-Electron.exe': b'MZ',
              'shell.json': json.dumps({'electron': '45.4.1', 'interface': 1, 'binary': 'NX2Saria-Electron.exe'}).encode()}
     for loc in electron_pin.KEEP_LOCALES:
         names[f'locales/{loc}.pak'] = b'pak'
+    for entry in make_shell.ENTRY_NAMES:
+        names[entry] = b'entry'
 
     def build(d, name, drop=(), add=None):
         members = {k: v for k, v in names.items() if k not in drop}
@@ -243,6 +246,7 @@ def shell_self_test():
                  ('no LICENSES.chromium.html', build(d, 'b.zip', drop=('LICENSES.chromium.html',)), True),
                  ('a fifth locale', build(d, 'c.zip', add={'locales/fr.pak': b'pak'}), True),
                  ('a missing locale', build(d, 'e.zip', drop=('locales/ru.pak',)), True),
+                 ('no launcher entry', build(d, 'g.zip', drop=('resources/app/main.js',)), True),
                  ('another Electron in shell.json', build(d, 'f.zip', add={'shell.json': json.dumps(
                      {'electron': '45.0.0', 'interface': 1, 'binary': 'NX2Saria-Electron.exe'}).encode()}), True))
         for what, path, refused in cases:
@@ -261,8 +265,8 @@ def main():
     ap.add_argument('--with-self-test', action='store_true', help='the check, then the self-test')
     ap.add_argument('--shell', type=Path, nargs='+', metavar='ARCHIVE',
                     help='only open these Electron shells (tools/make_shell.py) and require LICENSE, '
-                         'LICENSES.chromium.html with its Node.js notice, the four locales and shell.json\'s Electron '
-                         'version')
+                         'LICENSES.chromium.html with its Node.js notice, the four locales, shell.json\'s Electron '
+                         'version and the launcher entry in resources/app')
     a = ap.parse_args()
     if a.shell:
         bad = shell_problems(a.shell)

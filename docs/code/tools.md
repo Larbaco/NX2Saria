@@ -137,7 +137,8 @@ The order of a start:
 6. Electron: `shell/<id>/NX2Saria-Electron app/<version>/electron <arguments>`, started in a process group of its own
    (`setsid`) with `NX2SARIA_READY_FILE=data/ready/<nonce>` and `NX2SARIA_ENTRY=<this script>` in its environment only,
    so Tk never sees them. The code Electron loads is the folder `app/<version>/electron/` that the plan gives the
-   app; until the app ships it no start reaches this step, because `electron/shell-accepts.txt` lives in it.
+   app; an app packaged without the shell has no such folder and no start reaches this step, because
+   `electron/shell-accepts.txt` lives in it (`tools/make_shell.py` `app_files()`).
 
 The wait polls every 0.2 s, up to `NX2SARIA_CONFIRM_MS` (45000; anything but digits is the default) from the start:
 
@@ -1615,10 +1616,10 @@ SHA-256 as Electron publishes them in the release's `SHASUMS256.txt` (the same d
 - `VERSION`, `CHROMIUM` and `NODE` are the Electron release and the Chromium and Node.js it carries (Electron's
   `headers/index.json` lists them per release). `tests/make_shell_test.py` checks that `launcher-electron/package.json`
   asks for the same Electron: a new Electron changes both, and the size and SHA-256 of every platform, in one change.
-- `REVISION` is the number that ends the shell's file name (`-r1`): it grows when the packaging changes for the same
-  Electron. `INTERFACE` is the integer the shell declares in `shell.json` and `interface.txt`, and the app declares
-  the ones it accepts ([electron-launcher-plan.md](../electron-launcher-plan.md)); it grows only when the contract
-  between the two changes.
+- `REVISION` is the number that ends the shell's file name (`-r<n>`): it grows when the packaging changes for the same
+  Electron. It is 2 since the shell carries the launcher entry in `resources/app`. `INTERFACE` is the integer the shell
+  declares in `shell.json` and `interface.txt`, and the app declares the ones it accepts
+  ([electron-launcher-plan.md](../electron-launcher-plan.md)); it grows only when the contract between the two changes.
 - `IN_RELEASE` is the one switch of the shell's release files. While it is `False` the release workflows build no
   shell, the manifests carry no `shell` and a release has ten files; `True` makes them twelve. The workflows read it
   with `python tools/electron_pin.py in-release`, at the commit they build, so `windows-release.yml`,
@@ -3923,6 +3924,18 @@ manifests as `shell` (`make_shell.attach()`), and listed in `--publish`'s upload
 releases stay as they are until `tools/electron_pin.py` `IN_RELEASE` is turned on in the change that brings the update
 bridge.
 
+`--shell` is also the switch of what the app needs beside a shell, so the two cannot come apart (`place_electron()`):
+
+- `electron/`: the compiled interface of `launcher-electron/dist/`, or of `--electron-dist FOLDER`, and
+  `electron/shell-accepts.txt` (`tools/make_shell.py` `app_files()`);
+- `stub/NX2Saria.exe` and `stub/stub-version.txt`: the launcher program this build compiled, the same file the Setup
+  installs, and its `STUB_REVISION`, for the update that replaces an installed stub
+  (`tools/make_shell.py` `stub_files()`).
+
+The interface is checked with the shell, before anything is downloaded, built or deleted
+(`tools/make_shell.py` `dist_problems()`); `--electron-dist` without `--shell` is refused. Both folders are in
+`app/<version>/` before it is zipped, so the Setup installs what an update would bring.
+
 ## `tools/make_mvobj_fs.py`
 
 The SPIR-V of the per-object motion fragment shader as `runtime/mvobj_fs_spv.h`, which `runtime/vk/vk_exec_draw.c`
@@ -4059,8 +4072,8 @@ are laid out again in their old order, each at an offset with at least the align
 ## `tools/make_shell.py`
 
 Builds the Electron shell of a release for one platform: only the Electron binary part of the interface, kept apart from
-the app so a new app does not need a new shell. The interface's own JavaScript is meant to live with the app zip
-(`app/<version>/electron/`); nothing of it is in the shell, and nothing moves there yet.
+the app so a new app does not need a new shell. The interface's own JavaScript lives in the app zip
+(`app/<version>/electron/`, `app_files()`); the shell holds only the entry that finds it.
 
 ```
 python tools/make_shell.py --platform win32|linux [--electron-zip ZIP] [--cache build/electron] --out FOLDER
@@ -4071,10 +4084,14 @@ client compares it with `shell/current.txt`). `--electron-zip` takes the officia
 downloaded. Either way `tools/electron_pin.py` `verify()` checks it before anything is read.
 
 What the shell holds: everything the official zip holds, except the locales other than `en-US`, `pt-BR`, `ru` and
-`zh-CN`, with the Electron binary renamed (`NX2Saria-Electron`, `NX2Saria-Electron.exe`) and two files added:
+`zh-CN`, with the Electron binary renamed (`NX2Saria-Electron`, `NX2Saria-Electron.exe`) and these files added:
 `shell.json` (format, Electron, Chromium and Node.js versions, platform, arch, `interface`, `revision`, the binary's
-name, the locales and the source zip's name and SHA-256) and `interface.txt` (the `interface` integer on one line, for
-code that reads no JSON). `LICENSE` and `LICENSES.chromium.html` come from the zip (the Node.js notices are a section of
+name, the locales and the source zip's name and SHA-256), `interface.txt` (the `interface` integer on one line, for
+code that reads no JSON) and `resources/app/main.js` and `package.json`, the files of
+`launcher-electron/shell-entry/` as they are in the checkout, which start `app/<current>/electron/main.js`
+([launcher.md](launcher.md#electron-startup-confirmation-and-code-from-the-app)). Electron runs `resources/app` before
+`resources/default_app.asar`, and would run a `resources/app.asar` before both, so a source or a shell with one is
+refused. `LICENSE` and `LICENSES.chromium.html` come from the zip (the Node.js notices are a section of
 the second); the build stops when either is missing or the Node.js section is. `resources/default_app.asar` stays: the
 shell is the zip's files as Electron ships them, without a change a licence or a future Electron update would have to
 account for. `chrome-sandbox` keeps its name and gets no setuid bit, as the plan has it.
@@ -4082,8 +4099,9 @@ account for. `chrome-sandbox` keeps its name and gets no setuid bit, as the plan
 ### `source_members()`, `plan()`
 
 The source zip's entries are checked: plain relative names (no `..`, no leading `/`, no `\`), regular files only, no
-name the shell adds itself, the `version` file equal to the pin's, the four locales all there. `plan()` renames the
-binary, adds the two files and orders every entry by its UTF-8 bytes. An entry is executable when the source marks it so
+name the shell adds itself (nothing under `resources/app/`), no `resources/app.asar`, the `version` file equal to the
+pin's, the four locales all there. `plan()` renames the binary, adds the files above and orders every entry by its UTF-8
+bytes. An entry is executable when the source marks it so
 (owner execute bit; `chrome-sandbox` and the `.so` files on Linux, `electron.exe` on Windows) or is the binary.
 
 ### `write_zip()`, `write_targz()`
@@ -4109,7 +4127,8 @@ Python for the shell, so the digest stays the same from release to release while
 ### `problems()`, `refusals()`
 
 What a shell must be, read from the archive itself: `LICENSE`, `LICENSES.chromium.html` with a Node.js section,
-`shell.json` and `interface.txt`; entries unique and sorted; exactly the four locales; the Electron version of
+`shell.json`, `interface.txt` and the two files of `resources/app`, and no `resources/app.asar`; entries unique and
+sorted; exactly the four locales; the Electron version of
 `shell.json` equal to the file `version` and to the pin; `interface.txt` equal to `shell.json`'s `interface`; the
 binary `shell.json` names present. `refusals()` adds the name and platform check for the platform asked.
 `tests/shipped_notices_check.py --shell` runs `problems()` on the built archives in the release workflows.
@@ -4122,6 +4141,25 @@ binary `shell.json` names present. `refusals()` adds the name and platform check
 (`--shell`, the Windows zip) and `tools/package_launcher_linux.py` (`--shell`, the `tar.gz`) call it and add the entry as
 `shell` to their manifests; without `--shell` the manifests are as before. `make_launcher.py` refuses a shell inside its
 own `--out`, which it deletes first.
+
+### `dist_names()`, `dist_problems()`, `app_files()`
+
+What the app zip of a release with a shell carries in `electron/`. `dist_names()` is what `npm run build` in
+`launcher-electron` writes for this checkout: one `.js` per `src/*.ts`, `index.html`, `style.css` and `build-id.txt`.
+`dist_problems()` refuses a folder that lacks one, holds any other file (one left over from another build), or whose
+`build-id.txt` is not this checkout's commit (`git rev-parse --short=8 HEAD`, as `copy-assets.cjs` writes it), so a
+release's interface is built from the release's commit. It cannot see uncommitted changes of the sources.
+`launcher-electron/tsconfig.json` sets `newLine` to `lf`, so both platforms compile the same bytes. `app_files()` adds
+`electron/shell-accepts.txt`: the one `INTERFACE` of `tools/electron_pin.py`.
+
+The release workflows build the folder with Node at the version `tools/electron_pin.py` `NODE` names, with
+`npm ci --ignore-scripts` (the versions and integrity of `package-lock.json`, no install script, no Electron binary) and
+`npm run build`, only while the shell switch is on.
+
+### `stub_revision()`, `stub_files()`
+
+`stub/NX2Saria.exe` and `stub/stub-version.txt` of the Windows app zip. The version is the `STUB_REVISION` that
+`launcher/native/nx2saria.c` defines, the source the packed program was compiled from.
 
 ## `tools/memgate.py`
 
@@ -4678,7 +4716,10 @@ carries the same texts as the kit, the Python's among them.
 
 Packages the launcher app and the relocatable Python runtime for a Linux release. [tools.md](tools.md) has what
 `main()` carries. `--shell ARCHIVE` adds the Linux Electron shell (`tools/make_shell.py`): it goes into `--out` and the
-manifest's `shell` entry describes it (`make_shell.attach()`); without it the manifest is as before.
+manifest's `shell` entry describes it (`make_shell.attach()`); without it the manifest is as before. With `--shell`
+the app zip also carries `electron/`, from `launcher-electron/dist/` or `--electron-dist`
+(`tools/make_shell.py` `app_files()`), checked before anything is written (`dist_problems()`); `--electron-dist` without
+`--shell` is refused. There is no `stub/`: the Linux start script is rewritten by the launcher itself.
 
 ## `tools/pad_prompts.py`
 
@@ -5646,12 +5687,14 @@ anything is installed. Each command prints what it found, one line per finding, 
   sized and hashed like the others, so they are among the files and in `SHA256SUMS.txt`.
 - When a shell is present, its `interface` must be listed in `electron/shell-accepts.txt` inside that platform's app
   ZIP, one whole number per line, blank lines left out (`shell_accepts()`): the app that comes with the shell accepts
-  it, so no release offers a pair that would open in Tk. The shell is **required** when the app ZIP has that list
-  (the app that can run in Electron says it needs a shell) or when `--require-shell` is given; a manifest without
-  one is then refused. An app ZIP without the list and a manifest without a shell is a release as before (every
-  release up to the first one that carries the Electron code), and the file counts stay nine and ten until the
-  workflows build shells: `tools/electron_pin.py` `IN_RELEASE` switches the build workflows to make them and
-  `.github/workflows/release.yml` to expect twelve published files.
+  it, so no release offers a pair that would open in Tk. The shell is **required** when the app ZIP has that list (the
+  app that can run in Electron says it needs a shell) or when `--require-shell` is given; a manifest without one is then
+  refused. With a shell the app ZIP also holds what that shell runs (`SHELL_APP_FILES`, `check_app_files()`):
+  `electron/main.js` on both platforms, and on Windows `stub/NX2Saria.exe` and `stub/stub-version.txt` with a whole
+  number from 1. An app ZIP without the list and a manifest without a shell is a release as before (every release up to
+  the first one that carries the Electron code), and the file counts stay nine and ten until the workflows build shells:
+  `tools/electron_pin.py` `IN_RELEASE` switches the build workflows to make them and `.github/workflows/release.yml` to
+  expect twelve published files.
 - `python tools/release_files.py body --tag T --notes docs/releases/T.md --state prerelease|stable [--repo o/n]`: the
   text of the GitHub release page: the notes, a pre-release line on top while it is one (unless the notes of a release
   candidate have their own), and the line that tells players how to verify their download. It is page text only; no
@@ -5671,12 +5714,13 @@ A text file's content with LF line ends, as git checks it out on Linux (`.gitatt
 
 The order of release tags as semver orders their versions: v0.19.0-rc.1 < v0.19.0-rc.10 < v0.19.0.
 
-### `shell_entry()`, `shell_accepts()`, `check_shell()`
+### `shell_entry()`, `shell_accepts()`, `check_app_files()`, `check_shell()`
 
 `shell_entry()`: the validated `shell` of one platform's manifest, or `None`; a `Problem` for the first field wrong.
 `shell_accepts()`: the set of interfaces in an app ZIP's `electron/shell-accepts.txt`, or `None` when it has none.
 `check_shell()`: one platform's verdict, run after the app ZIP's sha256 matched the manifest: no shell is a `Problem`
-with `--require-shell` or when the app lists interfaces; a shell needs the list and its interface in it.
+with `--require-shell` or when the app lists interfaces; a shell needs the list, its interface in it and, through
+`check_app_files()`, the files it runs.
 
 ### `check_promote()`, `check_tag()`, `check_files()`
 

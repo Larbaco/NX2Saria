@@ -137,6 +137,20 @@ class Packing(Fixture):
                     self.assertIn(need, names)
                 self.assertEqual(make_shell.problems(dest), [])
 
+    def test_resources_app_is_the_launcher_entry(self):
+        for platform in ('win32', 'linux'):
+            with self.subTest(platform=platform):
+                dest = self.build(platform, f'o-{platform}')
+                names = make_shell.member_names(dest)
+                self.assertEqual([n for n in names if n.startswith('resources/app/')],
+                                 ['resources/app/main.js', 'resources/app/package.json'])
+                for name in ('main.js', 'package.json'):
+                    self.assertEqual(make_shell.read_member(dest, f'resources/app/{name}'),
+                                     (ROOT / 'launcher-electron' / 'shell-entry' / name).read_bytes())
+                self.assertNotIn(b'\r', make_shell.read_member(dest, 'resources/app/main.js'))
+                package = json.loads(make_shell.read_member(dest, 'resources/app/package.json'))
+                self.assertEqual(package['main'], 'main.js')
+
     def test_shell_json_and_interface(self):
         for platform, fmt in (('win32', 'zip'), ('linux', 'tar.gz')):
             with self.subTest(platform=platform):
@@ -159,8 +173,8 @@ class Packing(Fixture):
                                          'arch': 'x64', 'interface': electron_pin.INTERFACE, 'format': fmt})
 
     def test_name_follows_the_design(self):
-        self.assertEqual(electron_pin.shell_name('win32'), 'NX2Saria-shell-win32-x64-electron45.4.1-r1.zip')
-        self.assertEqual(electron_pin.shell_name('linux'), 'NX2Saria-shell-linux-x64-electron45.4.1-r1.tar.gz')
+        self.assertEqual(electron_pin.shell_name('win32'), 'NX2Saria-shell-win32-x64-electron45.4.1-r2.zip')
+        self.assertEqual(electron_pin.shell_name('linux'), 'NX2Saria-shell-linux-x64-electron45.4.1-r2.tar.gz')
 
     def test_no_part_file_is_left(self):
         dest = self.build('linux')
@@ -245,7 +259,9 @@ class Refusals(Fixture):
 
     def test_source_with_a_link_or_a_name_the_shell_adds(self):
         for what, add in (('not a regular file', {'libvulkan.so.1': (0o120777, b'libvulkan.so.1.4')}),
-                          ('appears twice or is a name the shell adds', {'shell.json': (0o644, b'{}')})):
+                          ('appears twice or is a name the shell adds', {'shell.json': (0o644, b'{}')}),
+                          ('appears twice or is a name the shell adds', {'resources/app/main.js': (0o644, b'x')}),
+                          ('loaded instead of the launcher entry', {'resources/app.asar': (0o644, b'asar')})):
             with self.subTest(what=what):
                 self.refused('linux', what, add=add)
 
@@ -300,6 +316,10 @@ class Attach(Fixture):
                          "shell.json says Electron '45.4.0'")
         self.assertRegex('\n'.join(make_shell.problems(rebuilt('d.zip', {'interface.txt': b'2\n'}))),
                          "interface.txt says '2'")
+        self.assertRegex('\n'.join(make_shell.problems(rebuilt('e.zip', {'resources/app/main.js': None}))),
+                         'no resources/app/main.js')
+        self.assertRegex('\n'.join(make_shell.problems(rebuilt('f.zip', {'resources/app.asar': b'x'}))),
+                         'loaded instead of the launcher entry')
 
 
 class Pin(unittest.TestCase):

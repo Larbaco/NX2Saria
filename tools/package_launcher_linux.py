@@ -39,11 +39,25 @@ def main():
     ap.add_argument('--kit', type=Path, required=True)
     ap.add_argument('--shell', type=Path, metavar='ARCHIVE',
                     help='the Linux Electron shell tools/make_shell.py built: it is copied into --out and the manifest '
-                         'carries it as "shell" (without it the manifest carries none)')
+                         'carries it as "shell" (without it the manifest carries none); the app then also carries the '
+                         'compiled interface in electron/')
+    ap.add_argument('--electron-dist', type=Path, metavar='FOLDER',
+                    help='with --shell: the compiled interface (npm run build in launcher-electron) instead of '
+                         'launcher-electron/dist')
     a = ap.parse_args()
+    if a.electron_dist and not a.shell:
+        ap.error('--electron-dist goes with --shell')
+    sys.path.insert(0, str(ROOT / 'tools'))
+    electron = []
+    if a.shell:
+        import make_shell
+        dist = a.electron_dist or make_shell.ELECTRON_DIST
+        unbuilt = make_shell.dist_problems(dist)
+        if unbuilt:
+            raise SystemExit('the Electron interface is refused:\n  ' + '\n  '.join(unbuilt))
+        electron = make_shell.app_files(dist)
     a.out.mkdir(parents=True, exist_ok=True)
     ver = a.version.removeprefix('v')
-    sys.path.insert(0, str(ROOT / 'tools'))
     from make_appimage import RUNTIME_PINS
     from linux_runtime import runtime_id as get_runtime_id
     runtime_id = get_runtime_id(a.python / 'bin' / 'python3', RUNTIME_PINS)
@@ -63,6 +77,8 @@ def main():
                 z.write(src, name)
         add_tree(z, a.kit / 'bin', 'bin')
         z.writestr('feed.json', json.dumps({'type': 'github', 'repo': 'Larbaco/NX2Saria'}, indent=1) + '\n')
+        for name, data in electron:
+            z.writestr(name, data)
     runtime_prefix = 'linux-x86_64-'
     if not runtime_id.startswith(runtime_prefix):
         raise SystemExit(f'Linux runtime id has no {runtime_prefix!r} prefix: {runtime_id!r}')
@@ -80,7 +96,6 @@ def main():
         files[key] = {'name': path.name, 'size': path.stat().st_size, 'sha256': digest(path)}
     files['runtime']['id'] = runtime_id
     if a.shell:
-        import make_shell
         files['shell'] = make_shell.attach(a.shell, 'linux', a.out)
     notes = a.notes.read_text(encoding='utf-8').replace('\r\n', '\n') if a.notes else ''
     manifest = {'format': 1, 'version': ver, 'build': f'{ver}+{build_sha}', 'notes': notes,

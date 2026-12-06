@@ -14,6 +14,8 @@ MANIFESTS = ('NX2Saria-update.json', 'NX2navi-update.json')
 LINUX_MANIFEST = 'NX2Saria-update-linux.json'
 SUMS = 'SHA256SUMS.txt'
 SHELL_ACCEPTS = 'electron/shell-accepts.txt'
+STUB_VERSION = 'stub/stub-version.txt'
+SHELL_APP_FILES = {'win32': ('electron/main.js', 'stub/NX2Saria.exe', STUB_VERSION), 'linux': ('electron/main.js',)}
 SHELL_FORMATS = {'win32': 'zip', 'linux': 'tar.gz'}
 SHELL_NAME = re.compile(r'NX2Saria-shell-(win32|linux)-x64-electron(\d+\.\d+\.\d+)-r[1-9]\d*\.(zip|tar\.gz)')
 SHELL_KEYS = ('name', 'size', 'sha256', 'id', 'electron', 'platform', 'arch', 'interface', 'format')
@@ -132,6 +134,21 @@ def shell_accepts(app_zip):
     return accepts
 
 
+def check_app_files(label, app_zip, platform):
+    try:
+        with zipfile.ZipFile(app_zip) as z:
+            names = set(z.namelist())
+            missing = [n for n in SHELL_APP_FILES[platform] if n not in names]
+            if missing:
+                raise Problem(f'{label} carries a shell, but {Path(app_zip).name} has no {", ".join(missing)}')
+            if STUB_VERSION in SHELL_APP_FILES[platform]:
+                revision = z.read(STUB_VERSION).decode('utf-8').strip()
+                if not re.fullmatch(r'[1-9]\d*', revision):
+                    raise Problem(f'{STUB_VERSION} in {Path(app_zip).name}: {revision!r} is not a stub revision')
+    except (zipfile.BadZipFile, UnicodeDecodeError) as e:
+        raise Problem(f'{Path(app_zip).name} cannot be read for the shell\'s files: {e}') from e
+
+
 def check_shell(label, folder, app_name, shell, require):
     if shell is None and require:
         raise Problem(f'{label} carries no shell, and this release must (--require-shell)')
@@ -150,6 +167,7 @@ def check_shell(label, folder, app_name, shell, require):
         raise Problem(f'{label} carries a shell, but {app_name} has no {SHELL_ACCEPTS}')
     if shell['interface'] not in accepts:
         raise Problem(f'{label}: the shell has interface {shell["interface"]}, {app_name} accepts {sorted(accepts)}')
+    check_app_files(label, folder / app_name, shell['platform'])
     return (f'{label}: shell {shell["id"]} (electron {shell["electron"]}) has interface {shell["interface"]}, '
             f'which {app_name} accepts')
 
