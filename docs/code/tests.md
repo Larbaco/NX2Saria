@@ -6962,6 +6962,16 @@ It copies the published app and runtime into its temporary installation and runs
 `PYTHONDONTWRITEBYTECODE=1`, so it never writes to the installation it borrows them from, not even bytecode caches; it compares a
 listing of both published folders (paths, sizes and modification times) before and after the run.
 
+## `launcher-electron/ui-tests/synthetic-install.cjs`
+
+What `update-e2e-synthetic.cjs` and `migration-e2e-synthetic.cjs` share: the Python 3.14 lookup (`interpreter()`
+checks `compression.zstd` and any module the caller names), the shell built from the local Electron binary with
+`shell-entry/` as its `resources/app` (`buildShell()`), the packing of a shell as tar.gz and its manifest entry
+(`archiveShell()`), an app with this checkout's `launcher`, `tools` and built `dist` (`buildApp()`, whose `start.pyw`
+only records the start unless `recordTk` is false), the start script written by `_write_wrapper()`, the loopback feed
+server, the isolated environment (`PYTHONDONTWRITEBYTECODE=1`, a `systemd-inhibit` that sleeps, no session bus, a proxy
+that refuses connections), and the helpers that wait on the logs and end the Electron window.
+
 ## `launcher-electron/ui-tests/update-e2e-synthetic.cjs`
 
 The launcher applying an update from end to end on Linux, with the real parts: the start script that
@@ -6991,3 +7001,50 @@ release's `ensure_toolchain()` is replaced, so the update job checks and downloa
 earlier build to compile); `start.pyw` only records that Tk was asked for; `systemd-inhibit` is a command that sleeps;
 the game executable is never run. `HOME`, the XDG folders and the D-Bus address point away from the user's session, and
 a proxy that refuses connections leaves only the loopback feed.
+
+## `launcher-electron/ui-tests/migration-e2e-synthetic.cjs`
+
+The move from the Tk launcher to the Electron launcher on Linux, end to end, with the real parts: the start script
+`tools/appimage_install.py` `_write_wrapper()` writes, the real Tk window (`launcher/ui/app.py`) and the real Electron
+shell of `update-e2e-synthetic.cjs`, against a loopback feed. Run it after `npm run build` as
+`xvfb-run -a node ui-tests/migration-e2e-synthetic.cjs [adopt] [broken-shell] [broken-entry] [keep]`. It needs Linux,
+`xdotool`, and a Python 3.14 (`NX2SARIA_PYTHON`, else `python3.14`) that also has `tkinter` and `numpy`, which the Tk
+window imports; the temporary root is under `TMPDIR` (about 1 GB). It takes about 90 s in all, 20 s of them the
+deadline of `broken-entry`, and is not in `test:ui`.
+
+Every scenario starts from a Tk-only installation: an app that lists the shell interface in `electron/shell-accepts.txt`,
+no `shell/` folder and no `data/launcher-ui.json`, whose feed offers the installed version again with a shell. Its
+first start is the Tk window's own update check (`auto_check`): the check finds no newer version, so
+`launcher/jobs.py` `BackgroundUpdate.poll_shell()` starts the shell-only staging, which downloads the shell and makes
+it current (`launcher/updater.py` `stage_shell_only()`, `launcher/activation.py` `adopt_shell()`) while the choice is
+still `ask`, so no trial is armed. The window is then closed with Alt+F4 sent by `xdotool`, the only input the test
+sends: the Tk window has no other way to take a key from a test, and the answers of the offer are only keys and clicks.
+The next start through the start script is `ask`: it opens Tk with `--offer-electron`, which shows "Try the new
+launcher", and the test answers it after the one-second guard of the screen.
+
+- **adopt**: Return on "Try the New Launcher" writes `launcher-ui.json` `auto` and arms a shell-only trial
+  (`from_ui=tk`), Tk starts the start script again, the script starts the shell as a trial, Electron writes the ready
+  marker, the trial is committed (`wrapper: trial <nonce> confirmed`), and `shell/health.json` has streak 1. A start
+  after that goes straight to Electron with no trial, no Tk and streak 2.
+- **broken-shell**: the shell the feed offers has a program that exits with code 3 (a tiny archive). The script logs
+  `electron start failed reason=exit:3`, marks the shell failed, reverts the journal (`app=kept python=kept
+  shell=none<-<id>:restored`) and starts Tk with `--rolled-back <the installed version>`, which Tk reads as the shell
+  having failed (`launcher choice: the new launcher did not start`).
+- **broken-entry**: the same with a good shell and an installed `electron/main.js` that throws. Electron shows an error
+  dialog and writes no marker, so the failure is `reason=timeout` at the deadline (`NX2SARIA_CONFIRM_MS`, 20000).
+- **keep**: "Keep This One" (Down, Return) writes `launcher-ui.json` `tk`, with no journal. The next start logs
+  `launcher: start ui=tk reason=setting_tk` (with `shell=none interface=none`: the start script settles `tk` before it
+  reads the shell) and opens Tk without `--offer-electron`. The feed then offers a different shell, and the test checks
+  that the window's check fetches only the manifest: `poll_shell()` stops on the choice, so nothing is staged.
+
+What the code does after a failed trial, as `broken-shell` and `broken-entry` check it: the revert removes
+`shell/current.txt` (the trial had no previous shell), puts the id in `shell/failed.txt` and leaves `launcher-ui.json`
+at `auto` and `health.json` at streak 0. App, runtime and journal are untouched. Every later start is `no_shell` and
+opens Tk without a line from the script and without the offer; the Tk window's shell-only staging refuses the failed id
+(`update: shell <id> not staged: it failed to start before`), so the shell is downloaded once and the player is not
+asked again. A release that carries a different shell id would be downloaded by the Tk window, and since the choice is
+`auto`, `adopt_shell()` arms a new trial without asking; the test does not run that case.
+
+The stand-ins are those of `update-e2e-synthetic.cjs`, except that `start.pyw` is the real one, the runtime is a script
+that starts the Python found, the settings turn the interface sounds off, and the feed manifest carries only a small
+app archive that is never downloaded. `NX2_E2E_KEEP=1` keeps the temporary root.
