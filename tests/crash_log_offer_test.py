@@ -272,7 +272,7 @@ class RequestTest(LogBase):
         sent = json.loads(sending.request.data)
         self.assertEqual(set(sent), {'kind', 'launcher_version', 'text', 'summary', 'log_tail', 'log_head'})
         self.assertEqual((sent['kind'], sent['text'], sent['launcher_version']), ('crash', '', VERSION))
-        self.assertEqual(sent['summary'], s)
+        self.assertEqual(sent['summary'], telemetry.wire_summary(s))
         self.assertEqual(len(sent['log_head'].splitlines()), sending.head_lines)
         self.assertEqual(len(sent['log_tail'].splitlines()), sending.tail_lines)
         self.assertEqual(sending.log_bytes, len((sent['log_head'] + sent['log_tail']).encode('utf-8')))

@@ -581,6 +581,13 @@ typedef struct {
 } FeatureChain;
 
 static const char *g_mesh_path = "not decided yet";
+static const char *g_mesh_path_token, *g_mesh_reason_token;
+
+int vk_mesh_path_tokens(const char **path, const char **reason) {
+    if (!g_mesh_path_token) return 0;
+    *path = g_mesh_path_token, *reason = g_mesh_reason_token;
+    return 1;
+}
 
 static void fatal_note(void) {
     char mem[512];
@@ -758,8 +765,10 @@ static int create_device(void) {
         const uint32_t dv = g_vk.props.driverVersion;
         int radv_bug = mesh_radv_task_regression(vk_caps.driver_id, dv, &radv_fixed);
         int radv_rdna2 = mesh_radv_rdna2(vk_caps.driver_id, g_vk.props.deviceName);
-        int path = mesh_path_decide(g_vk.has_mesh_shader, vk_caps.amd_sc, g_vk.props.vendorID, radv_bug, radv_rdna2, mf,
-                                    me, &why);
+        const char *reason_token = "default";
+        int path = mesh_path_decide_tok(g_vk.has_mesh_shader, vk_caps.amd_sc, g_vk.props.vendorID, radv_bug, radv_rdna2,
+                                        mf, me, &why, &reason_token);
+        g_mesh_path_token = mesh_path_name(path), g_mesh_reason_token = reason_token;
         g_vk.mesh_fallback = path == MESH_PATH_FALLBACK;
         g_vk.mesh_fallback_default = mesh_path_fallback_default(path, g_vk.has_mesh_shader, vk_caps.amd_sc,
                                                                 g_vk.props.vendorID, radv_bug, radv_rdna2, me);

@@ -1,4 +1,4 @@
-<!-- translation: lang=pt-BR source=docs/telemetry.md source-hash=f1d183a17c75ef9e9a3371178014daf43ff0af19 reviewed=no -->
+<!-- translation: lang=pt-BR source=docs/telemetry.md source-hash=c1300e907ed2fac4848860a2356b6ca938091379 reviewed=no -->
 <!-- languages -->
 [English](../telemetry.md) · **Português (Brasil)** · [Русский](../ru/telemetry.md) · [简体中文](../zh-Hans/telemetry.md)
 
@@ -56,12 +56,16 @@ O jogo o grava em `logs/session-summary.json` na pasta do jogo quando termina, p
 | `gpu.name`, `gpu.vendor`, `gpu.device`, `gpu.driver`, `gpu.vram_mb` | O modelo da placa de vídeo e os ids PCI dela, o nome e a versão do driver, a memória de vídeo | `NVIDIA GeForce RTX 3060`, `0x10de`, `0x2504`, `NVIDIA 581.57`, `12288` |
 | `display.output`, `display.render_scale`, `display.fullscreen`, `display.game_aspect`, `display.picture` | A resolução de saída, a escala de renderização, tela cheia ou janela, a opção de proporção da tela e o tamanho da imagem que o jogo desenhou | `1920x1080`, `game`, `true`, `16:10`, `2304x1440` |
 | `settings.preset`, `settings.upscaler`, `settings.taa`, `settings.dlss`, `settings.framegen`, `settings.fps_limit`, `settings.vk_present` | A predefinição de qualidade em uso (`low`, `medium`, `high`, `ultra`, ou `custom` quando você mudou uma das opções dela) e as principais opções gráficas. Um valor que não seja uma das escolhas da própria opção é enviado como `other` | `high`, `fsr`, `dlss`, `dlaa`, `off`, `60`, `fifo` |
+| `settings.replay_pipe` | Quantos grupos de desenhos as threads auxiliares podem gravar enquanto o jogo segue em frente (a opção *Trabalho adiantado*, de 0 a 4), depois dos limites do próprio jogo | `2` |
+| `mesh.path`, `mesh.reason` | Como rodam os desenhos de malha (mesh) do jogo: `native`, `fallback` (passes de compute), `emulation` ou `none`, e o motivo, de uma lista fixa: `default`, `setting` (você escolheu), `no_mesh_shaders`, `amd_rdna12`, `intel_fog`, `radv_task_regression` | `native`, `default` |
 | `session.duration_s`, `session.frames`, `session.end` | Quanto tempo o jogo rodou, quantos quadros mostrou, como terminou: `normal`, `fatal`, `device_lost` ou `crash` | `1834`, `109800`, `normal` |
 | `frametime.fps_mean`, `frametime.fps_low_1pct`, `frametime.worst_ms`, `frametime.over_25ms`, `frametime.over_100ms` | A taxa de quadros média da sessão inteira, o 1% low dela, o quadro mais lento e quantos quadros levaram mais de 25 ms e mais de 100 ms | `59.9`, `52.1`, `88.4`, `14`, `0` |
 | `startup.shader_prewarm_ms`, `startup.shaders_translated`, `startup.pipelines_built`, `startup.pipeline_build_ms` | O tempo gasto preparando shaders e pipelines no início, quando houve algum | `5400`, `120`, `900`, `3100` |
 | `patches` | Os nomes dos patches do próprio port que estavam ligados, da lista na linha `patches:` do log do jogo. O servidor guarda só os nomes que conhece. Um conjunto de patches montado a partir dos patches de código de um mod nunca entra na lista | `["fps60", "ostep", "zstd"]` |
 | `mods.count`, `mods.code` | Quantos mods estavam em uso, e quantos deles mudam o código do jogo. Nunca os nomes deles | `1`, `0` |
 | `fatal` | A linha de erro do jogo, quando a sessão terminou com uma, com as suas pastas escritas de forma abreviada como no log ([privacidade do log](../log-privacy.md) (em inglês)), também quando você desligou isso para o seu próprio log, com no máximo 300 caracteres | `null` |
+
+O jogo já grava `settings.replay_pipe` e `mesh.*` em `logs/session-summary.json`; o launcher os deixa de fora do que envia até o servidor aceitá-los, e registra uma linha `telemetry:` dizendo quantos campos deixou de fora. **See What Is Sent** mostra o que vai, não o arquivo.
 
 Os nomes são cortados em 64 caracteres (o do sistema, o do processador, o da placa de vídeo e o do driver), os caracteres de controle são descartados, e `version` é a versão lançada, sem o sufixo da compilação.
 

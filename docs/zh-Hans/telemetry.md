@@ -56,12 +56,16 @@
 | `gpu.name`、`gpu.vendor`、`gpu.device`、`gpu.driver`、`gpu.vram_mb` | 显卡的型号及其 PCI ID，驱动程序的名称和版本，显卡的显存 | `NVIDIA GeForce RTX 3060`、`0x10de`、`0x2504`、`NVIDIA 581.57`、`12288` |
 | `display.output`、`display.render_scale`、`display.fullscreen`、`display.game_aspect`、`display.picture` | 输出分辨率、渲染比例、全屏还是窗口、画面比例设置，以及游戏绘制的画面尺寸 | `1920x1080`、`game`、`true`、`16:10`、`2304x1440` |
 | `settings.preset`、`settings.upscaler`、`settings.taa`、`settings.dlss`、`settings.framegen`、`settings.fps_limit`、`settings.vk_present` | 正在使用的画质预设（`low`、`medium`、`high`、`ultra`，若你改过它的某项设置则为 `custom`）以及主要的图形选项。不属于该选项自身可选值的值会以 `other` 发送 | `high`、`fsr`、`dlss`、`dlaa`、`off`、`60`、`fifo` |
+| `settings.replay_pipe` | 在游戏继续运行的同时，辅助线程最多可提前记录多少组绘制（“辅助线程提前工作”设置，0 到 4），已计入游戏自身的限制 | `2` |
+| `mesh.path`、`mesh.reason` | 游戏的 mesh 绘制如何运行：`native`、`fallback`（计算通道）、`emulation` 或 `none`，以及原因，取自固定列表：`default`、`setting`（由你选择）、`no_mesh_shaders`、`amd_rdna12`、`intel_fog`、`radv_task_regression` | `native`、`default` |
 | `session.duration_s`、`session.frames`、`session.end` | 游戏运行了多长时间，显示了多少帧，以何种方式结束：`normal`、`fatal`、`device_lost` 或 `crash` | `1834`、`109800`、`normal` |
 | `frametime.fps_mean`、`frametime.fps_low_1pct`、`frametime.worst_ms`、`frametime.over_25ms`、`frametime.over_100ms` | 整个会话的平均帧率、其 1% low、最慢的一帧，以及有多少帧耗时超过 25 ms 和超过 100 ms | `59.9`、`52.1`、`88.4`、`14`、`0` |
 | `startup.shader_prewarm_ms`、`startup.shaders_translated`、`startup.pipelines_built`、`startup.pipeline_build_ms` | 启动时准备着色器和管线所花的时间（如果有的话） | `5400`、`120`、`900`、`3100` |
 | `patches` | 处于开启状态的移植版自带补丁的名称，取自游戏日志中 `patches:` 一行的列表。服务器只保存它认识的名称。由模组的代码补丁生成的补丁集从不列出 | `["fps60", "ostep", "zstd"]` |
 | `mods.count`、`mods.code` | 正在使用的模组数量，以及其中修改游戏代码的模组数量。绝不包含模组的名称 | `1`、`0` |
 | `fatal` | 会话因错误结束时游戏的错误行，其中你的文件夹像日志中一样以简写形式写出（[日志隐私](../log-privacy.md)（英文）），即使你为自己的日志关闭了该功能也是如此，最多 300 个字符 | `null` |
+
+游戏已经把 `settings.replay_pipe` 和 `mesh.*` 写入 `logs/session-summary.json`；在服务器接受它们之前，启动器不会发送这些字段，并会记录一行 `telemetry:` 说明略去了多少个字段。**See What Is Sent**显示的是将要发送的内容，而不是该文件。
 
 名称在 64 个字符处截断（系统、处理器、显卡和驱动程序的名称），控制字符会被丢弃，`version` 是不带构建后缀的发行版本。
 

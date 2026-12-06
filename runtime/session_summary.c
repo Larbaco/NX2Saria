@@ -14,6 +14,8 @@ __attribute__((weak)) int gfx_shader_prewarm_stats(int64_t *ms, int64_t *transla
 __attribute__((weak)) int vk_pipeline_boot_stats(int64_t *built, int64_t *ms) { (void)built, (void)ms; return 0; }
 __attribute__((weak)) int wide_picture_known(unsigned *w, unsigned *h) { (void)w, (void)h; return 0; }
 __attribute__((weak)) int rt_patches_on(const char **names, int cap) { (void)names, (void)cap; return -1; }
+__attribute__((weak)) int vk_mesh_path_tokens(const char **path, const char **reason) { (void)path, (void)reason; return 0; }
+__attribute__((weak)) int vk_replay_pipe_effective(void) { return -1; }
 __attribute__((weak)) int mods_in_use(int *count, int *code) { (void)count, (void)code; return 0; }
 
 #define FILE_NAME "session-summary.json"
@@ -108,7 +110,7 @@ static int gather(SessionSummary *ps, Gathered *g, const char *end, int whole) {
         .os_family = "linux",
 #endif
         .wine = wine, .cpu_threads = cpu_threads, .ram_mb = ram_mb, .end = end,
-        .gpu_vendor = -1, .gpu_device = -1, .vram_mb = -1, .fps_limit = -1,
+        .gpu_vendor = -1, .gpu_device = -1, .vram_mb = -1, .fps_limit = -1, .replay_pipe = -1,
         .shader_prewarm_ms = -1, .shaders_translated = -1, .pipelines_built = -1, .pipeline_build_ms = -1,
         .n_patches = -1, .mods_count = -1, .mods_code = -1,
     };
@@ -147,6 +149,8 @@ static int gather(SessionSummary *ps, Gathered *g, const char *end, int whole) {
         for (const char *p = fps; *p >= '0' && *p <= '9' && v < 100000; p++) v = v * 10 + (*p - '0');
         s.fps_limit = v;
     }
+    vk_mesh_path_tokens(&s.mesh_path, &s.mesh_reason);
+    s.replay_pipe = vk_replay_pipe_effective();
     if (!whole) {
         s.duration_s = -1, s.frames = -1;
     } else {
@@ -210,7 +214,9 @@ static void write_summary(const char *end, const char *fatal_line) {
         rt_log("telemetry: session summary not written: the file could not be written");
         return;
     }
-    rt_log("telemetry: session summary written to logs/%s (%d bytes, end %s)", FILE_NAME, n, end);
+    rt_log("telemetry: session summary written to logs/%s (%d bytes, end %s; mesh %s, reason %s; replay_pipe %lld)",
+           FILE_NAME, n, end, s.mesh_path ? s.mesh_path : "unknown", s.mesh_reason ? s.mesh_reason : "unknown",
+           (long long)s.replay_pipe);
 }
 
 void session_summary_exit(void) { write_summary("normal", NULL); }

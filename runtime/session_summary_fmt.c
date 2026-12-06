@@ -185,6 +185,12 @@ int ss_format(const SessionSummary *s, char *out, size_t cap) {
     put_int(&b, s->fps_limit, 2000);
     put(&b, ", \"vk_present\": ");
     put_token(&b, s->vk_present);
+    put(&b, ", \"replay_pipe\": ");
+    put_int(&b, s->replay_pipe, 4);
+    put(&b, "},\n  \"mesh\": {\"path\": ");
+    put_token(&b, s->mesh_path);
+    put(&b, ", \"reason\": ");
+    put_token(&b, s->mesh_reason);
     put(&b, "},\n  \"session\": {\"duration_s\": ");
     put_int(&b, s->duration_s, DAYS30);
     put(&b, ", \"frames\": ");

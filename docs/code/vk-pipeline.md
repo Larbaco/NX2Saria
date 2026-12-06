@@ -3658,7 +3658,8 @@ Header only, so that `tests/mesh_path_check.c` checks the decision without a dev
 
 1 when the driver is RADV (`MESH_DRIVER_RADV`) and the device's name holds a discrete RDNA 2 chip name RADV prints
 (`NAVI21`, `NAVI22`, `NAVI23` or `NAVI24`). 0 for RDNA 1 (`NAVI10`), RDNA 3 and newer (`NAVI31`…), APUs (`VANGOGH`,
-`REMBRANDT`, …), another driver id, or a null name. Used only as the `radv_rdna2` argument of `mesh_path_decide()`.
+`REMBRANDT`, …), another driver id, or a null name. Used only as the `radv_rdna2` argument of `mesh_path_decide_tok()`
+and `mesh_path_decide()`.
 
 ### `mesh_radv_task_in()`, `mesh_radv_task_regression()`
 
@@ -3690,6 +3691,15 @@ Whether a RADV release is one whose task shaders lose the device.
   of `VK_MAKE_VERSION`. The driver is told by its `VkDriverId` (`MESH_DRIVER_RADV` is `VK_DRIVER_ID_MESA_RADV`): another
   driver with the same number is not in the range. `mesh_radv_task_in()` takes the table as an argument so that the
   test can give it a series with a fixed release.
+
+### `mesh_path_decide_tok()`, `mesh_path_decide()` and `mesh_path_name()`
+
+`mesh_path_decide_tok()` is the decision below and also gives `*token`, the reason as one word for the session summary
+(`runtime/session_summary.h`): `setting` (mesh_fallback or mesh_emulation chosen, including `none` with
+`mesh_fallback = 0`), `no_mesh_shaders`, `amd_rdna12`, `intel_fog`, `radv_task_regression`, `radv_rdna2_hang`, or
+`default` (native, nothing in the way). Each branch of the decision sets its token beside its sentence, so they cannot
+drift apart. `mesh_path_decide()` is the same without the token. `mesh_path_name()` is the path's word: `native`,
+`fallback`, `emulation`, `none`. `runtime/vk/vk_device.c` `vk_mesh_path_tokens()` hands both to the summary.
 
 ### `mesh_path_decide()`
 
