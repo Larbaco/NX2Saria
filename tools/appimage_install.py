@@ -765,6 +765,7 @@ def _install(bundle, root):
         shutil.rmtree(stage, ignore_errors=True)
         shutil.rmtree(py_stage, ignore_errors=True)
         raise
+    trial, touched = _settle_trial(root, version)
     shutil.rmtree(backup, ignore_errors=True)
     shutil.rmtree(old_python, ignore_errors=True)
     (root / 'app' / 'previous.txt').unlink(missing_ok=True)
@@ -800,12 +801,20 @@ def _install(bundle, root):
         _replace_if_different(icon, bundled_icon.read_bytes(), 0o644)
     _write_install_manifest(root, app, py, version, _appimage_identity())
     _log(root, f'AppImage installed launcher {version} in {root}')
-    kept = [name for name in LAUNCHER_STATE if (root / name).exists()]
+    kept = [name for name in LAUNCHER_STATE if (root / name).exists() and name not in touched]
     if kept:
         _log(root, f'AppImage install left {len(kept)} Electron launcher items as they were: {", ".join(kept)}')
     if cfg:
         _log(root, 'Adopted existing AppImage settings for dump and game folder')
     return root, pyexe, entry
+
+
+def _settle_trial(root, version):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from launcher import activation
+    from launcher.paths import Layout
+    layout = Layout(root=root, app=root / 'app' / version)
+    return activation.settle_install(layout, version, lambda message: _log(root, message))
 
 
 def _write_wrapper(root):

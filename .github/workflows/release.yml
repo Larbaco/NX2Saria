@@ -136,7 +136,9 @@ jobs:
           path: ${{ runner.temp }}/dist
       - name: Check the files, write SHA256SUMS.txt
         run: |
-          python3 tools/release_files.py files --tag "$TAG" --notes "docs/releases/$TAG.md" --dir "$RUNNER_TEMP/dist"
+          flags=()
+          if [ "$(python3 tools/electron_pin.py in-release)" = true ]; then flags=(--require-setup-shell); fi
+          python3 tools/release_files.py files --tag "$TAG" --notes "docs/releases/$TAG.md" --dir "$RUNNER_TEMP/dist" "${flags[@]}"
           cat "$RUNNER_TEMP/dist/SHA256SUMS.txt"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

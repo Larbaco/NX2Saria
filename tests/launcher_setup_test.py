@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -23,6 +24,8 @@ from make_shell_test import fixture_pin, source_zip  # noqa: E402
 
 VERSION = '1.2.0'
 OTHER = 'fedcba9876543210'
+GOLDEN = ROOT / 'tests' / 'fixtures' / 'stub_journals' / 'first_shell.txt'
+ELECTRON = 'NX2Saria-Electron.exe'
 BUILT = {}
 
 
@@ -67,7 +70,14 @@ def setUpModule():
         env.update(WINEPREFIX=str(prefix), WINEDEBUG='-all', WINEDLLOVERRIDES='mscoree,mshtml=')
         subprocess.run([runner[0], 'cmd', '/c', 'exit'], env=env, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, check=True, timeout=600)
-    BUILT.update(stub=stub, runner=runner, env=env)
+    started = Path(build.name) / 'NX2Saria.exe'
+    fake = Path(build.name) / 'fake.exe'
+    flags = ['-municode', '-mwindows', '-O2', '-Wall', '-static']
+    subprocess.run([cc, *flags, str(ROOT / 'launcher' / 'native' / 'nx2saria.c'), '-o', str(started), '-lshell32',
+                    '-lole32', '-luuid'], check=True)
+    subprocess.run([cc, *flags, str(ROOT / 'tests' / 'fixtures' / 'stub_fake_ui.c'), '-o', str(fake), '-lshell32'],
+                   check=True)
+    BUILT.update(stub=stub, started=started, fake=fake, runner=runner, env=env)
 
 
 class Base(unittest.TestCase):
@@ -148,17 +158,44 @@ class FreshInstall(Base):
         written = (self.root / 'data' / 'launcher-ui.json').read_bytes()
         activation.write_ui(self.layout, 'auto')
         self.assertEqual(written, (self.root / 'data' / 'launcher-ui.json').read_bytes())
-        self.assertFalse((self.root / 'data' / 'update-trial.txt').exists())
         self.assertFalse((self.root / 'shell-seed').exists())
         self.assertEqual((self.root / 'NX2Saria.exe').read_text(), 'new stub')
         choice = activation.select_ui((), 'auto', self.id, electron_pin.INTERFACE, (electron_pin.INTERFACE,), ())
         self.assertEqual(choice.ui, 'electron')
-        first, last = self.log()
+        journal_line, first, last = self.log()
         size = sum(map(len, files.values()))
+        self.assertRegex(journal_line, r'^shell trial journal written nonce=[0-9a-f]{32}$')
         self.assertRegex(first, rf'^shell {self.id} installed: sha256 ok, {len(files)} files, {size} B in \d+ ms; '
                                 'launcher-ui.json ui=auto$')
         self.assertRegex(last, rf'^version={VERSION} over=fresh result=ok files={len(files) + 4} bytes=\d+ ms=\d+ '
                                rf'shell_seed={self.id} shell=installed$')
+
+    def test_the_first_start_of_the_shell_is_a_trial(self):
+        self.assertEqual(self.run_setup(self.setup_exe()), 0)
+        data = (self.root / 'data' / 'update-trial.txt').read_bytes()
+        journal = activation.parse_journal(data)
+        self.assertEqual(activation.format_journal(journal), data)
+        self.assertEqual((journal.state, journal.from_app, journal.to_app, journal.from_shell, journal.to_shell,
+                          journal.python, journal.from_ui, journal.stub, journal.extra),
+                         ('applied', VERSION, VERSION, '', self.id, 'same', 'tk', '', ()))
+        self.assertFalse(activation.stub_only(journal))
+        self.assertFalse(activation.core_pending(journal))
+        self.assertTrue(activation.tk_shell_trial(journal))
+        self.assertEqual(activation.read_journal(self.layout), journal)
+        golden = GOLDEN.read_bytes().replace(b'0.30.0', VERSION.encode()).replace(b'fedcba9876543210', self.id.encode())
+        self.assertEqual(data, golden.replace(b'a' * 32, journal.nonce.encode()))
+        self.assertEqual(self.log()[0], f'shell trial journal written nonce={journal.nonce}')
+        self.assertEqual(list((self.root / 'data' / 'ready').glob('*')) if (self.root / 'data' / 'ready').exists()
+                         else [], [])
+
+    def test_every_fresh_install_gets_its_own_nonce(self):
+        seen = set()
+        for number in range(2):
+            self.root = self.dir / f'installed-{number}'
+            self.layout = Layout(root=self.root, app=self.root / 'app' / VERSION)
+            self.assertEqual(self.run_setup(self.setup_exe()), 0)
+            seen.add(activation.read_journal(self.layout).nonce)
+        self.assertEqual(len(seen), 2)
 
     def test_a_damaged_shell_installs_nothing(self):
         self.assertEqual(self.run_setup(self.setup_exe(damage=True)), 2)
@@ -176,6 +213,7 @@ class FreshInstall(Base):
         self.assertEqual(self.run_setup(self.setup_exe(switch=False)), 0)
         self.assertFalse((self.root / 'shell').exists())
         self.assertFalse((self.root / 'data' / 'launcher-ui.json').exists())
+        self.assertFalse((self.root / 'data' / 'update-trial.txt').exists())
         line, = self.log()
         self.assertRegex(line, r'over=fresh result=ok files=4 .* shell_seed=none shell=none$')
 
@@ -222,6 +260,15 @@ class OverAnExistingInstall(Base):
         self.assertTrue((self.root / 'NX2Saria.exe').is_file())
         self.assertRegex(self.log()[-1], r'over=existing result=ok .* shell=kept$')
 
+    def test_a_repair_leaves_the_first_shell_trial_as_it_was(self):
+        exe = self.setup_exe()
+        self.assertEqual(self.run_setup(exe), 0)
+        before = self.snapshot('shell', 'data/launcher-ui.json', 'data/update-trial.txt')
+        self.assertIn('data/update-trial.txt', before)
+        self.assertEqual(self.run_setup(exe), 0)
+        self.assertEqual(self.snapshot('shell', 'data/launcher-ui.json', 'data/update-trial.txt'), before)
+        self.assertEqual(sum(line.startswith('shell trial journal written') for line in self.log()), 1)
+
     def test_a_newer_install_is_not_touched(self):
         self.existing('9.0.0')
         before = self.state()
@@ -230,6 +277,87 @@ class OverAnExistingInstall(Base):
         self.assertEqual((self.root / 'NX2Saria.exe').read_text(), 'old stub')
         line, = self.log()
         self.assertRegex(line, r'over=newer result=ok files=0 bytes=0 .* shell_seed=none shell=none$')
+
+
+class FirstStart(Base):
+    def setUp(self):
+        super().setUp()
+        shutil.copy2(BUILT['started'], self.folder / 'NX2Saria.exe')
+        self.put(self.folder, f'app/{VERSION}/electron/shell-accepts.txt', f'{electron_pin.INTERFACE}\n')
+        shutil.copy2(BUILT['fake'], self.folder / 'python' / 'pythonw.exe')
+        self.fake = BUILT['fake'].read_bytes()
+
+    def shell_with(self, plan):
+        source = source_zip(self.dir / 'electron-fake.zip', 'win32', add={'electron.exe': (0o777, self.fake)})
+        with mock.patch.dict(electron_pin.PINS, {'win32': fixture_pin('win32', source)}):
+            self.shell = make_shell.build(source, 'win32', self.dir / 'shell-fake')
+        self.entry = make_shell.manifest_entry(self.shell)
+        self.id = self.entry['id']
+        self.plan = plan
+
+    def install(self):
+        self.assertEqual(self.run_setup(self.setup_exe()), 0)
+        self.assertTrue((self.root / 'shell' / self.id / ELECTRON).is_file())
+        (self.root / 'shell' / self.id / 'plan.txt').write_text(self.plan, encoding='utf-8')
+
+    def start(self, *args, confirm_ms=20000):
+        env = dict(BUILT['env'], NX2SARIA_CONFIRM_MS=str(confirm_ms))
+        for name in ('NX2SARIA_READY_FILE', 'NX2SARIA_ENTRY', 'NX2SARIA_LAUNCHER_ROOT'):
+            env.pop(name, None)
+        done = subprocess.run([*BUILT['runner'], str(self.root / 'NX2Saria.exe'), *args], env=env,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
+        return done.returncode
+
+    def calls(self):
+        path = self.root / 'calls.txt'
+        rows = [line.split('\t') for line in path.read_text(encoding='utf-8').splitlines()] if path.is_file() else []
+        return [(row[0], row[4:]) for row in rows]
+
+    def stub_log(self):
+        lines = (self.root / 'data' / 'logs' / 'launcher.log').read_text(encoding='utf-8').splitlines()
+        return [line[len('00:00:00 stub: '):] for line in lines if ' stub: ' in line]
+
+    def said(self, start):
+        found = [line for line in self.stub_log() if line.startswith(start)]
+        self.assertTrue(found, f'no line starting {start!r} in {self.stub_log()}')
+        return found[0]
+
+    def test_a_shell_that_does_not_come_up_ends_on_tk_and_is_not_tried_again(self):
+        self.shell_with('exit 3\n')
+        self.install()
+        nonce = activation.read_journal(self.layout).nonce
+        started = time.monotonic()
+        self.assertEqual(self.start(), 0)
+        self.assertLess(time.monotonic() - started, 60)
+        self.assertEqual([name for name, _ in self.calls()], [ELECTRON, 'pythonw.exe'])
+        self.assertEqual(self.calls()[1][1][1:], ['--rolled-back', VERSION])
+        self.assertEqual((self.root / 'shell' / 'failed.txt').read_text(), f'{self.id}\n')
+        self.assertFalse((self.root / 'shell' / 'current.txt').exists())
+        self.assertFalse((self.root / 'data' / 'update-trial.txt').exists())
+        self.assertEqual((self.root / 'app' / 'current.txt').read_text(), f'{VERSION}\n')
+        self.assertEqual(activation.failed_shells(self.layout), (self.id,))
+        self.said(f'start ui=electron reason=selected setting=auto app={VERSION} shell={self.id} interface=1 '
+                  f'trial={nonce}')
+        self.said(f'rolled back reason=exit:3 app {VERSION}<-{VERSION}:kept shell none<-{self.id}:restored python kept '
+                  f'failed={self.id} trial={nonce}')
+        (self.root / 'calls.txt').unlink()
+        self.assertEqual(self.start(), 0)
+        self.assertEqual([name for name, _ in self.calls()], ['pythonw.exe'])
+        self.assertEqual(self.calls()[0][1][1:], [])
+        self.assertIn(f'start ui=tk reason=no_shell setting=auto app={VERSION} shell=none interface=0 trial=none '
+                      'lock=free', self.stub_log())
+
+    def test_a_shell_that_comes_up_commits_the_trial(self):
+        self.shell_with('marker\n')
+        self.install()
+        nonce = activation.read_journal(self.layout).nonce
+        self.assertEqual(self.start(), 0)
+        self.assertEqual([name for name, _ in self.calls()], [ELECTRON])
+        self.assertFalse((self.root / 'data' / 'update-trial.txt').exists())
+        self.assertEqual(activation.current_shell(self.layout), self.id)
+        self.assertFalse((self.root / 'shell' / 'failed.txt').exists())
+        self.assertRegex(self.said(f'trial {nonce} confirmed in '), r' \d+ ms$')
+        self.assertEqual(activation.read_health(self.layout), (self.id, 1))
 
 
 if __name__ == '__main__':

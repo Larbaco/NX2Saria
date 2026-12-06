@@ -47,8 +47,25 @@ def shell_entry(platform, data, interface=1):
             'format': 'zip' if platform == 'win32' else 'tar.gz'}
 
 
+def setup_exe(ver, entry=None, data=b'', deflate=False, say=None, trailer_version=None, extra=0):
+    import io
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w') as z:
+        z.writestr('NX2Saria.exe', b'stub of the launcher', zipfile.ZIP_DEFLATED)
+        if entry is not None:
+            seed = say or {key: entry[key] for key in rf.SEED_KEYS}
+            text = ''.join(f'{key}={seed[key]}\n' for key in rf.SEED_KEYS).encode('ascii')
+            z.writestr(rf.SEED_INFO, text, zipfile.ZIP_STORED)
+            z.writestr(rf.SEED_ARCHIVE, data, zipfile.ZIP_DEFLATED if deflate else zipfile.ZIP_STORED)
+    payload = buf.getvalue()
+    stub = b'MZ setup stub' * 10
+    named = (trailer_version or ver).encode()
+    return (stub + payload + rf.SETUP_MAGIC + len(stub).to_bytes(8, 'little')
+            + (len(payload) + extra).to_bytes(8, 'little') + named.ljust(24, b'\0'))
+
+
 def release(tmp, ver, notes=NOTES, runtime='NX2Saria-runtime-py3.14.9-1.zip', shell=False, accepts=None,
-            interface=1):
+            interface=1, embed=False, **setup):
     d = Path(tmp) / 'dist'
     d.mkdir()
     entries = {}
@@ -73,6 +90,11 @@ def release(tmp, ver, notes=NOTES, runtime='NX2Saria-runtime-py3.14.9-1.zip', sh
             data = f'shell {platform}'.encode()
             target['shell'] = shell_entry(platform, data, interface)
             (d / SHELL_NAMES[platform]).write_bytes(data)
+    if embed:
+        name = f'NX2Saria-Setup-{ver}.exe'
+        data = setup_exe(ver, entries['shell'], b'shell win32', **setup) if shell else setup_exe(ver)
+        (d / name).write_bytes(data)
+        entries['setup'] = {'name': name, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
     m = {'format': 1, 'version': ver, 'build': f'{ver}+abc1234', 'notes': notes, **entries, 'toolchain': 'x'}
     for name in rf.MANIFESTS:
         (d / name).write_text(json.dumps(m, indent=1), encoding='utf-8')
@@ -241,6 +263,76 @@ class Shell(unittest.TestCase):
             self.assertIn(f'{hashlib.sha256((d / name).read_bytes()).hexdigest()}  {name}', sums)
         self.assertEqual(len([line for line in out if 'which NX2Saria-app' in line]), 2)
         rf.check_files('v0.19.0', self.notes, d, require_shell=True)
+
+    def setup_refused(self, why, **setup):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = release(tmp, '0.19.0', shell=True, embed=True, **setup)
+            with self.assertRaisesRegex(rf.Problem, why):
+                rf.check_files('v0.19.0', self.notes, d, require_setup_shell=True)
+            rf.check_files('v0.19.0', self.notes, d)
+
+    def test_the_setup_embeds_the_shell_the_manifest_names(self):
+        d = release(self.tmp.name, '0.19.0', shell=True, embed=True)
+        out = rf.check_files('v0.19.0', self.notes, d, require_shell=True, require_setup_shell=True)
+        self.assertIn('NX2Saria-Setup-0.19.0.exe: embeds shell ', '\n'.join(out))
+        self.assertIn('(11 bytes, interface 1), the file NX2Saria-update.json names', '\n'.join(out))
+
+    def test_a_setup_that_embeds_nothing_is_refused_only_when_it_must_embed(self):
+        d = release(self.tmp.name, '0.19.0', shell=True, embed=True)
+        setup = d / 'NX2Saria-Setup-0.19.0.exe'
+        bare = setup_exe('0.19.0')
+        setup.write_bytes(bare)
+
+        def change(m):
+            m['setup'].update(size=len(bare), sha256=hashlib.sha256(bare).hexdigest())
+        self.edit(d, 'win32', change)
+        with self.assertRaisesRegex(rf.Problem, 'carries a shell, but NX2Saria-Setup-0.19.0.exe embeds none'):
+            rf.check_files('v0.19.0', self.notes, d, require_setup_shell=True)
+        rf.check_files('v0.19.0', self.notes, d)
+
+    def test_a_setup_that_embeds_another_shell_is_refused(self):
+        entry = shell_entry('win32', b'shell win32')
+        other = shell_entry('win32', b'another shell')
+        self.setup_refused('the embedded shell id is', say={**entry, 'id': other['id']})
+        self.setup_refused('the embedded shell sha256 is', say={**entry, 'sha256': other['sha256']})
+        self.setup_refused('the embedded shell size is', say={**entry, 'size': 12})
+        self.setup_refused('the embedded shell interface is', say={**entry, 'interface': 2})
+
+    def test_a_setup_whose_embedded_archive_differs_is_refused(self):
+        d = release(self.tmp.name, '0.19.0', shell=True, embed=True)
+        setup = d / 'NX2Saria-Setup-0.19.0.exe'
+        entry = shell_entry('win32', b'shell win32')
+        damaged = setup_exe('0.19.0', entry, b'shell Win32')
+        setup.write_bytes(damaged)
+        self.edit(d, 'win32', lambda m: m['setup'].update(size=len(damaged),
+                                                         sha256=hashlib.sha256(damaged).hexdigest()))
+        with self.assertRaisesRegex(rf.Problem, 'is not the file NX2Saria-shell-win32.* of NX2Saria-update.json'):
+            rf.check_files('v0.19.0', self.notes, d, require_setup_shell=True)
+
+    def test_a_compressed_seed_and_a_damaged_trailer_are_refused(self):
+        self.setup_refused('is compressed; the Setup reads it stored', deflate=True)
+        self.setup_refused('trailer names version', trailer_version='0.19.1')
+        self.setup_refused('trailer says the payload is', extra=1)
+
+    def test_a_file_that_is_no_setup_is_refused(self):
+        d = release(self.tmp.name, '0.19.0', shell=True)
+        with self.assertRaisesRegex(rf.Problem, 'is not a Setup'):
+            rf.check_files('v0.19.0', self.notes, d, require_setup_shell=True)
+
+    def test_a_release_without_a_shell_cannot_ask_for_one_in_the_setup(self):
+        d = release(self.tmp.name, '0.19.0')
+        with self.assertRaisesRegex(rf.Problem, 'carries no shell, and the Setup must embed one'):
+            rf.check_files('v0.19.0', self.notes, d, require_setup_shell=True)
+
+    def test_the_command_line_has_the_option(self):
+        d = release(self.tmp.name, '0.19.0', shell=True, embed=True)
+        argv = ['files', '--tag', 'v0.19.0', '--notes', str(self.notes), '--dir', str(d)]
+        self.assertEqual(rf.main([*argv, '--require-setup-shell']), 0)
+        bare = Path(self.tmp.name) / 'bare'
+        bare.mkdir()
+        d = release(str(bare), '0.19.0')
+        self.assertEqual(rf.main(['files', '--tag', 'v0.19.0', '--notes', str(self.notes), '--dir', str(d),
+                                  '--require-setup-shell']), 1)
 
     def test_release_without_shell_is_as_before(self):
         d = release(self.tmp.name, '0.19.0')

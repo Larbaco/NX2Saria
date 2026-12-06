@@ -11,6 +11,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -1108,6 +1109,60 @@ class TkConfirmsTest(Base):
 
 
 class TkConfirmsUnderBashTest(TkConfirmsTest):
+    SHELL = 'bash'
+
+
+class AfterAnInstallerRepairTest(Base):
+    def repair(self):
+        bundle = self.top / 'bundle'
+        kit, py = bundle / 'usr' / 'kit', bundle / 'usr' / 'python'
+        (kit / 'launcher').mkdir(parents=True)
+        (kit / 'launcher' / 'start.pyw').write_text('')
+        (kit / 'VERSION').write_text(f'{NEW_APP}\n')
+        (py / 'bin').mkdir(parents=True)
+        (py / 'bin' / 'python3').write_text(FAKE_PYTHON)
+        (py / 'bin' / 'python3').chmod(0o755)
+        (py / 'id').write_text('repaired')
+        (bundle / 'nx2saria.png').write_bytes(b'icon')
+        share = self.top / 'share'
+        with mock.patch.dict(os.environ, {'XDG_DATA_HOME': str(share), 'XDG_CONFIG_HOME': str(self.top / 'config')}), \
+             mock.patch.object(appimage_install.shutil, 'which', return_value=None):
+            appimage_install._install(bundle, self.root)
+
+    def test_a_cut_apply_is_not_undone_over_the_repaired_install(self):
+        self.installed(python='next')
+        self.write_journal(state='applying', python='next')
+        self.assertTrue((self.root / 'python.next').is_dir())
+        self.repair()
+        result = self.run_wrapper()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        call, = self.calls()
+        self.assertEqual((call['who'], call['id']), ('python', 'repaired'))
+        self.assertEqual(call['args'], self.tk_args(NEW_APP))
+        self.assertEqual(self.read('app/current.txt'), f'{NEW_APP}\n')
+        self.assertFalse((self.root / 'python.next').exists())
+        self.assertFalse(self.log_has('swap runtime') or self.log_has('rolled back'), self.log())
+        self.assertEqual(self.read('shell/current.txt'), f'{OLD_SHELL}\n')
+
+    def test_a_shell_that_fails_after_a_repair_goes_back_alone(self):
+        self.installed(python='python.old-7', new_mode='exit 1', ui='auto')
+        self.write_journal()
+        self.repair()
+        self.put(f'app/{NEW_APP}/electron/shell-accepts.txt', '1\n')
+        result = self.run_wrapper()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([(c['who'], c['shell']) for c in self.calls()], [('electron', NEW_SHELL), ('electron', OLD_SHELL)])
+        self.assertEqual(self.calls()[1]['args'], [str(self.root / 'app' / NEW_APP / 'electron'), '--rolled-back', NEW_APP])
+        self.assertEqual(self.read('app/current.txt'), f'{NEW_APP}\n')
+        self.assertEqual(self.read('shell/current.txt'), f'{OLD_SHELL}\n')
+        self.assertEqual(self.read('shell/failed.txt'), f'{NEW_SHELL}\n')
+        self.assertIsNone(self.read('data/update-trial.txt'))
+        self.assertEqual(self.read('python/id'), 'repaired')
+        self.assertTrue(self.log_has(rf'wrapper: rolled back reason=exit:1 app={NEW_APP}<-{NEW_APP}:kept python=kept '
+                                     rf'shell={OLD_SHELL}<-{NEW_SHELL}:restored failed={NEW_SHELL}$'), self.log())
+
+
+class AfterAnInstallerRepairUnderBashTest(AfterAnInstallerRepairTest):
     SHELL = 'bash'
 
 

@@ -4,6 +4,10 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <zlib.h>
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "stub_logic.h"
+#pragma GCC diagnostic pop
 
 #define TRAILER 48
 #define WM_DONE (WM_APP + 1)
@@ -480,6 +484,38 @@ static int enough_space(Src *payload, Src *archive)
     return 0;
 }
 
+static int shell_trial_journal(const Seed *seed)
+{
+    static char text[NX_JOURNAL_TEXT];
+    unsigned char random[16];
+    char version[NX_VALUE];
+    nx_journal j;
+    memset(&j, 0, sizeof j);
+    if (BCryptGenRandom(NULL, random, sizeof random, BCRYPT_USE_SYSTEM_PREFERRED_RNG)) {
+        setup_log("shell trial journal not written: no random bytes for its nonce");
+        return 0;
+    }
+    if (!WideCharToMultiByte(CP_UTF8, 0, S.version, -1, version, sizeof version, NULL, NULL)) version[0] = 0;
+    strcpy(j.state, "applied");
+    strcpy(j.from_app, version);
+    strcpy(j.to_app, version);
+    strcpy(j.to_shell, seed->id);
+    strcpy(j.python, "same");
+    strcpy(j.from_ui, "tk");
+    for (int i = 0; i < 16; i++) snprintf(j.nonce + 2 * i, 3, "%02x", random[i]);
+    int n = nx_journal_format(&j, text, sizeof text);
+    if (n <= 0) {
+        setup_log("shell trial journal not written: version %s is not one the journal can name", version);
+        return 0;
+    }
+    if (!write_whole(L"data\\update-trial.txt", text)) {
+        setup_log("shell trial journal not written: data/update-trial.txt could not be written");
+        return 0;
+    }
+    setup_log("shell trial journal written nonce=%s", j.nonce);
+    return 1;
+}
+
 static int install_shell(Src *archive, const Seed *seed)
 {
     wchar_t id[17], relative[64], part[PATHN], final[PATHN];
@@ -515,9 +551,10 @@ static int install_shell(Src *archive, const Seed *seed)
         fail_msg(NOT_WRITTEN, final);
         return 0;
     }
-    if (!write_whole(L"shell\\current.txt", pointer) ||
+    if (!write_whole(L"shell\\current.txt", pointer) || !shell_trial_journal(seed) ||
         !write_whole(L"data\\launcher-ui.json", "{\n \"ui\": \"auto\"\n}\n")) {
-        setup_log("shell %s unpacked but shell/current.txt or launcher-ui.json could not be written", seed->id);
+        setup_log("shell %s unpacked but shell/current.txt, its trial journal or launcher-ui.json could not be "
+                  "written", seed->id);
         fail_msg(NOT_WRITTEN, final);
         return 0;
     }

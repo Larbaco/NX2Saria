@@ -1,5 +1,6 @@
 import argparse
 import hashlib
+import io
 import json
 import re
 import sys
@@ -19,6 +20,10 @@ SHELL_APP_FILES = {'win32': ('electron/main.js', 'stub/NX2Saria.exe', STUB_VERSI
 SHELL_FORMATS = {'win32': 'zip', 'linux': 'tar.gz'}
 SHELL_NAME = re.compile(r'NX2Saria-shell-(win32|linux)-x64-electron(\d+\.\d+\.\d+)-r[1-9]\d*\.(zip|tar\.gz)')
 SHELL_KEYS = ('name', 'size', 'sha256', 'id', 'electron', 'platform', 'arch', 'interface', 'format')
+SETUP_MAGIC = b'NX2NSET1'
+SETUP_TRAILER = 48
+SEED_INFO, SEED_ARCHIVE = 'shell-seed/shell.txt', 'shell-seed/shell.zip'
+SEED_KEYS = ('id', 'sha256', 'size', 'interface')
 DEFAULT_REPO = 'Larbaco/NX2Saria'
 
 
@@ -172,7 +177,87 @@ def check_shell(label, folder, app_name, shell, require):
             f'which {app_name} accepts')
 
 
-def check_files(tag, notes, folder, require_shell=False):
+class Window(io.RawIOBase):
+    def __init__(self, path, start, size):
+        self.file = open(path, 'rb')
+        self.start, self.size, self.at = start, size, 0
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.at
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        base = {io.SEEK_SET: 0, io.SEEK_CUR: self.at, io.SEEK_END: self.size}[whence]
+        self.at = max(0, min(self.size, base + offset))
+        return self.at
+
+    def readinto(self, buffer):
+        want = min(len(buffer), self.size - self.at)
+        if want <= 0:
+            return 0
+        self.file.seek(self.start + self.at)
+        got = self.file.readinto(memoryview(buffer)[:want])
+        self.at += got
+        return got
+
+    def close(self):
+        self.file.close()
+        super().close()
+
+
+def check_setup_shell(label, setup, ver, shell):
+    setup = Path(setup)
+    size = setup.stat().st_size
+    with open(setup, 'rb') as f:
+        if size > SETUP_TRAILER:
+            f.seek(size - SETUP_TRAILER)
+        trailer = f.read(SETUP_TRAILER)
+    if len(trailer) != SETUP_TRAILER or trailer[:8] != SETUP_MAGIC:
+        raise Problem(f'{setup.name} is not a Setup: it ends without the NX2NSET1 trailer')
+    start, length = int.from_bytes(trailer[8:16], 'little'), int.from_bytes(trailer[16:24], 'little')
+    if start + length + SETUP_TRAILER != size:
+        raise Problem(f'{setup.name}: its trailer says the payload is {length} bytes at {start}, '
+                      f'which is not the end of its {size} bytes')
+    says = trailer[24:].rstrip(b'\0').decode('utf-8', 'replace')
+    if says != ver:
+        raise Problem(f'{setup.name}: its trailer names version {says!r}, the tag {ver}')
+    try:
+        with io.BufferedReader(Window(setup, start, length)) as window, zipfile.ZipFile(window) as z:
+            found = {name: z.getinfo(name) for name in (SEED_INFO, SEED_ARCHIVE) if name in z.namelist()}
+            if len(found) != 2:
+                raise Problem(f'{label} carries a shell, but {setup.name} embeds none '
+                              f'(no {SEED_INFO} and {SEED_ARCHIVE} in its payload)')
+            for name, info in found.items():
+                if info.compress_type != zipfile.ZIP_STORED:
+                    raise Problem(f'{setup.name}: {name} is compressed; the Setup reads it stored')
+            lines = z.read(SEED_INFO).decode('ascii').splitlines()
+            seed = dict(line.split('=', 1) for line in lines if '=' in line)
+            if len(lines) != len(SEED_KEYS) or set(seed) != set(SEED_KEYS):
+                raise Problem(f'{setup.name}: {SEED_INFO} does not say {", ".join(SEED_KEYS)}, one per line')
+            for key in SEED_KEYS:
+                if seed[key] != str(shell[key]):
+                    raise Problem(f'{setup.name}: the embedded shell {key} is {seed[key]!r}, '
+                                  f'{label} says {str(shell[key])!r}')
+            archive = found[SEED_ARCHIVE]
+            digest = hashlib.sha256()
+            with z.open(archive) as src:
+                for block in iter(lambda: src.read(1 << 20), b''):
+                    digest.update(block)
+    except (zipfile.BadZipFile, UnicodeDecodeError, OSError, ValueError) as e:
+        raise Problem(f'{setup.name}: its payload cannot be read for the embedded shell: {e}') from e
+    if archive.file_size != shell['size'] or digest.hexdigest() != shell['sha256']:
+        raise Problem(f'{setup.name}: the shell it embeds is not the file {shell["name"]} of {label} '
+                      '(its size or sha256 differ)')
+    return (f'{setup.name}: embeds shell {shell["id"]} ({shell["size"]} bytes, interface {shell["interface"]}), '
+            f'the file {label} names')
+
+
+def check_files(tag, notes, folder, require_shell=False, require_setup_shell=False):
     ver, _ = version_of(tag)
     folder = Path(folder)
     for name in MANIFESTS:
@@ -272,6 +357,10 @@ def check_files(tag, notes, folder, require_shell=False):
     if (shell is None) != (linux_shell is None):
         raise Problem(f'{MANIFESTS[0]} and {LINUX_MANIFEST} must both carry a shell or neither')
     out.append(check_shell(MANIFESTS[0], folder, expect_app, shell, require_shell))
+    if require_setup_shell:
+        if shell is None:
+            raise Problem(f'{MANIFESTS[0]} carries no shell, and the Setup must embed one (--require-setup-shell)')
+        out.append(check_setup_shell(MANIFESTS[0], folder / f'NX2Saria-Setup-{ver}.exe', ver, shell))
     out.append(check_shell(LINUX_MANIFEST, folder, expected_linux_app, linux_shell, require_shell))
     lines = [f'{sha256(folder / n)}  {n}\n' for n in names]
     (folder / SUMS).write_text(''.join(lines), encoding='utf-8', newline='\n')
@@ -300,6 +389,7 @@ def main(argv=None):
     t.add_argument('--root', default='.')
     f = sub.add_parser('files')
     f.add_argument('--require-shell', action='store_true')
+    f.add_argument('--require-setup-shell', action='store_true')
     f.add_argument('--tag', required=True)
     f.add_argument('--notes', required=True)
     f.add_argument('--dir', required=True)
@@ -316,7 +406,7 @@ def main(argv=None):
         if a.cmd == 'tag':
             out = check_tag(a.tag, a.root)
         elif a.cmd == 'files':
-            out = check_files(a.tag, a.notes, a.dir, a.require_shell)
+            out = check_files(a.tag, a.notes, a.dir, a.require_shell, a.require_setup_shell)
         elif a.cmd == 'promote':
             out = check_promote(a.tag, a.stable)
         else:

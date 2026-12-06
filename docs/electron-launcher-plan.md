@@ -1302,10 +1302,15 @@ Slices 1 to 4 come first, one at a time for review; 5 onwards later.
     Status, behind the same switch as the shell (`tools/electron_pin.py` `IN_RELEASE`, off). Packaging: the shell's
     `resources/app` is `shell-entry/`; beside a shell the app ZIPs carry `electron/` with `shell-accepts.txt` and, on
     Windows, `stub/` for the bridge; the release check requires them and the release workflows compile the interface
-    (`docs/code/tools.md`, `tools/make_shell.py`). Installers: the Setup carries the shell and unpacks it into a fresh
-    install with `ui: auto` (`launcher/native/setup.c`, `tools/make_launcher.py` `build_payload()`); over an existing
-    install it and the AppImage installer leave `shell/`, `launcher-ui.json`, the journal and `ready/` alone; Uninstall
-    removes them. Stub bridge: `launcher/stub_bridge.py`, with the `stub=old` journal key in `launcher/activation.py`,
+    (`docs/code/tools.md`, `tools/make_shell.py`); with the switch on, `release_files.py files --require-setup-shell`
+    (passed by `release.yml` then) reads the Setup's trailer and payload to check that it embeds the manifest's shell.
+    Installers: the Setup carries the shell and unpacks it into a fresh install with `ui: auto` and a first-shell trial
+    journal, so that the first Electron start is a trial and a shell that cannot start goes to `failed.txt` once
+    (`launcher/native/setup.c` `shell_trial_journal()`, `tools/make_launcher.py` `build_payload()`); over an existing
+    install the Setup leaves `shell/`, `launcher-ui.json`, the journal and `ready/` alone, and the AppImage installer
+    leaves `shell/`, `launcher-ui.json` and `ready/` alone and, when it replaces the app and the runtime, drops a
+    `python.next` and the journal of what it replaced, keeping a shell on trial as a trial of the shell alone
+    (`launcher/activation.py` `settle_install()`); Uninstall removes them. Stub bridge: `launcher/stub_bridge.py`, with the `stub=old` journal key in `launcher/activation.py`,
     the stub (revision 4) and the start script, tested with stand-in programs (`tests/launcher_stub_bridge_test.py`) and
     with the compiled stub (`tests/launcher_stub_test.py`). The offer and the choice: the Tk window offers the new
     launcher once (`launcher/ui/app.py` `App.offer_new_launcher()`), both windows' Settings change it

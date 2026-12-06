@@ -430,6 +430,48 @@ def settle_trial(layout, version, log=None):
     return None
 
 
+def settle_install(layout, version, log=None):
+    waiting = layout.root / 'python.next'
+    waiting_removed = waiting.exists()
+    if waiting_removed:
+        shutil.rmtree(waiting)
+        _sync_folder(layout.root)
+    touched = ()
+    try:
+        journal = read_journal(layout)
+    except (OSError, JournalError) as e:
+        trial, nonce, why = 'unreadable', '', f' ({type(e).__name__})'
+    else:
+        trial, nonce, why = 'none', '', ''
+        if journal is not None:
+            nonce = journal.nonce
+            pending = journal.from_shell != journal.to_shell
+            if journal.state == 'applying':
+                if pending:
+                    _revert_shell(layout, journal)
+                    touched = ('shell',)
+                _remove(trial_file(layout))
+                trial, touched = 'dropped', (*touched, 'data/update-trial.txt')
+            elif pending and journal.to_shell == current_shell(layout):
+                kept = dataclasses.replace(journal, from_app=version, to_app=version, python='same', stub='')
+                trial = 'left'
+                if kept != journal:
+                    write_atomic(trial_file(layout), format_journal(kept))
+                    trial, touched = 'narrowed', ('data/update-trial.txt',)
+            else:
+                _remove(trial_file(layout))
+                trial, touched = 'dropped', ('data/update-trial.txt',)
+    if trial == 'none' and not waiting_removed:
+        return trial, touched
+    said = {'none': 'no trial', 'unreadable': f'update-trial.txt cannot be used{why}, left for the start script',
+            'left': f'trial {nonce} stays, for the shell alone',
+            'narrowed': f'trial {nonce} narrowed to the shell alone',
+            'dropped': f'trial {nonce} dropped'}[trial]
+    _say(log, f'install of app {version} replaced app and runtime: python.next '
+              f'{"removed" if waiting_removed else "not there"}, {said}')
+    return trial, touched
+
+
 def apply_blocked(layout, version=''):
     if not trial_file(layout).exists() or pending_stub_trial(layout) is not None:
         return False

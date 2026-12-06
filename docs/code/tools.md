@@ -93,10 +93,21 @@ Installs or repairs the Python launcher from the AppImage, then starts the insta
   AppImage's, that one stays.
 - The old AppImage's `out` (its `appimage.json`) is the user's existing game folder. It is adopted in place as the
   launcher's `game_dir`, and its `nup` or `dump` as the launcher's `dump`.
-- An install, a repair included, never writes or deletes anything of `LAUNCHER_STATE`: `shell/`,
-  `data/launcher-ui.json`, `data/update-trial.txt` and `data/ready/`. The AppImage carries no shell; the first start of
-  the old window downloads it. When some of them are there, one line in `launcher.log` names them:
+- An install, a repair included, never touches `shell/`, `data/launcher-ui.json` and `data/ready/`, and changes
+  `data/update-trial.txt` only as the next paragraph says. The AppImage carries no shell; the first start of the old
+  window downloads it. When some of them are there, one line in `launcher.log` names what is left as it was:
   `AppImage install left <n> Electron launcher items as they were: ...`.
+- The trial and `python.next` of an install that replaces the app and the runtime (`_settle_trial()`, which calls
+  `launcher/activation.py` `settle_install()` once the new `current.txt` is in place, under the launcher lock): an
+  install is an explicit act that wins over what an earlier update had in flight. A `python.next` is always removed:
+  the runtime it holds is not the one just installed, and the start script would swap it over that one. A journal that
+  would put back the old app and runtime is removed (a cut apply also puts the shell pointers back); one whose shell is
+  on trial becomes the journal of that shell alone, with the installed version on both sides, so a shell that then
+  fails reverts only itself. An invalid journal stays for the start script to set aside. An AppImage that does not
+  replace anything touches none of this: the one that finds itself already installed, and an older one that keeps a
+  newer installation, leave the journal and a `python.next` for the start script, which resolves them as before. The
+  files of `app/<v>/electron/` are not part of the AppImage's kit, so an install over a version that an update had
+  given them leaves that version without them until the next update, and its shell then starts in the old window.
 
 ### `WRAPPER`, `_write_wrapper()`
 
@@ -5688,7 +5699,7 @@ anything is installed. Each command prints what it found, one line per finding, 
 - `python tools/release_files.py tag --tag v0.19.0-rc.1 [--root .]`: the tag names `VERSION`'s version (`vX.Y.Z` or
   `vX.Y.Z-rc.N`), `docs/releases/<tag>.md` exists, and the notes of a version without a suffix have no pre-release
   line: the manifest carries those notes for good, and the version is stable once promoted.
-- `python tools/release_files.py files --tag T --notes docs/releases/T.md --dir dist [--require-shell]`: `dist` holds
+- `python tools/release_files.py files --tag T --notes docs/releases/T.md --dir dist [--require-shell] [--require-setup-shell]`: `dist` holds
   exactly nine payload and manifest files, or eleven when the manifests carry a shell (below); it then writes
   `SHA256SUMS.txt`, for ten published files, or twelve. The Windows manifests remain identical; each platform manifest
   names its own files, version, notes, real sizes and SHA-256.
@@ -5708,6 +5719,14 @@ anything is installed. Each command prints what it found, one line per finding, 
   the first one that carries the Electron code), and the file counts stay nine and ten until the workflows build shells:
   `tools/electron_pin.py` `IN_RELEASE` switches the build workflows to make them and `.github/workflows/release.yml` to
   expect twelve published files.
+- `--require-setup-shell` (`check_setup_shell()`): the Windows Setup must embed the shell the Windows manifest names, which
+  is the case of a build with `tools/electron_pin.py` `IN_RELEASE` on; `.github/workflows/release.yml` passes it exactly
+  then. It is checked from the file alone, without running the Setup: the trailer (`NX2NSET1`, the payload's offset and
+  size, which must end where the trailer begins, and the version, which must be the tag's), then the payload's
+  `shell-seed/shell.txt` and `shell-seed/shell.zip` (both stored, as `launcher/native/setup.c` reads them, and the
+  four lines of the first equal to the manifest's `id`, `sha256`, `size` and `interface`), and the SHA-256 of the
+  archive inside it against the manifest's. A manifest without a shell with this option is refused. Without the option
+  the Setup is not opened.
 - `python tools/release_files.py body --tag T --notes docs/releases/T.md --state prerelease|stable [--repo o/n]`: the
   text of the GitHub release page: the notes, a pre-release line on top while it is one (unless the notes of a release
   candidate have their own), and the line that tells players how to verify their download. It is page text only; no

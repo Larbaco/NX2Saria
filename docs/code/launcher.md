@@ -210,6 +210,30 @@ update does that. `stale()` is the rule: the journal is `applied` and its `to_ap
   has confirmed does hold it (`core_pending()`): the Tk window's update writes no journal, so the new app would run
   under a trial that can restore only the stub. The next start confirms it, and the update goes in then.
 
+### `settle_install()`
+
+What an installer that has just put an app and a runtime in place does with the update trial, called by the AppImage
+installer (`tools/appimage_install.py` `_install()`) with the launcher lock held. The installer is a decision of the
+player's: the app and the runtime in place are the ones it wrote, so a journal that would put back the app and the
+runtime it replaced, or a `python.next` that would be swapped over the runtime it just wrote, must not survive it.
+
+- `python.next` is removed first, whatever the journal says: the journal is changed only after, so a cut leaves a
+  journal that still names the runtime and not a `python.next` that no journal names.
+- No journal, or one that cannot be read or is invalid: nothing changes (`'none'`, `'unreadable'`); the start script
+  sets an invalid journal aside itself.
+- `applying` (an apply that was cut, or a revert that was): the shell pointers go back to `from_shell`, as `revert()`
+  does for them, and the journal is removed (`'dropped'`). Nothing is marked failed: the shell never ran.
+- `applied` whose shell is on trial (`from_shell` differs from `to_shell` and `to_shell` is the current shell): the
+  journal becomes the one of a shell alone, as `settle_trial()` keeps it: `from_app` and `to_app` the installed
+  version, `python` `same`, no `stub` (`'narrowed'`, or `'left'` when it already was). The first failing start then
+  reverts only the shell and keeps the app and the runtime just installed.
+- Any other `applied` journal (an app or a runtime on trial, or a shell that is no longer the current one) is removed
+  (`'dropped'`).
+
+It returns the outcome and the names under `LAUNCHER_STATE` that it changed, so that the installer's own line, which
+lists what it left as it was, does not name them. Old runtime folders (`python.old-<n>`) stay: the Tk window removes
+them at its next start, now that no journal keeps them (`runtimes_to_keep()`).
+
 ### `usable_shell()`, `arm_shell_trial()`, `drop_shell_trial()`, `choose_ui()`
 
 `usable_shell()` is the shell an Electron start would take for an app: a valid `shell/current.txt` whose interface the
@@ -248,7 +272,9 @@ it is incomplete, a shell marked failed, the streak, an invalid `health.json`, `
 trial <nonce>`, `update-trial.txt removed`, `old stubs removed=<n> kept=<n>`, and
 `trial <nonce> app confirmed by Tk, shell pending app=<a>-><b> python=<step> shell=<a>-><b>` (or `confirmed by Tk,
 nothing pending`, or `not confirmed by Tk: <why>`) for `confirm_core()`, what became of a stale journal, a shell made
-current, and each shell trial armed, not armed or dropped.
+current, each shell trial armed, not armed or dropped, and the one line `settle_install()` writes when an
+AppImage install replaced something (`install of app <v> replaced app and runtime: python.next <removed|not there>,
+<no trial|trial <nonce> <dropped|stays, for the shell alone|narrowed to the shell alone>>`).
 
 ## `launcher/build.py`
 
@@ -2003,12 +2029,17 @@ The setup appends to `data/logs/launcher.log` (prefix `setup:`, [logging.md](../
 
 The shell goes only into a fresh install (`fresh_install()`). Over an existing one, `shell/`, `data/launcher-ui.json`,
 `data/update-trial.txt` and `data/ready/` stay as they are: they hold what the player chose and what an update was in
-the middle of, and a launcher without a shell downloads its own.
+the middle of, and a launcher without a shell downloads its own. A repair run (the same setup again) also finds the
+first-shell journal there and leaves it.
 
 A fresh install gets `data/launcher-ui.json` with `ui: auto`, byte for byte what `launcher/activation.py` `write_ui()`
 writes, instead of the default `ask`: the question "Try the new launcher" is for a player who has been using the old
-window, and someone installing for the first time has no launcher to keep. No trial journal is written, so a shell that
-does not come up opens the old window for that start and is tried again at the next.
+window, and someone installing for the first time has no launcher to keep. It also gets a trial journal for the shell
+(`shell_trial_journal()`), so that the first Electron start is a trial like any other shell's: confirmed, the stub
+deletes the journal; failed, the stub puts the shell in `shell/failed.txt`, removes `shell/current.txt` and opens the
+old window (`--rolled-back <version>`, which the old window reads as "the new launcher did not start"), and later
+starts go to the old window with no wait. Without the journal a shell that cannot start would be tried again at every
+launch, each waiting up to 45 s before the old window opens.
 
 ### `make_dirs()`
 
@@ -2030,11 +2061,26 @@ Before a fresh install with a shell writes anything: the unpacked size of the la
 what the account has free on that drive. `NX2SARIA_SETUP_FREE_BYTES` can only lower the free figure (for tests). A
 setup without a shell, and a setup over an existing install, are not checked.
 
+### `shell_trial_journal()`
+
+Writes `data/update-trial.txt` with the journal of a first shell, the shape `launcher/activation.py` `arm_shell_trial()`
+writes and `tk_shell_trial()` recognises: `state=applied`, `from_app` and `to_app` the version of the setup,
+`from_shell` empty, `to_shell` the shell's id, `python=same`, `from_ui=tk`, no `stub`, and a new nonce (16 bytes from
+`BCryptGenRandom`, as 32 lower-case hex digits). The text comes from `nx_journal_format()` of `stub_logic.h`, the writer
+the stub itself uses, so it is byte for byte what `activation.format_journal()` writes; `tests/launcher_setup_test.py`
+compares it to `tests/fixtures/stub_journals/first_shell.txt` and parses it with `activation.parse_journal()`.
+`tests/launcher_stub_logic_test.py` holds `nx_journal_format()` itself to the same files. A version the journal's grammar
+cannot name is not written (`shell trial journal not written: ...`) and fails the install, as a file that cannot be
+written does. The `#pragma` around the include only keeps the compiler quiet about the functions of `stub_logic.h` that
+the setup does not use.
+
 ### `install_shell()`
 
 The order: the archive's size and SHA-256 against the entry, unpack to `shell/<id>.part` (one left by a cut run goes
-first), rename to `shell/<id>`, then `shell/current.txt` and `data/launcher-ui.json`, each written through a temporary
-file. It runs before the launcher's own files are unpacked, so a damaged or unwritable shell leaves no half install,
+first), rename to `shell/<id>`, then `shell/current.txt`, the trial journal and last `data/launcher-ui.json`, each
+written through a temporary file. `launcher-ui.json` is last on purpose: a run cut before it leaves the default `ask`
+(the old window offers the new launcher, and choosing it arms a trial, or finds this one pending), never an `auto` with
+no journal. It runs before the launcher's own files are unpacked, so a damaged or unwritable shell leaves no half install,
 and a run cut later finds a complete shell, which the next run keeps. The rename is retried for 5 s, as a virus scanner
 may still hold the new files.
 

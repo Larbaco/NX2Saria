@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 import electron_pin  # noqa: E402
 import make_launcher  # noqa: E402
 import make_shell  # noqa: E402
+import release_files  # noqa: E402
 from make_shell_test import fixture_pin, source_zip  # noqa: E402
 
 
@@ -65,6 +66,19 @@ class Payload(unittest.TestCase):
                              f'interface={electron_pin.INTERFACE}\n')
         self.assertIn(f'Electron shell {digest[:16]} embedded, {len(data)} bytes', said)
         self.assertEqual(self.payload('again.zip', self.shell, True)[0].read_bytes(), dest.read_bytes())
+
+    def test_the_release_check_reads_the_setup_the_way_it_is_made(self):
+        entry = make_shell.manifest_entry(self.shell)
+        for switch, embeds in ((True, True), (False, False)):
+            with self.subTest(switch=switch):
+                payload, _ = self.payload(f'check-{switch}.zip', self.shell, switch)
+                setup = make_launcher.make_setup(self.shell, payload, self.dir / f'Setup-{switch}.exe', '1.0.0')
+                if embeds:
+                    line = release_files.check_setup_shell('manifest', setup, '1.0.0', entry)
+                    self.assertIn(f'embeds shell {entry["id"]} ({entry["size"]} bytes', line)
+                else:
+                    with self.assertRaisesRegex(release_files.Problem, 'embeds none'):
+                        release_files.check_setup_shell('manifest', setup, '1.0.0', entry)
 
     def test_no_release_folder_name_collides_with_the_seed(self):
         self.assertFalse((self.folder / make_launcher.SEED_FOLDER).exists())

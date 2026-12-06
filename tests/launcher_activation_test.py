@@ -694,6 +694,72 @@ class StaleTrialTest(Base):
         self.assertIn('cannot be used', activation.update_wait(self.layout, NEW_APP))
 
 
+class SettleInstallTest(Base):
+    def settle(self, **change):
+        self.installed(python=change.get('python', 'python.old-7'))
+        self.put('python.next/id', 'waiting')
+        activation.write_journal(self.layout, journal(**change))
+        return activation.settle_install(self.layout, NEW_APP, self.log)
+
+    def test_the_trial_of_the_app_and_the_runtime_goes_with_a_python_next(self):
+        self.assertEqual(self.settle(to_shell=OLD_SHELL), ('dropped', ('data/update-trial.txt',)))
+        self.assertFalse((self.root / 'python.next').exists())
+        self.assertIsNone(self.read('data/update-trial.txt'))
+        self.assertEqual(self.read('python/id'), 'new')
+        self.assertEqual(self.lines, [f'activation: install of app {NEW_APP} replaced app and runtime: python.next '
+                                      f'removed, trial {NONCE} dropped'])
+
+    def test_a_cut_apply_puts_the_shell_back_and_marks_nothing_failed(self):
+        self.assertEqual(self.settle(state='applying', python='next'),
+                         ('dropped', ('shell', 'data/update-trial.txt')))
+        self.assertEqual((self.read('shell/current.txt'), self.read('shell/previous.txt')), (f'{OLD_SHELL}\n', None))
+        self.assertIsNone(self.read('shell/failed.txt'))
+        self.assertIsNone(self.read('data/update-trial.txt'))
+        self.assertFalse((self.root / 'python.next').exists())
+
+    def test_a_cut_apply_that_moved_no_shell_changes_no_pointer(self):
+        self.settle(state='applying', to_shell=OLD_SHELL)
+        self.assertEqual((self.read('shell/current.txt'), self.read('shell/previous.txt')),
+                         (f'{NEW_SHELL}\n', f'{OLD_SHELL}\n'))
+        self.assertIsNone(self.read('data/update-trial.txt'))
+
+    def test_a_shell_on_trial_stays_as_a_trial_of_the_shell_alone(self):
+        for change in ({}, {'from_shell': ''}, {'stub': 'old', 'python': 'python.old'}):
+            with self.subTest(change=change):
+                self.assertEqual(self.settle(**change), ('narrowed', ('data/update-trial.txt',)))
+                kept = activation.read_journal(self.layout)
+                self.assertEqual((kept.state, kept.from_app, kept.to_app, kept.python, kept.stub, kept.nonce,
+                                  kept.from_ui, kept.to_shell), ('applied', NEW_APP, NEW_APP, 'same', '', NONCE,
+                                                                 'electron', NEW_SHELL))
+                self.assertEqual(kept.from_shell, change.get('from_shell', OLD_SHELL))
+                self.assertEqual(self.read('shell/current.txt'), f'{NEW_SHELL}\n')
+                self.assertIn(f'trial {NONCE} narrowed to the shell alone', self.lines[-1])
+                self.assertEqual(activation.settle_install(self.layout, NEW_APP), ('left', ()))
+                self.assertEqual(activation.read_journal(self.layout), kept)
+
+    def test_a_shell_that_is_no_longer_current_leaves_nothing_to_try(self):
+        self.assertEqual(self.settle(to_shell='1111111111111111'), ('dropped', ('data/update-trial.txt',)))
+        self.assertEqual(self.read('shell/current.txt'), f'{NEW_SHELL}\n')
+
+    def test_a_journal_that_cannot_be_read_stays_and_python_next_still_goes(self):
+        self.installed()
+        self.put('python.next/id', 'waiting')
+        self.put('data/update-trial.txt', 'state=applied\n')
+        self.assertEqual(activation.settle_install(self.layout, NEW_APP, self.log), ('unreadable', ()))
+        self.assertEqual(self.read('data/update-trial.txt'), 'state=applied\n')
+        self.assertFalse((self.root / 'python.next').exists())
+        self.assertIn('update-trial.txt cannot be used (JournalError), left for the start script', self.lines[-1])
+
+    def test_with_nothing_there_it_says_nothing(self):
+        self.installed()
+        self.assertEqual(activation.settle_install(self.layout, NEW_APP, self.log), ('none', ()))
+        self.assertEqual(self.lines, [])
+        self.put('python.next/id', 'waiting')
+        self.assertEqual(activation.settle_install(self.layout, NEW_APP, self.log), ('none', ()))
+        self.assertEqual(self.lines, [f'activation: install of app {NEW_APP} replaced app and runtime: python.next '
+                                      'removed, no trial'])
+
+
 class StaleStubTrialTest(Base):
     def test_a_stale_journal_keeps_the_stub_on_trial_and_a_new_trial_takes_it_over(self):
         self.installed()

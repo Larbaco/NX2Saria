@@ -17,6 +17,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from launcher.platform import linux  # noqa: E402
 from launcher import winsys  # noqa: E402
+from launcher import activation  # noqa: E402
 from launcher import build  # noqa: E402
 from launcher import feed  # noqa: E402
 from launcher import jobs  # noqa: E402
@@ -252,6 +253,113 @@ class LinuxPlatformTest(unittest.TestCase):
                 said = ('AppImage install left 4 Electron launcher items as they were: shell, data/launcher-ui.json, '
                         'data/update-trial.txt, data/ready')
                 self.assertEqual(said in log, installed != '0.20.0', log)
+
+    def _pending_state(self, root, **change):
+        shell_a, shell_b, nonce = '0123456789abcdef', 'fedcba9876543210', 'a' * 32
+        for shell_id in (shell_a, shell_b):
+            (root / 'shell' / shell_id).mkdir(parents=True, exist_ok=True)
+            (root / 'shell' / shell_id / 'interface.txt').write_text('1\n')
+        (root / 'shell' / 'current.txt').write_text(shell_b + '\n')
+        (root / 'shell' / 'previous.txt').write_text(shell_a + '\n')
+        (root / 'python.next' / 'bin').mkdir(parents=True)
+        (root / 'python.next' / 'bin' / 'python3').write_text('waiting runtime')
+        (root / 'python.old-7').mkdir()
+        values = {'state': 'applied', 'from_app': '0.18.0', 'to_app': '0.19.0', 'from_shell': shell_a,
+                  'to_shell': shell_b, 'python': 'python.old-7', 'nonce': nonce, 'from_ui': 'electron', **change}
+        layout = Layout(root=root, app=root / 'app' / '0.19.0')
+        activation.write_atomic(activation.trial_file(layout), activation.format_journal(activation.Journal(**values)))
+        return layout, nonce, shell_a, shell_b
+
+    def _install_over(self, base, root):
+        import sys as py_sys
+        py_sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+        import appimage_install
+        bundle = self._installer_bundle(base)
+        with mock.patch.dict(os.environ, {'XDG_DATA_HOME': str(base / 'share'), 'XDG_CONFIG_HOME': str(base / 'config')}), \
+             mock.patch.object(appimage_install.shutil, 'which', return_value=None):
+            appimage_install._install(bundle, root)
+        return (root / 'data' / 'logs' / 'launcher.log').read_text()
+
+    def test_an_appimage_install_leaves_no_python_next_and_settles_the_trial_it_replaced(self):
+        for case, change, want in (
+                ('app and runtime on trial', {'to_shell': '0123456789abcdef'}, 'dropped'),
+                ('a cut apply', {'state': 'applying', 'python': 'next'}, 'dropped'),
+                ('the shell on trial with the app', {}, 'narrowed'),
+                ('a first shell on trial with the app', {'from_shell': ''}, 'narrowed'),
+                ('the shell alone on trial', {'from_app': '0.19.0', 'python': 'same'}, 'left'),
+                ('a shell that is no longer the current one', {'to_shell': '1111111111111111'}, 'dropped')):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                root = base / 'share' / 'nx2saria'
+                layout, nonce, shell_a, shell_b = self._pending_state(root, **change)
+                before = activation.trial_file(layout).read_bytes()
+                log = self._install_over(base, root)
+                self.assertFalse((root / 'python.next').exists())
+                self.assertEqual((root / 'python' / 'bin' / 'python3').read_text(), '#!/bin/sh\nexit 0\n')
+                self.assertTrue((root / 'python.old-7').is_dir())
+                self.assertEqual((root / 'app' / 'current.txt').read_text(), '0.19.0\n')
+                if want == 'dropped':
+                    self.assertFalse(activation.trial_file(layout).exists())
+                elif want == 'left':
+                    self.assertEqual(activation.trial_file(layout).read_bytes(), before)
+                else:
+                    journal = activation.read_journal(layout)
+                    self.assertEqual((journal.state, journal.from_app, journal.to_app, journal.python, journal.nonce),
+                                     ('applied', '0.19.0', '0.19.0', 'same', nonce))
+                    self.assertEqual((journal.from_shell, journal.to_shell), (change.get('from_shell', shell_a), shell_b))
+                    self.assertFalse(activation.core_pending(journal))
+                said = {'dropped': f'trial {nonce} dropped', 'left': f'trial {nonce} stays, for the shell alone',
+                        'narrowed': f'trial {nonce} narrowed to the shell alone'}[want]
+                self.assertRegex(log, rf'activation: install of app 0\.19\.0 replaced app and runtime: python\.next '
+                                      rf'removed, {said}\n')
+                if change.get('state') == 'applying':
+                    self.assertEqual((root / 'shell' / 'current.txt').read_text(), shell_a + '\n')
+                    self.assertFalse((root / 'shell' / 'previous.txt').exists())
+                else:
+                    self.assertEqual((root / 'shell' / 'current.txt').read_text(), shell_b + '\n')
+                    self.assertEqual((root / 'shell' / 'previous.txt').read_text(), shell_a + '\n')
+                self.assertFalse((root / 'shell' / 'failed.txt').exists())
+
+    def test_an_appimage_install_takes_a_python_next_the_journal_does_not_name_too(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / 'share' / 'nx2saria'
+            (root / 'python.next').mkdir(parents=True)
+            log = self._install_over(base, root)
+            self.assertFalse((root / 'python.next').exists())
+            self.assertIn('activation: install of app 0.19.0 replaced app and runtime: python.next removed, no trial\n',
+                          log)
+
+    def test_an_appimage_install_keeps_a_journal_it_cannot_read_and_says_so(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / 'share' / 'nx2saria'
+            layout, nonce, _, _ = self._pending_state(root)
+            activation.trial_file(layout).write_bytes(b'state=applied\n')
+            log = self._install_over(base, root)
+            self.assertEqual(activation.trial_file(layout).read_bytes(), b'state=applied\n')
+            self.assertFalse((root / 'python.next').exists())
+            self.assertIn('update-trial.txt cannot be used (JournalError), left for the start script', log)
+            self.assertIn('AppImage install left 2 Electron launcher items as they were: shell, data/update-trial.txt',
+                          log)
+
+    def test_an_older_appimage_leaves_the_trial_and_python_next_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / 'share' / 'nx2saria'
+            layout, nonce, _, _ = self._pending_state(root, from_app='0.19.0', to_app='0.20.0')
+            current = root / 'app' / '0.20.0'
+            (current / 'launcher').mkdir(parents=True)
+            (current / 'launcher' / 'start.pyw').write_text('')
+            (current / 'VERSION').write_text('0.20.0\n')
+            (root / 'app' / 'current.txt').write_text('0.20.0\n')
+            (root / 'python' / 'bin').mkdir(parents=True)
+            (root / 'python' / 'bin' / 'python3').write_text('new python')
+            before = activation.trial_file(layout).read_bytes()
+            log = self._install_over(base, root)
+            self.assertEqual(activation.trial_file(layout).read_bytes(), before)
+            self.assertTrue((root / 'python.next').is_dir())
+            self.assertNotIn('replaced app and runtime', log)
 
     def test_an_appimage_install_creates_no_electron_launcher_files(self):
         import sys as py_sys
