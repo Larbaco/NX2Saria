@@ -260,7 +260,7 @@ async function adopts(scenario) {
   await straightToElectron(scenario);
 }
 
-async function failsToStart(scenario) {
+async function failedOnce(scenario) {
   const id = scenario.shell.id;
   const f = files(scenario);
   await tkOnlyStart(scenario);
@@ -298,7 +298,12 @@ async function failsToStart(scenario) {
   await assertAppAndPythonUntouched(scenario);
   assert.equal(scenario.requests.filter(name => name === scenario.shell.entry.name).length, 1, 'the shell is not fetched again');
   await closeTk(offer.child);
+}
 
+async function failsToStart(scenario) {
+  const id = scenario.shell.id;
+  const f = files(scenario);
+  await failedOnce(scenario);
   const later = await phase(scenario);
   const next = start(scenario);
   await later.sawWorker(new RegExp(`background update: shell-only staging of ${VERSION} result=ok shell=none current=no`), 90000);
@@ -360,6 +365,139 @@ async function keepsTk(scenario) {
   await closeTk(child);
 }
 
+async function newShellAfterFailure(scenario) {
+  const failed = scenario.shell.id;
+  const good = scenario.shared.good;
+  const id = good.entry.id;
+  const f = files(scenario);
+  assert.notEqual(id, failed);
+  await failedOnce(scenario);
+  await publish(scenario, good);
+
+  const tk = await phase(scenario);
+  const first = start(scenario);
+  await tk.sawWorker(new RegExp(`background update: shell-only staging of ${VERSION} result=ok shell=${id} current=yes`),
+    180000);
+  await delay(3000);
+  const adopted = await tk.worker();
+  const [, nonce] = adopted.match(new RegExp(`activation: trial ([0-9a-f]{32}) state=applied app=${VERSION}->${VERSION} ` +
+    `shell=none->${id} python=same from_ui=tk`));
+  ordered(adopted, [
+    new RegExp(`--- NX2Saria launcher ${VERSION} \\(AppImage install, started from its menu entry or script\\)`),
+    new RegExp(`update check: ${VERSION}`),
+    new RegExp(`background update: no usable new launcher is installed; looking at the shell of ${VERSION} alone`),
+    new RegExp(`update: shell ${id} downloaded \\d+ B sha256 ok`),
+    new RegExp(`activation: shell ${id} is current \\(was none\\)`),
+    new RegExp(`activation: trial ${nonce} state=applied`),
+    new RegExp(`background update: shell-only staging of ${VERSION} result=ok shell=${id} current=yes`),
+  ]);
+  assert.equal(count(adopted, TK_HEADER), 1, 'one Tk window');
+  assert.doesNotMatch(adopted, new RegExp(`launcher choice|--offer-electron|launcher: start|wrapper: |not staged|` +
+    `update: shell ${failed}|activation: launcher-ui|rolled back`));
+  assert.equal(await tk.window(), '', 'Electron does not start while the Tk window is open');
+  assert.equal(await pointer(f.shellPointer), id, 'the new shell is current');
+  assert.equal(await pointer(f.failed), failed, 'the failed id stays failed');
+  assert.match(await read(f.journal), new RegExp(id), 'a trial of the new shell is armed without asking');
+  assert.deepEqual(JSON.parse(await read(f.choice)), { ui: 'auto' }, 'the choice is not touched');
+  assert.deepEqual(JSON.parse(await read(f.health)), { shell: failed, streak: 0 });
+  await assertAppAndPythonUntouched(scenario);
+  assert.equal(scenario.requests.filter(name => name === scenario.shared.tiny.entry.name).length, 1,
+    'the failed shell is not downloaded again');
+  assert.equal(scenario.requests.filter(name => name === good.entry.name).length, 1);
+  await closeTk(first);
+
+  const later = await phase(scenario);
+  const second = start(scenario);
+  await later.sawWorker(new RegExp(`wrapper: shell ${id} start confirmed=yes streak=1/3`), 90000);
+  await later.sawWindow(/electron: launcher confirmed trial=present result=written/, 30000);
+  const worker = await later.worker();
+  ordered(worker, [
+    new RegExp(`launcher: start ui=electron reason=selected setting=auto app=${VERSION} shell=${id} interface=1 ` +
+      'confirm_ms=\\d+ streak=0'),
+    new RegExp(`wrapper: trial ${nonce} confirmed in \\d+ ms app=${VERSION} shell=${id}`),
+    new RegExp(`wrapper: shell ${id} start confirmed=yes streak=1/3`),
+  ]);
+  assert.equal(count(worker, TK_HEADER), 0, 'no Tk window: the trial starts Electron at once');
+  assert.equal(count(worker, ELECTRON_HEADER), 1, 'one Electron worker');
+  assert.doesNotMatch(worker, new RegExp(`launcher choice|--offer-electron|rolled back|electron start failed|` +
+    `marked failed|opening Tk|update: shell|${failed}`));
+  assert.equal(await exists(f.journal), false, 'the trial is committed');
+  assert.deepEqual(JSON.parse(await read(f.health)), { shell: id, streak: 1 });
+  assert.equal(await pointer(f.shellPointer), id);
+  assert.equal(await pointer(f.failed), failed, 'the failed id stays failed after the new shell is confirmed');
+  assert.deepEqual(JSON.parse(await read(f.choice)), { ui: 'auto' });
+  await assertAppAndPythonUntouched(scenario);
+  assert.equal(scenario.requests.filter(name => name === scenario.shared.tiny.entry.name).length, 1);
+  assert.equal(scenario.requests.filter(name => name === good.entry.name).length, 1);
+  await closeWindow(scenario);
+  assert.equal(await second.ended, 0);
+}
+
+async function pressUntil(offer, name, pattern) {
+  await delay(1500);
+  for (let attempt = 0; attempt < OFFER_TRIES; attempt += 1) {
+    await key(name).catch(() => {});
+    const seen = await waitFor(async () => (await offer.p.worker()).match(pattern), `${pattern}`, 3000).catch(() => null);
+    if (seen) return;
+  }
+  assert.fail(`the offer did not take ${name}`);
+}
+
+async function nothingStored(scenario) {
+  const f = files(scenario);
+  assert.equal(await exists(f.choice), false, 'no launcher-ui.json');
+  assert.equal(await exists(f.journal), false, 'no journal');
+  assert.equal(await exists(f.health), false);
+  assert.equal(await exists(f.failed), false);
+  assert.equal(await exists(f.previous), false);
+  assert.equal(await pointer(f.shellPointer), scenario.shell.id, 'the adopted shell stays where it was');
+  await assertAppAndPythonUntouched(scenario);
+}
+
+function offeredOnce(worker, id) {
+  assert.equal(count(worker, new RegExp(`launcher choice: started with --offer-electron setting=ask shell=${id}`, 'g')), 1);
+  assert.equal(count(worker, new RegExp(`launcher choice: offering the new launcher shell=${id}`, 'g')), 1);
+  assert.equal(count(worker, TK_HEADER), 1, 'one Tk window');
+  assert.doesNotMatch(worker, /offer answered|activation: trial|activation: launcher-ui|launcher choice: restarting|wrapper: /);
+}
+
+async function closedOffer(scenario) {
+  const id = scenario.shell.id;
+  await tkOnlyStart(scenario);
+
+  const escaped = await offeredStart(scenario);
+  await pressUntil(escaped, 'Escape', /launcher choice: offer closed without an answer; it is asked again at the next start/);
+  await delay(4000);
+  offeredOnce(await escaped.p.worker(), id);
+  assert.doesNotMatch(await escaped.p.worker(), /window closed/, 'Tk goes on to home and stays open');
+  assert.equal(await escaped.p.window(), '', 'Electron does not start');
+  await nothingStored(scenario);
+  await closeTk(escaped.child);
+  const home = await escaped.p.worker();
+  assert.match(home, /window closed by the player on the home screen after/);
+  offeredOnce(home, id);
+
+  const closed = await offeredStart(scenario);
+  await delay(1500);
+  await key('alt+F4');
+  assert.equal(await Promise.race([closed.child.ended, delay(15000).then(() => 'still running')]), 0,
+    'the start script ends with the window');
+  const gone = await closed.p.worker();
+  assert.match(gone, /window closed by the player on the try_electron screen after/);
+  assert.doesNotMatch(gone, /offer closed without an answer/);
+  offeredOnce(gone, id);
+  assert.equal(await closed.p.window(), '', 'Electron does not start');
+  await nothingStored(scenario);
+
+  const again = await offeredStart(scenario);
+  await delay(4000);
+  offeredOnce(await again.p.worker(), id);
+  await nothingStored(scenario);
+  await closeTk(again.child);
+  assert.equal(scenario.requests.filter(name => name === scenario.shell.entry.name).length, 1,
+    'the shell is fetched once, on the first start');
+}
+
 const evidence = new RegExp('--- NX2Saria launcher|update check|background update|update: shell|launcher choice|' +
   'activation: (trial|launcher-ui|shell)|wrapper: |launcher: start|electron: (launcher confirmed|start )');
 
@@ -381,6 +519,8 @@ async function main() {
     ['broken-shell', failsToStart, { shell: 'tiny' }],
     ['broken-entry', failsToStart, { shell: 'good', brokenEntry: true }],
     ['keep', keepsTk, { shell: 'good' }],
+    ['new-shell-after-failure', newShellAfterFailure, { shell: 'tiny' }],
+    ['offer-closed', closedOffer, { shell: 'good' }],
   ];
   const wanted = process.argv.slice(2);
   const scenarios = all.filter(([name]) => !wanted.length || wanted.includes(name));

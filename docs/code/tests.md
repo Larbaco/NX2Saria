@@ -7007,10 +7007,11 @@ a proxy that refuses connections leaves only the loopback feed.
 The move from the Tk launcher to the Electron launcher on Linux, end to end, with the real parts: the start script
 `tools/appimage_install.py` `_write_wrapper()` writes, the real Tk window (`launcher/ui/app.py`) and the real Electron
 shell of `update-e2e-synthetic.cjs`, against a loopback feed. Run it after `npm run build` as
-`xvfb-run -a node ui-tests/migration-e2e-synthetic.cjs [adopt] [broken-shell] [broken-entry] [keep]`. It needs Linux,
-`xdotool`, and a Python 3.14 (`NX2SARIA_PYTHON`, else `python3.14`) that also has `tkinter` and `numpy`, which the Tk
-window imports; the temporary root is under `TMPDIR` (about 1 GB). It takes about 90 s in all, 20 s of them the
-deadline of `broken-entry`, and is not in `test:ui`.
+`xvfb-run -a node ui-tests/migration-e2e-synthetic.cjs [adopt] [broken-shell] [broken-entry] [keep]
+[new-shell-after-failure] [offer-closed]`. It needs Linux, `xdotool`, and a Python 3.14 (`NX2SARIA_PYTHON`, else
+`python3.14`) that also has `tkinter` and `numpy`, which the Tk window imports; the temporary root is under `TMPDIR`
+(about 1 GB). It takes about 2 minutes in all (`adopt` 12 s, `broken-shell` 11 s, `broken-entry` 34 s, 20 s of them the
+deadline, `keep` 14 s, `new-shell-after-failure` 17 s, `offer-closed` 21 s), and is not in `test:ui`.
 
 Every scenario starts from a Tk-only installation: an app that lists the shell interface in `electron/shell-accepts.txt`,
 no `shell/` folder and no `data/launcher-ui.json`, whose feed offers the installed version again with a shell. Its
@@ -7036,14 +7037,28 @@ launcher", and the test answers it after the one-second guard of the screen.
   `launcher: start ui=tk reason=setting_tk`, naming the adopted shell and its interface as `activation.choose()` does,
   and opens Tk without `--offer-electron`. The feed then offers a different shell, and the test checks
   that the window's check fetches only the manifest: `poll_shell()` stops on the choice, so nothing is staged.
+- **new-shell-after-failure**: the `broken-shell` run first, then the feed offers a good shell with another id for the
+  same version. The next start is `no_shell`, so it opens Tk without `--offer-electron`; the window's check downloads the
+  good shell, `adopt_shell()` makes it current and, because the choice is `auto`, arms a trial (`from_ui=tk`) without
+  asking and without writing `launcher-ui.json`. The failed shell is not fetched again and stays in `shell/failed.txt`,
+  and `health.json` still names it at streak 0. After the window is closed the next start goes to Electron with the
+  trial (`launcher: start ui=electron ... streak=0`), which is committed (`wrapper: trial <nonce> confirmed`); the health
+  file then names the new shell at streak 1, the failed id is still failed and the journal is gone.
+- **offer-closed**: the offer is left without an answer, three starts in a row. Escape (sent after the one-second
+  guard) logs `launcher choice: offer closed without an answer; it is asked again at the next start` and Tk goes on to the
+  home screen, which the later Alt+F4 closes (`window closed by the player on the home screen`). Alt+F4 on the offer ends
+  the window and the start script (`window closed by the player on the try_electron screen`). Neither writes
+  `launcher-ui.json`, a journal, `health.json`, `failed.txt` or `shell/previous.txt`, and the adopted shell stays current.
+  Every start after that logs `--offer-electron` and `launcher choice: offering the new launcher` exactly once, and the
+  shell is fetched only on the first start.
 
 What the code does after a failed trial, as `broken-shell` and `broken-entry` check it: the revert removes
 `shell/current.txt` (the trial had no previous shell), puts the id in `shell/failed.txt` and leaves `launcher-ui.json`
 at `auto` and `health.json` at streak 0. App, runtime and journal are untouched. Every later start is `no_shell` and
 opens Tk without a line from the script and without the offer; the Tk window's shell-only staging refuses the failed id
 (`update: shell <id> not staged: it failed to start before`), so the shell is downloaded once and the player is not
-asked again. A release that carries a different shell id would be downloaded by the Tk window, and since the choice is
-`auto`, `adopt_shell()` arms a new trial without asking; the test does not run that case.
+asked again. A release that carries a different shell id is downloaded by the Tk window, and since the choice is
+`auto`, `adopt_shell()` arms a new trial without asking: the next start goes to Electron, which is `new-shell-after-failure`.
 
 The stand-ins are those of `update-e2e-synthetic.cjs`, except that `start.pyw` is the real one, the runtime is a script
 that starts the Python found, the settings turn the interface sounds off, and the feed manifest carries only a small
