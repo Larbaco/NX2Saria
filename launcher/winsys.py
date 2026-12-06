@@ -439,17 +439,19 @@ def start_detached(cmd, cwd=None):
                      close_fds=True, **flags)
 
 
-def restart(layout, args=()):
+def can_restart(layout):
     if os.name != 'nt':
-        if layout.dev:
-            return False
+        return not layout.dev and (layout.root / 'nx2saria-launcher').is_file()
+    return layout.stub.is_file()
+
+
+def restart(layout, args=()):
+    if not can_restart(layout):
+        return False
+    if os.name != 'nt':
         exe = layout.root / 'nx2saria-launcher'
-        if not exe.is_file():
-            return False
         os.chdir(layout.root)
         os.execv(str(exe), [str(exe), *args])
-    if not layout.stub.is_file():
-        return False
     start_detached([str(layout.stub), *args], cwd=str(layout.root))
     return True
 

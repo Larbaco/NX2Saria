@@ -2098,6 +2098,127 @@ class ShellStageTest(Tmp):
         with self.assertRaises(updater.UpdateError):
             updater.stage_shell_only(self.layout, wrong)
 
+    def poll_shell(self, bg, rel, **kw):
+        got = bg.poll_shell(rel, **kw)
+        if got != 'started':
+            return got
+        deadline = time.time() + 60
+        while bg.shell_staging() and time.time() < deadline:
+            time.sleep(0.02)
+        return bg.poll_shell(rel)
+
+    def background(self):
+        ctx = Context(self.layout)
+        self.addCleanup(lambda: ctx._file and ctx._file.close())
+        return ctx, jobs.BackgroundUpdate(ctx, lambda args: True)
+
+    def launcher_log(self):
+        return (self.layout.logs / 'launcher.log').read_text(encoding='utf-8')
+
+    def test_the_normal_check_stages_and_activates_the_shell_alone(self):
+        from launcher import activation
+
+        self.on = 'linux'
+        self.accept(1)
+        ctx, bg = self.background()
+        rel = self.publish('0.4.0')
+        sid = rel.shell()['id']
+        self.assertIsNone(bg.poll_shell(rel, busy=True))
+        self.assertEqual(self.poll_shell(bg, rel), 'ok')
+        self.assertEqual(activation.current_shell(self.layout), sid)
+        self.assertEqual(updater.current(self.layout), '0.4.0')
+        self.assertIsNone(activation.read_journal(self.layout))
+        self.assertIsNone(bg.poll_shell(rel))
+        bg.checked()
+        self.assertIsNone(bg.poll_shell(rel))
+        self.assertEqual(self.hits(rel.shell()['name']), 1)
+        log = self.launcher_log()
+        self.assertIn('background update: no usable new launcher is installed; looking at the shell of 0.4.0 alone', log)
+        self.assertIn(f'background update: shell-only staging of 0.4.0 result=ok shell={sid} current=yes', log)
+
+    def test_the_shell_alone_is_on_trial_at_once_when_the_new_launcher_is_chosen(self):
+        from launcher import activation
+
+        self.on = 'linux'
+        self.accept(1)
+        activation.write_ui(self.layout, 'auto')
+        ctx, bg = self.background()
+        rel = self.publish('0.4.0')
+        self.assertEqual(self.poll_shell(bg, rel), 'ok')
+        got = activation.read_journal(self.layout)
+        self.assertEqual((got.from_ui, got.from_app, got.to_app, got.from_shell, got.to_shell),
+                         ('tk', '0.4.0', '0.4.0', '', rel.shell()['id']))
+
+    def test_the_shell_alone_is_not_fetched_for_the_tk_choice_or_before_the_app_update(self):
+        from launcher import activation
+
+        self.on = 'linux'
+        self.accept(1)
+        ctx, bg = self.background()
+        newer = self.publish('0.5.0')
+        self.assertIsNone(bg.poll_shell(newer))
+        self.assertEqual(self.hits(newer.shell()['name']), 0)
+        self.assertEqual(bg.shell_tried, '')
+        activation.write_ui(self.layout, 'tk')
+        rel = self.publish('0.4.0', rev=2)
+        self.assertIsNone(bg.poll_shell(rel))
+        self.assertEqual(self.hits(rel.shell()['name']), 0)
+        self.assertFalse(self.layout.shell.exists())
+
+    def test_a_failed_shell_only_download_waits_for_the_next_check(self):
+        self.on = 'linux'
+        self.accept(1)
+        ctx, bg = self.background()
+        rel = self.publish('0.4.0')
+        archive = self.tmp / rel.shell()['name']
+        good = archive.read_bytes()
+        archive.write_bytes(b'x' * len(good))
+        self.assertEqual(self.poll_shell(bg, rel), 'failed')
+        self.assertIsNone(bg.poll_shell(rel))
+        self.assertIn('background update: shell-only staging of 0.4.0 result=failed shell=none current=no: ',
+                      self.launcher_log())
+        archive.write_bytes(good)
+        bg.checked()
+        self.assertEqual(self.poll_shell(bg, rel), 'ok')
+
+    def test_the_installed_launcher_applies_nothing_over_an_unconfirmed_app(self):
+        from launcher import activation
+
+        ctx, bg = self.background()
+        ctx.settings['auto_install'] = True
+        rel = self.publish('0.5.0', with_shell=False)
+        self.stage(rel)
+        pending = activation.Journal('applied', '0.3.0', '0.4.0', '', '', 'same', 'b' * 32, 'electron')
+        activation.write_journal(self.layout, pending)
+        for _ in range(3):
+            self.assertEqual(bg.install('', rel, 'test'), '')
+        self.assertTrue(bg.waiting)
+        self.assertIn('update trial', bg.held)
+        self.assertEqual(updater.current(self.layout), '0.4.0')
+        self.assertEqual(self.launcher_log().count(f'background update: 0.5.0 waits: update trial {"b" * 32}'), 1)
+        job = jobs.UpdateDownloadJob(ctx, self.publish('0.6.0', with_shell=False)).run_inline()
+        self.assertEqual(job.result, 'failed')
+        self.assertIn('is pending', job.error)
+        self.assertFalse((self.layout.apps / '0.6.0').exists())
+        activation.trial_file(self.layout).unlink()
+        self.assertEqual(bg.install('', rel, 'test'), '0.5.0')
+        self.assertEqual(updater.current(self.layout), '0.5.0')
+
+    def test_a_shell_trial_does_not_hold_an_app_update_and_follows_it(self):
+        from launcher import activation
+
+        self.fake_shell('a' * 16)
+        (self.layout.shell / 'current.txt').write_text('a' * 16 + '\n')
+        ctx, bg = self.background()
+        ctx.settings['auto_install'] = True
+        rel = self.publish('0.5.0', with_shell=False)
+        self.stage(rel)
+        pending = activation.Journal('applied', '0.4.0', '0.4.0', '', 'a' * 16, 'same', 'b' * 32, 'tk')
+        activation.write_journal(self.layout, pending)
+        self.assertEqual(bg.install('', rel, 'test'), '0.5.0')
+        got = activation.read_journal(self.layout)
+        self.assertEqual((got.from_app, got.to_app, got.to_shell, got.nonce), ('0.5.0', '0.5.0', 'a' * 16, 'b' * 32))
+
     def test_a_staged_app_must_accept_its_shell(self):
         self.on = 'linux'
         refused = self.publish('0.5.0', app_extra={'electron/shell-accepts.txt': '2\n'})
@@ -7672,7 +7793,141 @@ class WindowTest(Tmp):
         r = subprocess.run([sys.executable, '-m', 'launcher', '--root', str(self.tmp / 'w'), '--selftest'],
                            cwd=ROOT, capture_output=True, text=True, timeout=180)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn('32 screens drawn', r.stdout)
+        self.assertIn(f'{34 if sys.platform.startswith("linux") else 33} screens drawn', r.stdout)
+
+
+class LauncherChoiceWindowTest(Tmp):
+    SHELL = 'a' * 16
+
+    def setUp(self):
+        super().setUp()
+        from launcher import activation
+
+        self.activation = activation
+        self.layout = BackgroundUpdateTest.installed(self, '0.4.0')
+        accepts = self.layout.app / 'electron' / 'shell-accepts.txt'
+        accepts.parent.mkdir()
+        accepts.write_text('1\n')
+        folder = self.layout.shell / self.SHELL
+        folder.mkdir(parents=True)
+        (folder / 'interface.txt').write_text('1\n')
+        (self.layout.shell / 'current.txt').write_text(self.SHELL + '\n')
+
+    def make_app(self, *argv, game=True):
+        try:
+            import tkinter as tk
+            from launcher.ui import app
+        except ImportError as e:
+            self.skipTest(f'no window toolkit: {e}')
+        ctx = Context(self.layout)
+        self.addCleanup(lambda: ctx._file and ctx._file.close())
+        ctx.settings['game_dir'] = str(made_up_game(self.tmp / 'game')) if game else str(self.tmp / 'none')
+        ctx.settings['sounds'], ctx.settings['auto_check'] = 'off', False
+        try:
+            root = tk.Tk(className='NX2Saria')
+        except tk.TclError as e:
+            self.skipTest(f'no display: {e}')
+        made = []
+
+        def close():
+            try:
+                for after in root.tk.call('after', 'info'):
+                    root.after_cancel(after)
+                root.destroy()
+            except tk.TclError:
+                pass
+            if made:
+                made[0].__dict__.clear()
+            gc.collect()
+        self.addCleanup(close)
+        for name, value in (('find_dumps', lambda a: None), ('start_reports', lambda a, after='': None)):
+            patch = mock.patch.object(app.App, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        a = app.App(root, ctx, app.parse_args(['--root', str(self.layout.root), *argv]))
+        made.append(a)
+        root.update()
+        return a
+
+    def settled(self, a):
+        a.new_launcher_opened = 0.0
+
+    def log(self):
+        return (self.layout.logs / 'launcher.log').read_text(encoding='utf-8')
+
+    def test_the_argument_is_accepted(self):
+        from launcher.ui import app
+
+        self.assertTrue(app.parse_args(['--offer-electron']).offer_electron)
+        self.assertFalse(app.parse_args([]).offer_electron)
+
+    def test_trying_the_new_launcher_saves_the_choice_arms_the_trial_and_restarts(self):
+        from launcher import winsys
+
+        a = self.make_app('--offer-electron')
+        self.assertEqual(a.screen, 'try_electron')
+        self.assertEqual([r.label for r in a.rows], ['Try the New Launcher', 'Keep This One'])
+        a.activate()
+        self.assertEqual(a.screen, 'try_electron')
+        self.assertEqual(self.activation.read_ui(self.layout), 'ask')
+        self.settled(a)
+        with mock.patch.object(winsys, 'can_restart', return_value=True):
+            a.activate()
+        self.assertEqual(a.relaunch, [])
+        self.assertEqual(self.activation.read_ui(self.layout), 'auto')
+        got = self.activation.read_journal(self.layout)
+        self.assertEqual((got.from_ui, got.from_shell, got.to_shell), ('tk', '', self.SHELL))
+        self.assertIn(f'launcher choice: offering the new launcher shell={self.SHELL}', self.log())
+        self.assertIn('launcher choice: offer answered try ui=auto', self.log())
+
+    def test_keeping_this_one_saves_tk_and_goes_home(self):
+        a = self.make_app('--offer-electron')
+        self.settled(a)
+        a.move(1)
+        a.activate()
+        self.assertEqual((a.screen, a.relaunch), ('home', None))
+        self.assertEqual(self.activation.read_ui(self.layout), 'tk')
+        self.assertIsNone(self.activation.read_journal(self.layout))
+        self.assertIn('launcher choice: offer answered keep ui=tk', self.log())
+
+    def test_closing_the_offer_saves_nothing_and_a_first_run_is_offered_too(self):
+        a = self.make_app('--offer-electron', game=False)
+        self.assertEqual(a.screen, 'try_electron')
+        self.settled(a)
+        a.back()
+        self.assertEqual(a.screen, 'first_run')
+        self.assertFalse(self.activation.ui_file(self.layout).exists())
+        self.assertIn('closed without an answer', self.log())
+
+    def test_no_offer_without_the_argument_or_once_answered(self):
+        self.assertEqual(self.make_app().screen, 'home')
+        self.activation.write_ui(self.layout, 'tk')
+        self.assertEqual(self.make_app('--offer-electron').screen, 'home')
+        self.assertIn(f'launcher choice: not offered: setting=tk usable_shell={self.SHELL}', self.log())
+
+    def test_a_failed_new_launcher_says_so_and_records_no_rolled_back_version(self):
+        a = self.make_app('--rolled-back', self.layout.version)
+        self.assertEqual(a.message, 'The new launcher did not start, so NX2Saria kept this one.')
+        self.assertEqual(a.settings.get('rolled_back'), '')
+        self.assertIn('launcher choice: the new launcher did not start', self.log())
+
+    def test_the_settings_row_changes_the_launcher_for_the_next_start(self):
+        a = self.make_app()
+        a.show('settings')
+        a.focus = next(i for i, r in enumerate(a.rows) if r.label == 'Launcher')
+        self.assertEqual(a.rows[a.focus].get(), 'Python Tk')
+        a.side(1)
+        self.assertEqual(a.rows[a.focus].get(), 'Electron')
+        self.assertEqual(self.activation.read_ui(self.layout), 'auto')
+        self.assertEqual(a.message, 'The change applies the next time NX2Saria opens.')
+        a.activate()
+        self.assertEqual(self.activation.read_ui(self.layout), 'tk')
+        self.assertIsNone(self.activation.read_journal(self.layout))
+        (self.layout.shell / 'current.txt').unlink()
+        a.show('settings')
+        row = next(r for r in a.rows if r.label == 'Launcher')
+        self.assertEqual((row.kind, row.value), ('value', 'Python Tk'))
+        self.assertIn('not available on this PC yet', row.desc[0])
 
 
 class TelemetryHiddenTest(Tmp):

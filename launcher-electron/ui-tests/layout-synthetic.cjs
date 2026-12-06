@@ -52,6 +52,10 @@ async function prepare(base, { game, mods, none }) {
   await fs.writeFile(path.join(root, 'app', 'current.txt'), '0.0.1');
   await fs.writeFile(path.join(root, 'data', 'launcher.json'),
     JSON.stringify(game ? { auto_check: false, game_dir: gameDir } : { auto_check: false }));
+  const shell = path.join(root, 'shell', 'ab'.repeat(8));
+  await fs.mkdir(shell, { recursive: true });
+  await fs.writeFile(path.join(shell, 'interface.txt'), '1\n');
+  await fs.writeFile(path.join(root, 'shell', 'current.txt'), `${'ab'.repeat(8)}\n`);
   if (!game) return root;
   await fs.mkdir(path.join(gameDir, 'build-cache'), { recursive: true });
   await fs.writeFile(path.join(gameDir, 'build-cache', 'state.json'), '{"kit":"0.0.1","steps":{"compile":{}}}');

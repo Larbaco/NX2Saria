@@ -895,6 +895,35 @@ class RevertTest(Base):
         self.assertTrue(self.log_has(rf'wrapper: {NEW_APP} exited 86; back to {OLD_APP}$'))
 
 
+class ChosenInTkTest(Base):
+    def staged(self, mode):
+        self.app(NEW_APP)
+        self.shell(NEW_SHELL, mode)
+        self.put('app/current.txt', f'{NEW_APP}\n')
+        self.put('shell/current.txt', f'{NEW_SHELL}\n')
+        self.run_wrapper()
+        self.assertEqual(self.calls()[0]['args'], self.tk_args(NEW_APP, '--offer-electron'))
+        activation.choose_ui(self.layout, 'auto', NEW_APP)
+        self.assertEqual(activation.read_journal(self.layout).to_shell, NEW_SHELL)
+
+    def test_the_first_start_after_the_offer_commits_the_trial(self):
+        self.staged('ok 0 0')
+        self.assertEqual(self.run_wrapper().returncode, 0)
+        self.assertEqual([c['who'] for c in self.calls()], ['electron'])
+        self.assertIsNone(activation.read_journal(self.layout))
+        self.assertTrue(self.log_has(r'wrapper: trial [0-9a-f]{32} confirmed in '))
+
+    def test_a_new_launcher_that_does_not_come_up_gives_back_the_installed_one(self):
+        self.staged('exit 1')
+        self.assertEqual(self.run_wrapper().returncode, 0)
+        electron, tk = self.calls()
+        self.assertEqual(tk['args'], self.tk_args(NEW_APP, '--rolled-back', NEW_APP))
+        self.assertFalse((self.root / 'shell' / 'current.txt').exists())
+        self.assertEqual(self.read('shell/failed.txt'), f'{NEW_SHELL}\n')
+        self.assertEqual(self.read('app/current.txt'), f'{NEW_APP}\n')
+        self.assertIsNone(activation.read_journal(self.layout))
+
+
 class TkConfirmsTest(Base):
     CONFIRMED = {'from_app': NEW_APP, 'python': 'same'}
 

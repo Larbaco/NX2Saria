@@ -2546,7 +2546,7 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(view['result'], {key: initial[key] for key in (
             'game_dir', 'dump', 'channel', 'auto_check', 'auto_install', 'keep_cache')} |
             {'warn_low_commit': True if os.name == 'nt' else None, 'desktop_shortcut': None,
-             'uninstall_available': False, 'discord_status': True})
+             'uninstall_available': False, 'discord_status': True, 'launcher_ui': None})
         self.assertEqual([frame['result']['key'] for frame in [channel, auto_install, auto_check, keep_cache]],
                          ['channel', 'auto_install', 'auto_check', 'keep_cache'])
         if os.name == 'nt':
@@ -2783,6 +2783,51 @@ class WorkerTest(unittest.TestCase):
         self.assertIn('worker: old runtimes found=2 removed=2 kept=0', self.launcher_log())
         self.exchange([])
         self.assertIn('worker: old runtimes found=0 removed=0 kept=0', self.launcher_log())
+
+    def test_launcher_ui_is_offered_with_a_shell_and_saved_for_the_next_start(self):
+        from launcher import activation
+        from launcher.paths import Layout
+
+        self.ready_game()
+        app = self.root / 'app' / '0.0.1'
+        (app / 'tools').mkdir(parents=True)
+        (app / 'tools' / 'make_game.py').touch()
+        (app / 'VERSION').write_text('0.0.1')
+        (app / 'electron').mkdir()
+        (app / 'electron' / 'shell-accepts.txt').write_text('1\n')
+        layout = Layout(root=self.root, app=app)
+
+        def installed(*requests):
+            return self.exchange(list(requests), installed_version='0.0.1')
+
+        view, refused = installed({'method': 'settings_info'}, {'method': 'launcher_ui', 'value': 'tk'})
+        self.assertIsNone(view['result']['launcher_ui'])
+        self.assertEqual(refused['error']['code'], 'settings_unavailable')
+        self.assertFalse(activation.ui_file(layout).exists())
+
+        sid = 'ab' * 8
+        shell = self.root / 'shell' / sid
+        shell.mkdir(parents=True)
+        (shell / 'interface.txt').write_text('1\n')
+        activation.write_pointer(activation.shell_current_file(layout), sid)
+        activation.record_shell_start(layout, sid, True)
+        view, ask, bad, saved, after = installed(
+            {'method': 'settings_info'}, {'method': 'launcher_ui', 'value': 'ask'},
+            {'method': 'launcher_ui', 'value': 1}, {'method': 'launcher_ui', 'value': 'tk'},
+            {'method': 'settings_info'})
+        self.assertEqual(view['result']['launcher_ui'], 'tk')
+        self.assertEqual(ask['error']['code'], 'invalid_preference')
+        self.assertEqual(bad['error']['code'], 'invalid_preference')
+        self.assertEqual(saved['result'], {'value': 'tk'})
+        self.assertEqual(after['result']['launcher_ui'], 'tk')
+        self.assertEqual(activation.read_ui(layout), 'tk')
+        back, again = installed({'method': 'launcher_ui', 'value': 'auto'}, {'method': 'settings_info'})
+        self.assertEqual(back['result'], {'value': 'auto'})
+        self.assertEqual(again['result']['launcher_ui'], 'auto')
+        self.assertIsNone(activation.read_journal(layout))
+        log = self.launcher_log()
+        self.assertIn('worker: settings launcher ui=tk result=saved', log)
+        self.assertIn('activation: launcher-ui.json written ui=auto', log)
 
     def test_start_keeps_the_old_runtime_a_pending_update_trial_names(self):
         from launcher import activation

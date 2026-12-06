@@ -51,6 +51,23 @@ Old*, or *Memory Tracking Off* on a newer kernel built without userfaultfd or in
 text says why before you start. `data/logs/launcher.log` has the result in a `write watch:` line, and the game's log
 in a `mem: write watch` line. See [Known issues](known-issues.md#linux-kernel).
 
+## The new launcher
+
+NX2Saria is getting a new launcher window. Releases do not carry it yet. Once they do, nothing changes by itself on an
+installation that already has the launcher: after the update that brings it (the new window downloads with it, or in
+the background after the launcher's next update check, about 150 MB), the launcher asks once, **Try the New
+Launcher** or **Keep This One**.
+
+- Try the New Launcher closes the window and opens the new one. If the new one does not start, the launcher you had
+  comes back by itself and says so.
+- Keep This One changes nothing. Closing the question without choosing makes it ask again next time.
+- You can change your mind in Settings, in both windows: **Launcher** (Electron or Python Tk) in the current one,
+  **NX2Saria launcher** (New launcher or Classic launcher) in the new one. The change applies the next time NX2Saria
+  opens.
+
+Both windows work on the same installation: the same game, saves, mods and settings. A shortcut that starts the game
+directly, such as the Steam one, does not change.
+
 ## Look
 
 The window follows the game's options menu, with colours sampled from it: a wooden band across the whole top with

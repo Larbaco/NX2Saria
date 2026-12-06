@@ -10,6 +10,12 @@ export function validSetting(key: unknown, value: unknown, platform: NodeJS.Plat
   );
 }
 
+export type LauncherChoice = 'auto' | 'tk';
+
+export function validLauncherChoice(value: unknown): value is LauncherChoice {
+  return value === 'auto' || value === 'tk';
+}
+
 export function parseInstalledSettings(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid launcher settings');
   const settings = value as Record<string, unknown>;
@@ -26,5 +32,6 @@ export function parseInstalledSettings(value: unknown) {
     warn_low_commit: settings.warn_low_commit, uninstall_available: settings.uninstall_available === true,
     discord_status: typeof settings.discord_status === 'boolean' ? settings.discord_status : null,
     desktop_shortcut: typeof settings.desktop_shortcut === 'boolean' ? settings.desktop_shortcut : null,
-    udmabuf_action: settings.udmabuf_action === 'apply' || settings.udmabuf_action === 'remove' ? settings.udmabuf_action : null };
+    udmabuf_action: settings.udmabuf_action === 'apply' || settings.udmabuf_action === 'remove' ? settings.udmabuf_action : null,
+    launcher_ui: validLauncherChoice(settings.launcher_ui) ? settings.launcher_ui : null };
 }

@@ -1307,9 +1307,14 @@ Slices 1 to 4 come first, one at a time for review; 5 onwards later.
     install it and the AppImage installer leave `shell/`, `launcher-ui.json`, the journal and `ready/` alone; Uninstall
     removes them. Stub bridge: `launcher/stub_bridge.py`, with the `stub=old` journal key in `launcher/activation.py`,
     the stub (revision 4) and the start script, tested with stand-in programs (`tests/launcher_stub_bridge_test.py`) and
-    with the compiled stub (`tests/launcher_stub_test.py`). Open: the Tk-to-Electron offer and choice, the migration
-    scenario end to end, a run of both workflows with the switch on, and a stub swap on a real Windows installation with
-    antivirus, from a stub older than `--stub-info`.
+    with the compiled stub (`tests/launcher_stub_test.py`). The offer and the choice: the Tk window offers the new
+    launcher once (`launcher/ui/app.py` `App.offer_new_launcher()`), both windows' Settings change it
+    (`launcher/activation.py` `choose_ui()`), the Tk window stages the shell alone and makes it current
+    (`launcher/jobs.py` `BackgroundUpdate.poll_shell()`, `activation.adopt_shell()`), choosing the new launcher journals
+    a shell-only first trial, and the Tk window waits for an unconfirmed app before it applies an update, while a stale
+    journal blocks no new trial (`activation.stale()`). Open: the migration scenario end to end, a run of both workflows
+    with the switch on, and a stub swap on a real Windows installation with antivirus, from a stub older than
+    `--stub-info`.
 
 ## Open design questions
 

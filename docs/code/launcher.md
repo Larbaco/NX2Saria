@@ -109,8 +109,8 @@ the key, having no program to restore.
 
 What a writer must do so that a cut at any point can be undone:
 
-- An apply writes `state=applying` before it moves anything (`begin_trial()`, which refuses a second journal), and
-  `state=applied` after the last pointer.
+- An apply writes `state=applying` before it moves anything (`begin_trial()`, which refuses a second journal unless
+  the one there is stale), and `state=applied` after the last pointer.
 - A runtime swap picks a name `python.old...` that does not exist, writes it into `python` first, and only then
   renames `python` to it and `python.next` to `python`.
 
@@ -127,7 +127,8 @@ A trial of the stub alone has `stub=old`, the same app and shell on both sides a
 does not stop one: `apply_blocked()` is false while it is the only thing pending (`launcher/worker_update.py`
 `WorkerUpdate.block()`), and `begin_trial()` takes its `stub` into the journal of the new trial, which it returns (the
 caller keeps writing that one). The first start after both then tries them together. `begin_trial()` refuses every other
-pending journal. `drop_journal()` removes a journal nothing could ever confirm.
+pending journal but a stale one (below). `drop_journal()` removes a journal nothing could ever confirm, or one to be
+armed again.
 
 ### `write_atomic()`
 
@@ -188,6 +189,51 @@ reverted (`reverted`, or `incomplete`), or an unreadable one, renamed to `update
 journal does not say whether its writer still runs: a caller must not revert an `applying` journal while an apply is
 in progress.
 
+### `stale()`, `settle_trial()`, `update_wait()`
+
+A journal outlives the app it was written for when something installs a newer app without journaling: the Tk window's
+update does that. `stale()` is the rule: the journal is `applied` and its `to_app` is older than the current app. An
+`applying` journal is never stale (the start script or stub reverts it), and neither is one for a newer app.
+
+- `settle_trial(layout, version)` deals with a stale one and returns the journal that remains. What is still on trial
+  besides the app is kept: the shell (`to_shell` differs from `from_shell` and is `shell/current.txt`), the stub, or
+  both. The journal is then rewritten with `from_app` and `to_app` set to the current app and `python` `same`, so a
+  later revert restores those alone and its `--rolled-back` names the app that runs. Otherwise the file is removed.
+- `begin_trial()` replaces a stale journal instead of refusing (its `stub` goes into the new one), with the new
+  journal's `from_app` as the current app.
+- `apply_blocked(layout, version)`, what the Electron window's apply asks, is false for a stale journal too; any other
+  one counts, also an unreadable one.
+- `update_wait()` is what the Tk window asks before it applies an update; it settles first and returns why to wait, or
+  `''`. It waits for a journal whose app or runtime is not confirmed (`core_pending()`) or is `applying`, and for an
+  unreadable one. A journal with only the shell on trial does not hold it: `confirm_core()` has already said the app is
+  final, and the update that makes an unusable shell usable again has to be able to go in. A swapped stub that no start
+  has confirmed does hold it (`core_pending()`): the Tk window's update writes no journal, so the new app would run
+  under a trial that can restore only the stub. The next start confirms it, and the update goes in then.
+
+### `usable_shell()`, `arm_shell_trial()`, `drop_shell_trial()`, `choose_ui()`
+
+`usable_shell()` is the shell an Electron start would take for an app: a valid `shell/current.txt` whose interface the
+app accepts and that is not in `failed.txt`.
+
+A shell that was downloaded, not applied by an update, has no journal, and a start that fails without one records
+nothing. So the choice of the new launcher writes one: `arm_shell_trial()` journals a shell-only trial (`from_app` and
+`to_app` the current app, `python` `same`, `from_ui` `tk`, `from_shell` the previous valid shell or empty) when the
+usable shell has no confirmed start in `health.json` and no other journal is pending. A failed start then removes the
+shell pointer, marks the shell failed and starts the Tk window with `--rolled-back <current app>`.
+
+`choose_ui(layout, value, version)` is what both launchers call when the player chooses: for `auto` it arms the trial
+and then writes the choice; for `tk` it writes the choice and `drop_shell_trial()` removes a trial the Tk window armed
+that never ran. A journal from an update (`from_ui` `electron`, or with the app still unconfirmed) is left alone.
+
+### `adopt_shell()`
+
+Makes a downloaded shell the current one (`shell/current.txt`, the old id in `previous.txt`), and arms its trial when
+the choice already is `auto`. A pending journal stops it, except a shell-only one whose shell can no longer start with
+the app (an app update changed the accepted interfaces), which is removed.
+
+A pending trial of the stub alone stops none of these: it records no change of shell, and a shell trial armed on top
+of it takes its `stub`, as an update's journal does. Dropping such a combined trial leaves the stub on trial.
+
 ### `record_shell_start()`, `prunable_previous_shell()`
 
 The streak of confirmed starts; a failed start or another shell begins it again. The previous shell may go after 3,
@@ -201,7 +247,8 @@ what each part did (`stub=<kept\|restored\|unchanged\|failed>` at its end when t
 it is incomplete, a shell marked failed, the streak, an invalid `health.json`, `trial <nonce> takes over the stub of
 trial <nonce>`, `update-trial.txt removed`, `old stubs removed=<n> kept=<n>`, and
 `trial <nonce> app confirmed by Tk, shell pending app=<a>-><b> python=<step> shell=<a>-><b>` (or `confirmed by Tk,
-nothing pending`, or `not confirmed by Tk: <why>`) for `confirm_core()`.
+nothing pending`, or `not confirmed by Tk: <why>`) for `confirm_core()`, what became of a stale journal, a shell made
+current, and each shell trial armed, not armed or dropped.
 
 ## `launcher/build.py`
 
@@ -1302,7 +1349,25 @@ nothing to switch to: there (`enabled` false) nothing is staged or installed.
   too (`launcher/build.py` `game_running()`). It returns the version installed, or an empty string (then `waiting` says
   whether it is worth trying again). When the stub does not start, the new version runs at the launcher's next start.
 - `BackgroundUpdate.switch()`: the step of `install()` that moves the files (`launcher/updater.py` `install_staged()`).
-  `launcher/worker_update.py` `WorkerUpdate` replaces it with the journaled apply.
+  `launcher/worker_update.py` `WorkerUpdate` replaces it with the journaled apply. After the Tk switch, as after
+  `UpdateDownloadJob`, `settle_after_switch()` moves a shell trial that was pending onto the new app.
+- `BackgroundUpdate.trial_wait()`: why `install()` waits for a pending update trial (`launcher/activation.py`
+  `update_wait()`); the reason is also kept in `held`, for the window's message. `WorkerUpdate` returns nothing here:
+  its own `block()` has already refused. `UpdateDownloadJob` asks the same before it downloads, and fails with it.
+
+#### The shell alone
+
+An install that runs the Tk window has no shell until an update brings one, and an update the Tk window installs does
+not point `shell/current.txt` at the shell it staged. `BackgroundUpdate.poll_shell()` closes that gap; only the Tk
+window calls it, on the same timer as `poll()`. It starts a `ShellJob` once per update check when all of this holds:
+not a checkout or the selftest, no job on screen, nothing being staged, the choice is not `tk`, no shell is usable
+(`launcher/activation.py` `usable_shell()`), and no newer release is still to be staged (its staging brings the shell
+along). The job (`launcher/updater.py` `stage_shell_only()`, then `launcher/activation.py` `adopt_shell()`) runs in
+Windows' background mode like `StageJob`, holds the claim on the app folder, and touches neither the app nor Python. A
+failure is logged and tried again after the next check.
+
+`stop_shell()` cancels it before an install restarts the launcher, before a download with its steps on screen (which
+needs the same claim), and when the window closes.
 
 ## `launcher/locks.py`
 
@@ -1763,7 +1828,7 @@ A start, in this order:
 3. The interface is chosen (`nx_choose()`).
 4. `tk` or `ask`: `python\pythonw.exe app\<version>\launcher\start.pyw` with this program's arguments, the launcher
    folder as working folder and in `NX2SARIA_LAUNCHER_ROOT` (`run_tk()`). `ask` adds `--offer-electron`, with which
-   the window will make its one-time offer; the window ignores it until it has that screen. `--tk` is taken off the
+   the window makes its one-time offer (`launcher/ui/app.py` `App.offer_new_launcher()`). `--tk` is taken off the
    line; otherwise the arguments pass as they came.
 5. `electron`: `shell\<id>\NX2Saria-Electron.exe` with the same arguments (`run_electron()`).
 
@@ -2852,7 +2917,10 @@ it is, and an installation that never gets them keeps its stub: an old stub neve
 It runs on Windows in an installed launcher only (`Bridge.enabled`), from the Tk window (`launcher/ui/app.py`
 `App.bridge_stub()`) or the Electron worker (`launcher/worker.py` `main()`), `FIRST_AFTER` (10 s) after their start.
 By then the stub that started them has ended or only waits: it holds a Tk start for 6 s (`QUICK_MS`). It needs the
-launcher lock and no job, game or unresolved build marker, and it waits for a pending update's journal to be gone. A
+launcher lock and no job, game or unresolved build marker, and it waits for a pending update's journal to be gone. One
+journal does not make it wait: a shell trial the Tk window armed (`launcher/activation.py` `tk_shell_trial()`), which a
+stub from before the swap can neither confirm nor revert. It is removed before the swap and armed again after it, when
+the choice is still the new launcher: with the new stub's trial in the same journal, or alone after a swap that failed. A
 start that finds one of these tries again every `RETRY_AFTER` (60 s), `TRIES` (5) times, and logs each reason once.
 
 ### Which revision is installed
@@ -4103,6 +4171,13 @@ and avoids system changes after cancellation. `change_udmabuf()` refreshes
 and logs the device probe after the helper and returns a bounded result
 for the controls. Windows does not expose an offer.
 
+Which launcher opens (Novo launcher or Launcher clássico) is on the Folders and maintenance card, under its other
+controls, since the preferences card has no room left at the smallest window that fits. `settings_info` answers
+`launcher_ui`: `auto`, `tk` (also while the choice is still `ask`) or null without a valid `shell/current.txt`, when the
+card says the new launcher is not available instead. The request `launcher_ui {value}` (`auto` or `tk`) is refused
+like the other writes, goes through `launcher/worker.py` `write_launcher_ui()` to `launcher/activation.py`
+`choose_ui()`, and applies at the next start, which the card says.
+
 ### Electron Mods
 
 The worker reads the ordered list with `mods.scan()` and the same conflict winners as Tk.
@@ -4358,7 +4433,33 @@ moving over the window, opening See What Is Sent.
   `Reporter.answer_question()`). A preview changes nothing. After `closed` and `timeout` the notice that reports are on
   is shown now, and once more at the next start (`App.start_reports()`).
 
+### The new launcher: `App.offer_new_launcher()`, `App.answer_new_launcher()`, `App.launcher_row()`
+
+With `--offer-electron` (the stub or start script, when the choice is `ask` and an Electron start would otherwise
+happen) the window asks once, on the screen `try_electron`: Try the New Launcher (focused) or Keep This One. It comes
+at the first moment the window is idle on `home` (`App.home_reports()`, before the session report question) or
+`first_run`, so a start that finishes an update asks after it. It checks the choice and the usable shell again, since
+the argument alone proves neither.
+
+- Try: `launcher/activation.py` `choose_ui()` (`auto`, with the shell's trial), then `App.restart_for_choice()` closes
+  the window and `start_again()` restarts through the stub or start script after `main()` has released the lock. A
+  restart made while the lock is held would find the launcher busy, and Electron would neither commit nor revert the
+  trial. Without a start entry the message says to open NX2Saria again.
+- Keep: `choose_ui()` with `tk`.
+- Esc or B, and closing the window, store nothing: the next start asks again.
+
+`App.launcher_row()` is the Settings row Launcher (Electron or Python Tk), shown as a choice while a valid
+`shell/current.txt` exists and as Python Tk with an explanation otherwise. It writes through `choose_ui()` too and says
+that the change applies the next time NX2Saria opens.
+
+When the new launcher did not come up, the start script or stub starts this window with `--rolled-back` naming the
+version it already runs (`App.shell_rolled_back()`). That is not an update rolled back: no `rolled_back` setting is
+saved, and the message says the new launcher did not start.
+
 ### `App.offer_guarded()`
+
+The same one-second guard holds on `try_electron`, where a held button would otherwise restart the launcher, and
+nothing is accepted once a restart is under way.
 
 For `GUARD_SECONDS` (1 s) after the question opens, `App.activate()` and `App.back()` do nothing on it: the window
 comes to the front the moment the game dies, and a button still held for the game would otherwise choose *Send the
@@ -4477,7 +4578,8 @@ so the row in `lit` is drawn again too.
 
 The height of each row and the gap between rows (logical pixels) that end the rows above `bottom`. A screen with more
 rows than the window holds (Settings with every row, a job with every step) narrows its gaps first, then its dividers,
-and last makes its rows a little lower.
+and last makes its rows a little lower. When even that does not fit (Settings with the Launcher and Discord rows
+and the Windows memory warning) the dividers become slivers and the rows 29 pixels high.
 
 ### `App.draw_row()`
 
@@ -5071,6 +5173,9 @@ exist so the window can be developed and tested on Linux, and call into `launche
 and `ready/`. Uninstall deletes only these: the default game folder is `<root>\game`, and a folder given to the
 setup with `--dest` may hold other things.
 
+`restart()` starts the stub (Windows) or replaces the process with the start script (Linux), when `can_restart()` says
+there is one.
+
 The lines `os.startfile(path)` of `open_path()` and the `explorer` call of `reveal()` keep their `# noqa` comments.
 
 ### `dpi_aware()`
@@ -5370,6 +5475,7 @@ checkout or over an unresolved build marker. Neither start installs anything aut
 ### Background staging
 
 After an update check the release it found is staged as Tk stages it (`BackgroundUpdate.poll()`), while no job runs.
+A stale journal does not make the apply answer `recovery_pending` (`launcher/activation.py` `apply_blocked()`).
 The window gets no progress event for it; `uninstall` answers `busy` meanwhile, and leaving the worker cancels it.
 
 ### `WorkerUpdate.startup()`, `_confirmed()`

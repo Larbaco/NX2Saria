@@ -175,6 +175,56 @@ class BridgeTest(Base):
         self.assertEqual(self.stub_files(), {'NX2Saria.exe': PRE_INFO})
         self.assertIn('result=deferred reason=trial_pending', self.said()[0])
 
+    def chosen_shell(self):
+        self.put(f'shell/{SHELL}/interface.txt', b'1\n')
+        self.put('shell/current.txt', f'{SHELL}\n'.encode())
+        self.put(f'app/{VERSION}/electron/shell-accepts.txt', b'1\n')
+        activation.choose_ui(self.layout, 'auto', VERSION)
+        self.assertTrue(activation.tk_shell_trial(self.journal()))
+
+    def test_a_shell_trial_the_old_stub_cannot_end_is_set_aside_and_armed_again(self):
+        self.put('NX2Saria.exe', PRE_INFO)
+        new = self.payload()
+        self.chosen_shell()
+        self.assertFalse(self.run_bridge())
+        self.assertEqual(self.stub_files(), {'NX2Saria.exe': new, 'NX2Saria.exe.old': PRE_INFO})
+        journal = self.journal()
+        self.assertEqual((journal.state, journal.from_shell, journal.to_shell, journal.stub, journal.from_ui),
+                         ('applied', '', SHELL, 'old', 'tk'))
+        self.assertTrue(activation.revert(self.layout, 'exit:1').complete)
+        self.assertEqual(self.stub_files(), {'NX2Saria.exe': PRE_INFO, 'NX2Saria.exe.new': new})
+        self.assertIsNone(self.read('shell/current.txt'))
+
+    def test_a_swap_that_fails_keeps_the_shell_trial_it_set_aside(self):
+        self.put('NX2Saria.exe', program(3))
+        self.payload()
+        self.chosen_shell()
+        self.run_bridge(ask=lambda path: answer(path) if Path(path).read_bytes() == program(3) else '')
+        self.assertEqual(self.stub_files(), {'NX2Saria.exe': program(3)})
+        self.assertIn('result=failed reason=stub_info=none undone=yes', self.said()[-1])
+        journal = self.journal()
+        self.assertTrue(activation.tk_shell_trial(journal))
+        self.assertEqual((journal.to_shell, journal.stub), (SHELL, ''))
+
+    def test_a_shell_trial_stays_when_the_stub_is_already_new(self):
+        self.put('NX2Saria.exe', program(4))
+        self.payload()
+        self.chosen_shell()
+        before = activation.trial_file(self.layout).read_bytes()
+        self.run_bridge()
+        self.assertEqual(activation.trial_file(self.layout).read_bytes(), before)
+        self.assertIn('result=current', self.said()[0])
+
+    def test_keeping_the_tk_window_leaves_only_the_swapped_stub_on_trial(self):
+        self.put('NX2Saria.exe', PRE_INFO)
+        new = self.payload()
+        self.chosen_shell()
+        self.run_bridge()
+        activation.choose_ui(self.layout, 'tk', VERSION)
+        journal = self.journal()
+        self.assertTrue(activation.stub_only(journal))
+        self.assertEqual(self.stub_files(), {'NX2Saria.exe': new, 'NX2Saria.exe.old': PRE_INFO})
+
     def test_a_stub_that_does_not_answer_as_expected_is_taken_back(self):
         self.put('NX2Saria.exe', program(3))
         self.put('NX2navi.exe', program(3))

@@ -6,7 +6,7 @@ import { createConfirmation } from './ready-marker';
 import { localeChoice, systemLocale, translateMessage, type LanguageChoice } from './locale';
 import { messageTables } from './messages';
 import { parseAppearance, validAppearancePreference } from './appearance-protocol';
-import { parseInstalledSettings, validSetting } from './installed-settings';
+import { parseInstalledSettings, validLauncherChoice, validSetting } from './installed-settings';
 import { parseModAction, parseModsPage } from './mods-protocol';
 import { parseGbFile, parseGbInstall, parseGbLookup, parseModInstallEnd, parseModRemove, type GbLayout } from './gamebanana-protocol';
 import { parseCrashOffer, parseReportsView, readReportPreview, readWorkerBytes } from './reports-protocol';
@@ -1079,6 +1079,19 @@ app.whenReady().then(() => {
       return value;
     } catch {
       log?.write('settings', `key=${key} result=save_failed`);
+      throw new Error('Save unsuccessful');
+    }
+  });
+  ipcMain.handle('settings-launcher', async (event, value) => {
+    const active = settingsWorker(event, true);
+    if (!validLauncherChoice(value)) throw new Error('Invalid launcher choice');
+    try {
+      const result = await active.request('launcher_ui', { value });
+      if (active !== worker || result?.value !== value) throw new Error('Save unsuccessful');
+      log?.write('settings', `launcher ui=${value} result=saved applies=next_start`);
+      return value;
+    } catch {
+      log?.write('settings', `launcher ui=${value} result=save_failed`);
       throw new Error('Save unsuccessful');
     }
   });

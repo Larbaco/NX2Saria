@@ -181,6 +181,21 @@ def states(app):
     def settings():
         app.show('settings', 0)
 
+    def settings_launcher():
+        from .. import activation
+        was = activation.current_shell
+        activation.current_shell = lambda layout: '0' * 16
+        try:
+            app.show('settings', 0)
+            app.show('settings', next(i for i, r in enumerate(app.rows) if r.label == 'Launcher'))
+            app.root.update()
+        finally:
+            activation.current_shell = was
+
+    def try_electron():
+        app.message = ''
+        app.show('try_electron', 0)
+
     def udmabuf():
         previous = ctx.udmabuf
         ctx.udmabuf = {'accessible': False, 'limit_mb': 64, 'needs_fix': True, 'offered': True,
@@ -345,6 +360,7 @@ def states(app):
             ('3-home', home),
             ('4a-whats-new-before', whats_new_before), ('4-update-ready', update_ready),
             ('4b-whats-new-end', whats_new_end), ('5-updating', updating), ('6-settings', settings),
+            ('6a-settings-launcher', settings_launcher), ('25-try-electron', try_electron),
             ('7-build-failed', failed), ('8-uninstall', uninstall),
             ('10-import-saves', import_saves),
             ('10-shaders', shaders), ('11-update-staged', update_staged), ('12-export-save', export_save),
@@ -356,7 +372,7 @@ def states(app):
             ('22-reports', reports), ('23-comment', comment),
             ('24-crash-offer', crash_offer_screen)]
     if sys.platform.startswith('linux'):
-        result.insert(9, ('9-udmabuf', udmabuf))
+        result.insert(11, ('9-udmabuf', udmabuf))
     return result
 
 

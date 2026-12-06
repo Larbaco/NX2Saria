@@ -5,7 +5,8 @@ import threading
 import time
 import traceback
 
-from . import build, feed, gamebanana, gamefiles, locks, mod_install, net, paths, toolchain, updater, versions, winsys
+from . import (activation, build, feed, gamebanana, gamefiles, locks, mod_install, net, paths, toolchain, updater, versions,
+               winsys)
 from .context import shorten
 
 RECHECK = 3600
@@ -584,6 +585,10 @@ class UpdateDownloadJob(Job):
 
     def run(self):
         layout = self.ctx.layout
+        wait = activation.update_wait(layout, updater.current(layout), self.log)
+        if wait:
+            self.log(f'update: {self.ver} not started: {wait}')
+            raise updater.UpdateError(f'the {wait}: start NX2Saria again, then update')
         self.begin('download')
         prog = lambda d, t: self.progress('download', d / max(t, 1), f'{d / 1e6:.1f} of {t / 1e6:.1f} MB')  # noqa: E731
         linux_runtime = updater._linux_runtime(layout)
@@ -610,6 +615,7 @@ class UpdateDownloadJob(Job):
             updater.install_staged(layout, self.ver, log=self.log)
         else:
             updater.switch_to(layout, self.ver)
+        settle_after_switch(self.ctx)
         self.after = 'restart'
 
 
@@ -676,6 +682,35 @@ class StageJob(Job):
         self.finish('download')
 
 
+def settle_after_switch(ctx):
+    try:
+        activation.settle_trial(ctx.layout, updater.current(ctx.layout), ctx.log)
+    except (OSError, activation.JournalError) as e:
+        ctx.log(f'background update: the pending trial could not be moved to the new app: {e}')
+
+
+class ShellJob(Job):
+    kind = 'shell'
+    claims = ('app',)
+
+    def __init__(self, ctx, release):
+        super().__init__(ctx, [], versions.display(release.version))
+        self.release, self.ver = release, versions.display(release.version)
+        self.task = 'the download of the new launcher'
+        self.shell_id, self.adopted, self.seen = '', False, False
+
+    def run(self):
+        winsys.background_thread()
+        layout = self.ctx.layout
+        self.shell_id = updater.stage_shell_only(layout, self.release, cancel=self.cancelled,
+                                                 version=self.ctx.version, log=self.log)
+        if self.shell_id:
+            self.adopted = activation.adopt_shell(layout, self.shell_id, updater.current(layout), self.log)
+
+    def overall(self):
+        return 0.0
+
+
 class BackgroundUpdate:
     def __init__(self, ctx, restart, enabled=True):
         self.ctx, self.restart, self.enabled = ctx, restart, enabled
@@ -685,6 +720,50 @@ class BackgroundUpdate:
         self.waiting = False
         self.restarting = False
         self.error = ''
+        self.held = ''
+        self.shell_job = None
+        self.shell_tried = ''
+
+    def trial_wait(self):
+        return activation.update_wait(self.ctx.layout, updater.current(self.ctx.layout), self.ctx.log)
+
+    def shell_staging(self):
+        return self.shell_job is not None and self.shell_job.result is None
+
+    def stop_shell(self, wait=0.0):
+        job = self.shell_job
+        if not self.shell_staging():
+            return True
+        job.cancel()
+        if wait and job.thread:
+            job.thread.join(wait)
+        return job.result is not None
+
+    def poll_shell(self, release, busy=False):
+        j = self.shell_job
+        if j and j.result is not None and not j.seen:
+            j.seen = True
+            self.ctx.log(f'background update: shell-only staging of {j.ver} result={j.result} '
+                         f'shell={j.shell_id or "none"} current={"yes" if j.adopted else "no"}'
+                         + (f': {j.error}' if j.result == 'failed' else ''))
+            return j.result
+        if not self.enabled or busy or self.staging() or self.shell_staging() or not release:
+            return None
+        ver = versions.display(release.version)
+        if ver == self.shell_tried:
+            return None
+        layout = self.ctx.layout
+        if layout.dev or activation.read_ui(layout) == 'tk' or activation.usable_shell(layout, updater.current(layout)):
+            self.shell_tried = ver
+            return None
+        if (update_available(self.ctx, release) and ver != self.ctx.settings.get('rolled_back')
+                and not updater.staged_info(layout, ver)):
+            return None
+        self.shell_tried = ver
+        if release.manifest.get('shell'):
+            self.ctx.log(f'background update: no usable new launcher is installed; looking at the shell of {ver} alone')
+        self.shell_job = ShellJob(self.ctx, release).start()
+        return 'started'
 
     def staging(self):
         return self.job is not None and self.job.result is None
@@ -700,6 +779,7 @@ class BackgroundUpdate:
 
     def checked(self):
         self.tried = ''
+        self.shell_tried = ''
 
     def poll(self, release, busy=False):
         j = self.job
@@ -726,6 +806,7 @@ class BackgroundUpdate:
 
     def switch(self, ver):
         updater.install_staged(self.ctx.layout, ver, log=self.ctx.log)
+        settle_after_switch(self.ctx)
 
     def install(self, game_dir, release=None, why='', asked=False, running=False):
         if not self.enabled or not (asked or self.asked or self.ctx.settings.get('auto_install')):
@@ -734,14 +815,18 @@ class BackgroundUpdate:
         if not m:
             return ''
         ver = m['version']
+        self.held = ''
         why_not = ('the game is running' if running or (game_dir and build.game_running(game_dir)) else
                    f'{self.job.ver} is downloading' if self.staging() else '')
+        if not why_not:
+            why_not = self.held = self.trial_wait()
         if why_not:
             if not self.waiting:
                 self.ctx.log(f'background update: {ver} waits: {why_not}')
             self.waiting = True
             return ''
         old = versions.display(self.ctx.layout.version)
+        self.stop_shell(5.0)
         try:
             self.switch(ver)
         except (OSError, updater.UpdateError) as e:

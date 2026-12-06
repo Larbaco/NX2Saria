@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .. import (NAME, activation, build, build_recovery, commit, crash_offer, feed, gamebanana, gameini, gamefiles,
                game_session, jobs, locks, mod_install, mod_layout, mods, mods_job, saves, steam, stub_bridge, telemetry,
-               toolchain, versions, winsys, play as play_core)
+               toolchain, updater, versions, winsys, play as play_core)
 from ..build import FATAL_TAIL, game_log_path, last_fatal  # noqa: F401 (FATAL_TAIL: tests)
 from ..context import Context
 from ..game_session import (ASKED_SIGNALS, EXIT_CODES, FATAL_CODES, FATAL_SHOWN, GameEnd, GameRun, LOG_CUT_LINE,
@@ -40,7 +40,7 @@ if os.name != 'nt':
 SPARKS = 22
 DEPTH = {'first_run': 0, 'home': 0, 'job': 1, 'saves': 1, 'settings': 1, 'customize': 1, 'uninstall': 2,
          'color': 2, 'mods': 1, 'mod_order': 2, 'mod_remove': 2, 'mod_remove_ask': 3, 'mod_gb': 2, 'mod_gb_code': 3, 'mod_updates': 2, 'udmabuf': 2, 'reports': 2,
-         'consent': 1, 'sent_view': 3,
+         'consent': 1, 'sent_view': 3, 'try_electron': 1,
          'comment': 3, 'crash_offer': 1}
 MODS_PAGE = 7
 ORDER_PAGE = 10
@@ -111,6 +111,9 @@ def fit(font, text, width):
 
 
 REPORTS_ON_NOTICE = 'Session reports are on. You can change this in Settings > Session Reports.'
+LAUNCHER_NAMES = {'auto': 'Electron', 'tk': 'Python Tk'}
+NEXT_OPEN = 'The change applies the next time NX2Saria opens.'
+SHELL_FAILED_NOTICE = 'The new launcher did not start, so NX2Saria kept this one.'
 
 
 FORCED_CHECK_PAUSE = jobs.FORCED_CHECK_PAUSE
@@ -150,6 +153,11 @@ class App:
                                         enabled=not self.layout.dev and not args.selftest)
         self.row_gap = GAP
         self.message = ''
+        self.new_launcher_due = bool(getattr(args, 'offer_electron', False)) and not (args.selftest or args.uninstall)
+        self.new_launcher_opened = 0.0
+        self.new_launcher_back = 'home'
+        self.new_launcher_after = ''
+        self.relaunch = None
         self.look_message = ''
         self.save_message = ''
         self.export_message = ''
@@ -583,6 +591,11 @@ class App:
             return
         if self.offer_guarded():
             return
+        if self.screen == 'try_electron':
+            self.sounds.play('back')
+            self.ctx.log('launcher choice: offer closed without an answer; it is asked again at the next start')
+            self.leave_new_launcher()
+            return
         if self.screen in ('settings', 'uninstall', 'saves', 'customize', 'job', 'color', 'mods', 'mod_order',
                            'mod_remove', 'mod_remove_ask', 'mod_gb', 'mod_gb_code', 'mod_updates', 'udmabuf', 'reports',
                            'consent',
@@ -742,18 +755,26 @@ class App:
             self.job.cancel()
         if self.bg.staging():
             self.bg.job.cancel()
+        self.bg.stop_shell()
         self.sounds.stop()
         self.root.destroy()
 
     def start(self):
         a = self.args
         gd = self.settings.get('game_dir')
-        if a.rolled_back:
+        if a.rolled_back and self.shell_rolled_back():
+            self.ctx.log(f'launcher choice: the new launcher did not start; {self.layout.version} goes on in this one')
+        elif a.rolled_back:
             self.ctx.log(f'the stub went back from {a.rolled_back} to {self.layout.version}')
             self.settings['rolled_back'] = versions.display(a.rolled_back)
             self.settings.save()
+        if getattr(a, 'offer_electron', False):
+            self.ctx.log(f'launcher choice: started with --offer-electron setting={activation.read_ui(self.layout)} '
+                         f'shell={activation.current_shell(self.layout) or "none"}')
         if self.ctx.zstd_missing:
             self.message = self.ctx.zstd_missing
+        if a.rolled_back and self.shell_rolled_back():
+            self.message = SHELL_FAILED_NOTICE
         left = None if a.selftest else jobs.interrupted(self.ctx)
         if left:
             self.ctx.log(f'the launcher was stopped during {left["task"]} (started '
@@ -797,9 +818,12 @@ class App:
             self.show('first_run')
             self.log_first_run()
             self.find_dumps()
+            self.offer_new_launcher()
 
     def home_reports(self, after=''):
         if self.reports_started or self.args.selftest or self.screen != 'home':
+            return
+        if self.offer_new_launcher(after):
             return
         if not build.installed(self.settings.get('game_dir')):
             return
@@ -831,8 +855,99 @@ class App:
         elif name in ('reports', 'comment'):
             self.show(name)
 
+    def shell_rolled_back(self):
+        return versions.display(self.args.rolled_back or '') == versions.display(self.layout.version)
+
+    def offer_new_launcher(self, after=''):
+        if not self.new_launcher_due or self.screen not in ('home', 'first_run'):
+            return False
+        self.new_launcher_due = False
+        setting = activation.read_ui(self.layout)
+        shell = activation.usable_shell(self.layout, updater.current(self.layout))
+        if setting != 'ask' or not shell:
+            self.ctx.log(f'launcher choice: not offered: setting={setting} usable_shell={shell or "none"}')
+            return False
+        self.new_launcher_back, self.new_launcher_after = self.screen, after
+        self.new_launcher_opened = time.monotonic()
+        self.ctx.log(f'launcher choice: offering the new launcher shell={shell}')
+        self.show('try_electron')
+        return True
+
+    def try_electron_desc(self):
+        return {'title': 'Try the new launcher?',
+                'text': ['A new NX2Saria launcher is ready on this PC, with the same game, saves and settings.',
+                         'Try the New Launcher closes this window and opens it. If it does not start, this launcher '
+                         'comes back by itself.'],
+                'fine': ['You can change this later in Settings > Launcher, in either launcher.']}
+
+    def rows_try_electron(self):
+        return [
+            Row('action', 'Try the New Launcher', on=lambda: self.answer_new_launcher(True), height=44,
+                desc=self.try_electron_desc),
+            Row('action', 'Keep This One', on=lambda: self.answer_new_launcher(False), height=44,
+                desc=self.try_electron_desc),
+        ]
+
+    def choose_launcher(self, value):
+        try:
+            activation.choose_ui(self.layout, value, updater.current(self.layout), self.ctx.log)
+        except (OSError, ValueError, activation.JournalError) as e:
+            self.ctx.log(f'launcher choice: {value} could not be saved: {e}')
+            self.message = f'The choice could not be saved: {e}'
+            return False
+        return True
+
+    def answer_new_launcher(self, yes):
+        if self.screen != 'try_electron':
+            return
+        value = 'auto' if yes else 'tk'
+        self.ctx.log(f'launcher choice: offer answered {"try" if yes else "keep"} ui={value}')
+        if self.choose_launcher(value) and yes:
+            if self.restart_for_choice():
+                return
+            self.message = 'Start NX2Saria again to open the new launcher.'
+        self.leave_new_launcher()
+
+    def leave_new_launcher(self):
+        if self.new_launcher_back == 'home':
+            self.show('home', 0)
+            self.home_reports(self.new_launcher_after)
+        else:
+            self.show(self.new_launcher_back)
+
+    def restart_for_choice(self):
+        if not winsys.can_restart(self.layout):
+            self.ctx.log('launcher choice: no start entry to restart through; it applies at the next start')
+            return False
+        self.relaunch = []
+        self.message = 'Opening the new launcher…'
+        if self.bg.staging():
+            self.bg.job.cancel()
+        self.bg.stop_shell(5.0)
+        self.sounds.stop()
+        self.render()
+        self.root.after(200, self.root.destroy)
+        return True
+
+    def launcher_row(self):
+        if not activation.current_shell(self.layout):
+            return Row('value', 'Launcher', 'Python Tk', 'dim',
+                       desc=('The new launcher (Electron) is not available on this PC yet. It downloads after an '
+                             'update check, once this version can start it.',))
+
+        def get():
+            return LAUNCHER_NAMES['auto' if activation.read_ui(self.layout) == 'auto' else 'tk']
+
+        def flip():
+            if self.choose_launcher('tk' if get() == LAUNCHER_NAMES['auto'] else 'auto'):
+                self.message = NEXT_OPEN
+        return Row('enum', 'Launcher', options=tuple(LAUNCHER_NAMES.values()), get=get, left=flip, right=flip,
+                   desc=(f'Electron is the new launcher; Python Tk is this one. {NEXT_OPEN}',))
+
     def after_update_notice(self):
-        if self.args.rolled_back:
+        if self.args.rolled_back and self.shell_rolled_back():
+            self.message = SHELL_FAILED_NOTICE
+        elif self.args.rolled_back:
             self.message = (f'Version {self.args.rolled_back} did not start, so NX2Saria went back to '
                             f'{versions.display(self.layout.version)}.')
 
@@ -2425,10 +2540,16 @@ class App:
             return
         if self.bg.ready(self.release):
             if not self.install_staged('selected', asked=True):
-                self.message = f'The update could not be installed: {self.bg.error or "see the launcher log"}.'
+                self.message = (f'The update waits for an earlier one to be confirmed: start NX2Saria again, then '
+                                'select Updates.' if self.bg.held else
+                                f'The update could not be installed: {self.bg.error or "see the launcher log"}.')
                 self.show('home', self.focus)
             return
         if not self.release:
+            return
+        if not self.bg.stop_shell(5.0):
+            self.message = 'Another download is still stopping: select Updates again in a moment.'
+            self.show('home', self.focus)
             return
         self.run_job(jobs.UpdateDownloadJob(self.ctx, self.release), 'home')
 
@@ -2502,6 +2623,7 @@ class App:
                         'compiles only what changed. Off: they are deleted after each build.'),
             *udmabuf_row,
             self.channel_row(),
+            self.launcher_row(),
             *([self.discord_row(gd)] if gd and Path(gd).is_dir() else []),
             *([Row('value', 'Session Reports', REPORT_VALUES.get(self.settings.get('telemetry'), 'Off'), 'arrow',
                    on=lambda: self.show('reports'),
@@ -2658,6 +2780,10 @@ class App:
             self.offer_crash_log()
 
     def offer_guarded(self):
+        if self.relaunch is not None:
+            return True
+        if self.screen == 'try_electron':
+            return time.monotonic() - self.new_launcher_opened < crash_offer.GUARD_SECONDS
         return (self.screen == 'crash_offer' and self.offer is not None
                 and time.monotonic() - self.offer_opened < crash_offer.GUARD_SECONDS)
 
@@ -3036,6 +3162,7 @@ class App:
             self.render()
             return
         self.ctx.log(f'uninstall (game folder too: {bool(gd)})')
+        self.bg.stop_shell(5.0)
         keep = [self.settings.get('dump'), '' if gd else self.settings.get('game_dir')]
         winsys.uninstall(self.layout, gd, self.ctx.log, keep=keep)
         self.root.destroy()
@@ -3220,6 +3347,9 @@ class App:
             ev = self.bg.poll(self.release, busy=bool(self.job and self.job.result is None))
             if ev:
                 self.background_event(ev)
+            shell = self.bg.poll_shell(self.release, busy=bool(self.job and self.job.result is None))
+            if shell == 'ok' and self.screen == 'settings':
+                self.show('settings', self.focus)
             if self.screen == 'job' and self.job:
                 if self.job.rev != self.job_rev:
                     self.job_rev = self.job.rev
@@ -3387,7 +3517,10 @@ class App:
             gap = min(GAP, (room - sum(hs)) // gaps)
             if gap >= 6:
                 return hs, gap
-        return hs, 6
+        if sum(hs) + 6 * gaps <= room:
+            return hs, 6
+        hs = [min(h, 6) if r.kind == 'divider' else min(h, 29) for r, h in zip(rows, hs)]
+        return hs, max(3, min(6, (room - sum(hs)) // gaps))
 
     def draw_status(self):
         if self.screen != 'job' or not self.job:
@@ -3778,6 +3911,7 @@ def parse_args(argv):
     ap.add_argument('--continue-update', metavar='OLD', help='finish an update after the restart (from OLD)')
     ap.add_argument('--rolled-back', metavar='VERSION', help='the stub went back from VERSION')
     ap.add_argument('--uninstall', action='store_true')
+    ap.add_argument('--offer-electron', action='store_true', help='offer the new launcher once (the stub, start script)')
     ap.add_argument('--root', help='the launcher folder (tests)')
     ap.add_argument('--selftest', action='store_true', help='draw every screen and close')
     ap.add_argument('--shots', help='with --selftest: save a PNG of each screen into this folder')
@@ -3882,6 +4016,7 @@ def main(argv=None):
     errors.install(ctx)
     code = 0
     unwake = None
+    app = None
     try:
         root = tk.Tk(className='NX2Saria')
         root.report_callback_exception = errors.window_hook(ctx)
@@ -3911,4 +4046,18 @@ def main(argv=None):
         errors.finish(ctx)
         if lock:
             lock.release()
+    if app is not None and app.relaunch is not None:
+        start_again(ctx, app.relaunch)
     return code
+
+
+def start_again(ctx, args):
+    ctx.log('launcher choice: restarting through the start entry')
+    try:
+        if winsys.restart(ctx.layout, args):
+            return
+        reason = 'no start entry'
+    except OSError as e:
+        reason = str(e)
+    ctx.log(f'launcher choice: the restart failed: {reason}')
+    tell('Start NX2Saria again to open the new launcher.')

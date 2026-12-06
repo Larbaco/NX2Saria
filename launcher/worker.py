@@ -650,7 +650,26 @@ def installed_settings(ctx):
             'warn_low_commit': settings['warn_low_commit'] if os.name == 'nt' else None,
             'desktop_shortcut': settings['desktop_shortcut'] if winsys.desktop_shortcut_available(ctx.layout) else None,
             'uninstall_available': winsys.uninstall_available(ctx.layout), 'discord_status': discord,
-            'udmabuf_action': udmabuf_action(ctx)}
+            'udmabuf_action': udmabuf_action(ctx), 'launcher_ui': launcher_ui_value(ctx)}
+
+
+def launcher_ui_value(ctx):
+    if not activation.current_shell(ctx.layout):
+        return None
+    return 'auto' if activation.read_ui(ctx.layout) == 'auto' else 'tk'
+
+
+def write_launcher_ui(ctx, value):
+    if value not in ('auto', 'tk'):
+        return None, 'invalid_preference'
+    if launcher_ui_value(ctx) is None:
+        return None, 'settings_unavailable'
+    try:
+        activation.choose_ui(ctx.layout, value, updater.current(ctx.layout), ctx.log)
+    except (OSError, ValueError, activation.JournalError) as e:
+        ctx.log(f'launcher choice: {value} could not be saved: {e}')
+        return None, 'preference_save_failed'
+    return {'value': value}, None
 
 
 def write_discord_setting(ctx, value):
@@ -1847,7 +1866,8 @@ def main(argv=None):
                 emit({'id': request['id'], 'result': {'status': status}})
                 if status == 'scheduled':
                     return 0
-            elif request.get('method') in ('settings_info', 'settings_preference', 'settings_dump', 'settings_open', 'settings_discord'):
+            elif request.get('method') in ('settings_info', 'settings_preference', 'settings_dump', 'settings_open',
+                                           'settings_discord', 'launcher_ui'):
                 method = request['method']
                 if method == 'settings_info':
                     emit({'id': request['id'], 'result': installed_settings(ctx)})
@@ -1858,6 +1878,10 @@ def main(argv=None):
                     action = f'open target={target}' if target in ('game', 'logs') else 'open'
                 elif lock_state != 'held' or run or job or pending or build_recovery.blocked(layout):
                     action, result, refusal = 'change', None, 'settings_unavailable'
+                elif method == 'launcher_ui':
+                    value = request.get('value')
+                    result, refusal = write_launcher_ui(ctx, value)
+                    action = f'launcher ui={value}' if value in ('auto', 'tk') else 'launcher'
                 elif method == 'settings_discord':
                     value = request.get('value')
                     result, refusal = write_discord_setting(ctx, value)

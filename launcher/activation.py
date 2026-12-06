@@ -7,6 +7,8 @@ import shutil
 import time
 from pathlib import Path
 
+from . import versions
+
 UI_VALUES = ('auto', 'tk', 'ask')
 DEFAULT_UI = 'ask'
 STATES = ('applying', 'applied')
@@ -401,17 +403,70 @@ def pending_stub_trial(layout):
     return journal if journal and journal.state == 'applied' and stub_only(journal) else None
 
 
-def apply_blocked(layout):
-    return trial_file(layout).exists() and pending_stub_trial(layout) is None
+def stale(journal, version):
+    if journal.state != 'applied':
+        return False
+    try:
+        return versions.newer(version, journal.to_app)
+    except ValueError:
+        return False
+
+
+def settle_trial(layout, version, log=None):
+    journal = read_journal(layout)
+    if journal is None or not stale(journal, version):
+        return journal
+    what = f'trial {journal.nonce} is for app {journal.to_app}, older than {version}'
+    shell_pending = journal.from_shell != journal.to_shell and journal.to_shell == current_shell(layout)
+    if shell_pending or journal.stub:
+        kept = dataclasses.replace(journal, from_app=version, to_app=version, python='same',
+                                   from_shell=journal.from_shell if shell_pending else journal.to_shell)
+        write_atomic(trial_file(layout), format_journal(kept))
+        parts = ' and '.join(part for part, on in (('shell', shell_pending), ('stub', journal.stub)) if on)
+        _say(log, f'{what}: kept for the {parts} alone')
+        return kept
+    _remove(trial_file(layout))
+    _say(log, f'{what}: removed')
+    return None
+
+
+def apply_blocked(layout, version=''):
+    if not trial_file(layout).exists() or pending_stub_trial(layout) is not None:
+        return False
+    try:
+        journal = read_journal(layout)
+    except (OSError, JournalError):
+        return True
+    return journal is not None and not stale(journal, version)
+
+
+def update_wait(layout, version, log=None):
+    try:
+        journal = settle_trial(layout, version, log)
+    except (OSError, JournalError) as e:
+        return f'update-trial.txt cannot be used: {e}'
+    if journal is None or (journal.state == 'applied' and not core_pending(journal)):
+        return ''
+    return (f'update trial {journal.nonce} is pending (state={journal.state} '
+            f'app={journal.from_app}->{journal.to_app} python={journal.python}'
+            + (f' stub={journal.stub}' if journal.stub else '') + ')')
 
 
 def begin_trial(layout, journal, log=None):
     if trial_file(layout).exists():
+        try:
+            found = read_journal(layout)
+        except (OSError, JournalError):
+            found = None
         carried = pending_stub_trial(layout)
-        if carried is None:
+        if carried is not None:
+            journal = dataclasses.replace(journal, stub=carried.stub)
+            _say(log, f'trial {journal.nonce} takes over the stub of trial {carried.nonce}')
+        elif found is not None and stale(found, journal.from_app):
+            journal = dataclasses.replace(journal, stub=found.stub)
+            _say(log, f'trial {found.nonce} for app {found.to_app} is older than {journal.from_app}: replaced')
+        else:
             raise JournalError('a trial is already pending')
-        journal = dataclasses.replace(journal, stub=carried.stub)
-        _say(log, f'trial {journal.nonce} takes over the stub of trial {carried.nonce}')
     write_journal(layout, journal, log)
     return journal
 
@@ -438,6 +493,85 @@ def drop_old_stubs(layout, log=None):
             kept += 1
     if removed or kept:
         _say(log, f'old stubs removed={removed} kept={kept}')
+
+
+def usable_shell(layout, version):
+    shell_id = current_shell(layout)
+    accepts = accepted_interfaces(layout, version)
+    if not shell_id or accepts is None or shell_interface(layout, shell_id) not in accepts:
+        return ''
+    return '' if shell_id in failed_shells(layout) else shell_id
+
+
+def arm_shell_trial(layout, version, log=None):
+    shell_id = usable_shell(layout, version)
+    if not shell_id:
+        _say(log, 'no shell trial: no usable shell')
+        return ''
+    known, streak = read_health(layout, log)
+    if known == shell_id and streak:
+        _say(log, f'no shell trial: shell {shell_id} started before, streak={streak}')
+        return ''
+    pending = settle_trial(layout, version, log)
+    if pending is not None and pending_stub_trial(layout) is None:
+        _say(log, f'no new shell trial: trial {pending.nonce} is pending')
+        return ''
+    previous = read_pointer(shell_previous_file(layout))
+    if previous == shell_id or previous in failed_shells(layout) or shell_interface(layout, previous) is None:
+        previous = ''
+    nonce = new_nonce()
+    begin_trial(layout, Journal(state='applied', from_app=version, to_app=version, from_shell=previous,
+                                to_shell=shell_id, python='same', nonce=nonce, from_ui='tk'), log)
+    return nonce
+
+
+def tk_shell_trial(journal):
+    return (journal is not None and journal.state == 'applied' and journal.from_ui == 'tk'
+            and journal.from_app == journal.to_app and journal.python == 'same'
+            and journal.from_shell != journal.to_shell)
+
+
+def drop_shell_trial(layout, version, log=None):
+    journal = settle_trial(layout, version, log)
+    if not tk_shell_trial(journal):
+        return False
+    if journal.stub:
+        write_atomic(trial_file(layout), format_journal(dataclasses.replace(journal, from_shell=journal.to_shell)))
+    else:
+        _remove(trial_file(layout))
+    _say(log, f'trial {journal.nonce} dropped: the new launcher was not chosen'
+              + (' (the stub stays on trial)' if journal.stub else ''))
+    return True
+
+
+def choose_ui(layout, value, version, log=None):
+    if value not in ('auto', 'tk'):
+        raise ValueError(f'not a launcher choice: {value!r}')
+    if value == 'auto':
+        arm_shell_trial(layout, version, log)
+        write_ui(layout, value, log)
+    else:
+        write_ui(layout, value, log)
+        drop_shell_trial(layout, version, log)
+
+
+def adopt_shell(layout, shell_id, version, log=None):
+    _checked(SHELL_ID, shell_id, 'shell id')
+    journal = settle_trial(layout, version, log)
+    if journal is not None and pending_stub_trial(layout) is None:
+        if journal.state != 'applied' or core_pending(journal) or journal.to_shell == usable_shell(layout, version):
+            _say(log, f'shell {shell_id} not made current: trial {journal.nonce} is pending')
+            return False
+        _remove(trial_file(layout))
+        _say(log, f'trial {journal.nonce} dropped: its shell cannot start with app {version}')
+    old = current_shell(layout)
+    if old and old != shell_id:
+        write_pointer(shell_previous_file(layout), old)
+    write_pointer(shell_current_file(layout), shell_id)
+    _say(log, f'shell {shell_id} is current (was {old or "none"})')
+    if read_ui(layout, log) == 'auto':
+        arm_shell_trial(layout, version, log)
+    return True
 
 
 def new_nonce():

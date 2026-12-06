@@ -634,5 +634,158 @@ class HealthTest(Base):
         self.assertRaises(dataclasses.FrozenInstanceError, setattr, journal(), 'state', 'applying')
 
 
+class StaleTrialTest(Base):
+    def current(self, version=NEW_APP, shell=NEW_SHELL):
+        self.installed()
+        self.put('app/current.txt', f'{version}\n')
+        self.put('shell/current.txt', f'{shell}\n')
+
+    def write(self, **change):
+        activation.write_journal(self.layout, journal(**change))
+
+    def test_only_an_applied_journal_for_an_older_app_is_stale(self):
+        self.assertTrue(activation.stale(journal(), '0.32.0'))
+        self.assertFalse(activation.stale(journal(), NEW_APP))
+        self.assertFalse(activation.stale(journal(), OLD_APP))
+        self.assertFalse(activation.stale(journal(state='applying'), '0.32.0'))
+        self.assertFalse(activation.stale(journal(), 'no version'))
+
+    def test_a_stale_journal_keeps_only_a_shell_that_is_still_on_trial(self):
+        self.current()
+        self.write()
+        kept = activation.settle_trial(self.layout, '0.32.0', self.log)
+        self.assertEqual((kept.from_app, kept.to_app, kept.python, kept.from_shell, kept.to_shell, kept.nonce),
+                         ('0.32.0', '0.32.0', 'same', OLD_SHELL, NEW_SHELL, NONCE))
+        self.assertEqual(activation.read_journal(self.layout), kept)
+        for change in ({'from_shell': NEW_SHELL}, {'to_shell': 'c' * 16}):
+            self.write(**change)
+            self.assertIsNone(activation.settle_trial(self.layout, '0.32.0', self.log), change)
+            self.assertFalse(activation.trial_file(self.layout).exists())
+        self.assertIn('is for app 0.31.0, older than 0.32.0: removed', self.lines[-1])
+
+    def test_a_stale_journal_blocks_no_new_trial_and_a_current_one_does(self):
+        self.current()
+        self.write()
+        self.assertTrue(activation.apply_blocked(self.layout, NEW_APP))
+        self.assertFalse(activation.apply_blocked(self.layout, '0.32.0'))
+        new = journal(from_app='0.32.0', to_app='0.33.0', nonce='b' * 32)
+        activation.begin_trial(self.layout, new, self.log)
+        self.assertEqual(activation.read_journal(self.layout), new)
+        self.assertRaises(activation.JournalError, activation.begin_trial, self.layout,
+                          journal(from_app='0.33.0', nonce='c' * 32))
+        self.put('data/update-trial.txt', 'state=applied\n')
+        self.assertTrue(activation.apply_blocked(self.layout, '0.32.0'))
+        self.assertRaises(activation.JournalError, activation.begin_trial, self.layout, new)
+
+    def test_the_installed_launcher_waits_for_an_unconfirmed_app_but_not_for_a_shell(self):
+        self.current()
+        self.assertEqual(activation.update_wait(self.layout, NEW_APP), '')
+        self.write()
+        self.assertIn(f'update trial {NONCE} is pending (state=applied app={OLD_APP}->{NEW_APP}',
+                      activation.update_wait(self.layout, NEW_APP))
+        self.write(state='applying')
+        self.assertIn('state=applying', activation.update_wait(self.layout, '0.32.0'))
+        self.write(from_app=NEW_APP, python='same')
+        self.assertEqual(activation.update_wait(self.layout, NEW_APP), '')
+        self.assertTrue(activation.trial_file(self.layout).exists())
+        self.write()
+        self.assertEqual(activation.update_wait(self.layout, '0.32.0'), '')
+        self.put('data/update-trial.txt', 'junk')
+        self.assertIn('cannot be used', activation.update_wait(self.layout, NEW_APP))
+
+
+class StaleStubTrialTest(Base):
+    def test_a_stale_journal_keeps_the_stub_on_trial_and_a_new_trial_takes_it_over(self):
+        self.installed()
+        self.put('app/current.txt', '0.32.0\n')
+        activation.write_journal(self.layout, journal(from_shell=NEW_SHELL, stub=activation.STUB_OLD))
+        kept = activation.settle_trial(self.layout, '0.32.0', self.log)
+        self.assertEqual((kept.from_app, kept.to_app, kept.python, kept.from_shell, kept.to_shell, kept.stub),
+                         ('0.32.0', '0.32.0', 'same', NEW_SHELL, NEW_SHELL, 'old'))
+        self.assertTrue(activation.stub_only(kept))
+        self.assertIn('kept for the stub alone', self.lines[-1])
+        self.assertFalse(activation.apply_blocked(self.layout, '0.32.0'))
+        self.assertIn('stub=old', activation.update_wait(self.layout, '0.32.0'))
+        new = activation.begin_trial(self.layout, journal(from_app='0.32.0', to_app='0.33.0', nonce='b' * 32))
+        self.assertEqual(new.stub, 'old')
+
+
+class ChoiceTest(Base):
+    def staged(self, previous=''):
+        self.app(NEW_APP)
+        self.shell(NEW_SHELL)
+        self.put('app/current.txt', f'{NEW_APP}\n')
+        self.put('shell/current.txt', f'{NEW_SHELL}\n')
+        if previous:
+            self.shell(previous)
+            self.put('shell/previous.txt', f'{previous}\n')
+
+    def trial(self):
+        return activation.read_journal(self.layout)
+
+    def test_choosing_the_new_launcher_puts_its_first_start_on_trial(self):
+        self.staged()
+        activation.choose_ui(self.layout, 'auto', NEW_APP, self.log)
+        self.assertEqual(activation.read_ui(self.layout), 'auto')
+        got = self.trial()
+        self.assertEqual((got.state, got.from_app, got.to_app, got.from_shell, got.to_shell, got.python, got.from_ui),
+                         ('applied', NEW_APP, NEW_APP, '', NEW_SHELL, 'same', 'tk'))
+        activation.choose_ui(self.layout, 'auto', NEW_APP, self.log)
+        self.assertEqual(self.trial(), got)
+        done = activation.revert(self.layout, 'exit:1', self.log)
+        self.assertEqual((done.app, done.python, done.shell, done.failed), ('kept', 'kept', 'restored', NEW_SHELL))
+        self.assertIsNone(self.read('shell/current.txt'))
+        self.assertEqual(self.read('app/current.txt'), f'{NEW_APP}\n')
+        self.assertEqual(activation.usable_shell(self.layout, NEW_APP), '')
+
+    def test_keeping_this_launcher_drops_the_trial_it_had_armed(self):
+        self.staged(previous=OLD_SHELL)
+        activation.choose_ui(self.layout, 'auto', NEW_APP)
+        self.assertEqual(self.trial().from_shell, OLD_SHELL)
+        activation.choose_ui(self.layout, 'tk', NEW_APP, self.log)
+        self.assertEqual(activation.read_ui(self.layout), 'tk')
+        self.assertIsNone(self.trial())
+        self.assertTrue(any('dropped: the new launcher was not chosen' in line for line in self.lines))
+        pending = journal(from_app=NEW_APP, python='same')
+        activation.write_journal(self.layout, pending)
+        activation.choose_ui(self.layout, 'tk', NEW_APP)
+        self.assertEqual(self.trial(), pending)
+        self.assertRaises(ValueError, activation.choose_ui, self.layout, 'ask', NEW_APP)
+
+    def test_a_shell_that_started_before_or_cannot_start_gets_no_trial(self):
+        self.staged()
+        activation.record_shell_start(self.layout, NEW_SHELL, True)
+        activation.choose_ui(self.layout, 'auto', NEW_APP, self.log)
+        self.assertIsNone(self.trial())
+        activation.record_shell_start(self.layout, NEW_SHELL, False)
+        self.app(NEW_APP, accepts='2\n')
+        activation.choose_ui(self.layout, 'auto', NEW_APP, self.log)
+        self.assertIsNone(self.trial())
+        self.assertEqual(activation.read_ui(self.layout), 'auto')
+        self.assertIn('activation: no shell trial: no usable shell', self.lines)
+
+    def test_a_downloaded_shell_becomes_current_and_is_on_trial_only_when_chosen(self):
+        self.app(NEW_APP)
+        self.shell(NEW_SHELL)
+        self.assertTrue(activation.adopt_shell(self.layout, NEW_SHELL, NEW_APP, self.log))
+        self.assertEqual(activation.current_shell(self.layout), NEW_SHELL)
+        self.assertIsNone(self.trial())
+        activation.write_ui(self.layout, 'auto')
+        self.shell(OLD_SHELL, '2\n')
+        self.app(NEW_APP, accepts='2\n')
+        self.assertTrue(activation.adopt_shell(self.layout, OLD_SHELL, NEW_APP, self.log))
+        self.assertEqual(activation.read_pointer(activation.shell_previous_file(self.layout)), NEW_SHELL)
+        self.assertEqual((self.trial().from_shell, self.trial().to_shell), (NEW_SHELL, OLD_SHELL))
+        self.assertFalse(activation.adopt_shell(self.layout, NEW_SHELL, NEW_APP, self.log))
+        self.app(NEW_APP, accepts='1\n')
+        self.assertTrue(activation.adopt_shell(self.layout, NEW_SHELL, NEW_APP, self.log))
+        self.assertEqual(self.trial().to_shell, NEW_SHELL)
+        self.assertTrue(any('its shell cannot start with app' in line for line in self.lines))
+        pending = journal(from_app=OLD_APP, to_app=NEW_APP)
+        activation.write_journal(self.layout, pending)
+        self.assertFalse(activation.adopt_shell(self.layout, OLD_SHELL, NEW_APP, self.log))
+        self.assertEqual(self.trial(), pending)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -101,9 +101,10 @@ class Bridge:
         except activation.JournalError:
             self._say(None, None, 'deferred reason=journal_unreadable')
             return False, False
-        if journal is None:
+        shell_trial = activation.tk_shell_trial(journal)
+        if journal is None or (shell_trial and not journal.stub):
             return True, False
-        if not activation.stub_only(journal):
+        if not activation.stub_only(journal) and not shell_trial:
             self._say(None, None, 'deferred reason=trial_pending')
             return False, True
         if journal.state == 'applying':
@@ -170,6 +171,9 @@ class Bridge:
         for name in names:
             activation.stub_file(layout, name, '.old').unlink(missing_ok=True)
             activation.write_atomic(activation.stub_file(layout, name, '.new'), data)
+        set_aside = activation.tk_shell_trial(activation.read_journal(layout))
+        if set_aside:
+            activation.drop_journal(layout, self.log)
         shell = activation.current_shell(layout)
         journal = activation.Journal(state='applying', from_app=version, to_app=version, from_shell=shell,
                                      to_shell=shell, python='same', nonce=activation.new_nonce(),
@@ -191,5 +195,12 @@ class Bridge:
             if done.complete:
                 self._leftovers()
             self._say(old, new, f'failed reason={reason} undone={"yes" if done.complete else "no"}')
+            if done.complete:
+                self._arm_again(set_aside, version)
             return
         self._say(old, new, f'updated names={",".join(names)} trial={journal.nonce}')
+        self._arm_again(set_aside, version)
+
+    def _arm_again(self, set_aside, version):
+        if set_aside and activation.read_ui(self.layout) == 'auto':
+            activation.arm_shell_trial(self.layout, version, self.log)

@@ -62,6 +62,9 @@ class WorkerUpdate(jobs.BackgroundUpdate):
     def active(self):
         return self.deadline is not None or bool(self.job and not getattr(self.job, 'seen', False))
 
+    def trial_wait(self):
+        return ''
+
     def checked(self):
         super().checked()
         self.failed = ''
@@ -75,7 +78,8 @@ class WorkerUpdate(jobs.BackgroundUpdate):
     def block(self, game, running, busy, locked):
         if not locked or busy:
             return 'busy'
-        if build_recovery.blocked(self.ctx.layout) or activation.apply_blocked(self.ctx.layout):
+        layout = self.ctx.layout
+        if build_recovery.blocked(layout) or activation.apply_blocked(layout, updater.current(layout)):
             return 'recovery_pending'
         if running or (game and build.game_running(game)):
             return 'game_running'
