@@ -207,7 +207,11 @@ update does that. `stale()` is the rule: the journal is `applied` and its `to_ap
   both. The journal is then rewritten with `from_app` and `to_app` set to the current app and `python` `same`, so a
   later revert restores those alone and its `--rolled-back` names the app that runs. Otherwise the file is removed.
 - `begin_trial()` replaces a stale journal instead of refusing (its `stub` goes into the new one), with the new
-  journal's `from_app` as the current app.
+  journal's `from_app` as the current app. It settles the stale one first (`settle_trial()`), and when that leaves a
+  shell still on trial, the new journal takes its `from_shell`: the caller names the current shell, which no start has
+  confirmed, and a revert must not restore that one. `launcher/updater.py` `_install_journaled()` writes
+  `shell/previous.txt` from the journal `begin_trial()` returns, for the same reason. A write that fails after the
+  settle leaves the settled journal, with the shell still on trial.
 - `apply_blocked(layout, version)`, what the Electron window's apply asks, is false for a stale journal too; any other
   one counts, also an unreadable one.
 - `update_wait()` is what the Tk window asks before it applies an update; it settles first and returns why to wait, or

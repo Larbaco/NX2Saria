@@ -2375,6 +2375,26 @@ class JournaledApplyTest(Tmp):
         activation.revert(self.layout, 'exit:1')
         self.assertEqual(self.pointers(), ('0.4.0', '', 'py-1', False))
 
+    def test_an_apply_over_a_stale_trial_goes_back_to_the_last_confirmed_shell(self):
+        from launcher import activation
+
+        confirmed = 'fedcba9876543210'
+        for name, with_shell in (('new', True), ('kept', False)):
+            with self.subTest(shell=name):
+                self.staged_install(f'stale-{name}', runtime=False, with_shell=with_shell)
+                folder = self.layout.shell / confirmed
+                folder.mkdir(parents=True)
+                (folder / 'shell.json').write_text('{}')
+                (folder / 'interface.txt').write_text('1\n')
+                activation.write_pointer(activation.shell_previous_file(self.layout), confirmed)
+                activation.write_journal(self.layout, activation.Journal(
+                    'applied', '0.2.0', '0.3.0', confirmed, self.OLD_SHELL, 'same', 'b' * 32, 'electron'))
+                journal = self.apply()
+                self.assertEqual((journal.from_shell, journal.to_shell), (confirmed, self.new_shell))
+                self.assertEqual(updater.shell_previous(self.layout), confirmed)
+                activation.revert(self.layout, 'exit:1')
+                self.assertEqual(self.pointers(), ('0.4.0', confirmed, 'py-1', False))
+
     def test_a_pending_trial_refuses_the_apply_and_keeps_the_staged_release(self):
         from launcher import activation
 

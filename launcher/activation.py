@@ -506,8 +506,13 @@ def begin_trial(layout, journal, log=None):
             journal = dataclasses.replace(journal, stub=carried.stub)
             _say(log, f'trial {journal.nonce} takes over the stub of trial {carried.nonce}')
         elif found is not None and stale(found, journal.from_app):
+            kept = settle_trial(layout, journal.from_app, log)
             journal = dataclasses.replace(journal, stub=found.stub)
-            _say(log, f'trial {found.nonce} for app {found.to_app} is older than {journal.from_app}: replaced')
+            back = ''
+            if kept is not None and kept.from_shell != kept.to_shell and kept.to_shell == journal.from_shell:
+                journal = dataclasses.replace(journal, from_shell=kept.from_shell)
+                back = f', a revert goes back to shell {kept.from_shell or "none"}'
+            _say(log, f'trial {found.nonce} for app {found.to_app} is older than {journal.from_app}: replaced{back}')
         else:
             raise JournalError('a trial is already pending')
     write_journal(layout, journal, log)

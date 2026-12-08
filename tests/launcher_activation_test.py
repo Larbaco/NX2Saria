@@ -677,6 +677,23 @@ class StaleTrialTest(Base):
         self.assertTrue(activation.apply_blocked(self.layout, '0.32.0'))
         self.assertRaises(activation.JournalError, activation.begin_trial, self.layout, new)
 
+    def test_a_trial_that_replaces_a_stale_one_goes_back_to_the_last_confirmed_shell(self):
+        third = 'c' * 16
+        for case, old_from, to_shell, want in (
+                ('no new shell', OLD_SHELL, NEW_SHELL, OLD_SHELL),
+                ('another new shell', OLD_SHELL, third, OLD_SHELL),
+                ('the pending shell was the first', '', NEW_SHELL, '')):
+            with self.subTest(case=case):
+                self.current()
+                self.write(from_shell=old_from)
+                new = journal(state='applying', from_app='0.32.0', to_app='0.33.0', from_shell=NEW_SHELL,
+                              to_shell=to_shell, python='same', nonce='b' * 32, from_ui='electron')
+                got = activation.begin_trial(self.layout, new, self.log)
+                self.assertEqual((got.from_shell, got.to_shell, got.stub), (want, to_shell, ''))
+                self.assertEqual(activation.read_journal(self.layout), got)
+                self.assertIn(f'activation: trial {NONCE} for app {NEW_APP} is older than 0.32.0: replaced, '
+                              f'a revert goes back to shell {want or "none"}', self.lines)
+
     def test_the_installed_launcher_waits_for_an_unconfirmed_app_but_not_for_a_shell(self):
         self.current()
         self.assertEqual(activation.update_wait(self.layout, NEW_APP), '')

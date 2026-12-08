@@ -491,8 +491,8 @@ def _install_journaled(layout, ver, info, log):
             os.replace(py, nxt)
         switch_to(layout, ver, write=activation.write_pointer)
         if to_shell != from_shell:
-            if from_shell:
-                activation.write_pointer(activation.shell_previous_file(layout), from_shell)
+            if journal.from_shell:
+                activation.write_pointer(activation.shell_previous_file(layout), journal.from_shell)
             else:
                 activation.shell_previous_file(layout).unlink(missing_ok=True)
             activation.write_pointer(activation.shell_current_file(layout), to_shell)
