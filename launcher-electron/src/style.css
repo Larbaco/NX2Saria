@@ -61,6 +61,7 @@ fieldset.card{margin-inline:0}
 .columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px;align-items:start}
 .button-row,.toolbar{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
 .card .button-row:last-child{margin-bottom:0}
+#settings-launcher-option>p:last-child{margin-bottom:0}
 .add-group{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
 .add-label{color:var(--muted)}
 .card p.label{margin:16px 0 2px}

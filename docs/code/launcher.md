@@ -4360,7 +4360,10 @@ and logs the device probe after the helper and returns a bounded result
 for the controls. Windows does not expose an offer.
 
 Which launcher opens (Novo launcher or Launcher clássico) is on the Folders and maintenance card, under its other
-controls, since the preferences card has no room left at the smallest window that fits. `settings_info` answers
+controls, since the preferences card has no room left at the smallest window that fits. To make room for it, the card
+keeps its five buttons (game folder, dump, logs, session reports, uninstall) in one wrapping row under the two paths,
+and the last line of the choice has no bottom margin: with the fonts of the CI runner the card had grown 13 px past
+the view at 1040x720 (`launcher-electron/src/index.html`, `launcher-electron/src/style.css`). `settings_info` answers
 `launcher_ui`: `auto`, `tk` (also while the choice is still `ask`) or null without a valid `shell/current.txt`, when the
 card says the new launcher is not available instead. The request `launcher_ui {value}` (`auto` or `tk`) is refused
 like the other writes, goes through `launcher/worker.py` `write_launcher_ui()` to `launcher/activation.py`
