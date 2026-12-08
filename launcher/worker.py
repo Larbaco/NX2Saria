@@ -1035,6 +1035,7 @@ def main(argv=None):
                 emit({'event': 'update_applied', 'sequence': sequence, 'session': 0, **update.applied})
                 ctx.log('worker: exit after the update was applied')
                 settle_network(ctx, [check and check.thread, gamebanana_bench.thread])
+                updater.drop_prepared_runtime(layout, update.applied['version'], ctx.log)
                 return 0
             if steam_work and steam_work.done():
                 steam_result = steam_work.result()

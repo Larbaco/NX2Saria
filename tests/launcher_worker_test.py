@@ -5076,6 +5076,41 @@ class WorkerTest(unittest.TestCase):
         successor = self.run_worker({'id': 2, 'method': 'hello', 'protocol': 1})
         self.assertEqual(json.loads(successor.stdout)['result']['lock'], 'held')
 
+    def test_apply_answers_before_it_removes_a_prepared_runtime_nothing_will_use(self):
+        self.apply_install()
+        self.stage_release()
+        staged = self.root / 'app' / '999.0.0'
+        (staged / 'staged.json').write_text(json.dumps({'version': '999.0.0', 'runtime': 'py-1'}))
+        prepared = staged / 'python.staged'
+        prepared.mkdir()
+        (prepared / 'runtime-id.txt').write_text('py-1')
+        (self.root / 'python').mkdir()
+        (self.root / 'python' / 'runtime-id.txt').write_text('py-1')
+        gate = self.root / 'hold-removal'
+        gate.touch()
+        patches = ("import shutil\n"
+                   "real=shutil.rmtree\n"
+                   "def slow(path,*args,**kwargs):\n"
+                   " until=time.monotonic()+40\n"
+                   f" while str(path).endswith('python.staged') and Path({str(gate)!r}).exists() and time.monotonic()<until:\n"
+                   "  time.sleep(.02)\n"
+                   " return real(path,*args,**kwargs)\n"
+                   "shutil.rmtree=slow\n")
+        worker = self.apply_worker(patches=patches)
+        result = worker.request('apply_update', version='999.0.0')
+        self.assertEqual(result['status'], 'applied')
+        self.assertEqual(worker.event('update_applied')['nonce'], result['nonce'])
+        self.assertTrue(prepared.is_dir())
+        self.assertFalse((staged / 'staged.json').exists())
+        self.assertIsNone(worker.poll())
+        gate.unlink()
+        self.assertEqual(worker.wait(timeout=15), 0)
+        self.assertFalse(prepared.exists())
+        log = self.launcher_log()
+        self.assertIn('update: removing the prepared runtime of 999.0.0 that nothing will use', log)
+        self.assertRegex(log, r'update: prepared runtime of 999\.0\.0 removed ms=\d+')
+        self.assertLess(log.index('worker: exit after the update was applied'), log.index('update: removing the prepared'))
+
     @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux start script')
     def test_apply_leaves_a_new_runtime_waiting_for_the_start_script(self):
         self.apply_install()

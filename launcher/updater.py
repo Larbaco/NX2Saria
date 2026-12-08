@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import tarfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -508,12 +509,25 @@ def _install_journaled(layout, ver, info, log):
                 log(f'update: apply {ver} could not be undone, the journal is left for the next start: {again}')
         raise UpdateError(f'{ver} could not be applied: {e}') from e
     try:
-        shutil.rmtree(py, ignore_errors=True)
         (layout.apps / ver / STAGED).unlink(missing_ok=True)
     except OSError as e:
         if log:
             log(f'update: applied {ver} but its staged marker stayed: {e}')
     return journal
+
+
+def drop_prepared_runtime(layout, ver, log):
+    py = layout.apps / ver / STAGED_PYTHON
+    try:
+        if not py.is_dir():
+            return
+        log(f'update: removing the prepared runtime of {ver} that nothing will use')
+        began = time.monotonic()
+        shutil.rmtree(py, ignore_errors=True)
+        state = 'stayed' if py.exists() else 'removed'
+        log(f'update: prepared runtime of {ver} {state} ms={int((time.monotonic() - began) * 1000)}')
+    except OSError as e:
+        log(f'update: the prepared runtime of {ver} stayed: {e}')
 
 
 def install_staged(layout, ver, log=None, defer_runtime=False):

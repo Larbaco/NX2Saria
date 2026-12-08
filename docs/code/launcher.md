@@ -5181,7 +5181,13 @@ In this order:
 4. `shell/previous.txt` and `shell/current.txt`, only when the release brings another shell. A release with no shell
    keeps `to_shell` equal to `from_shell`.
 5. The journal again, `state=applied`.
-6. `staged.json` and the empty `python.staged` go.
+6. `staged.json` goes.
+
+A `python.staged` can still be there, when the release's runtime is the one already in `python/` and so never moved.
+Deleting thousands of files can take minutes under a virus scanner and the window gives `apply_update` 60 s, so the
+apply leaves it: the worker removes it with `drop_prepared_runtime()` after it has answered, just before it exits
+(`launcher/worker.py` `main()`). The window kills a worker that is still there after 10 s; what is left then is a folder
+nothing reads, which goes when `prune()` removes that app.
 
 It returns the `applied` journal. A process cut anywhere between 1 and 5 leaves `state=applying`, which the next start
 reverts (`activation.recover_at_start()`, the stub, the start script). That revert deletes `python.next`, so a release
