@@ -47,7 +47,7 @@ static SessionSummary full(void) {
         .picture = "2304x1440", .preset = "high", .upscaler = "fsr", .taa = "dlss", .dlss = "dlaa", .framegen = "off",
         .fps_limit = 60, .vk_present = "fifo", .replay_pipe = 2,
         .mesh_path = "fallback", .mesh_reason = "radv_rdna2_hang",
-        .duration_s = 1834, .frames = 109800, .end = "normal",
+        .duration_s = 1834, .suspended_s = 7260, .frames = 109800, .end = "normal",
         .has_frametime = 1, .fps_mean = 59.94, .fps_low_1pct = 52.06, .worst_ms = 88.44, .over_25ms = 14, .over_100ms = 0,
         .shader_prewarm_ms = 5400, .shaders_translated = 120, .pipelines_built = 900, .pipeline_build_ms = 3100,
         .patches = full_patches, .n_patches = 6, .mods_count = 2, .mods_code = 1,
@@ -59,7 +59,7 @@ static SessionSummary all_null(void) {
     return (SessionSummary){
         .version = "0.19.0", .game_version = "1.1.1", .end = "crash", .wine = -1, .fullscreen = -1,
         .cpu_threads = -1, .ram_mb = -1, .gpu_vendor = -1, .gpu_device = -1, .vram_mb = -1, .fps_limit = -1, .replay_pipe = -1,
-        .duration_s = -1, .frames = -1, .over_25ms = -1, .over_100ms = -1,
+        .duration_s = -1, .suspended_s = -1, .frames = -1, .over_25ms = -1, .over_100ms = -1,
         .shader_prewarm_ms = -1, .shaders_translated = -1, .pipelines_built = -1, .pipeline_build_ms = -1,
         .n_patches = -1, .mods_count = -1, .mods_code = -1,
     };
@@ -88,7 +88,7 @@ int main(int argc, char **argv) {
     s.upscaler = "other";
     s.end = "fatal";
     s.fatal = long_fatal;
-    s.cpu_threads = 5000, s.ram_mb = 99999999, s.vram_mb = 99999999, s.duration_s = 99999999;
+    s.cpu_threads = 5000, s.ram_mb = 99999999, s.vram_mb = 99999999, s.duration_s = 99999999, s.suspended_s = 99999999;
     s.gpu_vendor = 0x10005, s.gpu_device = 0x1;
     s.fps_mean = 99999, s.fps_low_1pct = NAN, s.worst_ms = 1e12;
     write_case("hostile", &s);

@@ -2003,6 +2003,15 @@ uint64_t plat_process_uptime_ns(void) {
     return now > at ? now - at : 0;
 }
 
+uint64_t plat_suspended_ns(const char **clocks) {
+    struct timespec b, m;
+    if (clocks) *clocks = "CLOCK_BOOTTIME - CLOCK_MONOTONIC";
+    if (clock_gettime(CLOCK_BOOTTIME, &b) || clock_gettime(CLOCK_MONOTONIC, &m)) return PLAT_SUSPENDED_NONE;
+    uint64_t bt = (uint64_t)b.tv_sec * 1000000000u + (uint64_t)b.tv_nsec;
+    uint64_t mt = (uint64_t)m.tv_sec * 1000000000u + (uint64_t)m.tv_nsec;
+    return bt >= mt ? bt - mt : 0;
+}
+
 uint64_t plat_unix_time_ns(void) {
     struct timespec t;
     clock_gettime(CLOCK_REALTIME, &t);

@@ -20,7 +20,7 @@ typedef struct {
     int64_t replay_pipe;
     const char *preset, *upscaler, *taa, *dlss, *framegen, *vk_present;
     int64_t fps_limit;
-    int64_t duration_s, frames;
+    int64_t duration_s, suspended_s, frames;
     const char *end;
     int has_frametime;
     double fps_mean, fps_low_1pct, worst_ms;
@@ -56,6 +56,7 @@ int vk_mesh_path_tokens(const char **path, const char **reason);
 int vk_replay_pipe_effective(void);
 
 void session_summary_start(void);
+void session_summary_tick(uint64_t now_ns);
 void session_summary_header(const char *at);
 void session_summary_exit(void);
 void session_summary_fatal(int code, const char *line);

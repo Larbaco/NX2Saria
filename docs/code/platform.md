@@ -365,6 +365,9 @@ for unique file names.
 - `plat_localtime()`: a POSIX time in the local time zone; 0 when out of range. `plat_gmtime()`: the same in UTC.
 - `plat_tz_west()`: the local zone's standard offset, seconds west of UTC (UTC-5: 18000).
 
+- `plat_suspended_ns()`: the time the system has been suspended since boot, in ns (see `PLAT_SUSPENDED_NONE`); `clocks`,
+  if not NULL, gets the name of the clock pair read, for the log.
+
 ### `plat_run_self()`
 
 Runs this executable again with the same arguments and `env_name=env_value` added to its environment, for probes that
@@ -1239,6 +1242,11 @@ handling sets up.
 Field 22 of `/proc/self/stat` is the start time in clock ticks after boot; `CLOCK_BOOTTIME` is now after boot. The
 fields are read from after the last `)`: the command name may hold spaces.
 
+### `plat_suspended_ns()`
+
+`CLOCK_BOOTTIME` runs while the system is suspended and `CLOCK_MONOTONIC` does not, so their difference is the time
+asleep since boot. `*clocks` names the pair for the log. `PLAT_SUSPENDED_NONE` when a read fails.
+
 ### `plat_localtime()`, `plat_gmtime()`
 
 `PLAT_TIME_MAX` (32535215999) keeps the range of the Windows CRT's `localtime_s` and `gmtime_s` (1970 to 3000), which
@@ -1713,6 +1721,16 @@ there all the same). The callback is in the executable's TLS callback list (the 
 
 `_putenv_s`, not `SetEnvironmentVariableA`: `getenv` reads the C runtime's copy of the environment, which only the
 CRT's own calls update. An empty value removes the variable.
+
+### `plat_suspended_ns()`
+
+`QueryInterruptTime()` counts the time asleep and `QueryUnbiasedInterruptTime()` does not, both in 100 ns, so the
+difference is the time asleep since boot. `QueryInterruptTime` is missing on old Windows 10 builds: both are found
+with `GetProcAddress` (first `api-ms-win-core-realtime-l1-1-1.dll`, then kernel32) once, on the first call, which
+`runtime/session_summary.c` `session_summary_start()` makes on the main thread before any other. Without it
+`GetTickCount64() * 10000` stands in (it also counts sleep); without the unbiased one the counter is off.
+`*clocks` says which pair is in use. `QueryInterruptTime` returns nothing (`VOID`), so only the unbiased read can
+fail: `PLAT_SUSPENDED_NONE` then, or when there is no clock.
 
 ### `plat_unix_time_ns()`
 

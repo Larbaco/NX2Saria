@@ -7,6 +7,7 @@
 #include "log_privacy.h"
 #include "platform/platform.h"
 #include "session_summary.h"
+#include "suspend_track.h"
 #include "sysinfo.h"
 
 __attribute__((weak)) int vk_caps_gpu(SsGpu *out) { (void)out; return 0; }
@@ -30,9 +31,19 @@ static int header_lines;
 static char version[64], game_version[16], os_name[256], cpu_name[128];
 static int64_t cpu_threads = -1, ram_mb = -1;
 static int wine = -1;
+static SuspendTrack susp;
 
 void session_summary_start(void) {
     start_ns = plat_now_ns();
+    const char *clocks = NULL;
+    uint64_t asleep = plat_suspended_ns(&clocks);
+    st_start(&susp, start_ns, asleep, asleep != PLAT_SUSPENDED_NONE);
+    if (susp.on)
+        rt_log("telemetry: sleep counter on: the time the system is suspended is read from %s; a resume is a jump of "
+               "more than %d s", clocks ? clocks : "the system clocks", (int)(SUSPEND_GAP_NS / 1000000000ull));
+    else
+        rt_log("telemetry: sleep counter off: %s", clocks && strncmp(clocks, "none", 4) == 0
+                   ? "the system has no clock for it" : "the system clocks could not be read");
     const char *log = rt_log_path();
     char exe[PLAT_PATH_MAX * 3];
     int beside_exe = 0;
@@ -83,6 +94,17 @@ void session_summary_start(void) {
     session_summary_header("start");
 }
 
+void session_summary_tick(uint64_t now_ns) {
+    if (!st_due(&susp, now_ns)) return;
+    uint64_t asleep = plat_suspended_ns(NULL);
+    uint64_t gap = st_sample(&susp, now_ns, asleep, asleep != PLAT_SUSPENDED_NONE);
+    if (!gap) return;
+    if (st_line_due(&susp))
+        rt_log("telemetry: the system resumed after %llu s asleep (resume %u of this session%s)",
+               (unsigned long long)((gap + 500000000ull) / 1000000000ull), susp.resumes,
+               susp.resumes == SUSPEND_LINES ? "; later ones are only counted" : "");
+}
+
 static const char *setting(const char *key, char *out, size_t cap) {
     const CfgMeta *m = cfg_meta(key);
     if (!m) return NULL;
@@ -110,7 +132,7 @@ static int gather(SessionSummary *ps, Gathered *g, const char *end, int whole) {
         .os_family = "linux",
 #endif
         .wine = wine, .cpu_threads = cpu_threads, .ram_mb = ram_mb, .end = end,
-        .gpu_vendor = -1, .gpu_device = -1, .vram_mb = -1, .fps_limit = -1, .replay_pipe = -1,
+        .suspended_s = -1, .gpu_vendor = -1, .gpu_device = -1, .vram_mb = -1, .fps_limit = -1, .replay_pipe = -1,
         .shader_prewarm_ms = -1, .shaders_translated = -1, .pipelines_built = -1, .pipeline_build_ms = -1,
         .n_patches = -1, .mods_count = -1, .mods_code = -1,
     };
@@ -154,6 +176,8 @@ static int gather(SessionSummary *ps, Gathered *g, const char *end, int whole) {
     if (!whole) {
         s.duration_s = -1, s.frames = -1;
     } else {
+        uint64_t asleep = plat_suspended_ns(NULL);
+        s.suspended_s = st_total_s(&susp, asleep, asleep != PLAT_SUSPENDED_NONE);
         uint64_t now = plat_now_ns();
         s.duration_s = now > start_ns ? (int64_t)((now - start_ns + 500000000ull) / 1000000000ull) : 0;
         PerfSession pf;
@@ -214,9 +238,13 @@ static void write_summary(const char *end, const char *fatal_line) {
         rt_log("telemetry: session summary not written: the file could not be written");
         return;
     }
-    rt_log("telemetry: session summary written to logs/%s (%d bytes, end %s; mesh %s, reason %s; replay_pipe %lld)",
+    char asleep[24];
+    if (s.suspended_s >= 0) snprintf(asleep, sizeof asleep, "%lld s", (long long)s.suspended_s);
+    else snprintf(asleep, sizeof asleep, "unknown");
+    rt_log("telemetry: session summary written to logs/%s (%d bytes, end %s; mesh %s, reason %s; replay_pipe %lld; "
+           "asleep %s, %u resumes)",
            FILE_NAME, n, end, s.mesh_path ? s.mesh_path : "unknown", s.mesh_reason ? s.mesh_reason : "unknown",
-           (long long)s.replay_pipe);
+           (long long)s.replay_pipe, asleep, susp.resumes);
 }
 
 void session_summary_exit(void) { write_summary("normal", NULL); }

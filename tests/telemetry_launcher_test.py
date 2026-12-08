@@ -152,8 +152,12 @@ class ConsentTest(Base):
         self.assertEqual(set(sent['settings']), {'preset', 'upscaler', 'taa', 'dlss', 'framegen', 'fps_limit',
                                                  'vk_present'})
         self.assertEqual(sent['settings']['upscaler'], s['settings']['upscaler'])
+        self.assertEqual(s['session']['suspended_s'], 0)
+        self.assertNotIn('suspended_s', sent['session'])
+        self.assertEqual(telemetry.withheld(s) - telemetry.withheld({**s, 'session': {
+            k: v for k, v in s['session'].items() if k != 'suspended_s'}}), 1)
         self.assertEqual(sum('are kept out of the report' in ln for ln in self.lines), 1)
-        self.assertIn('telemetry: 2 fields of the summary are kept out of the report: the server does not take '
+        self.assertIn('telemetry: 3 fields of the summary are kept out of the report: the server does not take '
                       'them yet', self.lines)
 
     def test_the_wire_shape_fills_what_an_older_summary_lacks(self):
@@ -415,7 +419,7 @@ class CrashSummaryTest(Base):
             self.assertEqual(s[key], h[key], key)
         self.assertEqual(s['gpu']['driver'], 'NVIDIA 581.57')
         self.assertEqual(s['settings']['preset'], 'high')
-        self.assertEqual(s['session'], {'duration_s': None, 'frames': None, 'end': 'crash'})
+        self.assertEqual(s['session'], {'duration_s': None, 'suspended_s': None, 'frames': None, 'end': 'crash'})
         self.assertEqual(set(s['frametime'].values()), {None})
         self.assertEqual((s['version'], s['game_version']), (VERSION, '1.1.1'))
         self.assertTrue(s['fatal'].startswith('crash: EXCEPTION_ACCESS_VIOLATION'))
@@ -423,7 +427,7 @@ class CrashSummaryTest(Base):
         self.assertEqual(telemetry.pending_summary(self.game), s)
         self.assertEqual(self.made_line(),
                          'telemetry: the last run ended in a crash; a summary was made from its FATAL line, with the '
-                         'hardware and settings of logs/session-start.json (7 of 45 fields null)')
+                         'hardware and settings of logs/session-start.json (8 of 46 fields null)')
 
     def test_a_header_written_before_the_gpu_was_known(self):
         h = self.header(gpu=False)
@@ -433,7 +437,7 @@ class CrashSummaryTest(Base):
         self.assertEqual(s['cpu'], h['cpu'])
         self.assertEqual(s['settings'], h['settings'])
         self.assertEqual(set(s['gpu'].values()), {None})
-        self.assertIn('with the hardware and settings of logs/session-start.json (20 of 45 fields null)',
+        self.assertIn('with the hardware and settings of logs/session-start.json (21 of 46 fields null)',
                       self.made_line())
 
     def assert_today(self, reason):
@@ -444,7 +448,7 @@ class CrashSummaryTest(Base):
         self.assertIsNone(s['settings']['preset'])
         self.assertEqual(self.made_line(),
                          'telemetry: the last run ended in a crash; a summary was made from its FATAL line, without '
-                         f'hardware or settings: {reason} (39 of 45 fields null)')
+                         f'hardware or settings: {reason} (40 of 46 fields null)')
 
     def test_without_a_usable_header_the_summary_is_as_before(self):
         self.log(LOG_HEAD + self.FATAL + '\n')

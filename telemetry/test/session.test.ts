@@ -348,3 +348,30 @@ describe("replay_pipe and mesh", () => {
     await expect400(withSummary((s) => (s.settings.other = 1)), "unknown key");
   });
 });
+
+describe("suspended_s", () => {
+  const stored = () => env.DB.prepare("SELECT session_duration_s, session_suspended_s FROM sessions ORDER BY id DESC LIMIT 1").first<Record<string, unknown>>();
+
+  it("accepts the old shape without the key and stores null", async () => {
+    expect((await postJson("/v1/session", sessionBody())).status).toBe(201);
+    expect(await stored()).toEqual({ session_duration_s: 1834, session_suspended_s: null });
+  });
+
+  it("stores the key, zero and null", async () => {
+    expect((await postJson("/v1/session", withSummary((s) => (s.session.suspended_s = 7260)))).status).toBe(201);
+    expect(await stored()).toEqual({ session_duration_s: 1834, session_suspended_s: 7260 });
+    expect((await postJson("/v1/session", withSummary((s) => (s.session.suspended_s = 0)))).status).toBe(201);
+    expect(await stored()).toMatchObject({ session_suspended_s: 0 });
+    expect((await postJson("/v1/session", withSummary((s) => (s.session.suspended_s = null)))).status).toBe(201);
+    expect(await stored()).toMatchObject({ session_suspended_s: null });
+  });
+
+  it("holds the same limit as the duration", async () => {
+    expect((await postJson("/v1/session", withSummary((s) => (s.session.suspended_s = 30 * 86400)))).status).toBe(201);
+    await resetDb();
+    await expect400(withSummary((s) => (s.session.suspended_s = 30 * 86400 + 1)), "suspended_s");
+    await expect400(withSummary((s) => (s.session.suspended_s = -1)), "suspended_s");
+    await expect400(withSummary((s) => (s.session.suspended_s = 1.5)), "suspended_s");
+    await expect400(withSummary((s) => (s.session.suspended_s = "60")), "suspended_s");
+  });
+});
