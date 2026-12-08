@@ -1071,6 +1071,7 @@ void perf_present(uint64_t frame) {
     uint64_t rep = ft_frame(frame, now, d, ft_add);
     if (ft_add && __atomic_load_n(&session_due, __ATOMIC_RELAXED) && plat_xchg32(&session_due, 0)) session_report(now);
     ft_leave();
+    session_summary_tick(now);
     ab_b += rt_ab();
     cpu_placement();
     reserve_sweep(frame);

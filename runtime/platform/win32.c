@@ -1510,6 +1510,41 @@ uint64_t plat_process_uptime_ns(void) {
     return ft64(now) > ft64(cr) ? (ft64(now) - ft64(cr)) * 100 : 0;
 }
 
+typedef VOID(WINAPI *QueryInterruptFn)(PULONGLONG);
+typedef BOOL(WINAPI *QueryUnbiasedFn)(PULONGLONG);
+static QueryInterruptFn susp_interrupt;
+static QueryUnbiasedFn susp_unbiased;
+static volatile int32_t susp_state;
+
+static void susp_resolve(void) {
+    if (__atomic_load_n(&susp_state, __ATOMIC_ACQUIRE)) return;
+    HMODULE k = GetModuleHandleA("kernel32.dll");
+    HMODULE rt = LoadLibraryA("api-ms-win-core-realtime-l1-1-1.dll");
+    QueryInterruptFn q = NULL;
+    QueryUnbiasedFn u = NULL;
+    if (rt) q = (QueryInterruptFn)(void *)GetProcAddress(rt, "QueryInterruptTime");
+    if (!q && k) q = (QueryInterruptFn)(void *)GetProcAddress(k, "QueryInterruptTime");
+    if (rt) u = (QueryUnbiasedFn)(void *)GetProcAddress(rt, "QueryUnbiasedInterruptTime");
+    if (!u && k) u = (QueryUnbiasedFn)(void *)GetProcAddress(k, "QueryUnbiasedInterruptTime");
+    susp_interrupt = q, susp_unbiased = u;
+    __atomic_store_n(&susp_state, u ? (q ? 1 : 2) : 3, __ATOMIC_RELEASE);
+}
+
+uint64_t plat_suspended_ns(const char **clocks) {
+    susp_resolve();
+    int state = __atomic_load_n(&susp_state, __ATOMIC_ACQUIRE);
+    if (clocks)
+        *clocks = state == 1 ? "QueryInterruptTime - QueryUnbiasedInterruptTime"
+                  : state == 2 ? "GetTickCount64 - QueryUnbiasedInterruptTime (QueryInterruptTime is missing)"
+                               : "none (QueryUnbiasedInterruptTime is missing)";
+    if (state == 3) return PLAT_SUSPENDED_NONE;
+    ULONGLONG biased = 0, unbiased = 0;
+    if (state == 1) susp_interrupt(&biased);
+    else biased = GetTickCount64() * 10000ull;
+    if (!susp_unbiased(&unbiased)) return PLAT_SUSPENDED_NONE;
+    return biased > unbiased ? (uint64_t)(biased - unbiased) * 100 : 0;
+}
+
 uint64_t plat_unix_time_ns(void) {
     FILETIME now;
     GetSystemTimeAsFileTime(&now);

@@ -2891,6 +2891,9 @@ The values, as the formatter takes them. A string NULL, an integer below 0 and a
   (`runtime/vk/vk_mesh_path.h` `mesh_path_decide_tok()`). No free text: a value outside the token characters is "other".
   The launcher keeps these keys out of what it sends until the server's schema has them
   (`launcher/telemetry.py` `wire_summary()`).
+- `suspended_s`: whole seconds the system was suspended during the session, 0 to 30 days (the duration's limit); below 0
+  is null (the counter is off or a clock read failed). `duration_s` stays the wall time with the game open, sleep
+  included, so the awake time is the difference. The launcher keeps it out of what it sends until the server takes it.
 
 ### `ss_format()`
 
@@ -2967,7 +2970,8 @@ to `logs/session-summary.json` beside `logs/nx2saria.log`. The launcher reads it
 nothing. A hard crash writes none (`runtime/main.c` `crash_handler()`): the launcher builds that one from the log's
 FATAL line and from the header, `logs/session-start.json`, which this file writes during the run with the same
 fields as far as they are known then (`session_summary_header()`). The line it logs at the end names the mesh path, its
-reason and `replay_pipe` (`telemetry: session summary written to ...`), so a log tells what the report held.
+reason, `replay_pipe`, the seconds asleep and the number of resumes (`telemetry: session summary written to ...`), so a
+log tells what the report held.
 
 What cannot change during the run (the OS, CPU and RAM, the version) is read at the start, on the main thread. The rest
 is read at the end: the GPU from values `runtime/vk/vk_caps.c` stored when the device was made (no driver call, which a
@@ -3001,8 +3005,23 @@ The FATAL line goes through `log_privacy_str_always()`: its personal folders are
 
 The values of a summary, the same for the summary and the header, into a `Gathered` of buffers the caller owns (the
 summary's and the header's are two static ones, so a header written at the moment of a fatal end does not write over
-the summary's). `whole` 0 leaves `session.duration_s`, `session.frames` and the frame times null: a header must not
+the summary's). `whole` 0 leaves `session.duration_s`, `session.suspended_s`, `session.frames` and the frame times null: a header must not
 carry a part of the session as if it were the whole. Returns whether the card was known (`vk_caps_gpu()`).
+
+- The sleep counter starts here, before anything else: `plat_suspended_ns()` read once is the base
+  (`runtime/suspend_track.h` `st_start()`), and one `telemetry:` line says the counter is on and which clocks it reads
+  (`CLOCK_BOOTTIME - CLOCK_MONOTONIC`, `QueryInterruptTime - QueryUnbiasedInterruptTime`, or on a Windows without
+  `QueryInterruptTime` `GetTickCount64 - QueryUnbiasedInterruptTime`), or that it is off and why.
+
+### `session_summary_tick()`
+
+Called from `runtime/diag/perf.c` `perf_present()` with the present's time; returns at once unless a second has passed
+since the last sample (`st_due()`), so a frame pays one comparison and a second pays one `plat_suspended_ns()` (two
+clock reads). A growth of more than 30 s in the time asleep since the previous sample is a resume: the first five of a
+session log `telemetry: the system resumed after N s asleep (resume K of this session)` (the fifth adds "; later ones
+are only counted"), the rest only add to the count the end line reports. Only the present thread calls it; the end
+reads `susp.resumes` from another thread without a lock, which at worst misses a resume that is happening at that
+moment.
 
 ### `session_summary_header()`
 
@@ -3089,6 +3108,31 @@ here.
 ### `ss_frametime()`
 
 The cut is the slowest 1% of frames, `(frames + 99) / 100`; the 1% low is the upper edge of the bin where it begins.
+
+## `runtime/suspend_track.h`
+
+The sleep counter's logic with no I/O, so `tests/suspend_track_check.py` runs it with made-up clock samples. The caller
+reads `plat_suspended_ns()` (the time the system has been suspended since boot) and passes it with a monotonic time;
+this file decides what counts. `runtime/session_summary.c` is the only user.
+
+### `st_start()`, `st_due()`
+
+`ok` 0 turns the counter off for the session: it never samples and its total is null. `st_due()` is true once a second
+(`SUSPEND_EVERY_NS`) after the last sample, which the caller checks before it reads any clock.
+
+### `st_sample()`
+
+A sample is the time asleep so far. A reading that failed is skipped (the growth shows at the next good one). A reading
+below the previous one (a clock that went backwards) is not a gap: it becomes the previous reading, and the base too
+when it is lower, so the total never goes negative. A growth of more than `SUSPEND_GAP_NS` (30 s) since the previous
+sample is a resume: it counts, its seconds go into `total_ns`, and the function returns them. Shorter sleeps do not
+count as resumes (a laptop's short lid closes), but the session total still holds them.
+
+### `st_line_due()`, `st_total_s()`
+
+`st_line_due()` is true for the first `SUSPEND_LINES` (5) resumes, right after the one that was just counted.
+`st_total_s()` is the session's seconds asleep, rounded: the end reading minus the base, which includes sleeps too
+short to be resumes; -1 when the counter is off or the end reading failed.
 
 ## `runtime/discord_app.h`
 

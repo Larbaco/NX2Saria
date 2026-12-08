@@ -219,6 +219,8 @@ uint32_t plat_process_id(void);
 uint64_t plat_process_cpu_ns(void);
 uint64_t plat_process_uptime_ns(void);
 uint64_t plat_unix_time_ns(void);
+#define PLAT_SUSPENDED_NONE ((uint64_t)-1)
+uint64_t plat_suspended_ns(const char **clocks);
 void plat_local_time(struct tm *out);
 int plat_localtime(int64_t unix_s, struct tm *out);
 int plat_gmtime(int64_t unix_s, struct tm *out);

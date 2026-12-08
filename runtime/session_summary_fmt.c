@@ -193,6 +193,8 @@ int ss_format(const SessionSummary *s, char *out, size_t cap) {
     put_token(&b, s->mesh_reason);
     put(&b, "},\n  \"session\": {\"duration_s\": ");
     put_int(&b, s->duration_s, DAYS30);
+    put(&b, ", \"suspended_s\": ");
+    put_int(&b, s->suspended_s, DAYS30);
     put(&b, ", \"frames\": ");
     put_int(&b, s->frames, 0);
     put(&b, ", \"end\": ");

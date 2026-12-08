@@ -68,13 +68,14 @@ is sent. A report has these fields and nothing else; the server refuses a report
 | `settings.replay_pipe` | How many groups of draws the helper threads may record while the game carries on (the *Helpers work ahead* setting, 0 to 4), after the game's own limits | `2` |
 | `mesh.path`, `mesh.reason` | How the game's mesh draws run: `native`, `fallback` (compute passes), `emulation` or `none`, and why, from a fixed list: `default`, `setting` (you chose it), `no_mesh_shaders`, `amd_rdna12`, `intel_fog`, `radv_task_regression` | `native`, `default` |
 | `session.duration_s`, `session.frames`, `session.end` | How long the game ran, how many frames it showed, how it ended: `normal`, `fatal`, `device_lost` or `crash` | `1834`, `109800`, `normal` |
+| `session.suspended_s` | How many of those seconds the PC was asleep (suspended) with the game open, so that a game left open overnight shows how long it really played: `duration_s` minus this. `null` when the system gives no sleep clock | `0` |
 | `frametime.fps_mean`, `frametime.fps_low_1pct`, `frametime.worst_ms`, `frametime.over_25ms`, `frametime.over_100ms` | The average frame rate of the whole session, its 1% low, the slowest frame, and how many frames took over 25 ms and over 100 ms | `59.9`, `52.1`, `88.4`, `14`, `0` |
 | `startup.shader_prewarm_ms`, `startup.shaders_translated`, `startup.pipelines_built`, `startup.pipeline_build_ms` | The time spent preparing shaders and pipelines at the start, when there was any | `5400`, `120`, `900`, `3100` |
 | `patches` | The names of the port's own patches that were on, from the list in the game's log line `patches:`. The server keeps only names it knows. A patch set built from a mod's code patches is never listed | `["fps60", "ostep", "zstd"]` |
 | `mods.count`, `mods.code` | How many mods were in use, and how many of them change the game's code. Never their names | `1`, `0` |
 | `fatal` | The game's error line, when the session ended with one, with your folders written short as in the log ([log privacy](log-privacy.md)), also when you turned that off for your own log, at most 300 characters | `null` |
 
-The game writes `settings.replay_pipe` and `mesh.*` into `logs/session-summary.json` already; the launcher leaves them
+The game writes `settings.replay_pipe`, `session.suspended_s` and `mesh.*` into `logs/session-summary.json` already; the launcher leaves them
 out of what it sends until the server takes them, and logs a `telemetry:` line saying how many fields it kept out.
 **See What Is Sent** shows what goes, not the file.
 

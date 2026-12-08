@@ -2428,7 +2428,7 @@ written one: made-up values of a plausible PC.
 ### `wire_summary()`, `withheld()` and `WIRE_SHAPE`
 
 The server takes exactly the keys of its schema and answers anything else with 400 (`telemetry/src/validate.ts`), and
-the game may write a summary with keys the server does not know yet (`settings.replay_pipe`, `mesh`: the player can
+the game may write a summary with keys the server does not know yet (`settings.replay_pipe`, `session.suspended_s`, `mesh`: the player can
 read them in `logs/session-summary.json` before the server has columns for them). `WIRE_SHAPE` is the keys the
 deployed server takes, frozen; `wire_summary()` builds from it a copy with exactly those keys (a missing one null, an
 unknown one dropped) and is what `payload()`, a comment's summary (`prepare_feedback()`) and a crash log's summary

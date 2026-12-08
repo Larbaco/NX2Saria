@@ -5032,7 +5032,7 @@ what it printed); `Sdl3PinTest.urlopen()` serves {url: bytes} and answers 404 fo
 Builds and runs `tests/session_summary_check.c`: `runtime/session_summary_fmt.c`, the JSON text of
 `logs/session-summary.json` (`runtime/session_summary.c` writes it at the game's end). The C side writes each case's
 JSON to `<dir>/<case>.json`; the Python side parses it. Each sample summary (all fields, all null, hostile strings and
-numbers past the limits, a device-lost end; the `full` case also holds `settings.replay_pipe` and `mesh`) must parse as JSON with exactly the summary's keys, each value of its type
+numbers past the limits, a device-lost end; the `full` case also holds `settings.replay_pipe`, `session.suspended_s` and `mesh`) must parse as JSON with exactly the summary's keys, each value of its type
 and within its limits: strings printable and capped, settings and display values in `[A-Za-z0-9_.:x+-]` or "other",
 vendor and device as 0x and 4 hex digits, numbers with at most one decimal. It also checks statically that the two
 ends call the writer where they should (`runtime/gfx/gfx_present.c` `rt_exit_steps()`, `runtime/dispatch.c`
@@ -5355,6 +5355,14 @@ clang on Windows; the `--help` text is the string `DESCRIPTION`). It compiles th
 its implementation: the rest of the presenter needs a window, a Vulkan device and generated game headers, none of
 which this API-enumeration regression needs. In `tests/surface_formats_check.c` the mocked
 `vkGetPhysicalDeviceSurfaceFormatsKHR()` puts a usable HDR10 pair beyond the former 64-entry cutoff.
+
+## `tests/suspend_track_check.py`
+
+Builds and runs `tests/suspend_track_check.c`, which feeds `runtime/suspend_track.h` made-up samples of the time asleep:
+a session with no gap, a gap of 3600 s (the total counts it), a sleep of 29 s (no resume, but in the total), eight gaps
+(the log lines stop at five), a clock that goes backwards, a failed reading, and a counter that is off (null). No
+game files and no runtime build. The Python side also checks that `runtime/platform/platform.h`, `linux.c` and
+`win32.c` hold the sleep clock and that `runtime/diag/perf.c` `perf_present()` makes the one sample call.
 
 ## `tests/sync_hw_check.py`
 

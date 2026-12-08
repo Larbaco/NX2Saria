@@ -29,7 +29,7 @@ SCHEMA = {
     'settings': {'preset': 'token', 'upscaler': 'token', 'taa': 'token', 'dlss': 'token', 'framegen': 'token',
                  'fps_limit': ('int', None), 'vk_present': 'token', 'replay_pipe': ('int', 4)},
     'mesh': {'path': 'token', 'reason': 'token'},
-    'session': {'duration_s': ('int', 30 * 24 * 3600), 'frames': ('int', None), 'end': 'end'},
+    'session': {'duration_s': ('int', 30 * 24 * 3600), 'suspended_s': ('int', 30 * 24 * 3600), 'frames': ('int', None), 'end': 'end'},
     'frametime': {'fps_mean': ('dec', 2000), 'fps_low_1pct': ('dec', 2000), 'worst_ms': ('dec', 600000),
                   'over_25ms': ('int', None), 'over_100ms': ('int', None)},
     'startup': {'shader_prewarm_ms': ('int', None), 'shaders_translated': ('int', None),
@@ -116,6 +116,8 @@ def expect(name, s):
         if s['display'] != {'output': '2560x1440', 'render_scale': 'game', 'fullscreen': True, 'game_aspect': '16:10',
                             'picture': '2304x1440'}:
             bad.append(f'full: display {s["display"]}')
+        if s['session'] != {'duration_s': 1834, 'suspended_s': 7260, 'frames': 109800, 'end': 'normal'}:
+            bad.append(f'full: session {s["session"]}')
         if s['settings']['replay_pipe'] != 2 or s['mesh'] != {'path': 'fallback', 'reason': 'radv_rdna2_hang'}:
             bad.append(f'full: replay_pipe {s["settings"]["replay_pipe"]!r}, mesh {s["mesh"]}')
         if s['patches'] != ['fps60', 'wide_hud', 'mod_1a2b3c4d', 'zstd'] or s['mods'] != {'count': 2, 'code': 1}:
@@ -135,7 +137,8 @@ def expect(name, s):
             bad.append(f'hostile: display {s["display"]}')
         if len(s['fatal']) != 300:
             bad.append(f'hostile: fatal is {len(s["fatal"])} characters, want 300')
-        if (s['cpu']['threads'], s['ram_mb'], s['gpu']['vram_mb'], s['session']['duration_s']) != (1024, 4194304, 4194304, 2592000):
+        if (s['cpu']['threads'], s['ram_mb'], s['gpu']['vram_mb'], s['session']['duration_s'],
+                s['session']['suspended_s']) != (1024, 4194304, 4194304, 2592000, 2592000):
             bad.append('hostile: numbers past the limits are not held at them')
         if s['gpu']['vendor'] is not None or s['gpu']['device'] != '0x0001':
             bad.append(f'hostile: vendor {s["gpu"]["vendor"]!r} device {s["gpu"]["device"]!r}')
@@ -197,6 +200,8 @@ def header_checks():
                  'session_summary_header writes the file atomically, without the session\'s times')
     start = function(ss, 'void session_summary_start(void)')
     a, b = start.find('plat_file_delete(header_path)'), start.find('session_summary_header("start")')
+    bad += check('plat_suspended_ns(' in start and 'st_start(' in start,
+                 'session_summary_start reads the sleep clocks and starts the tracker')
     bad += check(0 <= a < b, 'session_summary_start removes the last run\'s header before it writes its own')
     write = function(ss, 'static void write_summary(const char *end, const char *fatal_line)')
     bad += check('header_lock' not in write and 'gather(&s, &g, end, 1)' in write,

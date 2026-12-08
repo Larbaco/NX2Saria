@@ -105,11 +105,15 @@ const SUMMARY_SPEC = obj({
     },
     ["replay_pipe"],
   ),
-  session: obj({
-    duration_s: int(THIRTY_DAYS_S),
-    frames: int(THIRTY_DAYS_S * MAX_FPS),
-    end: str(16, { required: true, oneOf: SESSION_ENDS }),
-  }),
+  session: obj(
+    {
+      duration_s: int(THIRTY_DAYS_S),
+      suspended_s: int(THIRTY_DAYS_S),
+      frames: int(THIRTY_DAYS_S * MAX_FPS),
+      end: str(16, { required: true, oneOf: SESSION_ENDS }),
+    },
+    ["suspended_s"],
+  ),
   frametime: obj({
     fps_mean: dec(MAX_FPS),
     fps_low_1pct: dec(MAX_FPS),
@@ -154,7 +158,7 @@ export interface Summary {
     vk_present: string | null;
     replay_pipe?: number | null;
   };
-  session: { duration_s: number | null; frames: number | null; end: string };
+  session: { duration_s: number | null; suspended_s?: number | null; frames: number | null; end: string };
   frametime: {
     fps_mean: number | null;
     fps_low_1pct: number | null;

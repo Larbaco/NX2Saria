@@ -296,7 +296,7 @@ Files are under `runtime/`; the first three by number of lines, `...` when there
 | `stutter map:` | Stutter map report | `stutter_map.c`, `perf.c` |
 | `svc` | Trace of supervisor calls (NX2SARIA_TRACE=svc), no colon | `svc.c` |
 | `swkbd:` | Software keyboard | `swkbd.c`, `swkbd_sdl.c` |
-| `telemetry:` | The session summary for the launcher's session reports ([telemetry.md](telemetry.md)): where it goes, at start, and that it was written, at the end | `session_summary.c` |
+| `telemetry:` | The session summary for the launcher's session reports ([telemetry.md](telemetry.md)): where it goes, at start, the sleep counter and each resume it sees, and that it was written, at the end | `session_summary.c` |
 | `tex_astc:` | ASTC decode workers | `tex_astc_mt.c` |
 | `text speed:` | Text speed setting | `text_speed.c` |
 | `texup:` | Texture upload work per frame | `vk_texture.c` |

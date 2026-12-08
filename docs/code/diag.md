@@ -1489,6 +1489,8 @@ after the recording thread ended (`runtime/platform/platform.h` `plat_cpu_reserv
 - `ft_enter()` answers 0 once the exit's summary is written. `d` is 0 on the first present: `ft_frame()` only starts
   the period.
 - The overlay's only cost while it is off is its branch.
+- `session_summary_tick()`: the sleep counter's sample, one comparison per present and two clock reads a second
+  (`runtime/session_summary.c`).
 - `bugcap_frame()`: F8, a bug capture (`runtime/diag/bugcap.c`); otherwise one record into its ring.
 - `NX2SARIA_PERF_SLOW_MS` (default 50): frames at least this long get a line of their own. In that line "drain" is
   the wait for the present thread's previous job; "handoff" the wait to hand it the next one; "replay" the replays
