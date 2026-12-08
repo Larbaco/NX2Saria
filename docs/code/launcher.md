@@ -280,7 +280,8 @@ All start with `activation:` and go where the caller's `log` goes (`data/logs/la
 `launcher-ui.json` written or invalid, each write of the journal, commit or its refusal, one line per rollback with
 what each part did (`stub=<kept\|restored\|unchanged\|failed>` at its end when the journal has `stub`) and one more when
 it is incomplete, a shell marked failed, the streak, an invalid `health.json`, `trial <nonce> takes over the stub of
-trial <nonce>`, `update-trial.txt removed`, `old stubs removed=<n> kept=<n>`, and
+trial <nonce>`, `update-trial.txt removed`, `trial <nonce> set aside for the stub swap` (written by
+`launcher/stub_bridge.py`), `old stubs removed=<n> kept=<n>`, and
 `trial <nonce> app confirmed by Tk, shell pending app=<a>-><b> python=<step> shell=<a>-><b>` (or `confirmed by Tk,
 nothing pending`, or `not confirmed by Tk: <why>`) for `confirm_core()`, what became of a stale journal, a shell made
 current, each shell trial armed, not armed or dropped, and the one line `settle_install()` writes when an
@@ -3026,8 +3027,10 @@ It runs on Windows in an installed launcher only (`Bridge.enabled`), from the Tk
 By then the stub that started them has ended or only waits: it holds a Tk start for 6 s (`QUICK_MS`). It needs the
 launcher lock and no job, game or unresolved build marker, and it waits for a pending update's journal to be gone. One
 journal does not make it wait: a shell trial the Tk window armed (`launcher/activation.py` `tk_shell_trial()`), which a
-stub from before the swap can neither confirm nor revert. It is removed before the swap and armed again after it, when
-the choice is still the new launcher: with the new stub's trial in the same journal, or alone after a swap that failed. A
+stub from before the swap can neither confirm nor revert. The swap's journal takes its place in one atomic write, so a
+write that fails (a full disk) leaves the shell trial as it was, and it is armed again after the swap, when
+the choice is still the new launcher: with the new stub's trial in the same journal, or alone after a swap that failed
+(before the leftover files are removed, which may fail). A
 start that finds one of these tries again every `RETRY_AFTER` (60 s), `TRIES` (5) times, and logs each reason once.
 
 ### `Bridge.start()`, `running()`, `wait()`

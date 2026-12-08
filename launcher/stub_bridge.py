@@ -215,14 +215,17 @@ class Bridge:
         for name in names:
             activation.stub_file(layout, name, '.old').unlink(missing_ok=True)
             activation.write_atomic(activation.stub_file(layout, name, '.new'), data)
-        set_aside = activation.tk_shell_trial(activation.read_journal(layout))
-        if set_aside:
-            activation.drop_journal(layout, self.log)
+        found = activation.read_journal(layout)
+        set_aside = activation.tk_shell_trial(found)
         shell = activation.current_shell(layout)
         journal = activation.Journal(state='applying', from_app=version, to_app=version, from_shell=shell,
                                      to_shell=shell, python='same', nonce=activation.new_nonce(),
                                      from_ui=self.from_ui, stub=activation.STUB_OLD)
-        activation.begin_trial(layout, journal, self.log)
+        if set_aside:
+            activation.write_journal(layout, journal, self.log)
+            self.log(f'activation: trial {found.nonce} set aside for the stub swap')
+        else:
+            activation.begin_trial(layout, journal, self.log)
         try:
             for name in names:
                 live = activation.stub_file(layout, name)
@@ -236,11 +239,10 @@ class Bridge:
         except (OSError, BridgeError) as e:
             reason = str(e) if isinstance(e, BridgeError) else type(e).__name__
             done = activation.revert(layout, 'bridge_failed', self.log)
-            if done.complete:
-                self._leftovers()
             self._say(old, new, f'failed reason={reason} undone={"yes" if done.complete else "no"}')
             if done.complete:
                 self._arm_again(set_aside, version)
+                self._leftovers()
             return
         self._say(old, new, f'updated names={",".join(names)} trial={journal.nonce}')
         self._arm_again(set_aside, version)

@@ -250,6 +250,50 @@ class BridgeTest(Base):
         self.assertTrue(activation.tk_shell_trial(journal))
         self.assertEqual((journal.to_shell, journal.stub), (SHELL, ''))
 
+    def test_a_stub_journal_that_cannot_be_written_leaves_the_shell_trial(self):
+        self.put('NX2Saria.exe', PRE_INFO)
+        self.payload()
+        self.chosen_shell()
+        before = activation.trial_file(self.layout).read_bytes()
+        write = activation.write_atomic
+
+        def disk_full(path, data):
+            if b'stub=old' in data:
+                raise OSError(28, 'No space left on device')
+            write(path, data)
+
+        with mock.patch.object(activation, 'write_atomic', disk_full):
+            self.assertFalse(self.run_bridge())
+        self.assertEqual(self.read('NX2Saria.exe'), PRE_INFO)
+        self.assertEqual(activation.trial_file(self.layout).read_bytes(), before)
+        self.assertIn('result=failed reason=OSError', self.said()[-1])
+
+    def test_a_leftover_that_stays_after_a_failed_swap_keeps_the_shell_trial(self):
+        self.put('NX2Saria.exe', program(3))
+        self.payload()
+        self.chosen_shell()
+        unlink = Path.unlink
+
+        def in_use(path, missing_ok=False):
+            if path.name.endswith('.exe.new'):
+                raise PermissionError('in use')
+            unlink(path, missing_ok=missing_ok)
+
+        with mock.patch.object(Path, 'unlink', in_use):
+            self.run_bridge(ask=lambda path: answer(path) if Path(path).read_bytes() == program(3) else '')
+        self.assertEqual(self.read('NX2Saria.exe'), program(3))
+        journal = self.journal()
+        self.assertTrue(activation.tk_shell_trial(journal))
+        self.assertEqual((journal.to_shell, journal.stub), (SHELL, ''))
+
+    def test_a_swap_says_which_shell_trial_it_set_aside(self):
+        self.put('NX2Saria.exe', PRE_INFO)
+        self.payload()
+        self.chosen_shell()
+        nonce = self.journal().nonce
+        self.run_bridge()
+        self.assertIn(f'activation: trial {nonce} set aside for the stub swap', self.lines)
+
     def test_a_shell_trial_stays_when_the_stub_is_already_new(self):
         self.put('NX2Saria.exe', program(4))
         self.payload()
