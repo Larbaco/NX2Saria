@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import { absoluteRoot } from './discovery';
 import { validVersion } from './update-apply';
 
@@ -12,7 +12,7 @@ const entryNames: Record<string, readonly string[]> = {
   linux: ['nx2saria-launcher'],
 };
 
-export type RelaunchPlan = { ok: true; entry: string; args: string[] } |
+export type RelaunchPlan = { ok: true; entry: string; args: string[]; resolved?: true } |
   { ok: false; reason: 'no_entry' | 'bad_entry' | 'bad_version' };
 
 export type RelaunchOptions = {
@@ -21,10 +21,19 @@ export type RelaunchOptions = {
   platform: NodeJS.Platform;
   old: string;
   isFile?: (file: string) => boolean;
+  realpath?: (folder: string) => string;
 };
 
 function regularFile(file: string): boolean {
   try { return statSync(file, { throwIfNoEntry: false })?.isFile() === true; } catch { return false; }
+}
+
+function sameFolder(first: string, second: string, options: RelaunchOptions): 'text' | 'resolved' | null {
+  const kind = options.platform === 'win32' ? path.win32 : path.posix;
+  const normal = (text: string) => options.platform === 'win32' ? kind.resolve(text).toLowerCase() : kind.resolve(text);
+  if (normal(first) === normal(second)) return 'text';
+  const realpath = options.realpath ?? realpathSync.native;
+  try { return normal(realpath(first)) === normal(realpath(second)) ? 'resolved' : null; } catch { return null; }
 }
 
 export function relaunchPlan(options: RelaunchOptions): RelaunchPlan {
@@ -36,13 +45,13 @@ export function relaunchPlan(options: RelaunchOptions): RelaunchPlan {
     return { ok: false, reason: 'bad_entry' };
   }
   const kind = platform === 'win32' ? path.win32 : path.posix;
-  const normal = platform === 'win32' ? (text: string) => kind.resolve(text).toLowerCase() : (text: string) => kind.resolve(text);
   const file = kind.resolve(entry);
   const name = platform === 'win32' ? kind.basename(file).toLowerCase() : kind.basename(file);
-  if (!names.includes(name) || normal(kind.dirname(file)) !== normal(root) || !(options.isFile ?? regularFile)(file)) {
+  const match = sameFolder(kind.dirname(file), root, options);
+  if (!names.includes(name) || !match || !(options.isFile ?? regularFile)(file)) {
     return { ok: false, reason: 'bad_entry' };
   }
-  return { ok: true, entry: file, args: ['--continue-update', old] };
+  return { ok: true, entry: file, args: ['--continue-update', old], ...(match === 'resolved' ? { resolved: true as const } : {}) };
 }
 
 export function relaunchEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

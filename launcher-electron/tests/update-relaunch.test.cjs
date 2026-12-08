@@ -105,3 +105,38 @@ test('the worker is waited for, then killed when it stays past the limit', async
   assert.equal(await waitForWorkerExit(quick, 1000), 'exited');
   assert.equal(quick.kills, 0);
 });
+
+test('an entry that reaches the selected installation through a link is the same installation', { skip: process.platform !== 'linux' }, () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'nx2-relaunch-link-'));
+  try {
+    const real = path.join(base, 'real');
+    const link = path.join(base, 'link');
+    const other = path.join(base, 'other');
+    for (const dir of [real, other]) {
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, 'nx2saria-launcher'), '#!/bin/sh\n', { mode: 0o755 });
+    }
+    fs.symlinkSync(real, link);
+    for (const [entryDir, root] of [[link, real], [real, link]]) {
+      assert.deepEqual(relaunchPlan({ entry: path.join(entryDir, 'nx2saria-launcher'), root, platform: 'linux', old: '0.30.0' }),
+        { ok: true, entry: path.join(entryDir, 'nx2saria-launcher'), args: ['--continue-update', '0.30.0'], resolved: true });
+    }
+    for (const [entryDir, root] of [[other, link], [link, other], [link, path.join(base, 'gone')], [path.join(base, 'gone'), link]]) {
+      assert.deepEqual(relaunchPlan({ entry: path.join(entryDir, 'nx2saria-launcher'), root, platform: 'linux', old: '0.30.0', isFile: yes }),
+        { ok: false, reason: 'bad_entry' }, `${entryDir} ${root}`);
+    }
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('on Windows two spellings of one folder match after they are resolved, without case', () => {
+  const folder = 'C:\\Users\\p\\AppData\\Local\\Programs\\NX2Saria';
+  const short = 'C:\\Users\\p\\AppData\\Local\\PROGRA~1\\NX2SAR~1';
+  const realpath = text => text === short ? folder.toUpperCase() : text;
+  assert.equal(relaunchPlan({ entry: `${short}\\NX2Saria.exe`, root: folder, platform: 'win32', old: '0.30.0', isFile: yes, realpath }).ok, true);
+  assert.equal(relaunchPlan({ entry: `${short}\\NX2Saria.exe`, root: 'D:\\NX2Saria', platform: 'win32', old: '0.30.0', isFile: yes, realpath }).ok, false);
+  assert.equal(relaunchPlan({ entry: `${short}\\NX2Saria.exe`, root: folder, platform: 'win32', old: '0.30.0', isFile: yes,
+    realpath: () => { throw new Error('ENOENT'); } }).ok, false);
+});

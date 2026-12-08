@@ -4156,7 +4156,11 @@ shows and the card, the dialogs and the relaunch stay as before; a worker withou
   2 s more) and calls `spawnRelaunch()`. `relaunchPlan()` accepts `NX2SARIA_ENTRY` only as an absolute path of at most
   4096 characters that is a regular file named `NX2Saria.exe` or `NX2navi.exe` (Windows, without case) or
   `nx2saria-launcher` (Linux), directly inside the installation root that was selected, and the old version only as a
-  version; otherwise it names the reason (`no_entry`, `bad_entry`, `bad_version`). `startEntry()` starts it detached,
+  version; otherwise it names the reason (`no_entry`, `bad_entry`, `bad_version`). The entry's folder and the root are
+  compared as text first and, when the texts differ, by what both resolve to (`sameFolder()`, `fs.realpathSync.native`,
+  without case on Windows): the start script and the window can reach one data folder through a symbolic link, a junction
+  or a short name. A path that cannot be resolved is `bad_entry`. The relaunch line says `entry=resolved` when only the
+  resolved paths matched. `startEntry()` starts it detached,
   with no stdio, from the root, with the arguments `--continue-update <old>` and an environment without
   `NX2SARIA_READY_FILE` and `NX2SARIA_ENTRY`, which the new start's stub sets again, and counts the start only when
   Node reports the process spawned. When it did, `app.quit()` ends this window without a worker of its own; when it

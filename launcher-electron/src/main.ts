@@ -267,7 +267,8 @@ app.whenReady().then(() => {
       if (result === 'failed') reason = 'spawn_error';
     }
     pending.trying = false;
-    log?.write('update', `relaunch result=${result} old=${pending.old} new=${pending.version}${reason ? ` reason=${reason}` : ''}`);
+    const resolved = plan.ok && plan.resolved ? ' entry=resolved' : '';
+    log?.write('update', `relaunch result=${result} old=${pending.old} new=${pending.version}${resolved}${reason ? ` reason=${reason}` : ''}`);
     if (result === 'spawned') app.quit();
     else if (!window.isDestroyed()) window.webContents.send('update-restart', { phase: 'failed', version: pending.version });
     return result;
