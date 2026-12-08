@@ -4934,6 +4934,56 @@ class WorkerTest(unittest.TestCase):
     def current_app(self):
         return (self.root / 'app' / 'current.txt').read_text().strip()
 
+    def test_a_slow_stub_info_leaves_the_worker_answering_requests(self):
+        from launcher import activation
+
+        self.apply_install()
+        self.stage_release()
+        shell = '0123456789abcdef'
+        (self.root / 'shell' / shell).mkdir(parents=True)
+        (self.root / 'shell' / shell / 'interface.txt').write_text('1\n')
+        (self.root / 'shell' / 'current.txt').write_text(f'{shell}\n')
+        (self.root / 'NX2Saria.exe').write_bytes(b'MZ a stub from before --stub-info')
+        stub = self.root / 'app' / '0.0.1' / 'stub'
+        stub.mkdir(parents=True)
+        (stub / 'NX2Saria.exe').write_bytes(b'name=NX2Saria-stub new')
+        (stub / 'stub-version.txt').write_text('4\n')
+        asked, release = self.root / 'asked', self.root / 'release-stub'
+        (self.root / 'ready-marker').touch()
+        patches = (
+            "from launcher import stub_bridge\n"
+            "def slow(path):\n"
+            f" Path({str(asked)!r}).touch()\n"
+            " end=time.monotonic()+8\n"
+            f" while not Path({str(release)!r}).exists() and time.monotonic()<end: time.sleep(0.02)\n"
+            " return 'name=NX2Saria-stub\\nrevision=4\\n'\n"
+            "init=stub_bridge.Bridge.__init__\n"
+            "stub_bridge.Bridge.__init__=lambda self,layout,log,ui: init(self,layout,log,ui,windows=True,ask=slow)\n"
+            "stub_bridge.FIRST_AFTER=0\n")
+        worker = self.apply_worker(patches=patches, env={'NX2SARIA_READY_FILE': str(self.root / 'ready-marker')})
+        end = time.monotonic() + 10
+        while not asked.exists() and time.monotonic() < end:
+            time.sleep(0.02)
+        self.assertTrue(asked.exists(), self.launcher_log())
+        started = time.monotonic()
+        self.assertEqual(worker.request('inspect')['status'], 'ready')
+        self.assertLess(time.monotonic() - started, 4, 'the request waited for --stub-info')
+        self.assertEqual(worker.request('apply_update', version='999.0.0'), {'status': 'busy'})
+        self.assertEqual(worker.request('launcher_ui', value='auto')['error']['code'], 'preference_save_failed')
+        self.assertEqual(worker.request('uninstall', remove_game=False), {'status': 'busy'})
+        self.assertEqual(self.current_app(), '0.0.1')
+        self.assertEqual(self.journal_of().state, 'applying')
+        time.sleep(1.1)
+        release.touch()
+        self.finish_worker(worker)
+        journal = self.journal_of()
+        self.assertEqual((journal.state, journal.stub), ('applied', activation.STUB_OLD))
+        log = self.launcher_log()
+        self.assertIn(f'launcher: stub bridge revision 0->4 result=updated names=NX2Saria.exe trial={journal.nonce}',
+                      log)
+        self.assertIn('launcher choice: auto could not be saved: the stub bridge is running', log)
+        self.assertRegex(log, r'launcher: stub bridge ran on its own thread ms=\d+')
+
     def test_apply_is_offered_only_with_the_entry_in_an_installed_launcher(self):
         self.apply_install()
         self.stage_release()

@@ -2,6 +2,8 @@ import dataclasses
 import os
 import re
 import subprocess
+import threading
+import time
 
 from . import activation, locks, updater
 
@@ -11,6 +13,7 @@ FIRST_AFTER = 10
 RETRY_AFTER = 60
 TRIES = 5
 ASK_TIMEOUT = 20
+SLOW_RUN = 1.0
 REVISION = re.compile(r'[1-9][0-9]{0,8}')
 STEADY = ('current', 'no_payload', 'no_installed_stub', 'unsupported', 'skipped reason=failed_before')
 STATE_FILE = 'stub-bridge.txt'
@@ -61,6 +64,27 @@ class Bridge:
         self.enabled = not layout.dev and (os.name == 'nt' if windows is None else windows)
         self.tries = 0
         self.said = set()
+        self.thread = None
+        self.again = False
+
+    def start(self, busy=''):
+        self.again = False
+        self.thread = threading.Thread(target=self._background, args=(busy,), name='stub-bridge')
+        self.thread.start()
+
+    def running(self):
+        return self.thread is not None and self.thread.is_alive()
+
+    def wait(self):
+        if self.thread:
+            self.thread.join()
+
+    def _background(self, busy):
+        started = time.monotonic()
+        self.again = self.run(busy)
+        took = time.monotonic() - started
+        if took >= SLOW_RUN:
+            self.log(f'launcher: stub bridge ran on its own thread ms={int(took * 1000)}')
 
     def _say(self, old, new, result):
         state = f'revision {"unknown" if old is None else old}->{"none" if new is None else new} result={result}'

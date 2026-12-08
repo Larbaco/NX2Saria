@@ -906,7 +906,7 @@ def main(argv=None):
         error(request['id'], 'busy')
         return 1
     lock_ms = int((time.monotonic() - asked_lock) * 1000)
-    ctx = reports = run = steam_work = appearance_work = gamebanana_bench = update = None
+    ctx = reports = run = steam_work = appearance_work = gamebanana_bench = update = bridge = None
     try:
         if args.app_version:
             try:
@@ -1005,10 +1005,11 @@ def main(argv=None):
         bridge = stub_bridge.Bridge(layout, ctx.log, 'electron')
         bridge_at = (time.monotonic() + stub_bridge.FIRST_AFTER
                      if bridge.enabled and lock_state == 'held' else None)
+        bridging = False
 
         def apply_state():
             return {'game': ctx.settings.get('game_dir'), 'running': run is not None,
-                    'busy': job is not None or pending is not None, 'locked': lock_state == 'held'}
+                    'busy': job is not None or pending is not None or bridge.running(), 'locked': lock_state == 'held'}
 
         def trigger_apply(why):
             nonlocal sequence
@@ -1069,6 +1070,9 @@ def main(argv=None):
                     trigger_apply('stage')
                 if update.applied:
                     continue
+            if bridging and not bridge.running():
+                bridging = False
+                bridge_at = time.monotonic() + stub_bridge.RETRY_AFTER if bridge.again else None
             if bridge_at is not None and time.monotonic() >= bridge_at and update.deadline is None and not disconnected:
                 game = ctx.settings.get('game_dir')
                 if job or pending:
@@ -1077,7 +1081,8 @@ def main(argv=None):
                     busy = 'game_running'
                 else:
                     busy = 'build_marker' if build_recovery.blocked(layout) else ''
-                bridge_at = time.monotonic() + stub_bridge.RETRY_AFTER if bridge.run(busy) else None
+                bridge.start(busy)
+                bridging, bridge_at = True, None
             if recovery_poll is not None and time.monotonic() >= recovery_poll and not disconnected:
                 previous = recovery
                 recovery = inspect_recovery(ctx, counts, recovery)
@@ -1229,7 +1234,7 @@ def main(argv=None):
             try:
                 report_active = reports and (reports.busy or reports.deadline is not None)
                 timeout = (0.2 if parent and not disconnected or report_active else
-                           0.5 if recovery_poll is not None or check or update.active() or bridge_at is not None else
+                           0.5 if recovery_poll is not None or check or update.active() or bridging or bridge_at is not None else
                            1 if run or job else None)
                 kind, request = requests.get(timeout=timeout)
             except queue.Empty:
@@ -1845,6 +1850,7 @@ def main(argv=None):
                     continue
                 game = ctx.settings['game_dir']
                 if (lock_state != 'held' or run or job or pending or check or steam_work or update.staging()
+                        or bridge.running()
                         or (appearance_work and not appearance_work.done()) or (reports and reports.busy) or build_recovery.blocked(layout)
                         or (game and saves.game_running(game))):
                     status = 'busy'
@@ -1880,7 +1886,11 @@ def main(argv=None):
                     action, result, refusal = 'change', None, 'settings_unavailable'
                 elif method == 'launcher_ui':
                     value = request.get('value')
-                    result, refusal = write_launcher_ui(ctx, value)
+                    if bridge.running() and value in ('auto', 'tk'):
+                        ctx.log(f'launcher choice: {value} could not be saved: the stub bridge is running')
+                        result, refusal = None, 'preference_save_failed'
+                    else:
+                        result, refusal = write_launcher_ui(ctx, value)
                     action = f'launcher ui={value}' if value in ('auto', 'tk') else 'launcher'
                 elif method == 'settings_discord':
                     value = request.get('value')
@@ -2109,6 +2119,8 @@ def main(argv=None):
                 action_log(ctx, counts, 'unknown', 'method')
                 error(request['id'], 'unknown_method')
     finally:
+        if bridge:
+            bridge.wait()
         if update:
             stage = update.stop()
             if stage:

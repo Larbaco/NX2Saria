@@ -3030,6 +3030,22 @@ stub from before the swap can neither confirm nor revert. It is removed before t
 the choice is still the new launcher: with the new stub's trial in the same journal, or alone after a swap that failed. A
 start that finds one of these tries again every `RETRY_AFTER` (60 s), `TRIES` (5) times, and logs each reason once.
 
+### `Bridge.start()`, `running()`, `wait()`
+
+`--stub-info` runs the stub's program, which a virus scanner may hold for longer than `ASK_TIMEOUT` the first time, and a
+run asks up to three times. The Electron window drops a worker that does not answer a request in 15 s
+(`launcher-electron/src/worker-client.ts`), so the worker (`launcher/worker.py` `main()`) runs the bridge on a thread
+of its own and keeps answering. The launcher lock is counted within a process (`launcher/locks.py` `FileLock`): it
+keeps other processes out, not the worker's own loop. So while `running()` the worker refuses what else would write the
+update trial or remove the folder: an apply (`busy`), the launcher choice (`preference_save_failed`, with
+`launcher choice: <value> could not be saved: the stub bridge is running` in the log) and Uninstall (`busy`). The thread
+is not a daemon and the worker waits for it before it closes its log and gives the lock back (`wait()`): an exit
+between the two renames of a swap could leave a name with no program. A shorter timeout was not chosen: on a slow PC
+every start would take the new stub back.
+
+The Tk window still calls `run()` on its own loop and stops answering for as long as `--stub-info` takes: five places
+there write the trial (the launcher choice, the two ways to update, the shell download and Uninstall).
+
 ### Which revision is installed
 
 `installed_revision()` reads the program before it runs it. Only a program holding `name=NX2Saria-stub` is asked with
@@ -3065,7 +3081,8 @@ Results: `updated names=<list> trial=<nonce>`, `current`, `no_payload`, `no_inst
 `skipped reason=failed_before`, `awaiting_confirmation trial=<nonce>`,
 `deferred reason=<job|game_running|build_marker|lock_held|lock_unavailable|trial_pending|journal_unreadable>`, and
 `failed reason=<installed_unreadable|payload_unmarked|revert_incomplete|stub_info=<n|none>|error name>`, with
-` undone=<yes|no>` when files had been moved. The stub's own lines say how the trial ended.
+` undone=<yes|no>` when files had been moved. The stub's own lines say how the trial ended. A run on the worker's thread
+that took `SLOW_RUN` (1 s) or more adds `launcher: stub bridge ran on its own thread ms=<n>`.
 
 The results that leave things as they are, `current`, `no_payload`, `no_installed_stub`, `unsupported` and
 `skipped reason=failed_before` (`STEADY`), are logged once for each pair of revisions, not at every start: with the
