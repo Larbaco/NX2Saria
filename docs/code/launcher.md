@@ -4360,10 +4360,13 @@ and logs the device probe after the helper and returns a bounded result
 for the controls. Windows does not expose an offer.
 
 Which launcher opens (Novo launcher or Launcher clássico) is on the Folders and maintenance card, under its other
-controls, since the preferences card has no room left at the smallest window that fits. To make room for it, the card
-keeps its five buttons (game folder, dump, logs, session reports, uninstall) in one wrapping row under the two paths,
-and the last line of the choice has no bottom margin: with the fonts of the CI runner the card had grown 13 px past
-the view at 1040x720 (`launcher-electron/src/index.html`, `launcher-electron/src/style.css`). `settings_info` answers
+controls, since the preferences card has no room left at the smallest window that fits. The card keeps its five
+buttons (game folder, dump, logs, session reports, uninstall) in one two-column grid under the two paths
+(`launcher-electron/src/index.html`). Configurações is spaced tighter than the other views (`#settings-panel` rules in
+`launcher-electron/src/style.css`: card padding, paragraph and label margins, line heights, a checkbox's text wrapping
+beside it rather than under it, smaller grid buttons), so that an installed launcher with every optional item shown fits
+1040x720 with the CI runner's fonts on both platforms, even with a long Windows game folder;
+`launcher-electron/ui-tests/layout-synthetic.cjs` `checkInstalledSettings()` checks it. `settings_info` answers
 `launcher_ui`: `auto`, `tk` (also while the choice is still `ask`) or null without a valid `shell/current.txt`, when the
 card says the new launcher is not available instead. The request `launcher_ui {value}` (`auto` or `tk`) is refused
 like the other writes, goes through `launcher/worker.py` `write_launcher_ui()` to `launcher/activation.py`
