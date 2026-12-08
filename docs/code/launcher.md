@@ -3790,7 +3790,9 @@ a fixed height with hidden overflow, and the body is a grid of header, workspace
   was disabled, by the same `updateControls()` logic. `#home-button` is never disabled. Clicking it closes the open
   view through the open view's toggle path, so the back cue plays, and does nothing on Home; when the open view's item is
   disabled (its data is still loading) it closes the view directly. Each item has a decorative
-  `aria-hidden` icon glyph. Below an effective width of 860 px the rail is icon-only: the labels are clipped, not
+  `aria-hidden` icon glyph. The 200 px rail keeps 127 px for a label (smaller paddings and gap than the other buttons) and
+  its buttons do not take the global `overflow-wrap:anywhere`, so with DejaVu, the CI runner's font, the longest labels,
+  "Configurações" (121 px) and "Оформление" (114 px), stay whole. Below an effective width of 860 px the rail is icon-only: the labels are clipped, not
   removed, so the accessible names stay "Saves", "Mods", "Steam", "Personalizar" and "Configurações", and each button
   has a `title`. Below 600 px it becomes a horizontal strip above the view so six 44 px targets fit at the minimum size,
   and the development tag in the header is hidden.

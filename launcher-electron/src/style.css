@@ -20,8 +20,8 @@ body{margin:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-row
 .header-tools{display:flex;align-items:center;gap:14px;min-width:0}
 .tag{font:11px system-ui,sans-serif;letter-spacing:.13em;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #workspace{display:grid;grid-template-columns:200px minmax(0,1fr);min-height:0}
-#views{display:flex;flex-direction:column;gap:4px;padding:16px 12px;border-right:1px solid var(--line);overflow-y:auto;min-height:0}
-#views button{position:relative;display:flex;align-items:center;gap:12px;min-height:44px;padding:0 14px;border:0;border-radius:10px;background:transparent;color:var(--muted);text-align:left}
+#views{display:flex;flex-direction:column;gap:4px;padding:16px 8px;border-right:1px solid var(--line);overflow-y:auto;min-height:0}
+#views button{position:relative;display:flex;align-items:center;gap:10px;min-height:44px;padding:0 12px;overflow-wrap:normal;border:0;border-radius:10px;background:transparent;color:var(--muted);text-align:left}
 #views button:enabled:hover{background:color-mix(in srgb,var(--text) 8%,transparent);color:var(--text)}
 #views button[aria-current="page"]{background:color-mix(in srgb,var(--text) 14%,transparent);color:var(--text);box-shadow:inset 3px 0 0 var(--accent)}
 #views button:disabled{opacity:.45}
