@@ -4808,9 +4808,11 @@ when `restart()` fails, the window stays this process's Tk window. It returns `T
 `os.execv()` does not return, on Windows the new process starts detached), and `main()` then returns 0 without taking the
 launcher's lock, which the restarted start takes.
 
-- `launcher: play needs a window ui=<electron|tk> reason=<no_game|mods_build>` is written before the restart, so it
-  stays when `os.execv()` replaces the process; `ui` is the window that is going to open. The `activation:` line of
-  `choose()` says why Tk was kept. A failed restart adds `launcher: play window: the restart failed: <why>; the window is
+- `launcher: play needs a window <predicted=electron|ui=tk> reason=<no_game|mods_build>` is written before the restart,
+  so it stays when `os.execv()` replaces the process. `ui=tk` is the window this process opens. `predicted=electron` is
+  only what `choose()` expects: the stub or the start script that runs next makes the choice, and one that does not know
+  `--play-window` (a stub older than revision 5) opens Tk with `reason=argument`. The proof that Electron opened is
+  `electron: args play_window=<reason>`. The `activation:` line of `choose()` says why Tk was kept. A failed restart adds `launcher: play window: the restart failed: <why>; the window is
   Tk`.
 - The restarted start goes through the stub or the wrapper, so the first Electron start of a new shell is still on
   trial, with the 45 s confirmation and the revert, and an Electron that does not come up falls back to Tk, which the

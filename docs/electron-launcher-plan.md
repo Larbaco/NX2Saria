@@ -1265,7 +1265,7 @@ that window was always Tk, even for a player whose choice is the Electron launch
 - Electron with `mods_build` and a ready installation does what a click on Play does: the worker's mods build as a job,
   the job card, then the game. With `no_game`, or any state that is not ready, it opens as a normal start: the first-run view
   or Home, nothing started. Tk does the same for the argument (`App.start()`).
-- Log lines: `launcher: play needs a window ui=<electron|tk> reason=<no_game|mods_build>`, `electron: play window
+- Log lines: `launcher: play needs a window <predicted=electron|ui=tk> reason=<no_game|mods_build>`, `electron: play window
   reason=<...> action=<build_then_play|home>` and `electron: play window outcome=<...>`, and in Tk
   `launcher: play window ui=tk reason=<...> action=<...>`.
 - Open for the reviewer: Steam follows the process it started. On Linux the restart replaces the process with the entry,

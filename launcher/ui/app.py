@@ -4078,7 +4078,7 @@ def open_play_window(ctx, reason):
         return False
     chosen = activation.choose(ctx.layout, args, updater.current(ctx.layout), ctx.log)
     restart = chosen.ui == 'electron' and winsys.can_restart(ctx.layout)
-    ctx.log(f'launcher: play needs a window ui={"electron" if restart else "tk"} reason={reason}')
+    ctx.log(f'launcher: play needs a window {"predicted=electron" if restart else "ui=tk"} reason={reason}')
     if not restart:
         return False
     try:

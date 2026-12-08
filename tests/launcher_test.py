@@ -7056,7 +7056,8 @@ class PlayWindowTest(Tmp):
             opened, again, lines = self.window(reason)
             self.assertTrue(opened)
             again.assert_called_once_with(self.layout, ['--play-window', reason])
-            self.assertIn(f'launcher: play needs a window ui=electron reason={reason}', lines)
+            self.assertIn(f'launcher: play needs a window predicted=electron reason={reason}', lines)
+            self.assertFalse(any(line.startswith('launcher: play needs a window ui=') for line in lines), lines)
             self.assertTrue(any(line.startswith('activation: start ui=electron reason=selected ') for line in lines))
 
     def test_the_window_stays_tk_when_a_start_would_not_choose_electron(self):
