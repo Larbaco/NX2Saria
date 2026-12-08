@@ -680,7 +680,11 @@ async function loadSelection(action: () => Promise<Result | null>, keepUpdate = 
     }
   }
   catch { statusElement.textContent = tr("Não foi possível verificar"); detail.textContent = tr("Tente novamente."); }
-  finally { selecting = false; updateControls(); }
+  finally {
+    takePlayWindow(null);
+    selecting = false;
+    updateControls();
+  }
   if (requestedUninstall) await openRequestedUninstall(requestedUninstall);
   if (playNow) await startPlay();
 }

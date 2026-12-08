@@ -25,6 +25,15 @@ with mock.patch.object(jobs,'ModsRebuildJob',Fake), mock.patch.object(mods,'prep
     runpy.run_module('launcher.worker',run_name='__main__')
 `;
 
+async function selectByHand(app, page, root) {
+  await app.evaluate(({ dialog }, selected) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] });
+  }, root);
+  await page.locator('#select').click();
+  await page.locator('#status').getByText('Instalação encontrada').waitFor({ timeout: 15000 });
+  await page.waitForTimeout(1500);
+}
+
 async function scenario(name, { built, argv }, check) {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), `nx2-play-window-${name}-`));
   const root = path.join(base, 'nx2saria');
@@ -50,7 +59,7 @@ async function scenario(name, { built, argv }, check) {
       electron: await fs.readFile(path.join(root, 'data', 'logs', 'launcher-electron.log'), 'utf8').catch(() => ''),
       launcher: await fs.readFile(path.join(root, 'data', 'logs', 'launcher.log'), 'utf8').catch(() => ''),
     });
-    await check({ page, logs, game });
+    await check({ app, page, logs, root, game });
   } finally {
     if (app) await app.close();
     await fs.rm(base, { recursive: true, force: true });
@@ -112,5 +121,36 @@ async function scenario(name, { built, argv }, check) {
     await page.waitForTimeout(500);
     const { electron } = await logs();
     assert.doesNotMatch(electron, /play_window|electron: play /);
+  });
+
+  await scenario('uninstall', { built: true, argv: ['--uninstall', '--play-window', 'mods_build'] }, async ({ app, page, logs, root }) => {
+    await page.locator('#status').getByText('Instalação encontrada').waitFor({ state: 'attached', timeout: 15000 });
+    await page.waitForFunction(() => !document.querySelector('#select').disabled);
+    await page.waitForTimeout(1000);
+    if (await page.locator('#uninstall-dialog').isVisible()) await page.keyboard.press('Escape');
+    await selectByHand(app, page, root);
+    const { electron } = await logs();
+    assert.match(electron, /electron: play window reason=mods_build action=home /);
+    assert.equal(electron.match(/electron: play window reason=/g).length, 1);
+    assert.doesNotMatch(electron, /electron: play (requested|result|window outcome)/);
+  });
+
+  await scenario('failed-discovery', { built: true, argv: [] }, async ({ app, page, logs, root }) => {
+    await page.locator('#status').getByText('Instalação encontrada').waitFor({ timeout: 15000 });
+    await page.waitForFunction(() => !document.querySelector('#play').disabled);
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('play-window');
+      ipcMain.handle('play-window', () => ({ reason: 'mods_build' }));
+      ipcMain.removeHandler('discover-installation');
+      ipcMain.handle('discover-installation', () => { throw new Error('synthetic discovery failure'); });
+    });
+    await page.reload();
+    await page.locator('#status').getByText('Não foi possível verificar').waitFor({ timeout: 15000 });
+    await page.waitForFunction(() => !document.querySelector('#select').disabled);
+    await selectByHand(app, page, root);
+    const { electron } = await logs();
+    assert.match(electron, /electron: play window reason=mods_build action=home /);
+    assert.equal(electron.match(/electron: play window reason=/g).length, 1);
+    assert.doesNotMatch(electron, /electron: play (requested|result|window outcome)/);
   });
 })().catch(error => { console.error(error); process.exitCode = 1; });

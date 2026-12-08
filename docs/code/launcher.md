@@ -4104,6 +4104,9 @@ inspection (`launcher-electron/src/main.ts`, IPC `play-window`, which answers th
 - `home`: any other state, or the reason `no_game`. The window opens as for a normal start: on the first-run view when
   there is no built game, on Home otherwise, with Play enabled and nothing started.
 
+The reason lives only until the first `loadSelection()` ends: a start with an uninstall request, or whose discovery or
+inspection failed, drops it with `action=home`, so an installation picked by hand afterwards never starts the game.
+
 `electron: play window reason=<no_game|mods_build> action=<build_then_play|home>` is written once, and for
 `build_then_play` the outcome follows: `electron: play window outcome=<status>`, where the status is the worker's answer to Play (`started`, `building`,
 `rebuild_required`, `own_game`, `external_game`, `not_built`, `declined`, ...), `unavailable`, `job_<failed|cancelled>` or
