@@ -97,6 +97,40 @@ async function settled(page) {
   await page.evaluate(() => Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => {}))));
 }
 
+const installedSettings = {
+  windows: { path: 'C:\\Users\\Jogador\\AppData\\Local\\Programs\\NX2Saria\\game', show: ['#reports-button', '#uninstall-open', '#settings-launcher-option', '#settings-discord-option',
+    '#settings-commit-option', '#settings-desktop-option'], hide: ['#settings-launcher-unavailable', '#settings-udmabuf'] },
+  linux: { path: '/home/jogador/.local/share/nx2saria/game', show: ['#reports-button', '#uninstall-open', '#settings-launcher-option', '#settings-discord-option',
+    '#settings-udmabuf'], hide: ['#settings-launcher-unavailable', '#settings-commit-option', '#settings-desktop-option'] },
+};
+
+async function checkInstalledSettings(page, label) {
+  for (const [platform, items] of Object.entries(installedSettings)) {
+    const measured = await page.evaluate(({ path, show, hide }) => {
+      const region = document.querySelector('#settings-control .view-body');
+      const all = [...show, ...hide].map(id => document.querySelector(id));
+      const was = all.map(element => element.hidden);
+      const udmabuf = document.querySelector('#settings-udmabuf');
+      const text = udmabuf.textContent;
+      const folder = document.querySelector('#settings-game-dir');
+      const shown = folder.textContent;
+      folder.textContent = path;
+      if (!text) udmabuf.textContent = 'Aplicar correção do udmabuf';
+      show.forEach(id => { document.querySelector(id).hidden = false; });
+      hide.forEach(id => { document.querySelector(id).hidden = true; });
+      const result = { scrollHeight: region.scrollHeight, clientHeight: region.clientHeight,
+        cards: Array.from(region.querySelectorAll('.card')).map(card => Math.round(card.getBoundingClientRect().height)) };
+      all.forEach((element, index) => { element.hidden = was[index]; });
+      udmabuf.textContent = text;
+      folder.textContent = shown;
+      return result;
+    }, items);
+    assert.ok(measured.scrollHeight <= measured.clientHeight + 1,
+      `${label} installed ${platform}: content region scrollHeight ${measured.scrollHeight} > clientHeight ` +
+      `${measured.clientHeight} (cards ${measured.cards.join(', ')})`);
+  }
+}
+
 async function measure(page) {
   return page.evaluate(() => {
     const rect = selector => {
@@ -233,6 +267,7 @@ async function suite(name, { locale, game, none, mods = 0, sizes, shots, names, 
         }
         const measured = await measure(page);
         check(label, size, measured, view);
+        if (view.id === 'settings' && size.fits) await checkInstalledSettings(page, label);
         if (view.id === 'home' && locale === 'pt-BR') await checkHero(page, label, none ? 'none' : game ? 'ready' : 'first', size);
         if (!game && !none) {
           assert.equal(await page.locator('#first-run').isVisible(), true, `${label}: first run block`);

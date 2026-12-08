@@ -6662,7 +6662,13 @@ and 1280x800 (zoom 1) and at 720x500 with zoom 1 and 1.4. The first-run one has 
 document must not scroll or overflow sideways, `#play` and `#status` must lie inside the viewport, exactly one view
 must be visible with `aria-current="page"` on its rail item only, and the view region must not overflow sideways. At
 1040x720 and 1280x800 the `.view-body` must also not overflow vertically, `#begin-install` must be on screen in first
-run, and `#select`, the selects and the mod and pagination buttons must be at least 40 px high. At the two 720x500 sizes
+run, and `#select`, the selects and the mod and pagination buttons must be at least 40 px high. At those two sizes
+`checkInstalledSettings()` also measures Configurações as an installed launcher shows it, which the development install
+the test starts does not: for the Windows set (session reports, uninstall, the launcher choice, Discord, the low-memory
+warning and the desktop shortcut, with the game folder `C:\Users\Jogador\AppData\Local\Programs\NX2Saria\game`) and the
+Linux set (the same with the udmabuf button in place of the warning and the shortcut, and a home folder path), it shows
+those items, hides the ones the platform does not have, and requires the view region not to overflow vertically, then
+puts them back. With the CI runner's fonts (DejaVu) both cards fit at 1040x720. At the two 720x500 sizes
 with the ready installation the five rail buttons must keep the exact names Saves, Mods, Steam, Personalizar and
 Configurações, and the labels must be clipped exactly when the width is 860 px or less. Resizing waits for the window's
 content size and animations end with `getAnimations()`, not with sleeps. The test needs numpy in the worker Python for the
