@@ -818,7 +818,26 @@ def _settle_trial(root, version):
     from launcher import activation
     from launcher.paths import Layout
     layout = Layout(root=root, app=root / 'app' / version)
-    return activation.settle_install(layout, version, lambda message: _log(root, message))
+    try:
+        return activation.settle_install(layout, version, lambda message: _log(root, message))
+    except (OSError, activation.JournalError) as e:
+        why = f'{type(e).__name__}: {e}'[:200]
+        _log(root, f'appimage: settle failed: {why}; the start script settles at the next start')
+    _set_aside_waiting(root)
+    return 'failed', ('shell', 'data/update-trial.txt')
+
+
+def _set_aside_waiting(root):
+    waiting = root / 'python.next'
+    if not waiting.exists():
+        return
+    aside = root / f'python.failed-{time.time_ns()}'
+    try:
+        os.replace(waiting, aside)
+    except OSError as e:
+        _log(root, f'appimage: python.next could not be set aside: {type(e).__name__}')
+        return
+    _log(root, f'appimage: python.next set aside as {aside.name}')
 
 
 def _write_wrapper(root):

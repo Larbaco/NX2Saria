@@ -320,6 +320,72 @@ class LinuxPlatformTest(unittest.TestCase):
                     self.assertEqual((root / 'shell' / 'previous.txt').read_text(), shell_a + '\n')
                 self.assertFalse((root / 'shell' / 'failed.txt').exists())
 
+    def test_an_appimage_install_that_cannot_settle_the_trial_still_finishes(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+        import appimage_install
+        write = activation.write_atomic
+        form = activation.format_journal
+
+        def disk_full(path, data):
+            if Path(path).name == 'update-trial.txt':
+                raise OSError(28, 'No space left on device')
+            write(path, data)
+
+        def refused(journal):
+            raise activation.JournalError('bad python')
+
+        for case, patched, why in (
+                ('an entry of python.next cannot be deleted', {}, 'PermissionError: '),
+                ('the journal cannot be written', {'write_atomic': disk_full}, 'OSError: '),
+                ('the journal cannot be formatted', {'format_journal': refused}, 'JournalError: bad python'),
+                ('update-trial.txt is a folder', {}, '')):
+            locked = case.startswith('an entry')
+            if locked and os.geteuid() == 0:
+                continue
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                root = base / 'share' / 'nx2saria'
+                self._pending_state(root)
+                if locked:
+                    (root / 'python.next' / 'locked').mkdir()
+                    (root / 'python.next' / 'locked' / 'file').write_text('kept')
+                    (root / 'python.next' / 'locked').chmod(0o500)
+                if case.startswith('update-trial'):
+                    (root / 'data' / 'update-trial.txt').unlink()
+                    (root / 'data' / 'update-trial.txt').mkdir()
+                bundle = self._installer_bundle(base)
+                image = base / 'NX2Saria.AppImage'
+                image.write_bytes(b'appimage')
+                env = {'APPIMAGE': str(image), 'XDG_DATA_HOME': str(base / 'share'),
+                       'XDG_CONFIG_HOME': str(base / 'config')}
+                try:
+                    with mock.patch.dict(os.environ, env), \
+                         mock.patch.object(appimage_install.shutil, 'which', return_value=None):
+                        with mock.patch.multiple(activation, write_atomic=patched.get('write_atomic', write),
+                                                 format_journal=patched.get('format_journal', form)):
+                            appimage_install.install(bundle)
+                        self.assertTrue((root / 'data' / 'appimage-install.json').is_file())
+                        self.assertTrue((base / 'share' / 'applications' / 'nx2saria.desktop').is_file())
+                        self.assertEqual((root / 'nx2saria.png').read_bytes(), b'icon')
+                        appimage_install.install(bundle)
+                    log = (root / 'data' / 'logs' / 'launcher.log').read_text()
+                    self.assertIn('AppImage: 0.19.0 already installed', log)
+                    self.assertFalse((root / 'python.next').exists(), log)
+                    self.assertEqual((root / 'python' / 'bin' / 'python3').read_text(), '#!/bin/sh\nexit 0\n')
+                    failed = [line for line in log.splitlines() if 'appimage: settle failed: ' in line]
+                    self.assertEqual(len(failed), 1 if why else 0, log)
+                    if why:
+                        self.assertIn(f'appimage: settle failed: {why}', failed[0])
+                        self.assertTrue(failed[0].endswith('; the start script settles at the next start'), failed[0])
+                        self.assertNotRegex(log, r'left \d+ Electron launcher items as they were: shell')
+                    aside = sorted(root.glob('python.failed-*'))
+                    self.assertEqual(len(aside), 1 if locked else 0, log)
+                    if locked:
+                        self.assertIn(f'appimage: python.next set aside as {aside[0].name}', log)
+                finally:
+                    for folder in root.glob('python.*/locked'):
+                        folder.chmod(0o700)
+
     def test_an_appimage_install_takes_a_python_next_the_journal_does_not_name_too(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

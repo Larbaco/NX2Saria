@@ -108,6 +108,14 @@ Installs or repairs the Python launcher from the AppImage, then starts the insta
   newer installation, leave the journal and a `python.next` for the start script, which resolves them as before. The
   files of `app/<v>/electron/` are not part of the AppImage's kit, so an install over a version that an update had
   given them leaves that version without them until the next update, and its shell then starts in the old window.
+- The settle is best effort. By then the app and the runtime are already switched and nothing undoes that, so an error
+  from it must not stop the manifest, the menu entry and the icon from being written: without the manifest every later
+  run of the same AppImage would install again and fail at the same place. `_settle_trial()` takes `OSError` and
+  `activation.JournalError`, logs `appimage: settle failed: <why>; the start script settles at the next start`, and
+  leaves `shell/` and the journal out of the line about what was left as it was, since either may be half changed.
+  `_set_aside_waiting()` then renames a `python.next` that is still there to `python.failed-<n>`: the start script's
+  `swap_runtime` would otherwise put that half removed runtime over the one just installed. The rename needs only the
+  launcher's folder to be writable, and the launcher removes `python.failed*` at a later start.
 
 ### `WRAPPER`, `_write_wrapper()`
 
