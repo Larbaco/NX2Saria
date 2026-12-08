@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { realpathSync, statSync } from 'node:fs';
+import type { PlayWindowReason } from './command-line';
 import { absoluteRoot } from './discovery';
 import { validVersion } from './update-apply';
 
@@ -20,6 +21,7 @@ export type RelaunchOptions = {
   root: string | null;
   platform: NodeJS.Platform;
   old: string;
+  playWindow?: PlayWindowReason | null;
   isFile?: (file: string) => boolean;
   realpath?: (folder: string) => string;
 };
@@ -51,7 +53,8 @@ export function relaunchPlan(options: RelaunchOptions): RelaunchPlan {
   if (!names.includes(name) || !match || !(options.isFile ?? regularFile)(file)) {
     return { ok: false, reason: 'bad_entry' };
   }
-  return { ok: true, entry: file, args: ['--continue-update', old], ...(match === 'resolved' ? { resolved: true as const } : {}) };
+  const play = options.playWindow === 'mods_build' || options.playWindow === 'no_game' ? ['--play-window', options.playWindow] : [];
+  return { ok: true, entry: file, args: ['--continue-update', old, ...play], ...(match === 'resolved' ? { resolved: true as const } : {}) };
 }
 
 export function relaunchEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

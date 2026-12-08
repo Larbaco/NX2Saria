@@ -410,6 +410,78 @@ async function main() {
     await shot('apply-10-reverted');
     assert.match(await electronLog(), /electron: args continue_update=absent rolled_back=999\.0\.0 instance=\d+/);
     await app.close();
+
+    const steam = ['--play-window', 'mods_build'];
+    scenario = await prepare(base, 'steam-auto', { settings: { auto_install: true } });
+    await fs.mkdir(path.join(scenario.root, 'data', 'ready'), { recursive: true });
+    await launch(scenario, steam, { NX2SARIA_READY_FILE: path.join(scenario.root, 'data', 'ready', 'c'.repeat(32)) }, false);
+    assert.equal(await exited(), 0, 'an automatic install relaunches a Play from Steam start too');
+    assert.deepEqual(await recorded(), ['start', 'arg=--continue-update', 'arg=0.0.1', 'arg=--play-window', 'arg=mods_build', 'ready=unset', 'entry=unset']);
+    assert.match(await electronLog(), /electron: update relaunch result=spawned old=0\.0\.1 new=999\.0\.0 play_window=mods_build instance=\d+/);
+    assert.doesNotMatch(await workerLog(), /worker: spawn started/);
+
+    scenario = await prepare(base, 'steam-continue', { staged: false });
+    await launch(scenario, ['--continue-update', '0.0.1', ...steam], {}, false);
+    await page.waitForFunction(() => document.documentElement.dataset.jobTask === 'update', null, { timeout: 15000 });
+    await waitFor(async () => /electron: play window reason=mods_build /.test(await electronLog()), 'the reason was not taken');
+    await delay(1000);
+    log = await electronLog();
+    assert.match(log, /electron: play window reason=mods_build action=after_update instance=\d+/);
+    assert.doesNotMatch(log, /electron: play requested/);
+    await fs.writeFile(path.join(scenario.game, 'window-can-open'), '');
+    await fs.writeFile(path.join(scenario.root, 'update-finish'), '');
+    await page.locator('#status').getByText('Jogo em execução', { exact: true }).waitFor({ timeout: 20000 });
+    log = await electronLog();
+    assert.match(log, /electron: update job ended outcome=complete instance=\d+/);
+    assert.match(log, /electron: play window reason=mods_build action=build_then_play instance=\d+/);
+    assert.match(log, /electron: play window outcome=started instance=\d+/);
+    assert.ok(log.indexOf('update job ended') < log.indexOf('play requested'));
+    assert.equal((log.match(/electron: play requested/g) || []).length, 1);
+    await fs.writeFile(path.join(scenario.game, 'game-exit'), '');
+    await page.locator('#status').getByText('Fluxo de jogo encerrado', { exact: true }).waitFor({ timeout: 15000 });
+    await app.close();
+
+    scenario = await prepare(base, 'steam-continue-failed', { staged: false });
+    await launch(scenario, ['--continue-update', '0.0.1', ...steam], {}, false);
+    await page.waitForFunction(() => document.documentElement.dataset.jobTask === 'update', null, { timeout: 15000 });
+    await waitFor(async () => /action=after_update/.test(await electronLog()), 'the reason was not held');
+    await fs.writeFile(path.join(scenario.root, 'update-fail'), '');
+    await page.locator('#status').getByText('Não foi possível concluir a atualização', { exact: true }).waitFor({ timeout: 20000 });
+    await waitFor(async () => /action=home/.test(await electronLog()), 'the held reason was not closed');
+    await delay(500);
+    assert.doesNotMatch(await electronLog(), /electron: play requested/);
+    await app.close();
+
+    scenario = await prepare(base, 'steam-played');
+    await fs.writeFile(path.join(scenario.game, 'window-can-open'), '');
+    await launch(scenario, steam, {}, false);
+    await page.locator('#status').getByText('Jogo em execução', { exact: true }).waitFor({ timeout: 20000 });
+    await fs.writeFile(path.join(scenario.game, 'game-exit'), '');
+    await page.locator('#status').getByText('Fluxo de jogo encerrado', { exact: true }).waitFor({ timeout: 15000 });
+    await page.waitForFunction(() => !document.querySelector('#apply-update').disabled);
+    let leftNow = exited();
+    await page.locator('#apply-update').click();
+    assert.equal(await leftNow, 0);
+    assert.deepEqual(await recorded(), ['start', 'arg=--continue-update', 'arg=0.0.1', 'ready=unset', 'entry=unset']);
+    assert.doesNotMatch(await electronLog(), /relaunch [^\n]*play_window/);
+
+    for (const [name, byHand, carried] of [['steam-no-game', false, ['arg=--play-window', 'arg=no_game']], ['steam-reselected', true, []]]) {
+      scenario = await prepare(base, name);
+      await launch(scenario, ['--play-window=no_game']);
+      await page.locator('#apply-update').waitFor({ timeout: 10000 });
+      if (byHand) {
+        await app.evaluate(({ dialog }, selected) => {
+          dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] });
+        }, scenario.root);
+        await page.locator('#select').click();
+        await waitFor(async () => /root picked origin=manual/.test(await electronLog()), 'the folder was not picked');
+      }
+      await page.waitForFunction(() => !document.querySelector('#apply-update').disabled && !document.querySelector('#apply-update').hidden);
+      leftNow = exited();
+      await page.locator('#apply-update').click();
+      assert.equal(await leftNow, 0);
+      assert.deepEqual(await recorded(), ['start', 'arg=--continue-update', 'arg=0.0.1', ...carried, 'ready=unset', 'entry=unset'], name);
+    }
     console.log('Update apply and relaunch synthetic regressions passed on linux');
   } catch (error) {
     if (scenario) {

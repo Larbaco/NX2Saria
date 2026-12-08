@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { relaunchEnvironment, relaunchPlan, startEntry, waitForWorkerExit } = require('../dist/update-relaunch.js');
+const { playWindowArgument, updateArguments } = require('../dist/command-line.js');
 
 const root = '/home/p/.local/share/nx2saria';
 const yes = () => true;
@@ -139,4 +140,16 @@ test('on Windows two spellings of one folder match after they are resolved, with
   assert.equal(relaunchPlan({ entry: `${short}\\NX2Saria.exe`, root: 'D:\\NX2Saria', platform: 'win32', old: '0.30.0', isFile: yes, realpath }).ok, false);
   assert.equal(relaunchPlan({ entry: `${short}\\NX2Saria.exe`, root: folder, platform: 'win32', old: '0.30.0', isFile: yes,
     realpath: () => { throw new Error('ENOENT'); } }).ok, false);
+});
+
+test('the relaunch passes on a Play from Steam reason that is still owed', () => {
+  const options = { entry: `${root}/nx2saria-launcher`, root, platform: 'linux', old: '0.30.0', isFile: yes };
+  for (const playWindow of ['mods_build', 'no_game']) {
+    assert.deepEqual(relaunchPlan({ ...options, playWindow }).args, ['--continue-update', '0.30.0', '--play-window', playWindow]);
+    assert.deepEqual(playWindowArgument(relaunchPlan({ ...options, playWindow }).args), { reason: playWindow, state: 'accepted' });
+    assert.equal(updateArguments(relaunchPlan({ ...options, playWindow }).args).continueUpdate, '0.30.0');
+  }
+  for (const playWindow of [null, undefined, '', 'other', '--uninstall']) {
+    assert.deepEqual(relaunchPlan({ ...options, playWindow }).args, ['--continue-update', '0.30.0'], String(playWindow));
+  }
 });

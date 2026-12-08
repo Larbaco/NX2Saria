@@ -4103,17 +4103,29 @@ inspection (`launcher-electron/src/main.ts`, IPC `play-window`, which answers th
   after a click. It skips the automatic update check and the reports question of Home, as Tk does for `--play`.
 - `home`: any other state, or the reason `no_game`. The window opens as for a normal start: on the first-run view when
   there is no built game, on Home otherwise, with Play enabled and nothing started.
+- `after_update`: the reason is `mods_build` and the inspection says the update job of a continued start is running
+  (`update_job`). Play would be refused then, so the renderer keeps the reason (`renderer.ts` `takePlayAfterUpdate()`)
+  and, when the job ends, sends the second action line: `build_then_play` and a Play when the job completed and the
+  installation can be played, `home` otherwise. Home's update check and reports question are skipped as above.
+
+A relaunch after an update passes the reason on (see "Electron update apply and relaunch") while this start still owes
+the Play: `main.ts` forgets it when a game starts (`game_started`), when an installation is picked by hand and in a start
+with an accepted `--uninstall`. A build that failed or was cancelled leaves it owed. A relaunch that lands in Tk finishes
+the update there and does not start the game.
 
 The reason lives only until the first `loadSelection()` ends: a start with an uninstall request, or whose discovery or
 inspection failed, drops it with `action=home`, so an installation picked by hand afterwards never starts the game.
 
-`electron: play window reason=<no_game|mods_build> action=<build_then_play|home>` is written once, and for
+`electron: play window reason=<no_game|mods_build> action=<build_then_play|home|after_update>` is written once (twice
+after `after_update`), and for
 `build_then_play` the outcome follows: `electron: play window outcome=<status>`, where the status is the worker's answer to Play (`started`, `building`,
 `rebuild_required`, `own_game`, `external_game`, `not_built`, `declined`, ...), `unavailable`, `job_<failed|cancelled>` or
 `resumed_<result>` after the job, or `worker_disconnected`: `building` first, and the final one (`started` once the
 worker told the game started) after the job ends. The first-run view itself is not logged again.
 Tests: `launcher-electron/ui-tests/play-window-synthetic.cjs` (the mods' build runs without a click and the game
-starts, `no_game`, `mods_build` with no game, an invalid reason, and a start without the argument),
+starts, `no_game`, `mods_build` with no game, an invalid reason, a start without the argument, and the reason dropped
+after an uninstall request and after a failed discovery),
+`launcher-electron/ui-tests/update-apply-synthetic.cjs` (the reason through the relaunch and through the update job),
 `launcher-electron/tests/command-line.test.cjs`.
 
 Tests: `launcher-electron/tests/ready-marker.test.cjs` (path rules on both platforms, atomic write, `busy`, no write
@@ -4164,7 +4176,8 @@ shows and the card, the dialogs and the relaunch stay as before; a worker withou
   without case on Windows): the start script and the window can reach one data folder through a symbolic link, a junction
   or a short name. A path that cannot be resolved is `bad_entry`. The relaunch line says `entry=resolved` when only the
   resolved paths matched. `startEntry()` starts it detached,
-  with no stdio, from the root, with the arguments `--continue-update <old>` and an environment without
+  with no stdio, from the root, with the arguments `--continue-update <old>`, then `--play-window <reason>` when this
+  start still owes a Play from Steam (the relaunch line then says `play_window=<reason>`), and an environment without
   `NX2SARIA_READY_FILE` and `NX2SARIA_ENTRY`, which the new start's stub sets again, and counts the start only when
   Node reports the process spawned. When it did, `app.quit()` ends this window without a worker of its own; when it
   did not, the window stays and `update-relaunch-retry` (the retry button) runs the same try again. The pointers are
@@ -5644,7 +5657,8 @@ the handshake lists no `apply_update` capability.
 | event `update_applied` | `sequence`, `session` 0, `version`, `old`, `nonce`; the worker then releases the lock and exits 0. Sent for a requested and for an automatic apply |
 | event `update_apply_failed` | `sequence`, `session` 0, `version`, `reason` (`stage_failed` or `apply_failed`); only after a request answered `waiting`, and `stage_failed` can come while a game or a job runs |
 
-The window relaunches through `NX2SARIA_ENTRY` with `--continue-update <old>`; the worker does not relaunch anything.
+The window relaunches through `NX2SARIA_ENTRY` with `--continue-update <old>` (and `--play-window <reason>` when it
+owes a Play); the worker does not relaunch anything.
 `launcher-electron/src/worker-client.ts` accepts the two events with session 0, also while a job or a game runs, and
 checks their fields (`launcher-electron/src/update-apply.ts` `parseUpdateApplied()`, `parseApplyFailure()`); the window
 acts on them as "Electron update apply and relaunch" says.

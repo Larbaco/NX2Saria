@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain } from 'electron';
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { playWindowArgument, startupArguments, updateArguments } from './command-line';
+import { playWindowArgument, startupArguments, updateArguments, type PlayWindowReason } from './command-line';
 import { createConfirmation } from './ready-marker';
 import { localeChoice, systemLocale, translateMessage, type LanguageChoice } from './locale';
 import { messageTables } from './messages';
@@ -50,7 +50,7 @@ app.whenReady().then(() => {
   let buildAction: RunningTask | null = null;
   let selectedRoot: string | null = null;
   let updateJobOwner: WorkerClient | null = null;
-  let applying: { version: string; old: string; root: string | null; trying: boolean } | null = null;
+  let applying: { version: string; old: string; root: string | null; playWindow: PlayWindowReason | null; trying: boolean } | null = null;
   let applyPending = false;
   const cardLogged = new Set<string>();
   let modTask: 'mod_install' | 'mod_update' | null = null;
@@ -85,6 +85,7 @@ app.whenReady().then(() => {
   const playWindowLine = playWindowArgument(process.argv.slice(app.isPackaged ? 1 : 2));
   let playWindowReason: string | null = playWindowLine.reason;
   let playWindowOutcome = false;
+  let playWindowOwed = commandLine.uninstall === 'accepted' ? null : playWindowLine.reason;
   let pendingStartup: WorkerStartup | null = updateLine.continueUpdate || updateLine.rolledBack
     ? { continueUpdate: updateLine.continueUpdate, rolledBack: updateLine.rolledBack } : null;
   const confirmation = createConfirmation({
@@ -259,7 +260,7 @@ app.whenReady().then(() => {
     const pending = applying;
     if (!pending || pending.trying) return 'failed';
     pending.trying = true;
-    const plan = relaunchPlan({ entry: process.env.NX2SARIA_ENTRY, root: pending.root, platform: process.platform, old: pending.old });
+    const plan = relaunchPlan({ entry: process.env.NX2SARIA_ENTRY, root: pending.root, platform: process.platform, old: pending.old, playWindow: pending.playWindow });
     let result: 'spawned' | 'failed' = 'failed';
     let reason = plan.ok ? '' : plan.reason;
     if (plan.ok) {
@@ -268,14 +269,15 @@ app.whenReady().then(() => {
     }
     pending.trying = false;
     const resolved = plan.ok && plan.resolved ? ' entry=resolved' : '';
-    log?.write('update', `relaunch result=${result} old=${pending.old} new=${pending.version}${resolved}${reason ? ` reason=${reason}` : ''}`);
+    const play = pending.playWindow ? ` play_window=${pending.playWindow}` : '';
+    log?.write('update', `relaunch result=${result} old=${pending.old} new=${pending.version}${play}${resolved}${reason ? ` reason=${reason}` : ''}`);
     if (result === 'spawned') app.quit();
     else if (!window.isDestroyed()) window.webContents.send('update-restart', { phase: 'failed', version: pending.version });
     return result;
   }
   async function beginRelaunch(active: WorkerClient, info: UpdateApplied) {
     if (applying) return;
-    applying = { version: info.version, old: info.old, root: selectedRoot, trying: false };
+    applying = { version: info.version, old: info.old, root: selectedRoot, playWindow: playWindowOwed, trying: false };
     applyPending = false;
     playing = true;
     const { version, old } = applying;
@@ -436,6 +438,7 @@ app.whenReady().then(() => {
           notifyPlayEnded(needsRebuild ? await rebuildRefusal(active) : { error: 'play_failed' });
         } else if (frame.event === 'game_started') {
           gameSpawned = true;
+          playWindowOwed = null;
           windowOutcome('started');
         } else if (frame.event === 'game_window_ready' && !window.isDestroyed()) {
           log?.write('play', 'window_ready');
@@ -495,7 +498,10 @@ app.whenReady().then(() => {
   ipcMain.handle('select-installation', async event => {
     if (event.sender !== window.webContents || playing) throw new Error('Unavailable');
     const chosen = await dialog.showOpenDialog(window, { properties: ['openDirectory'], title: tr("Selecionar pasta do launcher NX2Saria") });
-    if (!chosen.canceled && chosen.filePaths[0]) return selectRoot(chosen.filePaths[0], 'manual');
+    if (!chosen.canceled && chosen.filePaths[0]) {
+      playWindowOwed = null;
+      return selectRoot(chosen.filePaths[0], 'manual');
+    }
     log?.write('inspection', 'selection_cancelled source=picked');
     return null;
   });
@@ -1369,7 +1375,7 @@ app.whenReady().then(() => {
   });
   ipcMain.on('play-window-action', (event, reason, action) => {
     if (event.sender !== window.webContents) return;
-    if ((reason !== 'no_game' && reason !== 'mods_build') || (action !== 'build_then_play' && action !== 'home')) return;
+    if ((reason !== 'no_game' && reason !== 'mods_build') || (action !== 'build_then_play' && action !== 'home' && action !== 'after_update')) return;
     log?.write('play', `window reason=${reason} action=${action}`);
     playWindowOutcome = action === 'build_then_play';
   });
