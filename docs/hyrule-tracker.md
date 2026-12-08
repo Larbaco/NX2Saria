@@ -403,12 +403,12 @@ run, the game's stderr on a pipe so it wrote `logs/nx2saria.log`, and the readin
 - The heading: equal to the way Link moves at every step he moves (280.5, 13.4, 225.9, 178.6, 138.3); while he turned
   on the spot (00:57:21 to :27, his position unchanged) the rotation followed him (360.0, 42.7, 141.7, 143.0) and the
   direction of movement stayed at its last value (29.4, 30.7). The rotation is his facing.
-- The game ended; `nx2saria.ini` and `test.ini` unchanged. The run's output and log are in
-  `/mnt/windows/Jogos/oot/xbuild/out-hyrule-tracker-integration/` (outside `/tmp`, which a restart empties).
+- The game ended; `nx2saria.ini` and `test.ini` unchanged. The run's output and log were kept
+  outside `/tmp`, which a restart empties.
 
 A third run (01:13, the build of `b4d77aa3` with `status.save_dir`): `status` answered
-`save_dir` `/mnt/windows/Jogos/oot/profile/save/11d5af24c6de7dbccf5cc9a0c0f9bfd4` and the log's first status line
-`… saves in /mnt/windows/Jogos/oot/profile/save/11d5af24c6de7dbccf5cc9a0c0f9bfd4`; the patched `ApiSession` read it,
+`save_dir` `<game folder>/profile/save/<id>` and the log's first status line
+`… saves in <game folder>/profile/save/<id>`; the patched `ApiSession` read it,
 `isUserFolder` accepts it (so `followGame` switches to it), and against that folder's newest slot the tracker was live
 with all 10,212 Bools agreeing. The app itself, with an emulator's saves also on the PC, picked the emulator's before
 this (the user's test); with it, the toast "Switched to the saves of the game that's running (NX2Saria)" is expected.

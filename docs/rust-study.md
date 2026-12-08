@@ -79,7 +79,7 @@ MSYS2 UCRT64 clang and lld is `x86_64-pc-windows-gnullvm`; it was not built here
 
 The lifted code (generated C; Rust does not help there and would compile slower), the Vulkan and replay layer (bugs
 are GPU semantics, the code is `unsafe` either way), the C# translator (the driver is the cost), the launcher (Python,
-decided in G23) and its C bootstrap (small, few bugs).
+kept by an earlier decision) and its C bootstrap (small, few bugs).
 
 ## Cheaper steps first
 

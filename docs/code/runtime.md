@@ -3229,7 +3229,7 @@ hold the passes back:
 - While the texture pool makes an area's textures, and for `load_hold_ns` after that, no pass runs (`load_hold_ns` 0:
   no such hold). An area's load itself does not hold them: that hold read a stamp only the perf trace or the stutter
   map set, so a traced session froze memory differently from a player's, and a bench A/B with the stamp on every load
-  (2026-12-04, G141) found nothing to gain: no slow freeze without it, the same frame times, 272 MB more working set.
+  (2026-12-04) found nothing to gain: no slow freeze without it, the same frame times, 272 MB more working set.
 
 `FrzHold`: `hold_until`, the backoff holds the passes until then; `backoff`, the last hold's length, 0 for none since
 the doubling started over; `last_slow`, when the last slow freeze ended, 0 for none yet; `load_until`, the texture

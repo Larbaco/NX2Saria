@@ -304,7 +304,7 @@ Beyond the usual folders, the search covers:
 
 Only local filesystems that are mounted now are searched, read from `/proc/self/mounts`. An autofs placeholder is left
 out, because listing it would mount the disk behind it, and so is a network share, because a slow server would hold
-up the search. Each drive is searched two folder levels deep (`/mnt/dados/Jogos/Switch/*.nup`), at most 200 folders
+up the search. Each drive is searched two folder levels deep (`/mnt/<drive>/<folder>/<folder>/*.nup`), at most 200 folders
 per level and 5 s for all drives (`gamefiles.DRIVES_*`). The limit is checked between the entries of a folder, so
 a folder with tens of thousands of files cannot hold the search past it. On a 1 TB NTFS partition, two levels were 502 folders in
 0.3 s and three levels were 3373 folders in 1.2 s, both with the disk cache warm. A dump deeper than that is chosen
