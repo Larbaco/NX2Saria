@@ -17,6 +17,48 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 
+class MinuteInstallTest(unittest.TestCase):
+    def update(self, block):
+        from launcher import worker_update
+        update = worker_update.WorkerUpdate.__new__(worker_update.WorkerUpdate)
+        update.ctx = type('Ctx', (), {})()
+        update.ctx.settings = {'auto_install': True}
+        update.ctx.lines = []
+        update.ctx.log = update.ctx.lines.append
+        update.enabled, update.applied, update.failed, update.release = True, None, '', None
+        update.waiting, update.refused, update.why, update.error = False, None, '', ''
+        update.ready = lambda release: {'version': '9.9.9'}
+        update.block = lambda *args: block[0]
+        update.installs = []
+
+        def install(game, release, why, **kwargs):
+            update.installs.append(why)
+            update.waiting = False
+            return True
+        update.install = install
+        return update
+
+    def state(self):
+        return {'game': '', 'running': False, 'busy': False, 'locked': True}
+
+    def test_the_minute_installs_only_an_update_that_waited_once(self):
+        block = ['']
+        update = self.update(block)
+        update.auto('minute', **self.state())
+        self.assertEqual(update.installs, [])
+        block[0] = 'game_running'
+        update.auto('stage', **self.state())
+        update.auto('minute', **self.state())
+        self.assertEqual(update.installs, [])
+        self.assertTrue(update.waiting)
+        self.assertEqual(update.ctx.lines.count('update: auto install 9.9.9 waits: game_running (why=stage)'), 1)
+        block[0] = ''
+        update.auto('minute', **self.state())
+        self.assertEqual(update.installs, ['minute'])
+        update.auto('minute', **self.state())
+        self.assertEqual(update.installs, ['minute'])
+
+
 class WorkerTest(unittest.TestCase):
     def test_exit_waits_for_network_threads_within_a_bound(self):
         from launcher import worker
@@ -5303,18 +5345,17 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(worker.wait(timeout=15), 0)
         self.assertIn('update: auto install 999.0.0 (why=startup)', self.launcher_log())
 
-    def test_automatic_install_on_the_minute_tick_follows_the_setting(self):
+    def test_the_minute_tick_installs_nothing_that_has_not_waited(self):
         self.apply_install()
         self.stage_release()
         worker = self.apply_worker()
         self.assertEqual(worker.request('check_updates', automatic='minute')['status'], 'idle')
         self.assertEqual(worker.request('inspect')['status'], 'ready')
-        self.assertEqual(self.current_app(), '0.0.1')
         worker.request('settings_preference', key='auto_install', value=True)
         worker.request('check_updates', automatic='minute')
-        worker.event('update_applied')
-        self.assertEqual(worker.wait(timeout=15), 0)
-        self.assertIn('update: auto install 999.0.0 (why=minute)', self.launcher_log())
+        self.assertEqual(worker.request('inspect')['status'], 'ready')
+        self.assertEqual(self.current_app(), '0.0.1')
+        self.assertNotIn('update: auto install', self.launcher_log())
 
     def test_automatic_install_follows_the_end_of_the_game(self):
         self.apply_install(auto_install=True)

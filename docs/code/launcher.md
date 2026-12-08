@@ -5711,8 +5711,11 @@ committed after the marker). The loop wakes every 0.5 s while it waits, up to `S
 remembered (`asked`): when the download ends, the game exits or the minute tick comes, `finish_asked()` applies what is
 ready if it is the version asked for or a newer one; a game that runs then keeps it waiting. `auto()` is Tk's automatic
 install: only with `auto_install`, at the confirmed start (`why=startup`, only with a built game), when the game ends
-(`game_exit`) and at the `check_updates` request with `automatic: "minute"` (`minute`). A version whose apply failed is
-not tried again by itself until the next update check.
+(`game_exit`) and at the `check_updates` request with `automatic: "minute"` (`minute`). As in Tk's `App.minute()`, the
+minute installs only an update that has already waited: a refusal by `block()` at another trigger sets `waiting` (and
+logs `update: auto install <version> waits: <reason> (why=<why>)` once), and `install()` clears it. The renderer sends the
+minute only from Home and Settings (`launcher-electron/src/updates-view.ts`), Tk's two screens. A version whose apply
+failed is not tried again by itself until the next update check.
 
 On Linux an apply that brings a runtime first writes the start script of the running version
 (`launcher/platform/linux.py` `refresh_installed_wrapper()`), which only Tk starts did before: an older script would

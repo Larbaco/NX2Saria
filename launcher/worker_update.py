@@ -140,8 +140,13 @@ class WorkerUpdate(jobs.BackgroundUpdate):
         ready = self.ready(self.release)
         if not ready or ready['version'] == self.failed or (why == 'startup' and not build.installed(game)):
             return
+        if why == 'minute' and not self.waiting:
+            return
         reason = self.block(game, running, busy, locked)
         if reason:
+            if not self.waiting:
+                self.ctx.log(f'update: auto install {ready["version"]} waits: {reason} (why={why})')
+            self.waiting = True
             self.refuse(ready['version'], reason)
             return
         self.why, self.error = why, ''
