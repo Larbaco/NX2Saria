@@ -1386,6 +1386,9 @@ nothing to switch to: there (`enabled` false) nothing is staged or installed.
   stop. `running`: the window knows the game runs (the process it started). `game_dir`: a copy started elsewhere counts
   too (`launcher/build.py` `game_running()`). It returns the version installed, or an empty string (then `waiting` says
   whether it is worth trying again). When the stub does not start, the new version runs at the launcher's next start.
+  A shell download that `stop_shell()` cannot end in 5 s holds the install like the other reasons (`waiting`, and
+  `stopping` for the window's message): its thread ends in `activation.adopt_shell()`, which writes the shell pointers
+  and the trial and would run against the switch.
 - `BackgroundUpdate.switch()`: the step of `install()` that moves the files (`launcher/updater.py` `install_staged()`).
   `launcher/worker_update.py` `WorkerUpdate` replaces it with the journaled apply. After the Tk switch, as after
   `UpdateDownloadJob`, `settle_after_switch()` moves a shell trial that was pending onto the new app.

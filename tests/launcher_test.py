@@ -1655,6 +1655,29 @@ class BackgroundUpdateTest(Tmp):
         self.assertEqual(self.state(), ('0.5.0', '0.4.0', [['--continue-update', '0.4.0']]))
         self.assertFalse(bg.waiting)
 
+    def test_install_waits_for_a_shell_download_that_does_not_stop(self):
+        class Stuck:
+            result, thread, cancels = None, None, 0
+
+            def cancel(self):
+                self.cancels += 1
+
+        ctx = self.context()
+        bg = self.background(ctx)
+        rel = self.publish('0.5.0')
+        self.assertEqual(self.stage(bg, rel), 'staged')
+        bg.shell_job = stuck = Stuck()
+        for why in ('the download finished', 'a minute later'):
+            self.assertEqual(bg.install(self.game, rel, why=why), '')
+        self.assertEqual(self.state(), ('0.4.0', '', []))
+        self.assertEqual((bg.waiting, bg.stopping, bg.error, stuck.cancels), (True, True, '', 2))
+        said = 'background update: 0.5.0 waits: the download of the new launcher is still stopping'
+        self.assertEqual(sum(said in line for line in ctx.log_tail()), 1)
+        stuck.result = 'cancelled'
+        self.assertEqual(bg.install(self.game, rel, why='a minute later'), '0.5.0')
+        self.assertEqual(self.state(), ('0.5.0', '0.4.0', [['--continue-update', '0.4.0']]))
+        self.assertEqual((bg.waiting, bg.stopping), (False, False))
+
     def test_nothing_automatic_when_the_setting_is_off(self):
         ctx = self.context()
         ctx.settings['auto_install'] = False

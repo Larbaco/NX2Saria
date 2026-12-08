@@ -2550,6 +2550,8 @@ class App:
             if not self.install_staged('selected', asked=True):
                 self.message = (f'The update waits for an earlier one to be confirmed: start NX2Saria again, then '
                                 'select Updates.' if self.bg.held else
+                                'Another download is still stopping: select Updates again in a moment.'
+                                if self.bg.stopping else
                                 f'The update could not be installed: {self.bg.error or "see the launcher log"}.')
                 self.show('home', self.focus)
             return

@@ -721,6 +721,7 @@ class BackgroundUpdate:
         self.restarting = False
         self.error = ''
         self.held = ''
+        self.stopping = False
         self.shell_job = None
         self.shell_tried = ''
 
@@ -816,17 +817,19 @@ class BackgroundUpdate:
             return ''
         ver = m['version']
         self.held = ''
+        self.stopping = False
         why_not = ('the game is running' if running or (game_dir and build.game_running(game_dir)) else
                    f'{self.job.ver} is downloading' if self.staging() else '')
         if not why_not:
             why_not = self.held = self.trial_wait()
+        if not why_not and not self.stop_shell(5.0):
+            why_not, self.stopping = 'the download of the new launcher is still stopping', True
         if why_not:
             if not self.waiting:
                 self.ctx.log(f'background update: {ver} waits: {why_not}')
             self.waiting = True
             return ''
         old = versions.display(self.ctx.layout.version)
-        self.stop_shell(5.0)
         try:
             self.switch(ver)
         except (OSError, updater.UpdateError) as e:
