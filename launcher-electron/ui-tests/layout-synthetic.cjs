@@ -192,6 +192,66 @@ async function checkNames(page, label) {
     }) }));
 }
 
+async function brokenRailWords(page) {
+  return page.evaluate(() => {
+    const lang = document.documentElement.lang || 'pt-BR';
+    const words = new Intl.Segmenter(lang, { granularity: 'word' });
+    const broken = [];
+    for (const label of document.querySelectorAll('#views .rail-label')) {
+      const box = label.getBoundingClientRect();
+      if (box.width <= 1 || box.height <= 1) continue;
+      const node = label.firstChild;
+      if (!node || node.nodeType !== Node.TEXT_NODE) continue;
+      const button = label.closest('button').getBoundingClientRect();
+      if (label.scrollWidth > label.clientWidth + 1 || box.right > button.right + 0.5) {
+        broken.push(`${node.data} (overflows: text ${label.scrollWidth}px, label ${label.clientWidth}px)`);
+        continue;
+      }
+      const top = index => {
+        const range = document.createRange();
+        range.setStart(node, index);
+        range.setEnd(node, index + 1);
+        return range.getClientRects()[0]?.top;
+      };
+      for (const { segment, index, isWordLike } of words.segment(node.data)) {
+        if (!isWordLike) continue;
+        for (let at = index + 1; at < index + segment.length; at++) {
+          if (Math.abs(top(at) - top(at - 1)) > 1) {
+            broken.push(`${node.data} (label ${Math.round(box.width)}px, text ${Math.round(label.scrollWidth)}px)`);
+            break;
+          }
+        }
+      }
+    }
+    return broken;
+  });
+}
+
+async function checkRailWords(shots) {
+  const locales = [['pt-BR', 'Configurações'], ['en-US', 'Settings'], ['ru-RU', 'Настройки'], ['zh-Hans', '设置']];
+  for (const [locale, settings] of locales) {
+    const base = await fs.mkdtemp(path.join(os.tmpdir(), 'nx2-layout-rail-'));
+    let app;
+    try {
+      await prepare(base, { game: true, mods: 0 });
+      app = await _electron.launch({ args: ['--no-sandbox', '.'], cwd: path.resolve(__dirname, '..'),
+        env: { ...process.env, HOME: base, XDG_DATA_HOME: base, NX2SARIA_TEST_LOCALE: locale, NX2SARIA_TELEMETRY_URL: 'none',
+          NX2SARIA_ELECTRON_TEST_SEND_REPORTS: '0', GSETTINGS_BACKEND: 'memory' } });
+      const page = await app.firstWindow();
+      await page.getByRole('button', { name: settings, exact: true }).waitFor();
+      await page.waitForFunction(() => !document.querySelector('#appearance-button').hidden);
+      for (const size of readySizes.filter(size => size.fits)) {
+        await resize(app, page, size);
+        assert.deepEqual(await brokenRailWords(page), [], `${locale} ${size.width}x${size.height}: rail labels broken inside a word or overflowing`);
+        if (shots) await capture(app, page, path.join(shots, `rail-${locale}-${size.width}x${size.height}.png`), size.zoom);
+      }
+    } finally {
+      if (app) await app.close().catch(() => {});
+      await fs.rm(base, { recursive: true, force: true, maxRetries: 3 });
+    }
+  }
+}
+
 async function openView(page, view) {
   if (view.id === 'home') {
     if (!await page.locator('#view-home').isVisible()) await page.locator(view.button).click();
@@ -328,6 +388,7 @@ async function main() {
   await suite('none-', { locale: 'pt-BR', game: false, none: true, sizes: [readySizes[0], readySizes[2], readySizes[3]], shots, wait: async page => {
     await page.getByText('Nenhuma instalação selecionada', { exact: true }).waitFor({ timeout: 15000 });
   } });
+  await checkRailWords(shots);
   await suite('ru-', { locale: 'ru-RU', game: true, mods: 8, sizes: russianSizes, shots, wait: async page => {
     await page.getByRole('button', { name: 'Настройки', exact: true }).waitFor();
     await page.waitForFunction(() => !document.querySelector('#appearance-button').hidden);

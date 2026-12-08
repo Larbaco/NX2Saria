@@ -6668,7 +6668,10 @@ the test starts does not: for the Windows set (session reports, uninstall, the l
 warning and the desktop shortcut, with the game folder `C:\Users\Jogador\AppData\Local\Programs\NX2Saria\game`) and the
 Linux set (the same with the udmabuf button in place of the warning and the shortcut, and a home folder path), it shows
 those items, hides the ones the platform does not have, and requires the view region not to overflow vertically, then
-puts them back. With the CI runner's fonts (DejaVu) both cards fit at 1040x720. At the two 720x500 sizes
+puts them back. With the CI runner's fonts (DejaVu) both cards fit at 1040x720. `checkRailWords()` starts the ready
+install once per shipped language (pt-BR, en-US, ru-RU, zh-Hans) at 1040x720 and 1280x800 and, through
+`brokenRailWords()`, requires that no rail label breaks a line inside a word (word boundaries from `Intl.Segmenter`,
+line positions from per-character ranges) or overflows its button. At the two 720x500 sizes
 with the ready installation the five rail buttons must keep the exact names Saves, Mods, Steam, Personalizar and
 Configurações, and the labels must be clipped exactly when the width is 860 px or less. Resizing waits for the window's
 content size and animations end with `getAnimations()`, not with sleeps. The test needs numpy in the worker Python for the
