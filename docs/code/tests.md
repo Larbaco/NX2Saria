@@ -3108,7 +3108,10 @@ clocks, zone and pressure readings replaced by stand-ins. No game files, no GPU,
 
 `static_checks()` then checks that each place that writes one of those lines goes through them: the worst frame of a
 frame-time window, the presenter's failed acquires and watchdog, the physical memory map's refusals, a slow pipeline
-cache save, a fatal error, a crash report and a lost device, and the dma-buf spans at the end of the run. `source()`
+cache save, a fatal error, a crash report and a lost device, and the dma-buf spans at the end of the run. A fatal
+error and a crash report write their time through `runtime/session_summary.c` `session_summary_age_line()`, after
+their FATAL line: the check follows the call there, that the line still carries the local time and takes no lock, and
+that the weak stand-in of `runtime/dispatch.c` writes the time too. `source()`
 gives a runtime file without its comments, so a name in a comment is not a call.
 
 - The stand-in zone is UTC-3 (10800 seconds west); the zone's wall clock is UTC shifted, so the stand-in reads it as
