@@ -158,6 +158,22 @@ int main(int argc, char **argv) {
     ss_frametime(hist, 1024, 250000, 0, 0, 0, &mean, &low, &worst);
     CHECK(mean == 0 && low == 0 && worst == 0, "no frames: all 0");
 
+    char age[160], age_path[1024];
+    snprintf(age_path, sizeof age_path, "%s/age_lines.txt", dir);
+    FILE *af = fopen(age_path, "w");
+    CHECK(af != NULL, "cannot write %s", age_path);
+    static const int64_t ages[][2] = {{4012, 0}, {4012, -1}, {-1, -1}, {100, 7}, {5, 9}, {99999999, 0}};
+    for (size_t i = 0; af && i < sizeof ages / sizeof *ages; i++) {
+        int n = ss_age_line(age, sizeof age, "11:00:05", ages[i][0], ages[i][1]);
+        CHECK(n > 0 && (size_t)n == strlen(age), "age line %zu: %d", i, n);
+        fprintf(af, "[host] %s\n", age);
+    }
+    if (af) fclose(af);
+    ss_age_line(age, sizeof age, "11:00:05", 4012, 0);
+    CHECK(!strcmp(age, "fatal: at 11:00:05 local time, 4012 s into the session, 0 s of it asleep"), "%s", age);
+    ss_age_line(age, sizeof age, "11:00:05", -1, 3);
+    CHECK(!strcmp(age, "fatal: at 11:00:05 local time"), "%s", age);
+
     printf("session_summary_check (C side): %s\n", fails ? "FAILED" : "ok");
     return fails ? 1 : 0;
 }

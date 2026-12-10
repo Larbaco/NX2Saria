@@ -1687,7 +1687,9 @@ in effect that change how the game's memory behaves. A report often arrives as t
 of it, and the lines that say these things are at its start. No lock is taken: the failing thread may hold any. It also
 says how the game's task and mesh programs are drawn (`g_mesh_path`, which `create_device` decides): natively, through
 the mesh fallback, the mesh emulation, or not at all. Every RX 6000 loss whose marks named a pass was in one that starts
-with a mesh draw.
+with a mesh draw. A second line gives the system commit's state (`runtime/vk/vk_texture.c`
+`vk_texture_commit_fatal_note()`): most crashes on machines short of memory come after minutes of a low commit, and the
+log's lines about it may be far above the end a report keeps.
 
 ### `timed_alloc()`
 

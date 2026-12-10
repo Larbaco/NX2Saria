@@ -88,9 +88,10 @@ program and the game folder still has the map its build wrote (`nx2navi.map`), t
 game's code it happened in, such as `= ImGui::TabBarLayout(ImGuiTabBar*)+0x13e5`. The system, processor, memory,
 graphics card, display, settings, start-up times, patches and mods in it are the ones of the run that crashed: the
 game writes them to `logs/session-start.json` while it starts, and again when you apply settings. That file holds
-only fields of the report above, nothing more, and is never sent itself. The session's length, frame count and
-frame times stay `null`, and so does anything the game did not know yet when it crashed (the graphics card, in a crash
-before it was set up).
+only fields of the report above, nothing more, and is never sent itself. The session's length comes from the line the
+game writes after the error (`fatal: at 11:00:05 local time, 4012 s into the session`); it stays `null` when the
+game's version does not write that line yet. The frame count and frame times stay `null`, and so does anything the game
+did not know yet when it crashed (the graphics card, in a crash before it was set up).
 
 Nothing else is collected. In particular the server does not keep the country a report came from.
 

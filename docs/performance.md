@@ -101,8 +101,9 @@ day, `hh:mm:ss` in the system's zone, which is the journal's clock (the date is 
 - `vk_pipeline: <file> saved: ...; slow: the driver's data was copied in 12 ms, the save ended at 14:46:31`: the end of
   a pipeline cache save whose copy of the driver's data or write of the file took 1 s or more. A faster save has no such part.
 - `vk: device lost at 14:59:55 local time (seen at: ...)`, written when the first thread saw the loss, before the report
-  of what the GPU was doing; and `fatal: at 14:59:55 local time`, after the `FATAL:` line of a fatal error, of a lost
-  device and of a crash report. The `FATAL:` line itself is as it was: the launcher reads it.
+  of what the GPU was doing; and `fatal: at 14:59:55 local time, 4012 s into the session, 0 s of it asleep`, after the
+  `FATAL:` line of a fatal error, of a lost device and of a crash report (the launcher takes the session's length of a
+  crash from it). The `FATAL:` line itself is as it was: the launcher reads it.
 
 Two lines end each frame-time window: every 60 s, at the end of the run, at a fatal error, and when the window loses the
 focus in play.

@@ -19,6 +19,7 @@
 #include "vk.h"
 #include "vk_dlaa.h"
 #include "vk_exec.h"
+#include "vk_commit_crit.h"
 #include "vk_tex_compact.h"
 #include "vk_tex_detail.h"
 #include "vk_tex_release.h"
@@ -1998,7 +1999,7 @@ static long long proc_commit_mb;
 static int commit_low, commit_logs;
 static int sys_low, proc_high;
 static uint64_t n_cap_drops, n_commit_drops, n_commit_past;
-static double commit_free_now = -1, commit_low_mark;
+static double commit_free_now = -1, commit_low_mark, commit_limit_now = -1;
 
 static uint64_t released_cap_bytes(void) {
     if (!released_cap) {
@@ -2050,10 +2051,10 @@ static int commit_is_low(void) {
     int low = 0;
     commit_critical = 0;
     if (commit_free_mb && used >= 0 && limit > 0) {
-        double want = commit_free_mb > 0 ? (double)commit_free_mb : limit / 10 > 4096 ? limit / 10 : 4096;
-        low = limit - used < want;
-        commit_free_now = limit - used, commit_low_mark = want;
-        commit_critical = limit - used < want / 2;
+        double want = cc_floor_mb(commit_free_mb, limit);
+        low = cc_low(limit - used, want);
+        commit_free_now = limit - used, commit_low_mark = want, commit_limit_now = limit;
+        commit_critical = cc_critical(limit - used, want);
         crit_track(limit - used, want, limit);
     } else if (commit_free_mb) {
         crit_track(-1, 0, limit);
@@ -2605,15 +2606,13 @@ static int commit_mirrors_on(void) {
     return on;
 }
 
+static int retire_on = -1;
 static int commit_retire_on(void) {
-    static int on = -1;
-    if (on < 0) on = rt_knob("TEX_COMMIT_RETIRE", "1") == 1;
-    return on;
+    if (retire_on < 0) retire_on = rt_knob("TEX_COMMIT_RETIRE", "1") == 1;
+    return retire_on;
 }
 
-#define CRIT_NOTE_EVERY_NS (60ull * 1000000000ull)
 #define CRIT_SWITCH_LINES 16
-#define CRIT_NOTE_LINES 30
 static struct { int on, switches, notes; uint64_t since, noted, back0, n0, b0, sn0, sb0, mn0, mb0, mbn0, mbb0; } CR;
 
 static void crit_counts(const char *head, uint64_t t) {
@@ -2643,10 +2642,16 @@ static void crit_track(double free_mb, double floor_mb, double limit) {
     } else if (!commit_critical && CR.on) {
         CR.on = 0;
         if (CR.switches <= CRIT_SWITCH_LINES) crit_counts("system commit no longer critical after", t);
-    } else if (CR.on && t - CR.noted >= CRIT_NOTE_EVERY_NS && CR.notes < CRIT_NOTE_LINES) {
+    } else if (CR.on && cc_note_due(CR.notes, t - CR.noted)) {
         CR.noted = t, CR.notes++;
         crit_counts("system commit critical for", t);
     }
+}
+
+void vk_texture_commit_fatal_note(char *out, size_t cap) {
+    double on_s = CR.on ? (plat_now_ns() - CR.since) / 1e9 : 0;
+    cc_fatal_note(out, cap, commit_free_mb != 0, retire_on != 0, commit_free_now, commit_limit_now, commit_low_mark,
+                  CR.on, on_s, CR.switches);
 }
 static void commit_evict(void) {
     if (commit_evict_on < 0) commit_evict_on = rt_knob("TEX_COMMIT_EVICT", "1") == 1;

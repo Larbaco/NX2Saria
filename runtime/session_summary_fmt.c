@@ -326,3 +326,14 @@ void ss_frametime(const uint32_t *hist, int bins, uint64_t bin_ns, uint64_t fram
     *fps_low_1pct = low ? 1e9 / low : 0.0;
     *worst_ms = max_ns / 1e6;
 }
+
+int ss_age_line(char *out, size_t cap, const char *at, int64_t age_s, int64_t asleep_s) {
+    if (!cap) return 0;
+    if (age_s > DAYS30) age_s = DAYS30;
+    if (asleep_s > age_s) asleep_s = age_s;
+    if (age_s < 0) return snprintf(out, cap, "fatal: at %s local time", at);
+    if (asleep_s < 0)
+        return snprintf(out, cap, "fatal: at %s local time, %lld s into the session", at, (long long)age_s);
+    return snprintf(out, cap, "fatal: at %s local time, %lld s into the session, %lld s of it asleep", at,
+                    (long long)age_s, (long long)asleep_s);
+}

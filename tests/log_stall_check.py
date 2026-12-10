@@ -86,10 +86,19 @@ def static_checks():
     check('vk_pipeline.c cache_save_one says when a slow save ended',
           'SAVE_SLOW_MS' in save and 'log_stamp(' in save and 'copy_ms' in save)
 
-    check('dispatch.c fatal_end writes the local time after the FATAL line',
-          'log_stamp(' in function(source('dispatch.c'), 'static void fatal_end(int code, const char *fmt, va_list ap) {'))
-    check('main.c crash_handler writes the local time after the FATAL line',
-          'log_stamp(' in function(source('main.c'), 'static void crash_handler(const PlatCrash *x)'))
+    dispatch = source('dispatch.c')
+    fatal = function(dispatch, 'static void fatal_end(int code, const char *fmt, va_list ap) {')
+    crash = function(source('main.c'), 'static void crash_handler(const PlatCrash *x)')
+    for name, body, raw in (('dispatch.c fatal_end', fatal, 'rt_log_raw(out_buf'), ('main.c crash_handler', crash,
+                                                                                    'rt_log_raw(line_buf')):
+        age = body.find('session_summary_age_line();')
+        check(f'{name} writes the local time after the FATAL line (session_summary_age_line)',
+              0 <= body.find(raw) < age and body.count('session_summary_age_line();') == 1)
+    age_line = function(source('session_summary.c'), 'void session_summary_age_line(void)')
+    check('session_summary.c session_summary_age_line writes the local time and takes no lock',
+          'log_stamp(' in age_line and 'ss_age_line(' in age_line and 'lock' not in age_line)
+    check('dispatch.c: the weak session_summary_age_line writes the local time too',
+          'log_stamp(' in function(dispatch, '__attribute__((weak)) void session_summary_age_line(void)'))
     lost = function(source('vk/vk_device.c'), 'void vk_device_lost_check(VkResult r, const char *where)')
     check('vk_device.c vk_device_lost_check writes when the loss was seen, before the report',
           'log_stamp(' in lost and lost.index('log_stamp(') < lost.index('device_fault_report('))

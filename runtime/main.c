@@ -403,9 +403,7 @@ static void crash_handler(const PlatCrash *x) {
     } else {
         rt_logf("  not on a guest thread\n");
     }
-    char at[16];
-    log_stamp(at, sizeof at, 0);
-    rt_log("fatal: at %s local time", at);
+    session_summary_age_line();
     rt_fatal_notes();
     kern_free_cores_note();
     fs_save_crash_wait();

@@ -427,7 +427,27 @@ class CrashSummaryTest(Base):
         self.assertEqual(telemetry.pending_summary(self.game), s)
         self.assertEqual(self.made_line(),
                          'telemetry: the last run ended in a crash; a summary was made from its FATAL line, with the '
-                         'hardware and settings of logs/session-start.json (8 of 46 fields null)')
+                         'hardware and settings of logs/session-start.json (8 of 46 fields null); its run time unknown: '
+                         'the log has no age line after its FATAL line')
+
+    def test_the_age_line_after_the_fatal_line_gives_the_run_time(self):
+        h = self.header()
+        stack = '  host frame  0: nx2saria+0x1016d80\n[host] fatal: at 11:00:05 local time, 4012 s into the session, '
+        self.log(LOG_HEAD + self.HEADER_LINE.format('the Vulkan device', 1500, 'known', 'known') +
+                 '[host] fatal: at 09:00:00 local time, 9 s into the session, 0 s of it asleep\n' + self.FATAL + '\n' +
+                 stack + '612 s of it asleep\n[host] fatal: gpu x\n')
+        s = telemetry.synthesize_crash(self.game, self.lines.append)
+        self.assertEqual(s['session'], {'duration_s': 4012, 'suspended_s': 612, 'frames': None, 'end': 'crash'})
+        self.assertEqual(s['patches'], h['patches'])
+        self.assertTrue(self.made_line().endswith('(6 of 46 fields null); it ran 4012 s, 612 s of it asleep'),
+                        self.made_line())
+        self.assertEqual(telemetry.wire_summary(s)['session'], {'duration_s': 4012, 'frames': None, 'end': 'crash'})
+        (self.game / 'logs' / telemetry.SUMMARY).unlink()
+        self.lines.clear()
+        self.log(LOG_HEAD + self.FATAL + '\n[host] fatal: at 11:00:05 local time, 4012 s into the session\n')
+        s = telemetry.synthesize_crash(self.game, self.lines.append)
+        self.assertEqual((s['session']['duration_s'], s['session']['suspended_s']), (4012, None))
+        self.assertTrue(self.made_line().endswith('it ran 4012 s, an unknown time of it asleep'), self.made_line())
 
     def test_a_header_written_before_the_gpu_was_known(self):
         h = self.header(gpu=False)
@@ -437,8 +457,8 @@ class CrashSummaryTest(Base):
         self.assertEqual(s['cpu'], h['cpu'])
         self.assertEqual(s['settings'], h['settings'])
         self.assertEqual(set(s['gpu'].values()), {None})
-        self.assertIn('with the hardware and settings of logs/session-start.json (21 of 46 fields null)',
-                      self.made_line())
+        self.assertIn('with the hardware and settings of logs/session-start.json (21 of 46 fields null); its run '
+                      'time unknown', self.made_line())
 
     def assert_today(self, reason):
         s = telemetry.synthesize_crash(self.game, self.lines.append)
@@ -448,7 +468,8 @@ class CrashSummaryTest(Base):
         self.assertIsNone(s['settings']['preset'])
         self.assertEqual(self.made_line(),
                          'telemetry: the last run ended in a crash; a summary was made from its FATAL line, without '
-                         f'hardware or settings: {reason} (40 of 46 fields null)')
+                         f'hardware or settings: {reason} (40 of 46 fields null); its run time unknown: the log has '
+                         'no age line after its FATAL line')
 
     def test_without_a_usable_header_the_summary_is_as_before(self):
         self.log(LOG_HEAD + self.FATAL + '\n')

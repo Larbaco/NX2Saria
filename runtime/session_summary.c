@@ -5,6 +5,7 @@
 #include "dispatch.h"
 #include "host.h"
 #include "log_privacy.h"
+#include "log_stall.h"
 #include "platform/platform.h"
 #include "session_summary.h"
 #include "suspend_track.h"
@@ -248,6 +249,19 @@ static void write_summary(const char *end, const char *fatal_line) {
 }
 
 void session_summary_exit(void) { write_summary("normal", NULL); }
+
+void session_summary_age_line(void) {
+    char at[16], line[160];
+    log_stamp(at, sizeof at, 0);
+    int64_t age = -1, asleep = -1;
+    if (__atomic_load_n(&armed, __ATOMIC_ACQUIRE)) {
+        uint64_t now = plat_now_ns(), slept = plat_suspended_ns(NULL);
+        age = now > start_ns ? (int64_t)((now - start_ns + 500000000ull) / 1000000000ull) : 0;
+        asleep = st_total_s(&susp, slept, slept != PLAT_SUSPENDED_NONE);
+    }
+    ss_age_line(line, sizeof line, at, age, asleep);
+    rt_log("%s", line);
+}
 
 void session_summary_fatal(int code, const char *line) {
     write_summary(code == RT_LOST_EXIT ? "device_lost" : "fatal", line ? line : "");

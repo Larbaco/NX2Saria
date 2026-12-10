@@ -2920,6 +2920,14 @@ The session's frame times from a histogram of `bins` bins of `bin_ns` each (the 
 `runtime/diag/perf.c` `ft_report()` computes them: mean fps over the summed intervals, the 1% low as the upper edge of
 the bin where the slowest 1% of frames begins, the slowest frame in ms. All 0 when `frames` or `sum_ns` is 0.
 
+### `ss_age_line()`
+
+The line a fatal error and a crash write after their FATAL line: `fatal: at <at> local time, <age> s into the session,
+<asleep> s of it asleep`. Without the time asleep (-1) the last part is left out; without the age (-1, the summary was
+never armed) the line is `fatal: at <at> local time` alone, the line older games wrote. `launcher/telemetry.py` `AGE_LINE` reads
+it, and `tests/session_summary_check.py` runs the lines this writes through that pattern. Returns what `snprintf`
+returns.
+
 ### What the back end hands over
 
 Strong definitions are in `runtime/vk/vk_caps.c`, `runtime/gfx/gfx_shader.c` and `runtime/vk/vk_pipeline.c`;
@@ -2962,6 +2970,12 @@ Strong definitions are in `runtime/vk/vk_caps.c`, `runtime/gfx/gfx_shader.c` and
 - `session_summary_fatal()`: a fatal error's end (`runtime/dispatch.c` `fatal_end()`), after its frame-time summary, on
   the failing thread: end "fatal", or "device_lost" for code 72 (`RT_LOST_EXIT` of `runtime/dispatch.h`). `line` is the
   FATAL line's text. Static buffers, no allocation.
+- `session_summary_age_line()`: the `fatal: at ... local time` line of a fatal error and of a crash
+  (`runtime/dispatch.c` `fatal_end()`, `runtime/main.c` `crash_handler()`), with the seconds since
+  `session_summary_start()` and the seconds of them the system slept (`ss_age_line()`). A crash writes no summary, so
+  this line is where the launcher finds how long the run lasted (`launcher/telemetry.py` `crash_age()`); before it,
+  none of the crash reports had a duration. Two clock reads, a stack buffer and `rt_log`: no lock, so it is safe in the
+  crash handler. `runtime/dispatch.c` has a weak stand-in that writes the old line, for the tests that link it alone.
 
 ## `runtime/session_summary.c`
 
@@ -3108,6 +3122,10 @@ here.
 ### `ss_frametime()`
 
 The cut is the slowest 1% of frames, `(frames + 99) / 100`; the 1% low is the upper edge of the bin where it begins.
+
+### `ss_age_line()`
+
+The age is capped at 30 days, as `session.duration_s` is, and the time asleep at the age.
 
 ## `runtime/suspend_track.h`
 
