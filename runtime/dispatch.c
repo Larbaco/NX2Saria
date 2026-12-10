@@ -50,6 +50,11 @@ __attribute__((weak)) void fs_save_crash_wait(void) {}
 __attribute__((weak)) void perf_summary_flush_try(void) {}
 
 __attribute__((weak)) void session_summary_fatal(int code, const char *line) { (void)code, (void)line; }
+__attribute__((weak)) void session_summary_age_line(void) {
+    char at[16];
+    log_stamp(at, sizeof at, 0);
+    rt_log("fatal: at %s local time", at);
+}
 
 __attribute__((weak)) void input_rumble_hd_stop(void) {}
 
@@ -96,9 +101,7 @@ static void fatal_end(int code, const char *fmt, va_list ap) {
     log_line_add(&out, "FATAL: ");
     log_line_vadd(&out, fmt, ap);
     rt_log_raw(out_buf, log_line_end(&out));
-    char at[16];
-    log_stamp(at, sizeof at, 0);
-    rt_log("fatal: at %s local time", at);
+    session_summary_age_line();
     double proc, used, limit;
     plat_commit_info(&proc, &used, &limit);
     rt_log("fatal: memory commit: this process %.0f MB, the system %.0f of %.0f MB", proc, used, limit);

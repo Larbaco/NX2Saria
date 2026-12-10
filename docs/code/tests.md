@@ -724,6 +724,15 @@ Python.
   once and gives 0.
 - A child that answers one line: `svc_request()` gives 1 and the line without its line end.
 
+## `tests/commit_crit_check.py`
+
+Builds and runs `tests/commit_crit_check.c` on `runtime/vk/vk_commit_crit.h` alone: the floor and the two marks for the
+numbers of the 0.31.0 crash (1,032 and 1,048 MB free of 32,705: critical) and of its start (14,190 of 25,468: not low),
+a set floor and a 64 GiB limit; the notes of a critical stretch (67 minutes: 33 notes, the last at most 10 minutes
+before its end; 25 minutes: one a minute; a day: 48 in all); and each form of the crash's line. Statically, that
+`runtime/vk/vk_texture.c` decides and paces with the header's functions and keeps no floor of its own, and that
+`runtime/vk/vk_device.c` `fatal_note()` logs the line. No game files.
+
 ## `tests/compute_prebuild_queue_check.py`
 
 Stresses the production recent-first prebuild queue: changing the concurrency must not omit or repeat any job.
@@ -5036,7 +5045,10 @@ numbers past the limits, a device-lost end; the `full` case also holds `settings
 and within its limits: strings printable and capped, settings and display values in `[A-Za-z0-9_.:x+-]` or "other",
 vendor and device as 0x and 4 hex digits, numbers with at most one decimal. It also checks statically that the two
 ends call the writer where they should (`runtime/gfx/gfx_present.c` `rt_exit_steps()`, `runtime/dispatch.c`
-`fatal_end()`) and that the hard crash (`runtime/main.c` `crash_handler()`) writes none. No game files.
+`fatal_end()`) and that the hard crash (`runtime/main.c` `crash_handler()`) writes none, and that both write their age
+line (`session_summary_age_line()`). The C side also writes the age lines `ss_age_line()` makes for six cases (with and
+without the time asleep, without the age, past 30 days) to `<dir>/age_lines.txt`, and the Python side reads them with
+the launcher's `AGE_LINE`, so the game's line and the launcher's reading cannot drift apart. No game files.
 
 In the Python file the schema table holds the summary's keys and the types of their leaves: str, int, float (an int or
 a number with one decimal), bool, 'hex' (0x and 4 hex digits) and 'token' (a display or settings value); None in a

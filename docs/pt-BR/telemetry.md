@@ -1,4 +1,4 @@
-<!-- translation: lang=pt-BR source=docs/telemetry.md source-hash=bc3a13e59d895e9e343286d65b2b749c70ab6c9e reviewed=no -->
+<!-- translation: lang=pt-BR source=docs/telemetry.md source-hash=71ae09e789e1f7c041b37ae055d69010b3f1338c reviewed=no -->
 <!-- languages -->
 [English](../telemetry.md) · **Português (Brasil)** · [Русский](../ru/telemetry.md) · [简体中文](../zh-Hans/telemetry.md)
 
@@ -70,7 +70,7 @@ O jogo já grava `settings.replay_pipe`, `session.suspended_s` e `mesh.*` em `lo
 
 Os nomes são cortados em 64 caracteres (o do sistema, o do processador, o da placa de vídeo e o do driver), os caracteres de controle são descartados, e `version` é a versão lançada, sem o sufixo da compilação.
 
-Um campo que o jogo não conhece é `null`. Quando o jogo travou de forma tão grave que não conseguiu gravar o relatório, o launcher monta um a partir da linha de erro no log, com `session.end` `crash`. Quando o erro está no próprio programa do jogo e a pasta do jogo ainda tem o mapa que a montagem dele escreveu (`nx2navi.map`), a linha também diz em que parte do código do jogo ele aconteceu, como `= ImGui::TabBarLayout(ImGuiTabBar*)+0x13e5`. O sistema, o processador, a memória, a placa de vídeo, a tela, as configurações, os tempos de início, os patches e os mods que ele leva são os da execução que caiu: o jogo os grava em `logs/session-start.json` enquanto inicia, e de novo quando você aplica configurações. Esse arquivo só tem campos do relatório acima, nada além, e nunca é enviado ele mesmo. A duração da sessão, o número de quadros e os tempos de quadro ficam `null`, assim como o que o jogo ainda não sabia quando caiu (a placa de vídeo, numa queda antes de ela ser preparada).
+Um campo que o jogo não conhece é `null`. Quando o jogo travou de forma tão grave que não conseguiu gravar o relatório, o launcher monta um a partir da linha de erro no log, com `session.end` `crash`. Quando o erro está no próprio programa do jogo e a pasta do jogo ainda tem o mapa que a montagem dele escreveu (`nx2navi.map`), a linha também diz em que parte do código do jogo ele aconteceu, como `= ImGui::TabBarLayout(ImGuiTabBar*)+0x13e5`. O sistema, o processador, a memória, a placa de vídeo, a tela, as configurações, os tempos de início, os patches e os mods que ele leva são os da execução que caiu: o jogo os grava em `logs/session-start.json` enquanto inicia, e de novo quando você aplica configurações. Esse arquivo só tem campos do relatório acima, nada além, e nunca é enviado ele mesmo. A duração da sessão vem da linha que o jogo escreve depois do erro (`fatal: at 11:00:05 local time, 4012 s into the session`); ela fica `null` quando a versão do jogo ainda não escreve essa linha. O número de quadros e os tempos de quadro ficam `null`, assim como o que o jogo ainda não sabia quando caiu (a placa de vídeo, numa queda antes de ela ser preparada).
 
 Nada mais é coletado. Em particular, o servidor não guarda o país de onde um relatório veio.
 

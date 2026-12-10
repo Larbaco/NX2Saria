@@ -38,6 +38,8 @@ const char *ss_setting(const char *value, const char *allowed, char *out, size_t
 
 void ss_os_name(const char *raw, char *out, size_t cap);
 
+int ss_age_line(char *out, size_t cap, const char *at, int64_t age_s, int64_t asleep_s);
+
 void ss_frametime(const uint32_t *hist, int bins, uint64_t bin_ns, uint64_t frames, uint64_t sum_ns, uint64_t max_ns,
                   double *fps_mean, double *fps_low_1pct, double *worst_ms);
 
@@ -60,6 +62,7 @@ void session_summary_tick(uint64_t now_ns);
 void session_summary_header(const char *at);
 void session_summary_exit(void);
 void session_summary_fatal(int code, const char *line);
+void session_summary_age_line(void);
 
 #ifdef __cplusplus
 }

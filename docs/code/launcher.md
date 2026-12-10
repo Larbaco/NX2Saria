@@ -2486,13 +2486,22 @@ Apply can be far from the start.
 
 - From the header, only `HEADER_KEYS` (os, cpu, ram_mb, gpu, display, settings, startup, patches, mods), each value
   only where it has the type the format gives its field (`example_summary()`); anything else stays null, and keys
-  the format does not have are dropped. The session's times and frame rates stay null whatever the header says.
+  the format does not have are dropped. The session's times and frame rates never come from the header.
 - No header: a missing file, an empty one, one that is not JSON with the summary's `schema`, or one whose writing the
   log does not name. The summary is then the one of before, with only the versions, `os.family`, `session.end` and
   `fatal`.
+- The run's length: `crash_age()` finds the age line the game writes after the last FATAL line (`AGE_LINE`,
+  `runtime/session_summary.c` `session_summary_age_line()`) and gives `session.duration_s` and `session.suspended_s`
+  from it, capped at 30 days, the time asleep at the age. A log of an older game has no such line: both stay null, as
+  in every crash report until then (none of 377 had a duration). `suspended_s` is withheld
+  from what is sent like the game's own (`WIRE_SHAPE`).
 - The line: `telemetry: the last run ended in a crash; a summary was made from its FATAL line, with the hardware and
-  settings of logs/session-start.json (<n> of <m> fields null)`, or `..., without hardware or settings: <why> (<n> of
-  <m> fields null)`, where `<why>` says which of the four it was.
+  settings of logs/session-start.json (<n> of <m> fields null); it ran <s> s, <a> s of it asleep`, or `..., without
+  hardware or settings: <why> (<n> of <m> fields null); ...`, where `<why>` says which of the four it was. The end is
+  `it ran <s> s, an unknown time of it asleep` when the line has no time asleep, and `its run time unknown: the log has
+  no age line after its FATAL line` without one.
+- The patch sets: the header's `patches`, as the other `HEADER_KEYS`; every crash report of 0.31.0 that had a header
+  carried them.
 - The FATAL line goes through `launcher/fatal_symbols.py` `name_fatal()` first, so an address in the game's own executable
   reaches the telemetry with the function it fell in; anything that fails there leaves the line unnamed and logs
   `telemetry: the crash address was not named: <error>`, and the summary is made all the same.

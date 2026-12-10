@@ -8,7 +8,7 @@ import urllib.error
 from pathlib import Path
 
 from . import fatal_symbols, net, versions
-from .build import game_log_path, last_fatal
+from .build import FATAL_TAIL, game_log_path, last_fatal
 from .context import short_paths_on, shorten_always
 
 TELEMETRY_URL = 'https://nx2saria-telemetry.larbaco-ct.workers.dev'
@@ -250,6 +250,28 @@ def _take_header(s, header):
             s[key] = got
 
 
+AGE_LINE = re.compile(r'\[host\] fatal: at [^,]* local time, (\d{1,9}) s into the session(?:, (\d{1,9}) s of it asleep)?$')
+AGE_MAX = 30 * 24 * 3600
+
+
+def crash_age(game_dir):
+    try:
+        with open(game_log_path(game_dir), 'rb') as f:
+            f.seek(max(0, f.seek(0, 2) - FATAL_TAIL))
+            lines = f.read().decode('utf-8', 'replace').splitlines()
+    except OSError:
+        return None, None
+    at = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].startswith('FATAL: ')), None)
+    if at is None:
+        return None, None
+    for ln in lines[at + 1:]:
+        m = AGE_LINE.match(ln)
+        if m:
+            age = min(int(m.group(1)), AGE_MAX)
+            return age, None if m.group(2) is None else min(int(m.group(2)), age)
+    return None, None
+
+
 def _leaves(v):
     return [x for y in v.values() for x in _leaves(y)] if isinstance(v, dict) else [v]
 
@@ -269,6 +291,8 @@ def synthesize_crash(game_dir, log=None):
         _take_header(s, header)
     s['os']['family'] = s['os']['family'] or os_family()
     s['session']['end'] = 'crash'
+    age, asleep = crash_age(game_dir)
+    s['session']['duration_s'], s['session']['suspended_s'] = age, asleep
     try:
         fatal = fatal_symbols.name_fatal(fatal, game_dir, log)
     except Exception as e:
@@ -289,7 +313,10 @@ def synthesize_crash(game_dir, log=None):
         nulls = f'{sum(v is None for v in leaves)} of {len(leaves)} fields null'
         source = (f'with the hardware and settings of logs/{HEADER}' if header
                   else f'without hardware or settings: {why}')
-        log(f'telemetry: the last run ended in a crash; a summary was made from its FATAL line, {source} ({nulls})')
+        ran = (f'it ran {age} s, {"an unknown time" if asleep is None else f"{asleep} s"} of it asleep' if age is not None
+               else 'its run time unknown: the log has no age line after its FATAL line')
+        log(f'telemetry: the last run ended in a crash; a summary was made from its FATAL line, {source} ({nulls}); '
+            f'{ran}')
     return s
 
 

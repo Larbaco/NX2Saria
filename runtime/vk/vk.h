@@ -449,6 +449,7 @@ VkSampler vk_sampler_point_by_id_locked(int id);
 VkSampler vk_sampler_compare_by_id_locked(int id);
 int vk_texture_detail_auto(void);
 const char *vk_texture_detail_name(void);
+void vk_texture_commit_fatal_note(char *out, size_t cap);
 VkSampler vk_sampler_detail_by_id_locked(int id, uint32_t skip);
 const VkTexImage *vk_texture_exact_by_id_locked(int id, view_t *view, int *has_view);
 uint32_t vk_texture_slots_gen(void);

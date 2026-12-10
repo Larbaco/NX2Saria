@@ -175,9 +175,13 @@ def static_checks():
           f'{"ok" if ok else "FAIL"}')
     bad += not ok
     ch = function((RT / 'main.c').read_text(encoding='utf-8'), 'static void crash_handler(const PlatCrash *x)')
-    ok = 'session_summary' not in ch
+    ok = 'session_summary' not in ch.replace('session_summary_age_line();', '')
     print(f'static: main.c crash_handler writes no summary: {"ok" if ok else "FAIL"}')
     bad += not ok
+    for name, body in (('main.c crash_handler', ch), ('dispatch.c fatal_end', fe)):
+        ok = body.count('session_summary_age_line();') == 1 and 'local time' not in body
+        print(f'static: {name} logs the session\'s age with its time: {"ok" if ok else "FAIL"}')
+        bad += not ok
     return bad + header_checks()
 
 
@@ -221,6 +225,22 @@ def header_checks():
     return bad
 
 
+def age_lines(work):
+    sys.path.insert(0, str(ROOT))
+    from launcher import telemetry
+    want = [(4012, 0), (4012, None), None, (100, 7), (5, 5), (30 * 24 * 3600, 0)]
+    lines = (work / 'age_lines.txt').read_text(encoding='utf-8').splitlines()
+    got = []
+    for ln in lines:
+        m = telemetry.AGE_LINE.match(ln)
+        got.append(m and (int(m.group(1)), None if m.group(2) is None else int(m.group(2))))
+    ok = got == want
+    print(f'age lines: the launcher reads the {len(lines)} lines ss_age_line writes: {"ok" if ok else "FAIL"}')
+    if not ok:
+        print(f'  {got}')
+    return not ok
+
+
 def main():
     bad = static_checks()
     work = ROOT / 'build' / 'test' / 'session_summary'
@@ -248,6 +268,7 @@ def main():
         for p in problems:
             print(f'  {p}')
         bad += bool(problems)
+    bad += age_lines(work)
     print(f'session_summary_check: {"FAILED" if bad else "ok"}')
     return 1 if bad else 0
 

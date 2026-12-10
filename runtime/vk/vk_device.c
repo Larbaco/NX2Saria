@@ -594,6 +594,9 @@ static void fatal_note(void) {
     vk_mem_fatal_note(mem, sizeof mem);
     rt_log("fatal: gpu %s; %s; texture detail %s; mesh draws %s%s%s", vk_caps_summary(), mem, vk_texture_detail_name(),
            g_mesh_path, g_gpu_choice_note[0] ? "; " : "", g_gpu_choice_note);
+    char commit[320];
+    vk_texture_commit_fatal_note(commit, sizeof commit);
+    rt_log("%s", commit);
 }
 
 static VkResult VKAPI_PTR timed_alloc(VkDevice d, const VkMemoryAllocateInfo *ai, const VkAllocationCallbacks *cb,

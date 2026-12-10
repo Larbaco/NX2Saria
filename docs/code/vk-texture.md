@@ -1278,7 +1278,9 @@ too, which it should not be; the driver does not report it apart.
 
 - `if (!plat_commit_enforced()) commit_free_mb = proc_commit_mb = 0`: no limit known.
 - `char note[2048]`: the platform layer's own lines go to stderr only, so the log file gets this through here.
-- `commit_critical = limit - used < want / 2`: the pause for drops that come back ends here.
+- `want = cc_floor_mb(commit_free_mb, limit)`, `cc_low()`, `cc_critical()`: the floor and the two marks
+  (`runtime/vk/vk_commit_crit.h`). `commit_critical` ends the pause for drops that come back. `commit_limit_now` keeps
+  the limit for the crash's line (`vk_texture_commit_fatal_note()`).
 - `double dev = 0`: device-local memory in use, MB: in the commit (`plat_commit_counts_vram`), not in RAM.
 - `if (low != sys_low && commit_logs < 40)`: a few lines, however often it flips.
 - A page file Windows sizes grows only slowly and by little, so the limit stays near the installed memory plus what the
@@ -1630,10 +1632,26 @@ makes the commit low and critical from the start, for a test.
 
 From `commit_is_low()`, also when the commit could not be read (critical no more then): a line when the commit turns
 critical and when it no longer is, the first `CRIT_SWITCH_LINES`
-times, and every `CRIT_NOTE_EVERY_NS` while it stays so (`CRIT_NOTE_LINES` in all): the textures retired for it, those
+times, and while it stays so a line every minute for the first `CC_NOTE_LINES`, then one every 10 minutes for
+`CC_LATE_LINES` more (`runtime/vk/vk_commit_crit.h` `cc_note_due()`): the textures retired for it, those
 of them from system memory, the ones taken back since (`n_back_all`: a retired entry used again, or a held key's slot
 marked; any texture taken back, so an upper bound for the retired ones), and the mirrors evicted for the commit and made
 again (`vk_mem_commit_mirror_stats()`).
+
+The lines used to stop after 30 minutes. A Windows session of 0.31.0 that ended in a crash after about 67
+minutes, with 1,032 MB of commit free of 32,705 (critical: the floor is 4,096 MB, so under 2,048), had no line about the
+commit in the last minutes of its log, and its report could not tell whether the retiring had acted. The commit had
+been short for long: the limit had grown from 25,468 MB at the start as Windows enlarged its page file. The notes now
+reach 3 hours, and the crash says the state itself (`vk_texture_commit_fatal_note()`).
+
+### `vk_texture_commit_fatal_note()`
+
+The commit's state for the crash report, one line, from `runtime/vk/vk_device.c` `fatal_note()`: `fatal: system commit
+critical for N s: F MB free of L MB, the floor W MB; critical K times this session`, or `critical`, `low` or `not low`
+in place of `critical for N s` (critical with the retiring off, or not critical), `textures are not retired for it
+(NX2SARIA_TEX_COMMIT_RETIRE=0)` in place of the count, `not read yet` before the first reading, and `not watched` where
+there is no commit limit (`plat_commit_enforced()`) or `NX2SARIA_TEX_COMMIT_FREE_MB=0`. The numbers are those of the
+last reading, every eighth submission; no lock, the failing thread may hold `tex_lock`.
 
 ### `disuse_before()`
 
@@ -3273,6 +3291,19 @@ Full from `DETAIL_FULL_MB` of device-local budget on, low under `DETAIL_LOW_MB`,
 - `rgba8`: the ASTC textures stay RGBA8 here (astc = cpu, a card without the decoder, `astc_bc` = 0).
 
 Returns 0 full, 1 reduced, 2 low.
+
+## `runtime/vk/vk_commit_crit.h`
+
+When the system's commit is low and critical for the textures, how often a long critical stretch is logged, and the
+crash's line about it, with no I/O, so `tests/commit_crit_check.py` runs them alone; `runtime/vk/vk_texture.c`
+`commit_is_low()`, `crit_track()` and `vk_texture_commit_fatal_note()` use them.
+
+- `cc_floor_mb()`: `NX2SARIA_TEX_COMMIT_FREE_MB` when set above 0, else a tenth of the commit limit, at least
+  `CC_FLOOR_MIN_MB` (4,096 MB). The limit of a 32 GB machine gives 4,096 MB; 64 GiB gives 6,554 MB.
+- `cc_low()`: free under the floor. `cc_critical()`: free under half of it.
+- `cc_note_due()`: a note every `CC_NOTE_EVERY_NS` for the first `CC_NOTE_LINES` (30 minutes), then every
+  `CC_LATE_EVERY_NS` for `CC_LATE_LINES` more (3 hours), then none.
+- `cc_fatal_note()`: the text of `vk_texture_commit_fatal_note()`.
 
 ## `runtime/vk/vk_tex_release.h`
 
