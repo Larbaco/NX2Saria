@@ -15,6 +15,10 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from keep_off_desktop import keep_off_the_desktop  # noqa: E402
+keep_off_the_desktop()
+
 from launcher.platform import linux  # noqa: E402
 from launcher import winsys  # noqa: E402
 from launcher import build  # noqa: E402
