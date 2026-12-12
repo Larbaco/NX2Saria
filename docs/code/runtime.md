@@ -2889,11 +2889,10 @@ The values, as the formatter takes them. A string NULL, an integer below 0 and a
   null. `mesh_path` and `mesh_reason` are tokens from a fixed set: the path is `native`, `fallback`, `emulation` or
   `none`, the reason `default`, `setting`, `no_mesh_shaders`, `amd_rdna12`, `intel_fog` or `radv_task_regression`
   (`runtime/vk/vk_mesh_path.h` `mesh_path_decide_tok()`). No free text: a value outside the token characters is "other".
-  The launcher keeps these keys out of what it sends until the server's schema has them
-  (`launcher/telemetry.py` `wire_summary()`).
+  The launcher sends them (`launcher/telemetry.py` `wire_summary()`).
 - `suspended_s`: whole seconds the system was suspended during the session, 0 to 30 days (the duration's limit); below 0
   is null (the counter is off or a clock read failed). `duration_s` stays the wall time with the game open, sleep
-  included, so the awake time is the difference. The launcher keeps it out of what it sends until the server takes it.
+  included, so the awake time is the difference. The launcher sends it.
 
 ### `ss_format()`
 

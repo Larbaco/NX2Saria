@@ -1,4 +1,4 @@
-<!-- translation: lang=pt-BR source=docs/telemetry.md source-hash=71ae09e789e1f7c041b37ae055d69010b3f1338c reviewed=no -->
+<!-- translation: lang=pt-BR source=docs/telemetry.md source-hash=d951c1767c0c59bfc872467b86c40dc72ba2b8d7 reviewed=no -->
 <!-- languages -->
 [English](../telemetry.md) · **Português (Brasil)** · [Русский](../ru/telemetry.md) · [简体中文](../zh-Hans/telemetry.md)
 
@@ -66,7 +66,7 @@ O jogo o grava em `logs/session-summary.json` na pasta do jogo quando termina, p
 | `mods.count`, `mods.code` | Quantos mods estavam em uso, e quantos deles mudam o código do jogo. Nunca os nomes deles | `1`, `0` |
 | `fatal` | A linha de erro do jogo, quando a sessão terminou com uma, com as suas pastas escritas de forma abreviada como no log ([privacidade do log](../log-privacy.md) (em inglês)), também quando você desligou isso para o seu próprio log, com no máximo 300 caracteres | `null` |
 
-O jogo já grava `settings.replay_pipe`, `session.suspended_s` e `mesh.*` em `logs/session-summary.json`; o launcher os deixa de fora do que envia até o servidor aceitá-los, e registra uma linha `telemetry:` dizendo quantos campos deixou de fora. **See What Is Sent** mostra o que vai, não o arquivo.
+O launcher envia todos os campos acima. Quando um jogo mais novo grava um campo que o servidor ainda não aceita, o launcher o deixa de fora do que envia e registra uma linha `telemetry:` dizendo quantos campos deixou de fora. **See What Is Sent** mostra o que vai, não o arquivo.
 
 Os nomes são cortados em 64 caracteres (o do sistema, o do processador, o da placa de vídeo e o do driver), os caracteres de controle são descartados, e `version` é a versão lançada, sem o sufixo da compilação.
 

@@ -75,9 +75,9 @@ is sent. A report has these fields and nothing else; the server refuses a report
 | `mods.count`, `mods.code` | How many mods were in use, and how many of them change the game's code. Never their names | `1`, `0` |
 | `fatal` | The game's error line, when the session ended with one, with your folders written short as in the log ([log privacy](log-privacy.md)), also when you turned that off for your own log, at most 300 characters | `null` |
 
-The game writes `settings.replay_pipe`, `session.suspended_s` and `mesh.*` into `logs/session-summary.json` already; the launcher leaves them
-out of what it sends until the server takes them, and logs a `telemetry:` line saying how many fields it kept out.
-**See What Is Sent** shows what goes, not the file.
+The launcher sends every field above. When a newer game writes a field the server does not take yet, the launcher
+leaves it out of what it sends and logs a `telemetry:` line saying how many fields it kept out. **See What Is Sent**
+shows what goes, not the file.
 
 Names are cut at 64 characters (the system's, the processor's, the graphics card's and the driver's), control
 characters are dropped, and `version` is the release without its build suffix.

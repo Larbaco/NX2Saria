@@ -5492,7 +5492,10 @@ and without it, and whether only the steady rule made it per-frame.
 ## `tests/telemetry_launcher_test.py`
 
 The report holds only `WIRE_SHAPE`'s keys, whatever the game wrote (`test_the_report_holds_only_the_keys_the_server_takes`,
-`test_the_wire_shape_fills_what_an_older_summary_lacks`).
+`test_the_wire_shape_fills_what_an_older_summary_lacks`): a current summary goes whole, with `settings.replay_pipe`,
+`mesh` and `session.suspended_s`, and no line about kept-out fields; a summary of an older game without the three sends
+them null (`test_a_summary_from_before_the_three_fields_sends_them_null`); a key the server does not take is still
+dropped, and the line says so once (`test_a_field_the_server_does_not_take_is_still_kept_out_and_told_once`).
 
 `UpdateStartBase` opens the window as the start after an update does (`--continue-update`, without `--selftest`) over a
 game folder taken as installed, with a `ContinueUpdateJob` whose `run()` waits for the test and then ends or raises; it
