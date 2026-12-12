@@ -145,19 +145,42 @@ class ConsentTest(Base):
         sent = json.loads(self.server.hits[0][3])['summary']
         self.assertEqual(sent['schema'], 'nx2saria.session/1')
         self.assertEqual(set(sent), set(telemetry.WIRE_SHAPE))
-        self.assertNotIn('mesh', sent)
+        self.assertEqual(set(sent), set(telemetry.example_summary()))
         for key, subs in telemetry.WIRE_SHAPE.items():
             if subs is not None:
                 self.assertEqual(set(sent[key]), set(subs), key)
-        self.assertEqual(set(sent['settings']), {'preset', 'upscaler', 'taa', 'dlss', 'framegen', 'fps_limit',
-                                                 'vk_present'})
+                self.assertEqual(set(sent[key]), set(s[key]), key)
+        self.assertEqual(sent['settings']['replay_pipe'], 2)
+        self.assertEqual(sent['mesh'], {'path': 'native', 'reason': 'default'})
+        self.assertEqual(sent['session']['suspended_s'], 0)
         self.assertEqual(sent['settings']['upscaler'], s['settings']['upscaler'])
-        self.assertEqual(s['session']['suspended_s'], 0)
-        self.assertNotIn('suspended_s', sent['session'])
-        self.assertEqual(telemetry.withheld(s) - telemetry.withheld({**s, 'session': {
-            k: v for k, v in s['session'].items() if k != 'suspended_s'}}), 1)
-        self.assertEqual(sum('are kept out of the report' in ln for ln in self.lines), 1)
-        self.assertIn('telemetry: 3 fields of the summary are kept out of the report: the server does not take '
+        self.assertEqual(telemetry.withheld(s), 0)
+        self.assertFalse(any('are kept out of the report' in ln for ln in self.lines), self.lines)
+
+    def test_a_summary_from_before_the_three_fields_sends_them_null(self):
+        s = summary()
+        del s['settings']['replay_pipe'], s['mesh'], s['session']['suspended_s']
+        self.write_summary(s)
+        self.settings['telemetry'] = 'on'
+        got = self.reporter().send_session(self.game)
+        self.assertTrue(got.ok, got.reason)
+        sent = json.loads(self.server.hits[0][3])['summary']
+        self.assertIsNone(sent['settings']['replay_pipe'])
+        self.assertEqual(sent['mesh'], {'path': None, 'reason': None})
+        self.assertIsNone(sent['session']['suspended_s'])
+        self.assertEqual(sent['session']['duration_s'], s['session']['duration_s'])
+        self.assertFalse(any('are kept out of the report' in ln for ln in self.lines), self.lines)
+
+    def test_a_field_the_server_does_not_take_is_still_kept_out_and_told_once(self):
+        s = summary()
+        s['session']['future_s'] = 5
+        self.write_summary(s)
+        self.settings['telemetry'] = 'on'
+        r = self.reporter()
+        self.assertTrue(r.send_session(self.game).ok)
+        sent = json.loads(self.server.hits[0][3])['summary']
+        self.assertNotIn('future_s', sent['session'])
+        self.assertIn('telemetry: 1 fields of the summary are kept out of the report: the server does not take '
                       'them yet', self.lines)
 
     def test_the_wire_shape_fills_what_an_older_summary_lacks(self):
@@ -441,7 +464,8 @@ class CrashSummaryTest(Base):
         self.assertEqual(s['patches'], h['patches'])
         self.assertTrue(self.made_line().endswith('(6 of 46 fields null); it ran 4012 s, 612 s of it asleep'),
                         self.made_line())
-        self.assertEqual(telemetry.wire_summary(s)['session'], {'duration_s': 4012, 'frames': None, 'end': 'crash'})
+        self.assertEqual(telemetry.wire_summary(s)['session'],
+                         {'duration_s': 4012, 'suspended_s': 612, 'frames': None, 'end': 'crash'})
         (self.game / 'logs' / telemetry.SUMMARY).unlink()
         self.lines.clear()
         self.log(LOG_HEAD + self.FATAL + '\n[host] fatal: at 11:00:05 local time, 4012 s into the session\n')

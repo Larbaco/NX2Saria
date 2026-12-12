@@ -2428,9 +2428,10 @@ written one: made-up values of a plausible PC.
 ### `wire_summary()`, `withheld()` and `WIRE_SHAPE`
 
 The server takes exactly the keys of its schema and answers anything else with 400 (`telemetry/src/validate.ts`), and
-the game may write a summary with keys the server does not know yet (`settings.replay_pipe`, `session.suspended_s`, `mesh`: the player can
-read them in `logs/session-summary.json` before the server has columns for them). `WIRE_SHAPE` is the keys the
-deployed server takes, frozen; `wire_summary()` builds from it a copy with exactly those keys (a missing one null, an
+the game may write a summary with keys the server does not know yet (the player can read them in
+`logs/session-summary.json` before the server has columns for them). `WIRE_SHAPE` is the keys the deployed server
+takes, frozen; since the server took `settings.replay_pipe`, `mesh` and `session.suspended_s` (migrations 0005 and
+0006) it holds every key the game writes, so `withheld()` of a current summary is 0 and no line is logged; `wire_summary()` builds from it a copy with exactly those keys (a missing one null, an
 unknown one dropped) and is what `payload()`, a comment's summary (`prepare_feedback()`) and a crash log's summary
 (`launcher/crash_offer.py` `build()`) send, and what *See What Is Sent* shows. `withheld()` counts the keys it drops;
 `prepare_session()` logs that once per run of the launcher. A release that teaches the server a key adds it to
@@ -2493,8 +2494,7 @@ Apply can be far from the start.
 - The run's length: `crash_age()` finds the age line the game writes after the last FATAL line (`AGE_LINE`,
   `runtime/session_summary.c` `session_summary_age_line()`) and gives `session.duration_s` and `session.suspended_s`
   from it, capped at 30 days, the time asleep at the age. A log of an older game has no such line: both stay null, as
-  in every crash report until then (none of 377 had a duration). `suspended_s` is withheld
-  from what is sent like the game's own (`WIRE_SHAPE`).
+  in every crash report until then (none of 377 had a duration).
 - The line: `telemetry: the last run ended in a crash; a summary was made from its FATAL line, with the hardware and
   settings of logs/session-start.json (<n> of <m> fields null); it ran <s> s, <a> s of it asleep`, or `..., without
   hardware or settings: <why> (<n> of <m> fields null); ...`, where `<why>` says which of the four it was. The end is

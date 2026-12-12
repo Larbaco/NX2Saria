@@ -1,4 +1,4 @@
-<!-- translation: lang=zh-Hans source=docs/telemetry.md source-hash=7331b5eac7a99634a7c569275e543770deb746ec reviewed=no -->
+<!-- translation: lang=zh-Hans source=docs/telemetry.md source-hash=d951c1767c0c59bfc872467b86c40dc72ba2b8d7 reviewed=no -->
 <!-- languages -->
 [English](../telemetry.md) · [Português (Brasil)](../pt-BR/telemetry.md) · [Русский](../ru/telemetry.md) · **简体中文**
 
@@ -59,17 +59,18 @@
 | `settings.replay_pipe` | 在游戏继续运行的同时，辅助线程最多可提前记录多少组绘制（“辅助线程提前工作”设置，0 到 4），已计入游戏自身的限制 | `2` |
 | `mesh.path`、`mesh.reason` | 游戏的 mesh 绘制如何运行：`native`、`fallback`（计算通道）、`emulation` 或 `none`，以及原因，取自固定列表：`default`、`setting`（由你选择）、`no_mesh_shaders`、`amd_rdna12`、`intel_fog`、`radv_task_regression` | `native`、`default` |
 | `session.duration_s`、`session.frames`、`session.end` | 游戏运行了多长时间，显示了多少帧，以何种方式结束：`normal`、`fatal`、`device_lost` 或 `crash` | `1834`、`109800`、`normal` |
+| `session.suspended_s` | 游戏开着时电脑处于睡眠（挂起）状态的秒数，这样整夜开着的游戏也能看出实际玩了多久：`duration_s` 减去这个值。系统没有睡眠时钟时为 `null` | `0` |
 | `frametime.fps_mean`、`frametime.fps_low_1pct`、`frametime.worst_ms`、`frametime.over_25ms`、`frametime.over_100ms` | 整个会话的平均帧率、其 1% low、最慢的一帧，以及有多少帧耗时超过 25 ms 和超过 100 ms | `59.9`、`52.1`、`88.4`、`14`、`0` |
 | `startup.shader_prewarm_ms`、`startup.shaders_translated`、`startup.pipelines_built`、`startup.pipeline_build_ms` | 启动时准备着色器和管线所花的时间（如果有的话） | `5400`、`120`、`900`、`3100` |
 | `patches` | 处于开启状态的移植版自带补丁的名称，取自游戏日志中 `patches:` 一行的列表。服务器只保存它认识的名称。由模组的代码补丁生成的补丁集从不列出 | `["fps60", "ostep", "zstd"]` |
 | `mods.count`、`mods.code` | 正在使用的模组数量，以及其中修改游戏代码的模组数量。绝不包含模组的名称 | `1`、`0` |
 | `fatal` | 会话因错误结束时游戏的错误行，其中你的文件夹像日志中一样以简写形式写出（[日志隐私](../log-privacy.md)（英文）），即使你为自己的日志关闭了该功能也是如此，最多 300 个字符 | `null` |
 
-游戏已经把 `settings.replay_pipe` 和 `mesh.*` 写入 `logs/session-summary.json`；在服务器接受它们之前，启动器不会发送这些字段，并会记录一行 `telemetry:` 说明略去了多少个字段。**See What Is Sent**显示的是将要发送的内容，而不是该文件。
+启动器会发送上面的所有字段。如果较新的游戏写入了服务器尚不接受的字段，启动器不会发送它，并会记录一行 `telemetry:` 说明略去了多少个字段。**See What Is Sent**显示的是将要发送的内容，而不是该文件。
 
 名称在 64 个字符处截断（系统、处理器、显卡和驱动程序的名称），控制字符会被丢弃，`version` 是不带构建后缀的发行版本。
 
-游戏不知道的字段为 `null`。如果游戏崩溃得太严重而无法写入报告，启动器会根据日志中的错误行生成一份，其 `session.end` 为 `crash`。其中的系统、处理器、内存、显卡、显示、设置、启动耗时、补丁和模组都来自崩溃的那次运行：游戏在启动时把它们写入 `logs/session-start.json`，在你应用设置时会再写一次。该文件只包含上面报告中的字段，没有别的内容，它本身也从不发送。会话时长取自游戏在错误之后写下的那一行（`fatal: at 11:00:05 local time, 4012 s into the session`）；如果该游戏版本还不写这一行，它仍为 `null`。帧数和帧时间仍为 `null`，游戏崩溃时还不知道的内容也是如此（如果在显卡准备好之前崩溃，显卡信息即为 `null`）。
+游戏不知道的字段为 `null`。如果游戏崩溃得太严重而无法写入报告，启动器会根据日志中的错误行生成一份，其 `session.end` 为 `crash`。如果错误发生在游戏自身的程序中，且游戏文件夹里还有其构建写出的映射文件（`nx2navi.map`），这一行还会指出它发生在游戏代码的哪个部分，例如 `= ImGui::TabBarLayout(ImGuiTabBar*)+0x13e5`。其中的系统、处理器、内存、显卡、显示、设置、启动耗时、补丁和模组都来自崩溃的那次运行：游戏在启动时把它们写入 `logs/session-start.json`，在你应用设置时会再写一次。该文件只包含上面报告中的字段，没有别的内容，它本身也从不发送。会话时长取自游戏在错误之后写下的那一行（`fatal: at 11:00:05 local time, 4012 s into the session`）；如果该游戏版本还不写这一行，它仍为 `null`。帧数和帧时间仍为 `null`，游戏崩溃时还不知道的内容也是如此（如果在显卡准备好之前崩溃，显卡信息即为 `null`）。
 
 除此之外不收集任何内容。特别是，服务器不保存报告来自哪个国家。
 
