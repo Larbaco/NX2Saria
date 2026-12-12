@@ -224,6 +224,25 @@ def annotate(kind, text):
         print(f'::{kind}::{text}')
 
 
+def keep_off_the_desktop():
+    if this_system() != 'linux' or os.environ.get('CI') or os.environ.get('NX2SARIA_TESTS_REAL_DISPLAY') == '1':
+        return
+    if os.environ.get('NX2SARIA_TESTS_XVFB') == '1':
+        return
+    if not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
+        return
+    for key in ('DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY'):
+        os.environ.pop(key, None)
+    xvfb = shutil.which('xvfb-run')
+    if not xvfb:
+        print('run: no xvfb-run; the tests run without a display, so the ones that need one are skipped', flush=True)
+        return
+    os.environ['NX2SARIA_TESTS_XVFB'] = '1'
+    print('run: the tests run under xvfb-run, not on this desktop (NX2SARIA_TESTS_REAL_DISPLAY=1 keeps the desktop)',
+          flush=True)
+    os.execv(xvfb, [xvfb, '-a', sys.executable, str(Path(sys.argv[0]).resolve()), *sys.argv[1:]])
+
+
 def main():
     ap = argparse.ArgumentParser(description=DESCRIPTION)
     ap.add_argument('filters', nargs='*', help='keep the tests whose name holds one of these')
@@ -241,6 +260,7 @@ def main():
     ap.add_argument('--strict', action='store_true', help='a known failure that passes fails the run')
     ap.add_argument('--known', type=Path, default=KNOWN_FILE, help='the known-failures file')
     args = ap.parse_args()
+    keep_off_the_desktop()
     if args.jobs < 1:
         ap.error('--jobs must be at least 1')
     if args.exe:

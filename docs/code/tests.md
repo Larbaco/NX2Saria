@@ -18,6 +18,11 @@ it is the emulator the tensor checks use, not a test.
 Runs the checks under `tests/` in parallel and prints one summary ([building.md](../building.md#checks) has the
 commands). What its header said beyond that:
 
+On Linux the runner never draws on the desktop it was started from: `keep_off_the_desktop()` starts it again under
+`xvfb-run -a` without the session's `DISPLAY`, `WAYLAND_DISPLAY` and `XAUTHORITY`, and says so in one `run:` line;
+without xvfb-run it drops the display and the tests that need one are skipped. CI and
+`NX2SARIA_TESTS_REAL_DISPLAY=1` keep the display as it is.
+
 Each test is a script that exits 0 when it passes. The runner finds every `tests/*_check.py` and `tests/*_test.py` and
 the few others `EXTRA` lists, and runs each with the interpreter the runner runs with, from the repository's root. Run
 it with the Python the tests need: `.venv` (Python 3.12, `tools/requirements.txt`) for most, `.venv-py314` for the
