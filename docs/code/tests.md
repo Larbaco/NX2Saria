@@ -6975,13 +6975,15 @@ listing of both published folders (paths, sizes and modification times) before a
 
 The rule that no launcher-electron test opens a window on the desktop it was started from. On Linux, outside CI, loading
 the file starts the same command again under `xvfb-run -a`, with the session's `DISPLAY`, `WAYLAND_DISPLAY` and
-`XAUTHORITY` removed and the toolkits told it is an X11 session (`XDG_SESSION_TYPE`, `GDK_BACKEND`,
-`ELECTRON_OZONE_PLATFORM_HINT`; libwayland tries `wayland-0` when `WAYLAND_DISPLAY` is not set), and says so in one line
-on stderr: `launcher-electron: the tests run under xvfb-run, not on this desktop (NX2SARIA_TESTS_REAL_DISPLAY=1 keeps
-the desktop)`. It starts the command again with `process.execve`, so the process that runs the test is `xvfb-run` and
-its exit status is the test's. With no xvfb-run, or if it cannot be started, the line says so and the exit status is 2:
-nothing runs, and the desktop is never the fallback. A shell with no display at all starts again too, since the windows
-need one.
+`XAUTHORITY` removed, the toolkits told it is an X11 session (`XDG_SESSION_TYPE`, `GDK_BACKEND`,
+`ELECTRON_OZONE_PLATFORM_HINT`; libwayland tries `wayland-0` when `WAYLAND_DISPLAY` is not set) and the session bus off
+(`DBUS_SESSION_BUS_ADDRESS=disabled:`, as `isolatedEnvironment()` has it for the end-to-end tests: an `xdg-open` from
+the launcher's worker would ask the owner's file manager, over D-Bus, to open its window on his screen), and says so in
+one line on stderr: `launcher-electron: the tests run under xvfb-run, not on this desktop (NX2SARIA_TESTS_REAL_DISPLAY=1
+keeps the desktop)`. It starts the command again with `process.execve`, so the process that runs the test is `xvfb-run`
+and its exit status is the test's. With no xvfb-run, or if it cannot be started, the line says so and the exit status is
+2: nothing runs, and the desktop is never the fallback. A shell with no display at all starts again too, since the
+windows need one.
 
 Windows, macOS, CI (`CI` set) and `NX2SARIA_TESTS_REAL_DISPLAY=1` leave the run as it is. `NX2SARIA_TESTS_XVFB=1`, which
 the guard sets for the command it starts, keeps a nested guard from starting it a second time.
@@ -6992,13 +6994,13 @@ starts the whole `node --test` run again once. `published-crash-offer-synthetic.
 and opens no window. The Python checks under `tests/` are outside this file.
 
 `launcher-electron/tests/keep-off-desktop.test.cjs` checks the decision for each system and environment (the session's
-three variables gone from the environment it hands over, the opt-ins, an empty `CI`, no xvfb-run, an exec that fails, a
-Node with no `process.execve`) and then runs real scripts against a stand-in `xvfb-run` that records how it was called
-and runs the command on a display of its own, so it starts no X server and connects to none: the script's exit status,
-its arguments, the refusal that never starts the script, the three ways to go on as they are, and a `node --test` run
-preloaded with the guard that starts again once while its test files do not. It also checks that every `*-synthetic.cjs`
-starts with the guard and that the rest of `ui-tests` is the two helpers and the one script with no window, so a new
-script has to take a side.
+three variables gone from the environment it hands over and its bus off, the opt-ins, an empty `CI`, no xvfb-run, an
+exec that fails, a Node with no `process.execve`) and then runs real scripts against a stand-in `xvfb-run` that records
+how it was called and runs the command on a display of its own, so it starts no X server and connects to none: the
+script's exit status, its arguments, the refusal that never starts the script, the three ways to go on as they are, and
+a `node --test` run preloaded with the guard that starts again once while its test files do not. It also checks that
+every `*-synthetic.cjs` starts with the guard and that the rest of `ui-tests` is the two helpers and the one script with
+no window, so a new script has to take a side.
 
 ## `launcher-electron/ui-tests/synthetic-install.cjs`
 

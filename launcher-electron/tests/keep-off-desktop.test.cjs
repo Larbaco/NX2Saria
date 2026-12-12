@@ -20,10 +20,11 @@ const absent = () => null;
 const session = {
   PATH: '/usr/bin', HOME: '/home/player', DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-0',
   XAUTHORITY: '/home/player/.Xauthority', XDG_SESSION_TYPE: 'wayland',
+  DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus',
 };
 const nowhere = {
   DISPLAY: ':not-a-display', WAYLAND_DISPLAY: 'wayland-not-a-display', XAUTHORITY: '/nonexistent/Xauthority',
-  XDG_SESSION_TYPE: 'wayland',
+  XDG_SESSION_TYPE: 'wayland', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/nonexistent/bus',
 };
 
 test('on Linux outside CI the command starts again under xvfb-run, away from the session display', () => {
@@ -35,6 +36,7 @@ test('on Linux outside CI the command starts again under xvfb-run, away from the
   assert.equal(decision.env.XDG_SESSION_TYPE, 'x11');
   assert.equal(decision.env.GDK_BACKEND, 'x11');
   assert.equal(decision.env.ELECTRON_OZONE_PLATFORM_HINT, 'x11');
+  assert.equal(decision.env.DBUS_SESSION_BUS_ADDRESS, 'disabled:', "the session bus is the desktop's too");
   assert.equal(decision.env.HOME, '/home/player');
   assert.deepEqual(env, session, 'the environment it was given stays as it was');
 });
@@ -153,7 +155,7 @@ function fixture(t) {
   fs.writeFileSync(probe, [
     `require(${JSON.stringify(GUARD)});`,
     'const names = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_SESSION_TYPE", "GDK_BACKEND",',
-    '  "ELECTRON_OZONE_PLATFORM_HINT", "NX2SARIA_TESTS_XVFB"];',
+    '  "ELECTRON_OZONE_PLATFORM_HINT", "DBUS_SESSION_BUS_ADDRESS", "NX2SARIA_TESTS_XVFB"];',
     'console.log(JSON.stringify({ env: Object.fromEntries(names.map(name => [name, process.env[name] ?? null])),',
     '  args: process.argv.slice(2) }));',
     'process.exitCode = Number(process.env.PROBE_EXIT || 0);',
@@ -176,7 +178,8 @@ test('a script started from a desktop shell runs again under xvfb-run, on a disp
   assert.deepEqual(JSON.parse(run.stdout), {
     env: {
       DISPLAY: ':77', WAYLAND_DISPLAY: null, XAUTHORITY: '/tmp/xvfb-run.fake/Xauthority', XDG_SESSION_TYPE: 'x11',
-      GDK_BACKEND: 'x11', ELECTRON_OZONE_PLATFORM_HINT: 'x11', NX2SARIA_TESTS_XVFB: '1',
+      GDK_BACKEND: 'x11', ELECTRON_OZONE_PLATFORM_HINT: 'x11', DBUS_SESSION_BUS_ADDRESS: 'disabled:',
+      NX2SARIA_TESTS_XVFB: '1',
     },
     args: ['one', '--two'],
   });
@@ -206,6 +209,7 @@ test('CI, NX2SARIA_TESTS_REAL_DISPLAY=1 and a run already under xvfb-run keep th
     assert.equal(run.status, 0, run.stderr);
     assert.equal(JSON.parse(run.stdout).env.DISPLAY, ':not-a-display', JSON.stringify(extra));
     assert.equal(JSON.parse(run.stdout).env.WAYLAND_DISPLAY, 'wayland-not-a-display', JSON.stringify(extra));
+    assert.equal(JSON.parse(run.stdout).env.DBUS_SESSION_BUS_ADDRESS, 'unix:path=/nonexistent/bus', JSON.stringify(extra));
     assert.equal(ours(run.stderr), '', JSON.stringify(extra));
   }
   assert.equal(calls(), 0, 'xvfb-run was never called');

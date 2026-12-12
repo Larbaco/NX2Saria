@@ -21,8 +21,9 @@ next opens with session reports on.
 `npm test` runs the TypeScript tests. `npm run test:ui` opens Electron windows against temporary installations and
 synthetic executables; it never runs the real game. On Linux, outside CI, the Node tests (`npm test`, `npm run test:ui`
 and each script of `ui-tests`) start themselves again under `xvfb-run -a` (install xvfb) without your session's
-`DISPLAY`, `WAYLAND_DISPLAY` and `XAUTHORITY`, so no window opens on your desktop; without xvfb-run they stop with one
-line and run nothing. Set `NX2SARIA_TESTS_REAL_DISPLAY=1` to use your desktop on purpose.
+`DISPLAY`, `WAYLAND_DISPLAY` and `XAUTHORITY` and with your session bus off, so no window opens on your desktop, not even
+one a program like `xdg-open` would ask your desktop for; without xvfb-run they stop with one line and run nothing. Set
+`NX2SARIA_TESTS_REAL_DISPLAY=1` to use your desktop on purpose.
 
 The private Linux x86-64 archive runs as `./NX2Saria-Electron-Teste` from its extracted folder and uses the Python
 3.14 and tools in the selected AppImage installation. Close the installed launcher first so the worker can
