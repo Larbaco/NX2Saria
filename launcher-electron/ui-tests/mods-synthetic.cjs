@@ -1,3 +1,4 @@
+require('../keep-off-desktop.cjs');
 const { _electron } = require('playwright-core');
 const fs = require('node:fs/promises');
 const path = require('node:path');

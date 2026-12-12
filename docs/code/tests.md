@@ -6971,6 +6971,35 @@ It copies the published app and runtime into its temporary installation and runs
 `PYTHONDONTWRITEBYTECODE=1`, so it never writes to the installation it borrows them from, not even bytecode caches; it compares a
 listing of both published folders (paths, sizes and modification times) before and after the run.
 
+## `launcher-electron/keep-off-desktop.cjs`
+
+The rule that no launcher-electron test opens a window on the desktop it was started from. On Linux, outside CI, loading
+the file starts the same command again under `xvfb-run -a`, with the session's `DISPLAY`, `WAYLAND_DISPLAY` and
+`XAUTHORITY` removed and the toolkits told it is an X11 session (`XDG_SESSION_TYPE`, `GDK_BACKEND`,
+`ELECTRON_OZONE_PLATFORM_HINT`; libwayland tries `wayland-0` when `WAYLAND_DISPLAY` is not set), and says so in one line
+on stderr: `launcher-electron: the tests run under xvfb-run, not on this desktop (NX2SARIA_TESTS_REAL_DISPLAY=1 keeps
+the desktop)`. It starts the command again with `process.execve`, so the process that runs the test is `xvfb-run` and
+its exit status is the test's. With no xvfb-run, or if it cannot be started, the line says so and the exit status is 2:
+nothing runs, and the desktop is never the fallback. A shell with no display at all starts again too, since the windows
+need one.
+
+Windows, macOS, CI (`CI` set) and `NX2SARIA_TESTS_REAL_DISPLAY=1` leave the run as it is. `NX2SARIA_TESTS_XVFB=1`, which
+the guard sets for the command it starts, keeps a nested guard from starting it a second time.
+
+Every `ui-tests/*-synthetic.cjs` has the guard as its first line, so one script run by hand is as safe as the suite
+(each starts its own Xvfb), and `npm test` preloads it (`node --require ./keep-off-desktop.cjs --test ...`), which
+starts the whole `node --test` run again once. `published-crash-offer-synthetic.py` drives the worker over its protocol
+and opens no window. The Python checks under `tests/` are outside this file.
+
+`launcher-electron/tests/keep-off-desktop.test.cjs` checks the decision for each system and environment (the session's
+three variables gone from the environment it hands over, the opt-ins, an empty `CI`, no xvfb-run, an exec that fails, a
+Node with no `process.execve`) and then runs real scripts against a stand-in `xvfb-run` that records how it was called
+and runs the command on a display of its own, so it starts no X server and connects to none: the script's exit status,
+its arguments, the refusal that never starts the script, the three ways to go on as they are, and a `node --test` run
+preloaded with the guard that starts again once while its test files do not. It also checks that every `*-synthetic.cjs`
+starts with the guard and that the rest of `ui-tests` is the two helpers and the one script with no window, so a new
+script has to take a side.
+
 ## `launcher-electron/ui-tests/synthetic-install.cjs`
 
 What `update-e2e-synthetic.cjs` and `migration-e2e-synthetic.cjs` share: the Python 3.14 lookup (`interpreter()`
@@ -6987,7 +7016,8 @@ The launcher applying an update from end to end on Linux, with the real parts: t
 `tools/appimage_install.py` `_write_wrapper()` writes into a temporary root, an Electron shell made from the local Electron
 binary with `launcher-electron/shell-entry/` as its `resources/app`, an app with this checkout's `launcher`, `tools` and
 built `dist`, and a release (app ZIP, runtime ZIP, a second shell as tar.gz, manifest) on a loopback feed. Run it after
-`npm run build` as `xvfb-run -a node ui-tests/update-e2e-synthetic.cjs [success] [rollback]`. It needs Linux, a Python
+`npm run build` as `node ui-tests/update-e2e-synthetic.cjs [success] [rollback]`, which starts itself again under
+`xvfb-run -a` (`keep-off-desktop.cjs`, above). It needs Linux, a Python
 3.14 (`NX2SARIA_PYTHON`, else `python3.14`: the installed bootstrap accepts no other version) and about 800 MB of
 temporary space. It takes about a minute, 20 s of it the deadline of the forced failure, so `test:ui` does not run it.
 
@@ -7016,8 +7046,9 @@ a proxy that refuses connections leaves only the loopback feed.
 The move from the Tk launcher to the Electron launcher on Linux, end to end, with the real parts: the start script
 `tools/appimage_install.py` `_write_wrapper()` writes, the real Tk window (`launcher/ui/app.py`) and the real Electron
 shell of `update-e2e-synthetic.cjs`, against a loopback feed. Run it after `npm run build` as
-`xvfb-run -a node ui-tests/migration-e2e-synthetic.cjs [adopt] [broken-shell] [broken-entry] [keep]
-[new-shell-after-failure] [offer-closed]`. It needs Linux, `xdotool`, and a Python 3.14 (`NX2SARIA_PYTHON`, else
+`node ui-tests/migration-e2e-synthetic.cjs [adopt] [broken-shell] [broken-entry] [keep]
+[new-shell-after-failure] [offer-closed]`, which starts itself again under `xvfb-run -a`
+(`keep-off-desktop.cjs`, above). It needs Linux, `xdotool`, and a Python 3.14 (`NX2SARIA_PYTHON`, else
 `python3.14`) that also has `tkinter` and `numpy`, which the Tk window imports; the temporary root is under `TMPDIR`
 (about 1 GB). It takes about 2 minutes in all (`adopt` 12 s, `broken-shell` 11 s, `broken-entry` 34 s, 20 s of them the
 deadline, `keep` 14 s, `new-shell-after-failure` 17 s, `offer-closed` 21 s), and is not in `test:ui`.

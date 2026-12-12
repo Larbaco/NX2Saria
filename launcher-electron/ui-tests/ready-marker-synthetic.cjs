@@ -1,3 +1,4 @@
+require('../keep-off-desktop.cjs');
 const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
 const fs = require('node:fs/promises');
