@@ -27,6 +27,10 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'tools'))
 os.environ['NX2SARIA_TELEMETRY_URL'] = 'none'
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from keep_off_desktop import keep_off_the_desktop  # noqa: E402
+keep_off_the_desktop()
+
 from launcher import build, commit, feed, gameini, gamefiles, jobs, locks, net, saves, settings, toolchain, updater, versions, winsys  # noqa: E402
 from launcher.context import Context, shorten  # noqa: E402
 from launcher.paths import Layout  # noqa: E402

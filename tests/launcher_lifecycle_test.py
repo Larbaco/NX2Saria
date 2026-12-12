@@ -2,6 +2,7 @@
 import http.server
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -11,6 +12,10 @@ import time
 import unittest
 from pathlib import Path
 
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from keep_off_desktop import keep_off_the_desktop  # noqa: E402
+keep_off_the_desktop()
 
 ROOT = Path(__file__).resolve().parents[1]
 HARNESS = r'''
@@ -69,6 +74,9 @@ sys.exit(app.play_only(ctx) or 0)
 '''
 
 
+GAME_TENTHS = 1200
+
+
 class LauncherLifecycleTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='nx2-lifecycle-')
@@ -83,7 +91,9 @@ class LauncherLifecycleTest(unittest.TestCase):
         }))
         (self.game / 'build-cache' / 'state.json').write_text(json.dumps({'kit': '0.24.0', 'steps': {'compile': {}}}))
         self.exe = self.game / 'ocarina'
-        self.exe.write_text('#!/bin/sh\necho $$ > game-started\nwhile [ ! -e game-release ]; do sleep 0.1; done\ntouch game-ended\n')
+        self.exe.write_text('#!/bin/sh\necho $$ > game-started\nn=0\n'
+                            'while [ ! -e game-release ] && [ -e "$0" ] && [ $n -lt %d ]; do sleep 0.1; n=$((n+1)); done\n'
+                            'touch game-ended 2>/dev/null\n' % GAME_TENTHS)
         self.exe.chmod(0o755)
         self.env = {k: v for k, v in os.environ.items() if k in ('DISPLAY', 'XAUTHORITY', 'PATH', 'LANG')}
         self.env.update(HOME=str(self.base), XDG_DATA_HOME=str(self.base / 'data'),
@@ -141,6 +151,22 @@ class LauncherLifecycleTest(unittest.TestCase):
         self.assertFalse((self.game / 'game-ended').exists())
         (self.game / 'game-release').touch()
         self.wait_file(self.game / 'game-ended')
+
+    def test_the_fake_game_ends_once_its_folder_is_gone(self):
+        other = Path(tempfile.mkdtemp(prefix='nx2-fake-game-'))
+        exe = other / 'ocarina'
+        exe.write_text(self.exe.read_text())
+        exe.chmod(0o755)
+        game = subprocess.Popen([str(exe)], cwd=other, start_new_session=True)
+        try:
+            self.wait_file(other / 'game-started')
+            shutil.rmtree(other)
+            self.assertIsNotNone(game.wait(timeout=5))
+        finally:
+            if game.poll() is None:
+                game.kill()
+                game.wait(timeout=5)
+            shutil.rmtree(other, ignore_errors=True)
 
     def test_closing_window_does_not_stop_game(self):
         self.check_game_survives(False)

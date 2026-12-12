@@ -7,6 +7,10 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from keep_off_desktop import keep_off_the_desktop  # noqa: E402
+keep_off_the_desktop()
+
 from launcher.ui import app
 
 

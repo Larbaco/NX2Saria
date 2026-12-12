@@ -18,10 +18,10 @@ it is the emulator the tensor checks use, not a test.
 Runs the checks under `tests/` in parallel and prints one summary ([building.md](../building.md#checks) has the
 commands). What its header said beyond that:
 
-On Linux the runner never draws on the desktop it was started from: `keep_off_the_desktop()` starts it again under
-`xvfb-run -a` without the session's `DISPLAY`, `WAYLAND_DISPLAY` and `XAUTHORITY`, and says so in one `run:` line;
-without xvfb-run it drops the display and the tests that need one are skipped. CI and
-`NX2SARIA_TESTS_REAL_DISPLAY=1` keep the display as it is.
+On Linux the runner never draws on the desktop it was started from: it calls `tests/keep_off_desktop.py`
+`keep_off_the_desktop()` first, which starts it again under `xvfb-run -a` away from the session (the `run:` line says
+so), or stops it with exit status 2 when there is no xvfb-run. Each test that opens a window or a program calls the
+same guard, so one run alone is as safe as the runner (`tests/keep_off_desktop_check.py`).
 
 Each test is a script that exits 0 when it passes. The runner finds every `tests/*_check.py` and `tests/*_test.py` and
 the few others `EXTRA` lists, and runs each with the interpreter the runner runs with, from the repository's root. Run
@@ -2063,6 +2063,39 @@ hoisted base is not verified, or a PLT stub counts as computed.
 - `plt_stubs()` gives the addresses of `br x17` in `adrp x16; ldr x17, [x16, #o]; add x16, x16, #o; br x17` stubs.
   `window()` is the code before the br, and the bounds check that branches into its block if it sits elsewhere.
 
+## `tests/keep_off_desktop.py`
+
+The rule that no test opens a window or a program on the desktop it was started from; not a test itself. On Linux,
+outside CI, `keep_off_the_desktop()` starts the same command again (`command()`: the interpreter and `sys.orig_argv`,
+so `python -m unittest ...` starts again as it was) under `xvfb-run -a`, and says so in one line on stderr: `<test>:
+the tests run under xvfb-run, not on this desktop (NX2SARIA_TESTS_REAL_DISPLAY=1 keeps the desktop)`. The environment
+it hands over (`plan()`) has no `DISPLAY`, `WAYLAND_DISPLAY` or `XAUTHORITY`, says it is an X11 session
+(`XDG_SESSION_TYPE`, `GDK_BACKEND`, for a toolkit that would look for the desktop's Wayland compositor otherwise) and
+has `DBUS_SESSION_BUS_ADDRESS` `disabled:`, so an `xdg-open` from a test (`launcher/winsys.py` `open_path()`)
+cannot reach the session's file manager or browser over D-Bus. With no xvfb-run, or if it cannot be started, the
+line says so and the exit status is 2: nothing runs, and the desktop is never the fallback. A shell with no display at
+all starts again too, since the windows need one.
+
+Windows, macOS, CI (`CI` set, not empty) and `NX2SARIA_TESTS_REAL_DISPLAY=1` leave the run as it is.
+`NX2SARIA_TESTS_XVFB=1`, which the guard sets for the command it starts, keeps a nested guard (the runner's, then a
+test's) from starting it a second time. The same rule, with the same variables, guards the Electron launcher's tests.
+
+`xvfb-run -a env -u DISPLAY ... <command>` takes away the display Xvfb has just set; unset the session's first
+(`env -u DISPLAY -u WAYLAND_DISPLAY xvfb-run -a <command>`). Under the guard either order works, since a command without
+`NX2SARIA_TESTS_XVFB=1` starts again under an xvfb-run of its own.
+
+## `tests/keep_off_desktop_check.py`
+
+Fails when a test opens windows or programs without the guard: a test that needs a display (`# needs: display`),
+imports Tk, the web browser module, the launcher's window (`launcher.ui`), its desktop helpers (`launcher.winsys`,
+which starts `xdg-open` and the game, and `launcher.errors`, which shows a Tk error), or starts the launcher
+(`-m launcher`) or `xdg-open`, must call `keep_off_the_desktop()` at its top level before it imports the launcher
+(`opens_windows()`, `guard_index()`, `first_window_import()`). It also checks the guard's decision (`decisions()`): a
+desktop session moves under xvfb-run with the three variables gone, the X11 and D-Bus values set and the rest kept; a
+shell with no display starts again; `CI`, the opt-in and the marker leave it, an empty `CI` does not; Windows and
+macOS are left alone; no xvfb-run refuses with status 2; xvfb-run gets the same command; a failed exec stops with
+status 2. And that `tests/run.py` uses the shared guard.
+
 ## `tests/launcher_game_end_characterization_test.py`
 
 Exercises the existing Tk `watch_game()` adapter with a synthetic session, a temporary game log and stubbed collaborators. The tests preserve
@@ -2080,6 +2113,12 @@ Runs the actual launcher window on Linux with a virtual display, isolated tempor
 - While the window has an active job and the marker, the mutating CLI command is refused and Steam Play reports the active job without starting the game. With the window idle and no job marker, Steam Play starts the synthetic game even though the window holds the launcher lock.
 
 The tests describe the existing window's behavior, not the proposed worker's EOF or recovery behavior. They leave no game process running after the test.
+
+The synthetic game is a shell script named `ocarina` that the launcher starts in a session of its own, so it outlives
+the test's processes. It waits for `game-release` and ends by itself when its own file is gone (the temporary folder
+removed by an interrupted run, whose cleanup never touched `game-release`) or after `GAME_TENTHS` tenths of a second
+(2 minutes, for a test killed outright, whose folder stays). Before, an interrupted run left it looping under init,
+where `pgrep -x ocarina` also took it for the game (`test_the_fake_game_ends_once_its_folder_is_gone`).
 
 ## `tests/launcher_play_characterization_test.py`
 
