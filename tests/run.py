@@ -225,9 +225,6 @@ def annotate(kind, text):
 
 
 def keep_off_the_desktop():
-    """On Linux, a run started from a desktop session never draws on it: the runner starts itself again under
-    `xvfb-run -a` without the session's display, or drops the display (the tests that need one are skipped) when
-    xvfb-run is missing. CI and `NX2SARIA_TESTS_REAL_DISPLAY=1` keep the display as it is."""
     if this_system() != 'linux' or os.environ.get('CI') or os.environ.get('NX2SARIA_TESTS_REAL_DISPLAY') == '1':
         return
     if os.environ.get('NX2SARIA_TESTS_XVFB') == '1':
