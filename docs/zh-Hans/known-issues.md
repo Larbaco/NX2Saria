@@ -20,6 +20,7 @@
 - **Radeon RX 6000（RDNA 2）上的 FSR 4**：AMD 的驱动程序在这些显卡上提供 FSR 4，它也能运行，但消耗的 GPU 时间比在较新的显卡上多得多（在 RX 6750 XT 上 1440p 下每帧约 12 ms）。在这些显卡上，FSR 3.1 是更轻量的选择。
 - **在使用 Mesa 26.2.0 至 26.2.7 或 Mesa 26.3 的 Linux 上，支持 mesh shader 的 Radeon 显卡（RX 6000 及更新型号）会通过 mesh fallback 绘制部分场景。** 这些 Mesa 版本的 task shader 存在缺陷，曾使游戏在会话开始几秒后以“the GPU device was lost”结束（在 RX 6800S 上出现过）。游戏会在这种情况下自动使用 mesh fallback：草和其他同类物体会降低一些帧率，并且在一次运行中第一次出现时会稍晚显示。日志中的 `vk: mesh path:` 行会说明这一点。Mesa 26.2.8 已包含修复，游戏在该版本上恢复原生绘制；目前还没有任何 26.3 版本包含修复。在 `nx2saria.ini` 中设置 `mesh_fallback = 0` 可在任何 Mesa 上原生绘制。
 - **在 Linux 上，Radeon RX 400 和 RX 500 显卡可能以“the GPU device was lost”结束游戏。** 会话报告显示，使用 Mesa 26.2 和 26.3 的 RX 480 和 RX 580 会在会话开始后几秒或几分钟出现此问题，并且在每秒 45 帧及以上时远比 30 帧时频繁。原因尚不清楚。将*帧率上限*设为 30 可以减少出现次数。如果您遇到此问题，请提交 issue，并附上 `logs/nx2saria.log` 和崩溃后的内核日志行（`journalctl -k -b`）。
+- **在 Linux 上，使用 AMD Ryzen Z1（Phoenix）GPU 且系统可见内存约 14 GB 或更少的掌机可能以“the GPU device was lost”结束游戏**，多发生在 Kokiri 森林。GPU 可映射的系统内存（GTT，约为系统可见内存的一半）被占满后，内核会拒绝 GPU 的下一项工作，驱动程序随即报告设备丢失：日志中紧挨着之前有 `radv/amdgpu: Not enough memory for command submission`。同一 GPU 上可见内存约 15 GB 的会话没有丢失设备。游戏现在会把自身映射的大部分内存保持在该上限以下（日志中的 `mem: UMA GTT: on` 一行），这应能减少此问题；是否足够尚未确认，我们仍在处理。如果你遇到此问题，请附上 `logs/nx2saria.log` 提交 issue。
 
 ## 帧生成
 

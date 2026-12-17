@@ -324,6 +324,8 @@ int vk_mem_flush_add_probe(void);
 uint64_t vk_mem_mirror_uploaded(void);
 int vk_mem_mirror_probe(uint64_t addr);
 void vk_mem_dmabuf_caps(int exts);
+void vk_mem_gpu_bus(int bus);
+int vk_mem_lost_tail(char *out, size_t n);
 int vk_mem_dmabuf_on(void);
 void vk_mem_dmabuf_probe(VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, int bda);
 void vk_mem_class_log(const VkPhysicalDeviceProperties *p, const VkPhysicalDeviceMemoryProperties *m);

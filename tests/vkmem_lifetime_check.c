@@ -55,6 +55,7 @@ void plat_once(PlatOnce *o, void (*fn)(void *arg), void *arg) {
 }
 uint64_t plat_now_ns(void) { return now_ns(); }
 uint64_t kern_now_ns(void) { return now_ns(); }
+int plat_gpu_gtt(int pci_bus, uint64_t *total, uint64_t *used) { (void)pci_bus, *total = *used = 0; return 0; }
 int cfg_bool(const char *name) { (void)name; return 0; }
 const char *cfg_get(const char *name) { (void)name; return NULL; }
 const char *cfg_env(const char *name) { (void)name; return NULL; }

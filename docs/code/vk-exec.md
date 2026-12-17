@@ -1844,6 +1844,15 @@ RX 7600 cards on Windows lost the device in 16 of 25 sessions on six machines, a
 area and the shaders come before the line's last sentence, so the 300 characters the telemetry keeps hold them. The
 area is the last one loaded, which can be a neighbour the game loads ahead (Kakariko loads Hyrule Field).
 
+When the driver said just before that the kernel refused a submission for want of memory
+(`runtime/diag/stderr_log.c` `stderr_log_poll()`, `stderr_log_enomem()`), the line ends with the host heap's use and
+budget as the driver gives them and the dma-buf spans (`runtime/vk/vk_memory.c` `vk_mem_lost_tail()`, `VK_LOST_GTT_NOTE`):
+`; ENOMEM: GTT 5813/3306 MiB, 71 spans 5652 MiB`. Until then only the log said so and the telemetry's line did
+not: 19 losses of Linux Phoenix integrated GPUs on 0.31.0 all read "after a pass" in Kokiri Forest.
+
+The device-creation block also reads the PCI bus (`VK_EXT_pci_bus_info`) for `runtime/vk/vk_memory.c`
+`vk_mem_gpu_bus()`, which the GTT reading matches to its card.
+
 ### `vk_device_lost_poll()`
 
 `lost_fence` is the fence it asks about. Nothing submits with it, so its status is "not ready" for as long as the

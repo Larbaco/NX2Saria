@@ -330,6 +330,7 @@ void *plat_lib_sym(void *lib, const char *name);
 
 typedef struct PlatLoad PlatLoad;
 PlatLoad *plat_load_open(const uint8_t *gpu_luid, int pci_bus);
+int plat_gpu_gtt(int pci_bus, uint64_t *total, uint64_t *used);
 void plat_load_close(PlatLoad *l);
 void plat_cpu_load(PlatLoad *l, float *total_pct, float *proc_pct, float *temp_c);
 void plat_gpu_load(PlatLoad *l, float *load_pct, float *vram_used_mb);

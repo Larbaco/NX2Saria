@@ -254,6 +254,11 @@ whole aligned range, Hyrule Field's area loads left 11.5-11.7 GiB of spans count
 `span_lock` held: the GTT heap's use and the budget (`gtt_budget()` of the driver's figure and the test ceiling), and
 the peak for the end line. One `vkGetPhysicalDeviceMemoryProperties2` per new span: a few dozen a session.
 
+With the UMA GTT cap (`uma_gtt`) the budget is the GTT's size (`gtt_size`, from `gtt_setup()`) and the use the kernel's
+GTT use, every program's (`runtime/platform/linux.c` `plat_gpu_gtt()`), or the driver's use of the heap when the kernel
+gives none (`runtime/vk/vk_uma_gtt.h`). The kernel refuses at its GTT size whoever holds the pages, so the figure
+counts the other programs too.
+
 ### `gtt_note_cut()`, `gtt_note_over()`
 
 `span_lock` held: count a span cut to its pool and a span made over the budget; the first of each in the session gets a
@@ -265,6 +270,26 @@ line with the pool, the heap's use, the budget, the margin and the frame.
 line after the dma-buf line, and says when `NX2SARIA_GTT_LIMIT_MB` is in `nx2saria.ini` only: the ceiling counts only
 from the environment. `vk_mem_gtt_log()`: the cuts, the spans over the budget and the peak, at exit and when the device
 is lost.
+
+**The UMA GTT cap** (`uma_gtt`, `NX2SARIA_UMA_GTT`: auto, 0 or 1). On an integrated GPU the driver's budget for the host
+heap is about a third of what is free and would stop spans long before the GTT is full, so the budget was off there
+(since 0.28.0). Nothing took its place: Linux handhelds with a Phoenix GPU (RADV) lost the device in Kokiri Forest in 17
+of 32 sessions on one machine with 11,644 MB of RAM (2 of 3 at 13,660 MB, 0 of 15 at 15,172), each time one line after
+the driver's `radv/amdgpu: Not enough memory for command submission`, with the host heap at 5,813–5,947 MiB against a
+driver's budget of 3,306: the GTT, half the RAM, was full of the game's dma-buf spans (71–73 of them, 5,652–5,792 MiB).
+- auto: on for an AMD GPU on RADV that is not discrete, on Linux; a discrete GPU and Windows are as before; 0 turns it
+  off; 1 forces it on any GPU on Linux, for the bench (a discrete card's GTT is not its memory, and the cap then only
+  shows the spans stopping and the lines). `uma_gtt_on()`.
+- The heap is the largest without device-local memory, as on a discrete GPU. Its size for the budget is the kernel's
+  GTT (`plat_gpu_gtt()`, matched to the card by the PCI bus from `vk_mem_gpu_bus()`), or half of the RAM when the
+  kernel gives none (`uma_gtt_total()`); none of either turns the cap off.
+- The rest is the discrete GPU's path: the same margin (512 MiB or 1/16), `gtt_span_plan()`, `gtt_note_cut()`,
+  `gtt_note_over()`, and spans of 16 MiB under 12 GiB of GTT (the lost sessions had 64: the budget was off). A span over
+  the cap is still made, with its line: refusing it would leave its pool without a GPU buffer and lose its draws, so
+  the cap gives back the spans' slack (the aligned range around each pool), not the pools' own pages.
+- The start line is `mem: UMA GTT: on (...)` with the switch, the heap, the GTT and its source, the cap, the margin, what
+  the use is read from and the span size; the off line names the switch. The end line is the GTT budget's
+  (`vk_mem_gtt_log()`), marked "(UMA GTT: ...)".
 
 ### `span_gc()`
 
@@ -481,6 +506,18 @@ Field, Kakariko and the Market, two rounds each):
 
 `small_vram_log()`: with the rule on, every 18,000 frames (`vk_mem_census()`) and at exit (`vk_mem_exit_log()`): the
 mirrors the rule kept out that the share would have made over the budget (count and MiB).
+
+### `vk_mem_gpu_bus()`
+
+The PCI bus of the game's GPU, from `runtime/vk/vk_device.c` before the heaps' report, for `plat_gpu_gtt()`; -1 without
+`VK_EXT_pci_bus_info`.
+
+### `vk_mem_lost_tail()`
+
+The note `runtime/vk/vk_device.c` `vk_device_lost_check()` adds to the lost device's line after the driver's
+out-of-memory line (`VK_LOST_GTT_NOTE`): the host heap's use and budget as the driver gives them (the GTT budget's heap,
+or the first heap without device-local memory) and the live dma-buf spans with their MiB. Read without `span_lock`:
+the run is ending, and a count off by one span is fine there.
 
 ### `vk_mem_vram_live()`
 
@@ -2900,6 +2937,16 @@ have their own rules.
 
 Whether a resolve that met a pool whose import is off imports it: a waiting pool only for the GPU (`touch`), one given
 back as texture storage for any resolve, as before.
+
+## `runtime/vk/vk_uma_gtt.h`
+
+The UMA GTT cap's arithmetic (`runtime/vk/vk_memory.c` `gtt_setup()`, `gtt_now()`), over `runtime/vk/vk_span_budget.h`;
+`tests/uma_gtt_check.py` checks it with a Phoenix's numbers.
+- `uma_gtt_knob()`, `uma_gtt_knob_name()`, `uma_gtt_on()`: the switch, and when it is on (only on Linux, where the
+  kernel's GTT can be read).
+- `uma_gtt_total()`: the kernel's GTT, or half of the RAM.
+- `uma_gtt_used()`: the kernel's GTT use, or the driver's use of the heap.
+- `uma_gtt_cap()`: the GTT (at most the test ceiling) less the margin, for the start line.
 
 ## `runtime/vk/vk_span_budget.h`
 

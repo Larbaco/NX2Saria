@@ -3,6 +3,7 @@
 #endif
 #include <errno.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "host.h"
 #include "platform/platform.h"
@@ -19,7 +20,9 @@
 static StderrLines sl;
 static PlatMutex sl_lock = PLAT_MUTEX_INIT;
 static int sl_fd = -1;
-static volatile int32_t sl_ended;
+static volatile int32_t sl_ended, sl_enomem;
+
+#define SL_ENOMEM "Not enough memory for command submission"
 
 #define SL_DRAIN_READS 64
 #define SL_END_TRIES 20
@@ -31,12 +34,25 @@ static void sl_emit(void *arg, const char *line, size_t n) {
 }
 
 #ifdef __linux__
+static void sl_scan(const char *buf, size_t k) {
+    static char carry[sizeof SL_ENOMEM];
+    static size_t nc;
+    char look[sizeof carry + 4096];
+    size_t keep = sizeof SL_ENOMEM - 2, all = nc + k;
+    memcpy(look, carry, nc);
+    memcpy(look + nc, buf, k);
+    if (!sl_enomem && memmem(look, all, SL_ENOMEM, sizeof SL_ENOMEM - 1)) __atomic_store_n(&sl_enomem, 1, __ATOMIC_RELEASE);
+    nc = all < keep ? all : keep;
+    memcpy(carry, look + all - nc, nc);
+}
+
 static void sl_drain(void) {
     char buf[4096];
     for (int i = 0; i < SL_DRAIN_READS; i++) {
         ssize_t k = read(sl_fd, buf, sizeof buf);
         if (k < 0 && errno == EINTR) continue;
         if (k <= 0) break;
+        sl_scan(buf, (size_t)k);
         stderr_lines_feed(&sl, buf, (size_t)k, sl_emit, NULL);
     }
 }
@@ -108,6 +124,17 @@ void stderr_log_start(void) { rt_log("stderr: not read: only on Linux"); }
 
 static void sl_drain(void) {}
 #endif
+
+int stderr_log_enomem(void) { return __atomic_load_n(&sl_enomem, __ATOMIC_ACQUIRE); }
+
+void stderr_log_poll(void) {
+    if (sl_fd < 0 || __atomic_load_n(&sl_ended, __ATOMIC_ACQUIRE)) return;
+    int held = 0;
+    for (int i = 0; i < SL_END_TRIES && !(held = plat_mutex_trylock(&sl_lock)); i++) plat_sleep_ms(SL_END_WAIT_MS);
+    if (!held) return;
+    if (!__atomic_load_n(&sl_ended, __ATOMIC_ACQUIRE)) sl_drain();
+    plat_mutex_unlock(&sl_lock);
+}
 
 void stderr_log_end(void) {
     if (sl_fd < 0) return;

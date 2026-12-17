@@ -1897,6 +1897,17 @@ Linux".
   it, glibc left it a few KiB next to the game's 58 KiB of TLS, or refused the thread: on 0.28.0 a Linux player's every
   start ended at 0 s in `sl_drain()`, writing below the stack.
 
+### `stderr_log_poll()`, `stderr_log_enomem()`
+
+`sl_scan()` notes the driver's line `radv/amdgpu: Not enough memory for command submission` (`SL_ENOMEM`) in every
+read of the pipe, before the lines are cut to `STDERR_LINES_KEPT`, so a session that wrote 200 lines first still notes
+it; the last bytes of a read are carried to the next, where the text may be split. amdgpu
+refused a submission because the GPU's GTT was full, and RADV reports the device lost right after. On the Linux
+integrated GPUs of the Phoenix family it came one line before every loss of 9 logs (the GTT at 5.8–5.9 GiB, half the
+RAM). `stderr_log_poll()` reads what is in the pipe now, waiting for the lock as `stderr_log_end()` does (100 ms at
+most): the driver writes the line just before it returns the loss, and the reader thread may not have taken it yet. For
+`runtime/vk/vk_device.c` `vk_device_lost_check()`, which then adds the GTT note to the fatal line.
+
 ### `stderr_log_end()`
 
 From `runtime/main.c` `exit_hook()` and as the fatal note: what is still in the pipe (`sl_drain()`, at most 64 reads,

@@ -42,6 +42,13 @@ release notes say so. The [README](../README.md#status-and-known-issues) has the
   frames per second and above than at 30. The cause is not known yet. *Frame rate limit* at 30 makes it rarer. If it
   happens to you, please open an issue with `logs/nx2saria.log` and the kernel's lines after the crash
   (`journalctl -k -b`).
+- **On Linux, handhelds with an AMD Ryzen Z1 (Phoenix) GPU and about 14 GB or less of RAM visible to the system can end
+  with "the GPU device was lost"**, most often in Kokiri Forest. The system memory the GPU may map (the GTT, about
+  half of the RAM the system sees) fills up, the kernel refuses the GPU's next work, and the driver reports the device
+  lost: the log has `radv/amdgpu: Not enough memory for command submission` just before. Sessions on the same GPU with
+  about 15 GB visible did not lose it. The game now keeps most of its own mapped memory under that limit (the
+  log's `mem: UMA GTT: on` line), which should make it rarer; whether that is enough is not confirmed yet, and we are still
+  working on it. If it happens to you, please open an issue with `logs/nx2saria.log`.
 
 ## Frame generation
 

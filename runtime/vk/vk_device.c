@@ -9,6 +9,7 @@
 #endif
 
 #include "fatal_text.h"
+#include "stderr_log.h"
 #include "cfg.h"
 #include "dispatch.h"
 #include "gpu_choice.h"
@@ -504,6 +505,12 @@ retry:
         vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, ep);
         vk_mem_dmabuf_caps(has_ext(ep, ne, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME) &&
                            has_ext(ep, ne, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME));
+        if (has_ext(ep, ne, VK_EXT_PCI_BUS_INFO_EXTENSION_NAME)) {
+            VkPhysicalDevicePCIBusInfoPropertiesEXT bus = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PCI_BUS_INFO_PROPERTIES_EXT};
+            VkPhysicalDeviceProperties2 p2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &bus};
+            vkGetPhysicalDeviceProperties2(g_vk.phys, &p2);
+            vk_mem_gpu_bus((int)bus.pciBus);
+        }
         free(ep);
     }
     vk_mem_class_log(&g_vk.props, &g_vk.mem_props);
@@ -1093,10 +1100,12 @@ void vk_device_lost_check(VkResult r, const char *where) {
     log_stamp(at, sizeof at, 0);
     rt_log("vk: device lost at %s local time (seen at: %s)", at, where);
     device_fault_report();
-    char scene[64], pass[96];
+    char scene[64], pass[96], tail[96] = "";
     perf_scene_now(scene, sizeof scene);
     vk_pass_marks_hung(pass, sizeof pass);
-    rt_fatal_code(RT_LOST_EXIT, VK_LOST_FATAL, where, scene, pass);
+    stderr_log_poll();
+    if (stderr_log_enomem()) vk_mem_lost_tail(tail, sizeof tail);
+    rt_fatal_code(RT_LOST_EXIT, VK_LOST_FATAL, where, scene, pass, tail);
 }
 
 

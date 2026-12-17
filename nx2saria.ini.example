@@ -423,6 +423,11 @@
 # title screen, bound: gpu, every line of the perf window waiting on a fence). The log names the mode in use: "mem:
 # mode import" or "mem: mode mirror".
 # memory = auto
+# On Linux with an AMD integrated GPU (RADV), the game memory the GPU maps stays under the kernel's GTT size less a
+# margin: a new span of it is cut to its pool's own pages near that size, where the kernel would refuse the GPU's next
+# work and the device would be lost. auto: on such a GPU only; 0: off, as before; 1: on any GPU on Linux, a
+# test. The log says "mem: UMA GTT: on" with the GTT's size, the cap and the margin. Read at start.
+# uma_gtt = auto
 # A new texture created over a live texture's memory starts with that content instead of empty.
 # tex_alias = 1
 # A new depth image is cleared at the place in the frame where the game makes it (1, default), not ahead of the

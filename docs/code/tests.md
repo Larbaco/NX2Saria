@@ -1285,7 +1285,10 @@ negative, and no process figure gives no parts. The detail line before the fatal
 (`commit_parts_all()`) has the seven parts in order and the pipeline counts, and nothing before the first report.
 The lost device's line, with a 150-character place and a 70-character area (cut to 100 and 40), has the area end at
 character 183 and the shaders at 235, the area before the shaders; a player's line, with the longest place the game
-writes and Zora's Fountain, ends its shaders at 170.
+writes and Zora's Fountain, ends its shaders at 170. With the GTT note (`VK_LOST_GTT_NOTE`) after those shaders, at 6-digit
+MiB and 9999 spans (each span holds at least 2 MiB of a guest of a few GB), the note ends within the 300 characters; so
+does it after the longest place the game writes, a 40-character area and the longest pass text (a group of 99,999 draws
+the replay workers recorded) with 5-digit MiB. A Phoenix player's loss in Kokiri Forest with its note ends at 207.
 
 ## `tests/fatal_symbols_test.py`
 
@@ -5954,6 +5957,23 @@ English string; a second string for one id; `UI_MENU_ON + k` in a source; a decl
 a character taken out of the
 glyph list; a catalog walk that no longer hands the list over: each must fail with its own message. A dropped Brazilian Portuguese string must pass and raise that language's count
 by one.
+
+## `tests/uma_gtt_check.py`
+
+Builds and runs `tests/uma_gtt_check.c` on `runtime/vk/vk_uma_gtt.h`, the GTT cap of an AMD integrated GPU on Linux
+(`runtime/vk/vk_memory.c` `gtt_setup()`, `gtt_now()`), with the numbers of a Phoenix that lost the device in 17 of 32
+sessions:
+- The switch: auto is on for an AMD integrated GPU on RADV on Linux only; a discrete GPU, another driver and Windows
+  stay as they were, Windows even with 1; 0 turns it off; 1 forces it on a discrete GPU on Linux.
+- With no sysfs figure the GTT is half of the 11,644 MiB of RAM, 5,822 MiB; the kernel's figure wins when it reads. The
+  margin is 512 MiB, the cap 5,310 MiB, and 2,788 with the bench's test ceiling of 3,300. The driver's budget for the
+  host heap (3,306 of 6,612 MiB) would have stopped spans at 2,794 MiB.
+- The use: the kernel's GTT use when it reads, else the driver's use of the heap.
+- Spans of 16 MiB under the cap (the lost sessions had 64, with the budget off). 3,000 MiB in use: a whole span. 5,300:
+  cut to the pool's 2 MiB. The 5,652 MiB of spans the lost sessions held: over the cap. The 2,432 MiB pool: over after
+  3,000 MiB, within after 2,000. With the cap off, whole spans as before.
+
+No GPU, no game files.
 
 ## `tests/up_defer_check.py`
 

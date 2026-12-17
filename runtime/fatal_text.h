@@ -11,5 +11,6 @@
 #define VK_HELD_FATAL "vk: vkQueueSubmit2 of %d held submissions up to value %llu failed (%d)%s"
 #define VK_TRANSIENT_FATAL "vk: transient buffer of %llu bytes failed (%d)%s"
 #define VK_LOST_FATAL                                                                                                  \
-    "vk: the GPU device was lost (seen at: %.100s) in %.40s, %s. The run ends here; the lines above name what the GPU " \
-    "was doing"
+    "vk: the GPU device was lost (seen at: %.100s) in %.40s, %s%s. The run ends here; the lines above name what the "   \
+    "GPU was doing"
+#define VK_LOST_GTT_NOTE "; ENOMEM: GTT %.0f/%.0f MiB, %d spans %.0f MiB"

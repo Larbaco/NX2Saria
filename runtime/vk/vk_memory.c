@@ -26,6 +26,7 @@
 #include "vk_span_budget.h"
 #include "vk_span_cap.h"
 #include "vk_small_vram.h"
+#include "vk_uma_gtt.h"
 #include "wb_lazy_choice.h"
 #include "wb_merge_spv.h"
 #include "wb_diffcopy_spv.h"
@@ -171,6 +172,7 @@ static uint64_t dmabuf_limit, udmabuf_limit;
 static int gtt_heap = -1;
 static uint64_t gtt_size, gtt_limit, gtt_margin_b;
 static uint64_t gtt_cut_n, gtt_cut_saved, gtt_over_n, gtt_over_bytes, gtt_peak, gtt_peak_budget;
+static int uma_gtt, uma_gtt_k, uma_gtt_src, uma_gtt_amd, gpu_bus = -1;
 static uint64_t span_size = 64ull << 20;
 static PlatMutex span_lock = PLAT_MUTEX_INIT;
 static Span **spans;
@@ -189,6 +191,7 @@ static void dmabuf_close(int fd) { close(fd); }
 #endif
 
 void vk_mem_dmabuf_caps(int exts) { dmabuf_exts = exts; }
+void vk_mem_gpu_bus(int bus) { gpu_bus = bus; }
 int vk_mem_dmabuf_on(void) { return dmabuf_on; }
 
 static uint32_t dmabuf_pick_type(VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, int fd) {
@@ -333,6 +336,10 @@ static int gtt_now(VkCtx *c, uint64_t *used, uint64_t *budget) {
         vmaGetHeapBudgets(c->vma, vb);
         u = vb[gtt_heap].statistics.blockBytes + (uint64_t)(sp_live_bytes > 0 ? sp_live_bytes : 0), b = gtt_size;
     }
+    if (uma_gtt) {
+        uint64_t t, su;
+        u = uma_gtt_used(plat_gpu_gtt(gpu_bus, &t, &su) == 3, su, u), b = gtt_size;
+    }
     if (!b && !gtt_limit) return 0;
     *used = u, *budget = gtt_budget(b, gtt_limit);
     if (u > gtt_peak) gtt_peak = u, gtt_peak_budget = *budget;
@@ -342,19 +349,20 @@ static int gtt_now(VkCtx *c, uint64_t *used, uint64_t *budget) {
 static void gtt_note_cut(uint64_t lo, uint64_t hi, uint64_t aligned, uint64_t used, uint64_t budget) {
     gtt_cut_n++, gtt_cut_saved += aligned - (hi - lo);
     if (gtt_cut_n == 1)
-        rt_log("mem: GTT budget: a new span cut to its pool's pages, %#llx+%.1f MiB instead of %.0f MiB: host heap %.0f MiB of "
+        rt_log("mem: GTT budget: a new span cut to its pool's pages, %#llx+%.1f MiB instead of %.0f MiB: %s %.0f MiB of "
                "a budget of %.0f MiB, less %.0f (frame %llu; the session's count is in the line `mem: GTT budget` at the end)",
-               (unsigned long long)lo, (hi - lo) / 1048576.0, aligned / 1048576.0, used / 1048576.0, budget / 1048576.0,
+               (unsigned long long)lo, (hi - lo) / 1048576.0, aligned / 1048576.0, uma_gtt ? "the GTT" : "host heap",
+               used / 1048576.0, budget / 1048576.0,
                gtt_margin_b / 1048576.0, (unsigned long long)__atomic_load_n(&span_frame, __ATOMIC_RELAXED));
 }
 
 static void gtt_note_over(uint64_t lo, uint64_t hi, uint64_t used, uint64_t budget) {
     gtt_over_n++, gtt_over_bytes += hi - lo;
     if (gtt_over_n == 1)
-        rt_log("mem: GTT budget: over the budget: made anyway, a span of its pool's pages %#llx+%.1f MiB: host heap %.0f MiB "
+        rt_log("mem: GTT budget: over the budget: made anyway, a span of its pool's pages %#llx+%.1f MiB: %s %.0f MiB "
                "of a budget of %.0f MiB, less %.0f; a pool without a GPU buffer would lose its draws (frame %llu; the "
                "session's count is in the line `mem: GTT budget` at the end)", (unsigned long long)lo, (hi - lo) / 1048576.0,
-               used / 1048576.0, budget / 1048576.0, gtt_margin_b / 1048576.0,
+               uma_gtt ? "the GTT" : "host heap", used / 1048576.0, budget / 1048576.0, gtt_margin_b / 1048576.0,
                (unsigned long long)__atomic_load_n(&span_frame, __ATOMIC_RELAXED));
 }
 
@@ -2342,11 +2350,30 @@ static volatile int64_t m_flush_calls, m_flush_bytes, v_pages, v_skipped, v_mism
 
 static int gtt_integrated;
 
-static void gtt_setup(const VkPhysicalDeviceMemoryProperties *m, int discrete) {
+static void gtt_setup(const VkPhysicalDeviceProperties *p, const VkPhysicalDeviceMemoryProperties *m, int discrete) {
     gtt_heap = -1, gtt_size = 0, gtt_integrated = !discrete;
-    for (uint32_t h = 0; h < m->memoryHeapCount && h < VK_MAX_MEMORY_HEAPS && discrete; h++)
+    uma_gtt_k = uma_gtt_knob(cfg_value("NX2SARIA_UMA_GTT"));
+#ifdef _WIN32
+    int lin = 0;
+#else
+    int lin = 1;
+#endif
+    uma_gtt_amd = p->vendorID == 0x1002 && vk_caps.driver_id == VK_DRIVER_ID_MESA_RADV;
+    uma_gtt = uma_gtt_on(uma_gtt_k, discrete, uma_gtt_amd, lin);
+    for (uint32_t h = 0; h < m->memoryHeapCount && h < VK_MAX_MEMORY_HEAPS && (discrete || uma_gtt); h++)
         if (!(m->memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && m->memoryHeaps[h].size > gtt_size)
             gtt_heap = (int)h, gtt_size = m->memoryHeaps[h].size;
+    if (uma_gtt && gtt_heap >= 0) {
+        uint64_t t, u;
+        float pu, pt, pw;
+        uma_gtt_src = plat_gpu_gtt(gpu_bus, &t, &u);
+        plat_mem_info(&pu, &pt, &pw);
+        uint64_t total = uma_gtt_total(uma_gtt_src ? t : 0, pt > 0 ? (uint64_t)pt << 20 : 0);
+        if (total) gtt_size = total;
+        else uma_gtt = 0;
+    }
+    if (!discrete && !uma_gtt) gtt_heap = -1, gtt_size = 0;
+    if (gtt_heap < 0) uma_gtt = 0;
     const char *e = cfg_env("NX2SARIA_GTT_LIMIT_MB");
     gtt_limit = e && atoi(e) > 0 ? (uint64_t)atoi(e) << 20 : 0;
     gtt_margin_b = gtt_margin(gtt_effective(gtt_size, gtt_limit));
@@ -2355,11 +2382,13 @@ static void gtt_setup(const VkPhysicalDeviceMemoryProperties *m, int discrete) {
 static void gtt_start_log(int asked) {
     const char *ini = cfg_get("NX2SARIA_GTT_LIMIT_MB");
     if (gtt_heap < 0) {
-        rt_log("mem: GTT budget: off: %s; spans of %llu MiB",
-               gtt_integrated ? "not a discrete GPU (an integrated GPU's heaps are the driver's split of one memory, "
-                                "and its budgets are not the GTT's)"
-                              : "every heap is device-local",
-               (unsigned long long)(span_size >> 20));
+        rt_log("mem: GTT budget: off: %s; spans of %llu MiB (NX2SARIA_UMA_GTT=%s)",
+               !gtt_integrated ? "every heap is device-local"
+               : !uma_gtt_amd  ? "not a discrete GPU (an integrated GPU's heaps are the driver's split of one memory, "
+                                 "and its budgets are not the GTT's), and not an AMD one on RADV for the UMA GTT cap"
+               : !uma_gtt_k    ? "the UMA GTT cap is turned off"
+                               : "the UMA GTT cap found no heap without device-local memory or no GTT size",
+               (unsigned long long)(span_size >> 20), uma_gtt_knob_name(uma_gtt_k));
         return;
     }
     char test[160] = "";
@@ -2369,6 +2398,23 @@ static void gtt_start_log(int asked) {
     else if (ini && *ini)
         snprintf(test, sizeof test, "; NX2SARIA_GTT_LIMIT_MB in nx2saria.ini is not used: a test ceiling counts only from "
                  "the environment");
+    if (uma_gtt) {
+        rt_log("mem: UMA GTT: on (%s, NX2SARIA_UMA_GTT=%s): heap %d; the GTT %llu MiB (%s)%s; a new span stays under %llu "
+               "MiB, the GTT less %llu MiB (512 MiB or 1/16 of it), against %s; spans of %llu MiB (%s)",
+               !gtt_integrated ? "a discrete GPU, a test"
+               : uma_gtt_amd   ? "an AMD integrated GPU on RADV"
+                               : "an integrated GPU that is not AMD on RADV, a test",
+               uma_gtt_knob_name(uma_gtt_k),
+               gtt_heap, (unsigned long long)(gtt_size >> 20),
+               uma_gtt_src ? "the kernel's mem_info_gtt_total" : "half of the RAM: the kernel gives no GTT figure here",
+               test, (unsigned long long)(uma_gtt_cap(gtt_size, gtt_limit) >> 20),
+               (unsigned long long)(gtt_margin_b >> 20),
+               "the kernel's mem_info_gtt_used, every program's, or the driver's use of the heap when it does not read",
+               (unsigned long long)(span_size >> 20),
+               asked > 0 ? "NX2SARIA_DMABUF_MB"
+               : gtt_effective(gtt_size, gtt_limit) < GTT_SMALL ? "16 under 12 GiB of GTT" : "64 from 12 GiB of GTT");
+        return;
+    }
     rt_log("mem: GTT budget: heap %d, %llu MiB (the largest heap without device-local memory)%s; a new span stays under "
            "the driver's budget less %llu MiB (512 MiB or 1/16 of the heap); spans of %llu MiB (%s)", gtt_heap,
            (unsigned long long)(gtt_size >> 20), test, (unsigned long long)(gtt_margin_b >> 20),
@@ -2380,9 +2426,10 @@ static void gtt_start_log(int asked) {
 void vk_mem_gtt_log(const char *when) {
     if (!dmabuf_on || gtt_heap < 0) return;
     rt_log("mem: GTT budget %s: %llu spans cut to their pools (%.0f MiB not pinned), %llu spans over the budget made "
-           "anyway (%.0f MiB), the host heap at most %.0f MiB of a budget of %.0f MiB, margin %.0f MiB", when,
+           "anyway (%.0f MiB), the host heap at most %.0f MiB of a budget of %.0f MiB, margin %.0f MiB%s", when,
            (unsigned long long)gtt_cut_n, gtt_cut_saved / 1048576.0, (unsigned long long)gtt_over_n, gtt_over_bytes / 1048576.0,
-           gtt_peak / 1048576.0, gtt_peak_budget / 1048576.0, gtt_margin_b / 1048576.0);
+           gtt_peak / 1048576.0, gtt_peak_budget / 1048576.0, gtt_margin_b / 1048576.0,
+           uma_gtt ? " (UMA GTT: the use is the GTT's, the budget the GTT's size)" : "");
 }
 
 static void mirror_mode(int discrete, int nvidia_own) {
@@ -4943,6 +4990,29 @@ static void lost_host_report(void) {
     rt_log("%s", line);
 }
 
+int vk_mem_lost_tail(char *out, size_t n) {
+    VkCtx *c = vk_ctx();
+    if (!c || !n) return 0;
+    int h = gtt_heap;
+    for (uint32_t i = 0; h < 0 && i < c->mem_props.memoryHeapCount && i < VK_MAX_MEMORY_HEAPS; i++)
+        if (!(c->mem_props.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)) h = (int)i;
+    if (h < 0) return 0;
+    uint64_t u, b;
+    if (c->has_memory_budget) {
+        VkPhysicalDeviceMemoryBudgetPropertiesEXT bp = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+        VkPhysicalDeviceMemoryProperties2 p2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, .pNext = &bp};
+        vkGetPhysicalDeviceMemoryProperties2(c->phys, &p2);
+        u = bp.heapUsage[h], b = bp.heapBudget[h];
+    } else {
+        VmaBudget vb[VK_MAX_MEMORY_HEAPS];
+        vmaGetHeapBudgets(c->vma, vb);
+        u = vb[h].usage, b = vb[h].budget;
+    }
+    snprintf(out, n, VK_LOST_GTT_NOTE, u / 1048576.0, b / 1048576.0, __atomic_load_n(&nspans, __ATOMIC_RELAXED),
+             __atomic_load_n(&sp_live_bytes, __ATOMIC_RELAXED) / 1048576.0);
+    return 1;
+}
+
 void vk_mem_lost_report(void) {
     uint64_t used, budget;
     int exact;
@@ -5064,7 +5134,7 @@ void vk_mem_class_log(const VkPhysicalDeviceProperties *p, const VkPhysicalDevic
                               f & VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT ? " LAZY" : "");
     }
     rt_log("%s", line);
-    gtt_setup(m, discrete);
+    gtt_setup(p, m, discrete);
     mirror_mode(discrete, vk_caps.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY);
 }
 

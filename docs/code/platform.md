@@ -1281,8 +1281,19 @@ the CPU's hwmon `temp1_input` (empty when unknown).
   several, the one with the most VRAM in use. None when the game's GPU has no such file (NVIDIA): the overlay then takes
   its load and VRAM from NVML, not from an idle integrated GPU.
 - `plat_load_open()`: Linux has no adapter LUIDs; the PCI bus names the card.
+- `drm_bus_is()`: whether a DRM card's `device` link points at PCI bus `bus`, for `find_gpu()` and `plat_gpu_gtt()`.
 - `plat_cpu_load()`: of the first eight fields of the `cpu` line, idle and iowait are idle; guest time is already
   inside user time. The process time is in ns, the machine's in jiffies summed over every CPU.
+
+### `plat_gpu_gtt()`
+
+The GTT of the game's AMD GPU, in bytes, from amdgpu's `mem_info_gtt_total` and `mem_info_gtt_used`
+(`/sys/class/drm/cardN/device`, readable without root): the system memory the kernel lets the GPU map, and how much of
+it every program maps now. The kernel refuses a submission past it ("radv/amdgpu: Not enough memory for command
+submission") and RADV then reports the device lost. The card is the one on the PCI bus `pci_bus` (from
+`VK_EXT_pci_bus_info`), or with -1 the only card that has the file; none with two such cards and no bus. Found once,
+then two small reads a call. 3 when both read, 1 for the total alone, 0 for none (Windows: always 0, the GTT budget
+there is the driver's). For `runtime/vk/vk_memory.c` `gtt_setup()` and `gtt_now()`.
 
 ### `proc_text()`
 

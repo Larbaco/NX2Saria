@@ -92,13 +92,16 @@ int main(void) {
     char where[160], scene[96];
     memset(where, 'w', 150), where[150] = 0;
     memset(scene, 's', 70), scene[70] = 0;
+    char gtt[96];
+    snprintf(gtt, sizeof gtt, VK_LOST_GTT_NOTE, 999999.0, 999999.0, 9999, 999999.0);
     snprintf(line, sizeof line, VK_LOST_FATAL, where, scene,
-             "in a pass, fs ffffffffffffffff vs eeeeeeeeeeeeeeee");
+             "after a pass, fs ffffffffffffffff vs eeeeeeeeeeeeeeee", gtt);
     printf("LOST %s\n", line);
     char kept_scene[48];
     memset(kept_scene, 's', 40), kept_scene[40] = 0;
     within("device lost", line, kept_scene);
     within("device lost", line, "fs ffffffffffffffff vs eeeeeeeeeeeeeeee");
+    within("device lost, with the GTT note", line, "; ENOMEM: GTT 999999/999999 MiB, 9999 spans 999999 MiB");
     const char *a = strstr(line, kept_scene), *h = strstr(line, "fs ffffffffffffffff");
     if (!a || !h || a > h || strstr(line, "sssssssssssssssssssssssssssssssssssssssss")) {
         printf("FAIL: device lost: the area is not before the hashes, or not cut to 40 characters\n");
@@ -107,8 +110,22 @@ int main(void) {
         printf("ok: device lost: the area (cut to 40) comes before the hashes\n");
     }
     snprintf(line, sizeof line, VK_LOST_FATAL, "the completion thread's read of the submissions' timeline",
-             "ZoraFountain_Adult", "in a pass, fs 721041244d29b7f7 vs 0123456789abcdef");
+             "ZoraFountain_Adult", "in a pass, fs 721041244d29b7f7 vs 0123456789abcdef", "");
     printf("LOST %s\n", line);
     within("device lost, as a player's", line, "in ZoraFountain_Adult, in a pass, fs 721041244d29b7f7 vs 0123456789abcdef");
+    snprintf(gtt, sizeof gtt, VK_LOST_GTT_NOTE, 5813.0, 3306.0, 71, 5652.0);
+    snprintf(line, sizeof line, VK_LOST_FATAL, "the completion thread's wait for a submission", "KokiriForest_Child",
+             "after a pass, fs 4980266cc762b1ce vs f48200e46d841094", gtt);
+    printf("LOST %s\n", line);
+    within("device lost after the driver's ENOMEM, as a player's", line,
+           "after a pass, fs 4980266cc762b1ce vs f48200e46d841094; ENOMEM: GTT 5813/3306 MiB, 71 spans 5652 MiB");
+    char area[48];
+    memset(area, 'a', 40), area[40] = 0;
+    snprintf(gtt, sizeof gtt, VK_LOST_GTT_NOTE, 99999.0, 99999.0, 9999, 99999.0);
+    snprintf(line, sizeof line, VK_LOST_FATAL, "the submit or the wait that brings GPU writes down to guest memory", area,
+             "after a group of 99999 draws the replay workers recorded, 99999 of them mesh draws", gtt);
+    printf("LOST %s\n", line);
+    within("device lost, the longest place, a 40-character area, a group of draws and the GTT note", line,
+           "; ENOMEM: GTT 99999/99999 MiB, 9999 spans 99999 MiB");
     return fails != 0;
 }

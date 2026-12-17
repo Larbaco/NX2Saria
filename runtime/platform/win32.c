@@ -2154,6 +2154,12 @@ struct PlatLoad {
     wchar_t luid[40];
 };
 
+int plat_gpu_gtt(int pci_bus, uint64_t *total, uint64_t *used) {
+    (void)pci_bus;
+    *total = *used = 0;
+    return 0;
+}
+
 PlatLoad *plat_load_open(const uint8_t *gpu_luid, int pci_bus) {
     (void)pci_bus;
     PlatLoad *l = calloc(1, sizeof *l);

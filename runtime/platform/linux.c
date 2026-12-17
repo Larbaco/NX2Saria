@@ -2184,6 +2184,13 @@ static void find_cpu_temp(char *out, size_t cap) {
     closedir(d);
 }
 
+static int drm_bus_is(const char *dev, int bus) {
+    char real[PATH_MAX];
+    unsigned dom, b;
+    const char *base = realpath(dev, real) ? strrchr(real, '/') : NULL;
+    return base && sscanf(base + 1, "%x:%x:", &dom, &b) == 2 && (int)b == bus;
+}
+
 static void find_gpu(char *out, size_t cap, int bus) {
     out[0] = 0;
     uint64_t best = 0;
@@ -2196,17 +2203,41 @@ static void find_gpu(char *out, size_t cap, int bus) {
         snprintf(path, sizeof path, "%s/gpu_busy_percent", dev);
         uint64_t v, used = 0;
         if (!read_u64_file(path, &v)) continue;
-        if (bus >= 0) {
-            char real[PATH_MAX];
-            unsigned dom, b;
-            const char *base = realpath(dev, real) ? strrchr(real, '/') : NULL;
-            if (!base || sscanf(base + 1, "%x:%x:", &dom, &b) != 2 || (int)b != bus) continue;
-        }
+        if (bus >= 0 && !drm_bus_is(dev, bus)) continue;
         snprintf(path, sizeof path, "%s/mem_info_vram_used", dev);
         read_u64_file(path, &used);
         if (!out[0] || used > best) snprintf(out, cap, "%s", dev), best = used;
     }
     closedir(d);
+}
+
+int plat_gpu_gtt(int pci_bus, uint64_t *total, uint64_t *used) {
+    static char dev[256];
+    static int state;
+    *total = *used = 0;
+    if (!state) {
+        state = -1;
+        int found = 0;
+        DIR *d = opendir("/sys/class/drm");
+        for (struct dirent *e; d && (e = readdir(d));) {
+            if (strncmp(e->d_name, "card", 4) || strchr(e->d_name, '-')) continue;
+            char base[256], path[300];
+            uint64_t v;
+            snprintf(base, sizeof base, "/sys/class/drm/%s/device", e->d_name);
+            snprintf(path, sizeof path, "%s/mem_info_gtt_total", base);
+            if (!read_u64_file(path, &v) || !v || (pci_bus >= 0 && !drm_bus_is(base, pci_bus))) continue;
+            found++;
+            snprintf(dev, sizeof dev, "%s", base);
+        }
+        if (d) closedir(d);
+        if (found == 1) state = 1;
+    }
+    if (state < 0) return 0;
+    char path[300];
+    snprintf(path, sizeof path, "%s/mem_info_gtt_total", dev);
+    if (!read_u64_file(path, total) || !*total) return 0;
+    snprintf(path, sizeof path, "%s/mem_info_gtt_used", dev);
+    return read_u64_file(path, used) ? 3 : 1;
 }
 
 PlatLoad *plat_load_open(const uint8_t *gpu_luid, int pci_bus) {
