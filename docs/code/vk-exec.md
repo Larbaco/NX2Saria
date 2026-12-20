@@ -1983,6 +1983,42 @@ What it tells the translator (`gfx_shader_set_host`), besides the fallbacks of t
 
 The session summary's video memory is the largest device-local heap: the card's own memory.
 
+## `runtime/vk/amd_driver_age.h`
+
+Which AMD driver is too old to play on, with no I/O, so `tests/amd_driver_age_check.py` runs it alone;
+`runtime/vk/vk_old_driver.c` does what it says.
+
+AMD's Windows Vulkan driver 2.0.233 did not finish a single session: 67 reports in 90 days on 9 Polaris machines (RX
+470, 550, 570, 580), 54 of them crashes in `amdvlk64.dll+0x2c181` mostly 7 to 12 s in and 13 `vk: upload submit failed
+(-2)`, on every game version from 0.27.0 to 0.31.1; one RX 570 crashed 14 times in 34 minutes. The next versions seen
+ended normally: 2.0.262 in 91% of sessions (6 machines), 2.0.270 in all (4), 2.0.279 in 87% (392). Polaris machines run
+2.0.262 to 2.0.353, so an update exists for them.
+
+- `ada_verdict()`: `ADA_OLD` for AMD's proprietary driver on Windows below `ADA_MIN_MAJOR`.`ADA_MIN_MINOR`.
+  `ADA_MIN_PATCH` (2.0.262); any other driver, or AMD's on Linux (where its versions are not these), is not checked.
+  The driver encodes its version as Vulkan's API version does; the three variant bits at the top are masked off.
+- `ada_text()`: the version as the log and the telemetry write it ("2.0.233").
+- `ada_told()`, `ada_state()`: `ADA_STATE_FILE` beside the executable holds the last version the notice was shown for
+  (`noticed = 2.0.233`); a comment or another version does not count.
+
+## `runtime/vk/vk_old_driver.c`
+
+### `vk_old_driver_check()`
+
+From `runtime/vk/vk_device.c` `pick_device()` right after `vk_caps_driver()`, so the probes that call `vk_init()` log it
+too: one line per device chosen, `vk: old AMD driver: <card> has AMD's Vulkan driver 2.0.233, older than 2.0.262, ...`
+or `vk: AMD driver check passed: ...` (newer, AMD's driver on Linux, or another driver with its id).
+
+### `vk_old_driver_notice()`
+
+From `runtime/vk/vk_sync.c` `vk_sync_start()` right after `vk_init()`: the game's own start only, a few seconds before
+the point where 2.0.233 crashes. Once a process, only for `ADA_OLD`, and not when `ADA_STATE_FILE` already names this
+version. An SDL message box with no parent (the Windows game window is not SDL's), in the menu's language: the version,
+the minimum, AMD's site, and two buttons, *Continue* (Enter and Escape) and *Open AMD's driver page* (`SDL_OpenURL`
+on `ADA_URL`); either way the game goes on. Then the file is written, so the box comes back only with another old
+version or when the file is deleted. The line after it: how long it was up, what the player chose, and whether the
+file was written. A box that cannot be shown is logged and not recorded, so it is tried again at the next start.
+
 ## `runtime/vk/gpu_choice.h`
 
 The graphics card the settings choose (`gpu_index`, `gpu_name`) and what the log says about the choice:

@@ -139,6 +139,16 @@ build silences one warning: `runtime/simd_fp.h` `FOK` ors two compares on purpos
   copies of the layout; then nothing more to make by label, nothing to make by position on the game's own, and by
   position again on the one by label.
 
+## `tests/amd_driver_age_check.py`
+
+Builds and runs `tests/amd_driver_age_check.c` on `runtime/vk/amd_driver_age.h`: AMD's driver 2.0.233 and 2.0.261 are
+old on Windows; 2.0.262, 2.0.270, 2.0.279, 2.0.283, 2.0.353 and 2.0.4xx are not; the same numbers on Linux or from
+another driver (an NVIDIA version too) are never checked; the variant bits do not change the answer; the version
+text; and the file that keeps the notice to once a version (CRLF ends, a comment, a version that only starts the same).
+Statically: the driver is checked once, right after `vk_caps_driver()`; the notice comes from `vk_sync_start()` only,
+right after `vk_init()`; it is a message box whose Escape goes on; and each language has its four texts, the long one
+with the two `%s` and AMD's site.
+
 ## `tests/animation_loop_check.py`
 
 Checks the 1.1.1 single-frame animation patch table and runs its host (`tests/animation_loop_check.c`) with the two

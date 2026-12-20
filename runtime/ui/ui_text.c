@@ -632,6 +632,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_VRAM_FIT_NOTICED] = "Video memory ran out earlier in this session (now %d%% in use, %llu of %llu MiB). These use more video memory: %s.",
     [UI_MENU_VRAM_FIT_PRESET] = "This card has %u GiB of video memory. The recommended preset for it uses: %s.",
     [UI_MENU_VRAM_FIT_FULL] = "Video memory is already full (%llu of %llu MiB). These use more video memory: %s.",
+    [UI_OLD_AMD_DRIVER_TITLE] = "Old AMD graphics driver",
+    [UI_OLD_AMD_DRIVER_TEXT] = "Your AMD graphics driver is too old for this game: its Vulkan driver is version %s, and versions older than %s crash in the first seconds of play on many Radeon cards.\n\nUpdate the AMD Software: Adrenalin Edition driver from AMD's website (amd.com/support), then start the game again.\n\nYou can also go on now. This message is shown once for this driver version.",
+    [UI_OLD_AMD_DRIVER_OPEN] = "Open AMD's driver page",
+    [UI_OLD_AMD_DRIVER_CONTINUE] = "Continue",
 };
 
 static const char *const text_ru[UI_TEXT_COUNT] = {
@@ -1263,6 +1267,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_VRAM_FIT_NOTICED] = "В этой сессии видеопамять уже заканчивалась (сейчас занято %d%%, %llu из %llu МиБ). Больше видеопамяти требуют: %s.",
     [UI_MENU_VRAM_FIT_PRESET] = "У этой видеокарты %u ГиБ видеопамяти. Рекомендуемый пресет для неё использует: %s.",
     [UI_MENU_VRAM_FIT_FULL] = "Видеопамять уже заполнена (%llu из %llu МиБ). Больше видеопамяти требуют: %s.",
+    [UI_OLD_AMD_DRIVER_TITLE] = "Устаревший графический драйвер AMD",
+    [UI_OLD_AMD_DRIVER_TEXT] = "Графический драйвер AMD слишком стар для этой игры: версия его драйвера Vulkan — %s, а версии ниже %s на многих картах Radeon падают в первые секунды игры.\n\nОбновите драйвер AMD Software: Adrenalin Edition с сайта AMD (amd.com/support) и запустите игру снова.\n\nМожно и продолжить сейчас. Это сообщение показывается один раз для этой версии драйвера.",
+    [UI_OLD_AMD_DRIVER_OPEN] = "Открыть страницу драйверов AMD",
+    [UI_OLD_AMD_DRIVER_CONTINUE] = "Продолжить",
 };
 
 static const char *const text_pt_br[UI_TEXT_COUNT] = {
@@ -1906,6 +1914,10 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_VRAM_FIT_NOTICED] = "A memória de vídeo acabou mais cedo nesta sessão (agora em %d%%, %llu de %llu MiB). Usam mais memória de vídeo: %s.",
     [UI_MENU_VRAM_FIT_PRESET] = "Esta placa tem %u GiB de memória de vídeo. O preset recomendado para ela usa: %s.",
     [UI_MENU_VRAM_FIT_FULL] = "A memória de vídeo já está cheia (%llu de %llu MiB). Usam mais memória de vídeo: %s.",
+    [UI_OLD_AMD_DRIVER_TITLE] = "Driver gráfico da AMD antigo",
+    [UI_OLD_AMD_DRIVER_TEXT] = "O seu driver gráfico da AMD é antigo demais para este jogo: o driver Vulkan dele é a versão %s, e as versões anteriores à %s fecham nos primeiros segundos de jogo em muitas placas Radeon.\n\nAtualize o driver AMD Software: Adrenalin Edition pelo site da AMD (amd.com/support) e abra o jogo de novo.\n\nVocê também pode continuar agora. Esta mensagem aparece uma vez para esta versão do driver.",
+    [UI_OLD_AMD_DRIVER_OPEN] = "Abrir a página de drivers da AMD",
+    [UI_OLD_AMD_DRIVER_CONTINUE] = "Continuar",
 };
 
 static const char *const text_zh_hans[UI_TEXT_COUNT] = {
@@ -2568,6 +2580,10 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_VRAM_FIT_NOTICED] = "本次游戏中显存曾经用尽（当前已使用 %d%%，%llu / %llu MiB）。以下设置会占用更多显存：%s。",
     [UI_MENU_VRAM_FIT_PRESET] = "这块显卡有 %u GiB 显存。为它推荐的预设使用：%s。",
     [UI_MENU_VRAM_FIT_FULL] = "显存已满（%llu / %llu MiB）。以下设置会占用更多显存：%s。",
+    [UI_OLD_AMD_DRIVER_TITLE] = "AMD 显卡驱动过旧",
+    [UI_OLD_AMD_DRIVER_TEXT] = "你的 AMD 显卡驱动对本游戏来说过旧：它的 Vulkan 驱动版本为 %s，而早于 %s 的版本在许多 Radeon 显卡上会在游戏开始的几秒内崩溃。\n\n请从 AMD 官网（amd.com/support）更新 AMD Software: Adrenalin Edition 驱动，然后重新启动游戏。\n\n你也可以现在继续。此消息对该驱动版本只显示一次。",
+    [UI_OLD_AMD_DRIVER_OPEN] = "打开 AMD 驱动页面",
+    [UI_OLD_AMD_DRIVER_CONTINUE] = "继续",
 };
 
 #define SWKBD_ONLY(name, ...) static const char *const name[UI_TEXT_COUNT] = {SWKBD(__VA_ARGS__)}

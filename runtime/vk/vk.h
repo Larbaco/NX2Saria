@@ -85,6 +85,8 @@ typedef struct {
 } VkCaps;
 extern VkCaps vk_caps;
 void vk_caps_driver(VkPhysicalDevice p);
+void vk_old_driver_check(const char *device, uint32_t driver_id, uint32_t driver_version);
+void vk_old_driver_notice(void);
 const char *vk_caps_summary(void);
 void vk_caps_features(VkPhysicalDeviceFeatures *f);
 int vk_caps_gpl(const VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT *f,
