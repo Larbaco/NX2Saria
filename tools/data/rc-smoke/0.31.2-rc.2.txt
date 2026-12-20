@@ -1,0 +1,12 @@
+run: telemetry: session header written to logs/session-start.json at
+run: vk: implicit layers (vk_layers_off = 0
+run: ram_warn: on (ram_warning = 1)
+run: pause_tab: off (NX2SARIA_PAUSE_SETTINGS_TAB
+crash-launcher: a summary was made from its FATAL line, with the hardware and settings of logs/session-start.json
+update: Translate the Code: Unchanged
+run: mem: GTT budget: heap
+run: mem: every CPU-visible pool gets its dma-buf import as it is made
+run: menu: Dear ImGui 1.91.9; the menu-layer toggle starts on Left Alt
+run: platform: threads that ask for a stack size get
+run: scene: now in 
+run: gfx_shader: SPIR-V at rest at the boot
