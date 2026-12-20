@@ -42,6 +42,13 @@ release notes say so. The [README](../README.md#status-and-known-issues) has the
   frames per second and above than at 30. The cause is not known yet. *Frame rate limit* at 30 makes it rarer. If it
   happens to you, please open an issue with `logs/nx2saria.log` and the kernel's lines after the crash
   (`journalctl -k -b`).
+- **On Windows, an AMD graphics driver whose Vulkan driver is older than 2.0.262 crashes in the first seconds of
+  play.** Session reports show it with version 2.0.233 on Radeon RX 470, 550, 570 and 580: no session with it ended
+  normally, most crashed 7 to 12 seconds in, and the same cards run with newer drivers. The game says so in a message
+  right after it starts, once for each driver version, and its log has a `vk: old AMD driver:` line. Update the AMD
+  Software: Adrenalin Edition driver from [AMD's website](https://www.amd.com/en/support/download/drivers.html); the
+  message offers to open that page, and *Continue* starts the game anyway. Deleting `amd-driver-notice.txt` beside
+  the game shows the message again.
 
 ## Frame generation
 

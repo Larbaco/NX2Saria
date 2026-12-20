@@ -891,6 +891,7 @@ void vk_sync_start(void) {
     plat_mutex_lock(&start_lock);
     if (!started) {
         if (!vk_init()) rt_fatal("vk: no usable Vulkan device (see the vk: lines above; NX2SARIA_GPU=null runs without a GPU)");
+        vk_old_driver_notice();
         VkCtx *c = vk_ctx();
         VkCommandPoolCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
                                       .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,

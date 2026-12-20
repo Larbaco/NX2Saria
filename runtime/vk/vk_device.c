@@ -497,6 +497,7 @@ retry:
     if (alt >= 0) rt_log("%s", line);
     hw_detect_device_check(g_vk.props.vendorID, g_vk.props.deviceID, g_vk.props.driverVersion, g_vk.props.deviceName);
     vk_caps_driver(g_vk.phys);
+    vk_old_driver_check(g_vk.props.deviceName, vk_caps.driver_id, g_vk.props.driverVersion);
     {
         uint32_t ne = 0;
         vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, NULL);
