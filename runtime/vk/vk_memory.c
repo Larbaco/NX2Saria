@@ -26,6 +26,7 @@
 #include "vk_span_budget.h"
 #include "vk_span_cap.h"
 #include "vk_small_vram.h"
+#include "vk_uma_budget.h"
 #include "wb_lazy_choice.h"
 #include "wb_merge_spv.h"
 #include "wb_diffcopy_spv.h"
@@ -1147,11 +1148,110 @@ static int vram_query(uint64_t *used, uint64_t *budget, int *exact) {
     return *budget != 0;
 }
 
-int vk_mem_vram(uint64_t *used, uint64_t *budget, int *exact) {
+int vk_mem_vram_driver(uint64_t *used, uint64_t *budget, int *exact) {
     int ok = vram_query(used, budget, exact);
     uint64_t cap = budget_cap();
     if (ok && cap && *budget > cap) *budget = cap;
     return ok;
+}
+
+#define UMA_MOVE_LOGS 24
+static struct {
+    int on, knob, discrete;
+    uint64_t ram_mb, reserve_mb;
+    UmaHyst h;
+    PlatMutex lock;
+    volatile uint64_t next_ns, cap_mb;
+    uint64_t moves, downs, ups, least_mb, most_mb, reads, bound_reads;
+    int logs;
+} UMA = {.lock = PLAT_MUTEX_INIT};
+
+static void uma_setup(int discrete) {
+    UMA.knob = uma_knob(cfg_value("NX2SARIA_TEX_UMA_BUDGET"));
+    UMA.discrete = discrete;
+    if (!uma_on(UMA.knob, discrete)) {
+        rt_log("mem: UMA budget: off (%s, NX2SARIA_TEX_UMA_BUDGET=%s): the textures' video memory budget is the driver's",
+               discrete ? "a discrete GPU" : "turned off", uma_knob_name(UMA.knob));
+        return;
+    }
+    double proc, used, limit;
+    float pused, ptotal, pws;
+    plat_commit_info(&proc, &used, &limit);
+    plat_mem_info(&pused, &ptotal, &pws);
+    UMA.ram_mb = uma_ram_mb(ptotal, plat_commit_counts_vram() ? 0 : limit);
+    UMA.reserve_mb = uma_reserve_mb(UMA.ram_mb);
+    rt_log("mem: UMA budget: on (%s, NX2SARIA_TEX_UMA_BUDGET=%s): the textures' video memory budget is the least of the "
+           "driver's and the video memory in use plus the system's free %s less a reserve of %llu MiB (%llu MiB or a "
+           "tenth of %llu MiB of RAM), never under %llu MiB; it goes down after %.0f s and up after %.0f s past %llu MiB "
+           "from where it is",
+           discrete ? "a discrete GPU, a test: its video memory is not the system's" : "class uma", uma_knob_name(UMA.knob),
+           plat_commit_counts_vram() ? "commit" : "memory", (unsigned long long)UMA.reserve_mb, UMA_RESERVE_MIN_MB,
+           (unsigned long long)UMA.ram_mb, UMA_FLOOR_MB, UMA_DOWN_NS / 1e9, UMA_UP_NS / 1e9, UMA_BAND_MB);
+    __atomic_store_n(&UMA.on, 1, __ATOMIC_RELEASE);
+}
+
+static void uma_sample(uint64_t dev_used, uint64_t driver, uint64_t now) {
+    double proc, used, limit;
+    plat_commit_info(&proc, &used, &limit);
+    uint64_t was = UMA.h.cap_mb, since = UMA.h.since_ns;
+    int first = !UMA.h.set, side = UMA.h.side;
+    uint64_t target = uma_target_mb(dev_used >> 20, used, limit, UMA.reserve_mb);
+    if (!target) return;
+    UMA.reads++;
+    if (uma_step(&UMA.h, target, now)) {
+        uint64_t cap = UMA.h.cap_mb;
+        __atomic_store_n(&UMA.cap_mb, cap, __ATOMIC_RELEASE);
+        if (!UMA.least_mb || cap < UMA.least_mb) UMA.least_mb = cap;
+        if (cap > UMA.most_mb) UMA.most_mb = cap;
+        if (first)
+            rt_log("mem: UMA budget first reading: %llu MiB (video memory in use %llu MiB, the system's %.0f of %.0f MiB in "
+                   "use, reserve %llu MiB; the driver's budget %llu MiB)",
+                   (unsigned long long)cap, (unsigned long long)(dev_used >> 20), used, limit,
+                   (unsigned long long)UMA.reserve_mb, (unsigned long long)(driver >> 20));
+        else {
+            UMA.moves++;
+            if (cap < was) UMA.downs++;
+            else UMA.ups++;
+            if (UMA.logs < UMA_MOVE_LOGS) {
+                UMA.logs++;
+                rt_log("mem: UMA budget %llu -> %llu MiB after %.1f s %s (video memory in use %llu MiB, the system's "
+                       "%.0f of %.0f MiB in use, reserve %llu MiB; the driver's budget %llu MiB)%s",
+                       (unsigned long long)was, (unsigned long long)cap, (now - since) / 1e9,
+                       side < 0 ? "below" : "above", (unsigned long long)(dev_used >> 20), used, limit,
+                       (unsigned long long)UMA.reserve_mb, (unsigned long long)(driver >> 20),
+                       UMA.logs == UMA_MOVE_LOGS ? "; later moves are counted for the exit line only" : "");
+            }
+        }
+    }
+    uint64_t cap = __atomic_load_n(&UMA.cap_mb, __ATOMIC_ACQUIRE) << 20;
+    if (cap && cap < driver) UMA.bound_reads++;
+}
+
+int vk_mem_vram(uint64_t *used, uint64_t *budget, int *exact) {
+    int ok = vk_mem_vram_driver(used, budget, exact);
+    if (!ok || !__atomic_load_n(&UMA.on, __ATOMIC_ACQUIRE)) return ok;
+    uint64_t now = plat_now_ns();
+    if (now >= __atomic_load_n(&UMA.next_ns, __ATOMIC_RELAXED) && plat_mutex_trylock(&UMA.lock)) {
+        if (now >= UMA.next_ns) {
+            UMA.next_ns = now + UMA_SAMPLE_NS;
+            uma_sample(*used, *budget, now);
+        }
+        plat_mutex_unlock(&UMA.lock);
+    }
+    uint64_t cap = __atomic_load_n(&UMA.cap_mb, __ATOMIC_ACQUIRE) << 20;
+    if (cap && cap < *budget) *budget = cap;
+    return ok;
+}
+
+static void uma_log(const char *when) {
+    if (!UMA.on) return;
+    plat_mutex_lock(&UMA.lock);
+    rt_log("mem: UMA budget %s: %llu MiB now; %llu moves (%llu down, %llu up), between %llu and %llu MiB; under the "
+           "driver's budget in %llu of %llu readings", when, (unsigned long long)UMA.h.cap_mb,
+           (unsigned long long)UMA.moves, (unsigned long long)UMA.downs, (unsigned long long)UMA.ups,
+           (unsigned long long)UMA.least_mb, (unsigned long long)UMA.most_mb, (unsigned long long)UMA.bound_reads,
+           (unsigned long long)UMA.reads);
+    plat_mutex_unlock(&UMA.lock);
 }
 
 static struct {
@@ -1166,7 +1266,7 @@ int vk_mem_small_vram(void) {
     if (!__atomic_load_n(&SV.decided, __ATOMIC_ACQUIRE)) {
         uint64_t used = 0, budget = 0;
         int exact = 0;
-        if (!vk_mem_vram(&used, &budget, &exact) || !budget) return 0;
+        if (!vk_mem_vram_driver(&used, &budget, &exact) || !budget) return 0;
         plat_mutex_lock(&sv_lock);
         if (!SV.decided) {
             SV.budget_mb = budget >> 20;
@@ -3144,7 +3244,7 @@ static uint64_t snap_pool_cap(void) {
     if (!cap) {
         uint64_t used = 0, budget = 0;
         int exact = 0;
-        uint64_t c = vk_mem_vram(&used, &budget, &exact) && budget ? budget / 64 : (64ull << 20);
+        uint64_t c = vk_mem_vram_driver(&used, &budget, &exact) && budget ? budget / 64 : (64ull << 20);
         if (c < (64ull << 20)) c = 64ull << 20;
         if (c > (256ull << 20)) c = 256ull << 20;
         cap = c;
@@ -4953,6 +5053,7 @@ void vk_mem_lost_report(void) {
     lost_host_report();
     vk_mem_unbacked_log("when the device was lost");
     vk_mem_gtt_log("when the device was lost");
+    uma_log("when the device was lost");
 }
 
 void vk_mem_fatal_note(char *out, size_t n) {
@@ -5065,6 +5166,7 @@ void vk_mem_class_log(const VkPhysicalDeviceProperties *p, const VkPhysicalDevic
     }
     rt_log("%s", line);
     gtt_setup(m, discrete);
+    uma_setup(discrete);
     mirror_mode(discrete, vk_caps.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY);
 }
 
@@ -5779,6 +5881,7 @@ void vk_mem_exit_log(void) {
                (unsigned long long)(lz_bytes >> 20), (unsigned long long)lz_in, (unsigned long long)(lz_in_bytes >> 20),
                (unsigned long long)lz_fail, (unsigned long long)lazy_mb);
     vk_mem_gtt_log("at exit");
+    uma_log("at exit");
     double proc, used, limit;
     float ram_used, ram_total, ws;
     plat_commit_info(&proc, &used, &limit);

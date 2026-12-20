@@ -467,6 +467,11 @@
 # uploaded again. 0: textures never give way for video memory. 70 frees more on a card short of memory, and more
 # textures are made again (the low of the 0.10 previews set it).
 # tex_vram_pressure = 80
+# On a GPU that shares the system's memory (an integrated GPU: "mem: class uma" in the log) the driver gives video memory
+# a budget of its own, though it is the same RAM the game and the other programs use. auto: there the textures' budget
+# is at most the video memory in use plus the system's free memory less a reserve (1.5 GB or a tenth of the RAM), so
+# textures give way when the RAM runs short. 0: the driver's budget alone. 1: on any GPU, a test. Read at start.
+# tex_uma_budget = auto
 # Seconds a texture the game released is kept once nothing uses it (0 to 900); then it goes, however much room is
 # left. In play the game took released textures back within a minute or not at all; one taken back after its drop is
 # made again and shows its stand-in for a frame. A texture whose content only the GPU made waits twice as long, and one

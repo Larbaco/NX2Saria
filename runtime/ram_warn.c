@@ -24,7 +24,7 @@ static struct {
     volatile int32_t due;
     uint64_t used_mb, limit_mb, peak_mb;
     uint32_t free_pm;
-    char what[200];
+    char what[300];
     VramWait wait;
     int lines;
 } R = {.lock = PLAT_MUTEX_INIT};
