@@ -11,7 +11,8 @@ the replay workers recorded" between two other marks. Each group now gets one ma
 group_start(), vk_crumbs.c vk_group_mark_new()) whose start the first chunk writes as its first command and whose end
 the last chunk writes as its last (chunk_record()): two marker writes a group, with VK_AMD_buffer_marker only, no
 timestamp and no NVIDIA checkpoint. The mark is made on the submitting thread before the group is handed to the
-workers, and the report describes it (describe_mark(), vk_pass_marks_hung())."""
+workers, and the report describes it (describe_mark(), vk_pass_marks_hung()). Whether there are group marks at all is
+runtime/vk/group_marks_pick.h gmp_pick() (NX2SARIA_GROUP_MARKS; tests/group_marks_pick_check.py)."""
 
 
 def body(src, head):
@@ -39,8 +40,12 @@ def main():
     if not re.search(r'enum \{ VK_MARK_PASS = 1, VK_MARK_DISPATCH, VK_MARK_GROUP \};', vkh):
         fails.append('vk.h has no VK_MARK_GROUP kind')
     init = body(crumbs, 'static void pass_marks_init(VkCtx *c)') or ''
-    if 'gm_on = pm_amd;' not in init:
-        fails.append('group marks are not tied to VK_AMD_buffer_marker (gm_on = pm_amd in pass_marks_init)')
+    if 'gmp_pick(cfg_get("NX2SARIA_GROUP_MARKS"), pm_amd, off, windows,' not in init or \
+            'vk_caps.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY' not in init or 'gm_on = gmp_on(pick);' not in init:
+        fails.append('group marks are not decided by gmp_pick() from NX2SARIA_GROUP_MARKS, VK_AMD_buffer_marker '
+                     '(pm_amd), the pass marks switch, the system and AMD\'s driver (pass_marks_init)')
+    if 'gmp_reason(pick)' not in init:
+        fails.append('the group marks start line does not give gmp_reason()')
     if 'group marks on' not in init or 'group marks off' not in init:
         fails.append('pass_marks_init does not log whether group marks are on')
 

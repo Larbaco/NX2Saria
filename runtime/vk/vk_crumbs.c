@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "group_marks_pick.h"
 #include "host.h"
 #include "nvn_api.h"
 #include "vk.h"
@@ -111,11 +112,18 @@ static void pass_marks_init(VkCtx *c) {
     else
         rt_log("vk: pass marks off (%s)", off ? "NX2SARIA_PASS_CRUMBS=0"
                                               : "no VK_AMD_buffer_marker; NX2SARIA_PASS_CRUMBS=1 asks for NVIDIA checkpoints");
-    gm_on = pm_amd;
-    rt_log(gm_on ? "vk: group marks on: each group of draws the replay workers record gets a mark at its start and at "
-                   "its end, so a lost device names the group"
+#ifdef _WIN32
+    const int windows = 1;
+#else
+    const int windows = 0;
+#endif
+    const int pick = gmp_pick(cfg_get("NX2SARIA_GROUP_MARKS"), pm_amd, off, windows,
+                              vk_caps.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY);
+    gm_on = gmp_on(pick);
+    rt_log(gm_on ? "vk: group marks on (%s): each group of draws the replay workers record gets a mark at its start and "
+                   "at its end, so a lost device names the group"
                  : "vk: group marks off (%s): a lost device names the marks around the replay workers' groups only",
-           off ? "NX2SARIA_PASS_CRUMBS=0" : "no VK_AMD_buffer_marker");
+           gmp_reason(pick));
     vk_draw_marks_on = pm_amd && cfg_bool("NX2SARIA_DRAW_CRUMBS");
     if (vk_draw_marks_on)
         rt_log("vk: draw marks on (NX2SARIA_DRAW_CRUMBS): a mark at every change of shaders inside a pass, so a lost "

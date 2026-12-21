@@ -2019,6 +2019,17 @@ on `ADA_URL`); either way the game goes on. Then the file is written, so the box
 version or when the file is deleted. The line after it: how long it was up, what the player chose, and whether the
 file was written. A box that cannot be shown is logged and not recorded, so it is tried again at the next start.
 
+## `runtime/vk/group_marks_pick.h`
+
+Whether the replay workers' groups of draws get marks, with no I/O, so `tests/group_marks_pick_check.py` runs it
+alone; `runtime/vk/vk_crumbs.c` `pass_marks_init()` calls it with `NX2SARIA_GROUP_MARKS`, whether the buffer marks are
+on, whether `NX2SARIA_PASS_CRUMBS=0` turned them off, the system and whether the driver is AMD's proprietary one (Group
+marks, above).
+
+- `gmp_pick()`: no buffer marks wins over any setting (`GMP_OFF_PASS_CRUMBS`, `GMP_OFF_NO_MARKER`); then `0` and `1`;
+  anything else, unset included, is `auto`.
+- `gmp_on()`, `gmp_reason()`: on or off, and the reason the start line gives.
+
 ## `runtime/vk/gpu_choice.h`
 
 The graphics card the settings choose (`gpu_index`, `gpu_name`) and what the log says about the choice:
@@ -8269,6 +8280,16 @@ last barrier (`chunk_record()`): two marker writes a group, no timestamp and no 
 ends 3 and 4), and the pass timer leaves the slot alone. A hang inside a group then reads "last started: group ..."
 with the mark before it as the last finished, and the FATAL line names "a group of N draws the replay workers
 recorded, M of them mesh draws". A mark inside a group (the draw marks of `NX2SARIA_DRAW_CRUMBS`) is unchanged.
+
+`NX2SARIA_GROUP_MARKS` (`runtime/vk/group_marks_pick.h` `gmp_pick()`, read in `pass_marks_init()`): `auto` (the
+default) keeps them on wherever the buffer marks are, except on Windows with AMD's proprietary driver, where they are
+off; `1` turns them on wherever the buffer marks are; `0` turns them off. The start line gives the reason
+(`gmp_reason()`). Pass marks and draw marks do not change with it. The Windows AMD default came from a watch set on
+the group marks when they shipped: on 0.31.x with AMD's driver 2.0.262 or newer, 4 crashes or lost devices inside
+`amdvlk64.dll` in 177 sessions (2.3%, one a machine and day, 4 machines) against 2 in 805 (0.2%) on 0.31.0. The
+crashes were at different addresses on different cards (a Ryzen Z1 Extreme, two RX 580, an RX 7900 XTX whose machine
+also crashed in the game's own code), so the case is weak; the default is cheap to turn back, and the session
+reports of the next releases tell whether the rate falls. On Linux the marks stay on.
 
 ### `vk_pass_marks_want_nv()`, `pass_marks_init()`
 
