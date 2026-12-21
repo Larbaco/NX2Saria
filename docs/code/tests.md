@@ -1831,11 +1831,20 @@ next, with it first.
 
 The marks of the groups of draws the replay workers record (`runtime/vk/vk_crumbs.c` `vk_group_mark_new()`,
 `runtime/vk/vk_exec.c` `group_start()` and `chunk_record()`), read in the sources, as the marks need a device: the
-`VK_MARK_GROUP` kind; on only with `VK_AMD_buffer_marker`, with its start line; a group's mark writes the marker alone
+`VK_MARK_GROUP` kind; decided by `runtime/vk/group_marks_pick.h` `gmp_pick()` from `NX2SARIA_GROUP_MARKS`,
+`VK_AMD_buffer_marker`, the pass marks switch, the system and AMD's proprietary driver, with the reason on its start
+line; a group's mark writes the marker alone
 (no timestamp, no checkpoint) and keeps the pass timer and its own group off the gap; the mark is made before the group
 goes to the workers (`Q.put`) and counts its mesh draws; chunk 0 writes the start right after its command buffer
 begins and the last chunk the end after its last barrier, two writes in all; the report and the FATAL line describe
 a group.
+
+## `tests/group_marks_pick_check.py`
+
+Builds and runs `tests/group_marks_pick_check.c` on `runtime/vk/group_marks_pick.h`: `auto`, unset and empty are off on
+Windows with AMD's proprietary driver and on everywhere else; `1` and `0` win over that; without the buffer marks, or
+with `NX2SARIA_PASS_CRUMBS=0`, they are off whatever the setting; and each reason names its cause, the Windows AMD one
+word for word as the start line has it.
 
 ## `tests/gtt_budget_check.py`
 

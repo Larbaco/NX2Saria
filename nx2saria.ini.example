@@ -1490,6 +1490,11 @@
 # not finished, not only the pass. It costs a little frame rate, so it is off unless a crash is being tracked down.
 # Needs the pass marks above (AMD GPUs). Default: 0.
 # draw_crumbs = 0
+# GPU group marks: after a GPU crash (device lost) on an AMD GPU, the log names the group of draws the replay workers
+# recorded that the GPU was in, not only the passes around it. Needs the pass marks above (AMD GPUs). auto: on, except on
+# Windows with AMD's own driver, where they are off while a crash rate is checked. 1: on wherever the pass marks are.
+# 0: off. Default: auto.
+# group_marks = auto
 # A test of how the game ends when the video card stops answering (device lost): the hand-over to the GPU queue with
 # this number is not made and is taken as one the driver refused with a lost device. The log then holds one report and
 # one FATAL line, and the game ends with exit code 72. 0: never. Default: 0.

@@ -256,6 +256,7 @@ The lazy write-back (`memory.c` "Lazy write-back") is on where it has run: its f
 - `POOL_LAZY_MB`: `vk_memory.c` pool_init: CPU-visible pools over this many MiB are imported at their first GPU use; 0 off
 - `PASS_CRUMBS`: `vk_crumbs.c` pass marks; unset: VK_AMD_buffer_marker only
 - `DRAW_CRUMBS`: `vk_crumbs.c` draw marks: a mark at each change of shaders inside a pass
+- `GROUP_MARKS`: `vk_crumbs.c` pass_marks_init: group marks, auto|0|1 (`runtime/vk/group_marks_pick.h` `gmp_pick()`); auto is off on Windows with AMD's proprietary driver
 - `STAGING_FAIL_AT`: `vk_memory.c` staging_fail_now: a test of give_back
 - `VRAM_BALLAST_MB`: `vk_memory.c` vk_mem_ballast: a test of a smaller card
 - `GEN_SEED`: `vk_memory.c` gen_seed: a test that starts the page write generations at this value (at most 2^62)
