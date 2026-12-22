@@ -30,16 +30,16 @@ KEPT = {
     'emit_asm_batch': 'recomp/ is the key of every lifted build and of the execution profile: goes with its next change',
 }
 DEFINE = re.compile(r'^\s*#\s*define\s+\w+\(([^)]*)\)((?:[^\n]*\\\n)*[^\n]*)', re.M)
-BEFORE, AFTER = re.compile(r'(\w+)\s*##'), re.compile(r'##\s*(\w+)')
+CHAIN = re.compile(r'\w+(?:\s*##\s*\w+)+')
 
 
 def pasted(text):
-    starts, ends = set(), set()
     for params, body in DEFINE.findall(text):
         names = {p.strip() for p in params.split(',')}
-        starts.update(set(BEFORE.findall(body)) - names)
-        ends.update(set(AFTER.findall(body)) - names)
-    return starts, ends
+        for chain in CHAIN.findall(body):
+            parts = re.split(r'\s*##\s*', chain)
+            if sum(len(p) for p in parts if p not in names) > 2:
+                yield ''.join(r'\w*' if p in names else p for p in parts)
 
 
 def definitions(path, lines):
@@ -63,22 +63,21 @@ def main():
     listed = subprocess.run(['git', 'ls-files', '-co', '--exclude-standard'], cwd=ROOT, capture_output=True, text=True,
                             check=True).stdout.split('\n')
     seen, named, where = collections.Counter(), collections.Counter(), {}
-    starts, ends = set(), set()
+    built = set()
     for path in listed:
         if not path.endswith(READ) or path.startswith('docs/') or not (ROOT / path).is_file():
             continue
         text = (ROOT / path).read_text(encoding='utf-8', errors='replace')
         seen.update(WORD.findall(text))
         if path.endswith(C) and '##' in text:
-            for found, one in zip((starts, ends), pasted(text)):
-                found.update(one)
+            built.update(pasted(text))
         if OURS.match(path) and path.endswith(C + PY) and not path.startswith(OTHERS + LIFTED):
             for kind, name, line in definitions(path, text.split('\n')):
                 named[name] += 1
                 if kind == 'definition':
                     where.setdefault(name, f'{path}:{line}')
     unused = sorted((at, name) for name, at in where.items() if seen[name] <= named[name] and name not in KEPT
-                    and not name.startswith(tuple(starts)) and not name.endswith(tuple(ends)))
+                    and not any(re.fullmatch(p, name) for p in built))
     for at, name in unused:
         print(f'FAIL {at}: {name} is defined and nothing uses it: delete it, or give KEPT its reason')
     for name in KEPT.keys() - where.keys():

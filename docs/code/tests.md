@@ -5994,8 +5994,9 @@ one run covers the Windows and the Linux code. It takes under a second.
   other. A Python method is not looked at: a framework may call it by its name.
 - `KEPT` holds the names that stay, each with its reason: something outside the source uses it, or its file can only
   change with a full rebuild. A name in it that is gone fails too.
-- A macro that builds names with `##` excuses every name that starts or ends with the part it writes out
-  (`runtime/vk/vk_rec.c` `PACK_`).
+- A macro that builds names with `##` excuses the names of its shape: `PACK_##cmd` (`runtime/vk/vk_rec.c`) those that
+  start with `PACK_`, `adc##N##f` those that start with `adc` and end with `f`. One that writes out fewer than three
+  characters excuses none.
 - `runtime/cpu.h`, `runtime/simd.h` and `runtime/simd_fp.h` are left out: a changed byte there makes every player's PC
   recompile the lifted code, and the lifter writes most of their callers.
 
