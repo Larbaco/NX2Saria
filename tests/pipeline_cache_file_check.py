@@ -1,32 +1,15 @@
 # needs: clang
-import os
-import shutil
 import subprocess
 import sys
-from pathlib import Path
-import runtime_include
 
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
-
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
+from c_build import ROOT, build, environment
 
 
 def main():
     work = ROOT / 'build' / 'test' / 'pipeline_cache_file'
     work.mkdir(parents=True, exist_ok=True)
-    exe = work / ('pipeline_cache_file_check.exe' if os.name == 'nt' else 'pipeline_cache_file_check')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
-    subprocess.check_call([compiler(), '-O1', '-Wall', '-Werror', *runtime_include.flags(),
-                           str(ROOT / 'tests' / 'pipeline_cache_file_check.c'), '-o', str(exe)], env=env)
+    env = environment()
+    exe = build('pipeline_cache_file_check', '-O1', '-Wall', '-Werror')
     return subprocess.run([str(exe), str(work)], env=env, timeout=600).returncode
 
 

@@ -2,13 +2,11 @@ import contextlib
 import inspect
 import io
 import os
-import shutil
 import subprocess
 import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
+from c_build import ROOT, compiler, environment
+
 sys.path.insert(0, str(ROOT / 'tools'))
 import build_dlssg  # noqa: E402
 
@@ -20,14 +18,6 @@ SOURCE = '''__declspec(dllexport) int nx2sl_version(void) { return 3; }
 __declspec(dllexport) void nx2sl_reflex(int mode) { (void)mode; }
 int nx2sl_not_exported(void) { return 0; }
 '''
-
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
 
 
 def refused(fn, *args):
@@ -47,9 +37,7 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     (work / 'two.h').write_text(HEADER, encoding='utf-8')
     (work / 'two.c').write_text(SOURCE, encoding='utf-8')
-    env = dict(os.environ)
-    if MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    env = environment()
     dll = work / 'two.dll'
     subprocess.check_call([compiler(), '-shared', '-O1', str(work / 'two.c'), '-o', str(dll)], env=env)
     fails = 0

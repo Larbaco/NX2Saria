@@ -1,17 +1,10 @@
 # needs: linux, clang
-import os
 import re
-import shutil
 import subprocess
 import sys
-from pathlib import Path
+
+from c_build import ROOT, compiler
 import runtime_include
-
-ROOT = Path(__file__).resolve().parents[1]
-
-
-def compiler():
-    return os.environ.get('CC') or shutil.which('clang') or 'clang'
 
 
 def body(text, sig):

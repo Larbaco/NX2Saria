@@ -1,18 +1,15 @@
 # needs: clang
-import os
 import re
-import shutil
 import subprocess
 import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from c_build import ROOT, build, environment
+
 sys.path[:0] = [str(ROOT), str(ROOT / 'recomp')]
 from lifter import Lifter  # noqa: E402
 from patches import load  # noqa: E402
 import runtime_include
 
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 MAIN, PAGE = 0x7000000000, 0x4ea0000
 SITE, ORIGINAL, HOST = 0x774068, 0xf9400268, 0xef0
 
@@ -22,14 +19,6 @@ LAYOUT = '''// A stand-in for the generated layout.h (tests/wide_bars_check.py):
 extern uint64_t test_main_base;
 #define MOD_MAIN_BASE test_main_base
 '''
-
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or shutil.which('clang-20') or 'clang'
 
 
 def check_site():
@@ -71,13 +60,9 @@ def main():
     work = ROOT / 'build' / 'test' / 'wide_bars'
     work.mkdir(parents=True, exist_ok=True)
     (work / 'layout.h').write_text(LAYOUT)
-    exe = work / ('wide_bars_check.exe' if os.name == 'nt' else 'wide_bars_check')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
-    subprocess.check_call([compiler(), '-O1', '-Wall', '-Wno-unused-function', '-fno-strict-aliasing',
-                           '-I', str(work), *runtime_include.flags(),
-                           str(ROOT / 'tests' / 'wide_bars_check.c'), '-o', str(exe)], env=env)
+    env = environment()
+    exe = build('wide_bars_check', '-O1', '-Wall', '-Wno-unused-function', '-fno-strict-aliasing',
+                include=['-I', str(work), *runtime_include.flags()])
     subprocess.check_call([str(exe)], env=env)
     subprocess.check_call([str(exe), 'no-set'], env=env)
     return 0

@@ -7,7 +7,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from c_build import ROOT, compiler, environment, program
+
 sys.path.insert(0, str(ROOT))
 from launcher.platform import linux  # noqa: E402
 
@@ -23,7 +24,6 @@ header alone and checks it, and the launcher's, against made-up kernel versions 
 No game files. Usage: python tests/write_watch_check.py [--cc <clang>]
 """
 
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 
 CASES = [
     ('7.0.0-43-generic', 0, 'on'),
@@ -65,17 +65,14 @@ def main():
     ap = argparse.ArgumentParser(description=DESCRIPTION)
     ap.add_argument('--cc', help='the C compiler (default: MSYS2 UCRT64 clang on Windows, clang elsewhere)')
     args = ap.parse_args()
-    win = os.name == 'nt'
-    cc = args.cc or (str(MSYS_BIN / 'clang.exe') if win and MSYS_BIN.exists() else 'clang')
-    env = dict(os.environ)
-    if win and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    cc = args.cc or compiler()
+    env = environment()
     header = (ROOT / 'runtime' / 'platform' / 'write_watch_note.h').as_posix()
     fails = 0
     with tempfile.TemporaryDirectory(prefix='nx2saria-write-watch-') as tmp:
         c = Path(tmp) / 'check.c'
         c.write_text('#include <stdlib.h>\n' + HARNESS % header, encoding='utf-8')
-        exe = Path(tmp) / ('check.exe' if win else 'check')
+        exe = Path(tmp) / program('check')
         subprocess.check_call([cc, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', str(c), '-o', str(exe)], env=env)
         argv = [str(exe)]
         for release, err, _ in CASES:

@@ -1,10 +1,11 @@
 # needs: clang
 import argparse
-import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from c_build import ROOT, compiler, cut, environment, program
 
 DESCRIPTION = """The shake key swings the right stick by the game's updates, not by the clock (runtime/input/input.c shake_stick): builds
 shake_stick, cut from input.c by its text, with stand-ins for the clock and the present count
@@ -18,8 +19,6 @@ shake_stick, cut from input.c by its text, with stand-ins for the clock and the 
 No game files, no SDL. Usage: python tests/shake_key_check.py [--cc <clang>]
 """
 
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 
 HARNESS = r'''
 #include <stdint.h>
@@ -102,27 +101,18 @@ int main(void) {
 '''
 
 
-def cut(text, start, end_marker):
-    a = text.index(start)
-    b = text.index(end_marker, a)
-    return text[a:b]
-
-
 def main():
     ap = argparse.ArgumentParser(description=DESCRIPTION, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--cc', help='the C compiler (default: MSYS2 UCRT64 clang on Windows, clang elsewhere)')
     args = ap.parse_args()
-    win = os.name == 'nt'
-    cc = args.cc or (str(MSYS_BIN / 'clang.exe') if win and MSYS_BIN.exists() else 'clang')
-    env = dict(os.environ)
-    if win and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    cc = args.cc or compiler()
+    env = environment()
     src = (ROOT / 'runtime' / 'input' / 'input.c').read_text(encoding='utf-8')
     body = cut(src, '#define SHAKE_NS', '\nstatic int pad_physical(')
     with tempfile.TemporaryDirectory(prefix='nx2navi-shake-') as tmp:
         c = Path(tmp) / 'check.c'
         c.write_text(HARNESS % body, encoding='utf-8')
-        exe = Path(tmp) / ('check.exe' if win else 'check')
+        exe = Path(tmp) / program('check')
         subprocess.check_call([cc, '-O2', '-Wall', '-Wextra', '-Wno-unused-function', str(c), '-o', str(exe)], env=env)
         return subprocess.call([str(exe)])
 

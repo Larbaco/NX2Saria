@@ -2,16 +2,15 @@
 import argparse
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+from c_build import ROOT, compiler, environment, program
 import runtime_include
 
 DESCRIPTION = "Build and run tests/wide_hud_check.c: runtime/patches/wide_hud.c, the HUD's edge elements moved out to the sides of a picture"
 
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 ARCHIVE = 'UI/Layout2Archive/Common.Product.100.Nin_Ounce_NVN2.blarc.zs'
 DICTIONARIES = 'Pack/ZsDic.pack.zs'
 RESTBL = 'System/Resource/ResourceSizeTable.Product.111.Nin_Ounce_NVN2.rsizetable.zs'
@@ -22,14 +21,6 @@ PIECES = [{'src': [1880, 2010], 'at': [-320, -320], 'f': [0, 1]},
           {'src': [1880, 2010], 'at': [4980, 4980], 'f': [2, 3]},
           {'src': [4980, 8880], 'at': [4980, 8880], 'f': [3, 3]},
           {'src': [1880, 2010], 'at': [8880, 8880], 'f': [3, 4]}]
-
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
 
 
 def game_args(folder):
@@ -62,10 +53,8 @@ def main():
     args = ap.parse_args()
     work = ROOT / 'build' / 'test' / 'wide_hud'
     work.mkdir(parents=True, exist_ok=True)
-    exe = work / ('wide_hud_check.exe' if os.name == 'nt' else 'wide_hud_check')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    exe = work / program('wide_hud_check')
+    env = environment()
     sanitize = ['-fsanitize=undefined', '-fsanitize-trap=all', '-ftrivial-auto-var-init=pattern']
     if os.name != 'nt':
         sanitize.append('-fsanitize=address')

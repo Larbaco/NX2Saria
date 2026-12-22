@@ -1,28 +1,16 @@
 # needs: clang
-import os
-import shutil
 import subprocess
 import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from c_build import ROOT, build, environment, run
+
 sys.path[:0] = [str(ROOT), str(ROOT / 'recomp')]
 from lifter import Lifter  # noqa: E402
 from patches import load  # noqa: E402
 from tools.check_content import GENERATED_MARKER  # noqa: E402
-import runtime_include
 
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 MAIN = 0x7000000000
 SKIP_SITE, SPEED_SITE = 0x774b74, 0xafe1d8
-
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
 
 
 def site_words(table, site, original):
@@ -60,14 +48,10 @@ def main():
                      '#include "cpu.h"\n#include "simd.h"\n\n'
                      + lifted('site_skip', SKIP_SITE, skip, 9, True) + '\n'
                      + lifted('site_speed', SPEED_SITE, speed, 22, False))
-    exe = work / ('text_speed_check.exe' if os.name == 'nt' else 'text_speed_check')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
-    subprocess.check_call([compiler(), '-O1', '-Wall', '-Wno-unused-function', '-Wno-unused-variable',
-                           '-fno-strict-aliasing', *runtime_include.flags(),
-                           str(ROOT / 'tests' / 'text_speed_check.c'), str(sites), '-o', str(exe), '-lm'], env=env)
-    rc = subprocess.run([str(exe)], env=env).returncode
+    env = environment()
+    exe = build('text_speed_check', '-O1', '-Wall', '-Wno-unused-function', '-Wno-unused-variable',
+                '-fno-strict-aliasing', sources=[sites], libs=['-lm'])
+    rc = run(exe)
     return subprocess.run([str(exe), 'kept-off'], env=env).returncode or rc
 
 

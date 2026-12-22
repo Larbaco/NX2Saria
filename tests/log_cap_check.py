@@ -1,34 +1,11 @@
 # needs: clang
-import os
 import re
-import shutil
 import subprocess
 import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
+from c_build import ROOT, compiler, environment, function, program
+
 source = (ROOT / 'runtime' / 'main.c').read_text(encoding='utf-8')
-
-
-def compiler():
-    if len(sys.argv) > 1:
-        return sys.argv[1]
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
-
-
-def function(signature):
-    start = source.index(signature)
-    brace = source.index('{', start)
-    depth, end = 1, brace + 1
-    while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
-        end += 1
-    return source[start:end]
 
 
 HARNESS = r'''
@@ -169,19 +146,17 @@ def main():
     parts = [HARNESS]
     parts.append(re.search(r'static PlatMutex g_err_lock = PLAT_MUTEX_INIT;\n(.*?\n)\nvoid rt_log_ending', source, re.S)
                  .group(0).rsplit('\n', 1)[0])
-    parts.append(function('void rt_log_ending(void)'))
-    parts.append(function('static int err_lock_final(void)'))
-    parts.append(function('static void log_sink(const char *p, size_t n)'))
-    parts.append(function('void rt_log_sync(void)'))
+    parts.append(function(source, 'void rt_log_ending(void)'))
+    parts.append(function(source, 'static int err_lock_final(void)'))
+    parts.append(function(source, 'static void log_sink(const char *p, size_t n)'))
+    parts.append(function(source, 'void rt_log_sync(void)'))
     parts.append(MAIN)
     work = ROOT / 'build' / 'test' / 'log_cap'
     work.mkdir(parents=True, exist_ok=True)
     src = work / 'log_cap_check.c'
     src.write_text('\n'.join(parts), encoding='utf-8')
-    exe = work / ('log_cap_check.exe' if os.name == 'nt' else 'log_cap_check')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    exe = work / program('log_cap_check')
+    env = environment()
     subprocess.check_call([compiler(), '-O1', '-g', '-Wall', '-Wno-unused-function', str(src), '-o', str(exe)], env=env)
     bad = static_checks()
     for how in ('ending', 'fatal', 'capture', 'stuck'):

@@ -1,33 +1,11 @@
 import os
 import re
-import shutil
 import subprocess
 import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
+from c_build import ROOT, compiler, environment, function
+
 source = (ROOT / 'runtime' / 'hle' / 'fs_host.c').read_text(encoding='utf-8')
-
-
-def compiler():
-    if len(sys.argv) > 1:
-        return sys.argv[1]
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
-
-
-def function(signature):
-    start = source.index(signature)
-    brace = source.index('{', start)
-    depth, end = 1, brace + 1
-    while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
-        end += 1
-    return source[start:end]
 
 
 HARNESS = r'''
@@ -219,15 +197,13 @@ def main():
     for sig in ('static File *file_of(', 'static void file_closed(', 'static void file_clear(', 'static void file_release(',
                 'static int64_t host_read_at(', 'static uint32_t open_file(', 'static uint32_t read_file(',
                 'static void close_file('):
-        parts.append(function(sig))
+        parts.append(function(source, sig))
     parts.append(MAIN)
     work = ROOT / 'build' / 'test' / 'fs_file_use'
     work.mkdir(parents=True, exist_ok=True)
     (work / 'fs_file_use_check.c').write_text('\n'.join(parts), encoding='utf-8')
     exe = work / 'fs_file_use_check.exe'
-    env = dict(os.environ)
-    if MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    env = environment()
     subprocess.check_call([compiler(), '-O1', '-g', '-Wall', '-Wno-unused-function', str(work / 'fs_file_use_check.c'),
                            '-o', str(exe)], env=env)
     return subprocess.run([str(exe)], env=env, timeout=300).returncode

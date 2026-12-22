@@ -1,7 +1,6 @@
 # needs: clang
 import io
 import json
-import os
 import random
 import shutil
 import subprocess
@@ -10,19 +9,11 @@ import tempfile
 import zipfile
 import zlib
 from pathlib import Path
+
+from c_build import ROOT, compiler, environment, program
 import runtime_include
 
-ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
-
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
 
 
 class NoSeek(io.RawIOBase):
@@ -55,10 +46,8 @@ def main():
     work = ROOT / 'build' / 'test' / 'save_zip'
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
-    exe = work / ('save_zip_check.exe' if os.name == 'nt' else 'save_zip_check')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    exe = work / program('save_zip_check')
+    env = environment()
     subprocess.check_call([compiler(), '-O1', '-g', '-Wall', '-Wextra', '-Werror', *runtime_include.flags(),
                            str(ROOT / 'tests' / 'save_zip_check.c'), str(ROOT / 'runtime' / 'hle' / 'save_zip.c'), '-o',
                            str(exe)], env=env)

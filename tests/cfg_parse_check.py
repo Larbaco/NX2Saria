@@ -1,22 +1,9 @@
 # needs: clang
-import os
-import shutil
 import subprocess
 import sys
-from pathlib import Path
+
+from c_build import ROOT, compiler, environment, program
 import runtime_include
-
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
-
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
-
 
 CLEAN = '''[frame rate]
 pace_smooth = 1
@@ -79,10 +66,8 @@ def run(exe, env, case, text, work, extra_env=None):
 def main():
     work = ROOT / 'build' / 'test' / 'cfg_parse'
     work.mkdir(parents=True, exist_ok=True)
-    exe = work / ('cfg_parse_check.exe' if os.name == 'nt' else 'cfg_parse_check')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    exe = work / program('cfg_parse_check')
+    env = environment()
     rt = ROOT / 'runtime'
     subprocess.check_call([compiler(), '-std=gnu11', '-O1', '-g', '-Wall', '-Wno-unused-function', *runtime_include.flags(rt),
                            str(ROOT / 'tests' / 'cfg_parse_check.c'), str(rt / 'cfg' / 'cfg.c'), '-o', str(exe)], env=env)

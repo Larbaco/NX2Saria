@@ -1,27 +1,19 @@
 # needs: spirv-val
 import importlib.util
-import os
-import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
+from c_build import ROOT, tool
+
 DESCRIPTION = """The per-object motion fragment shader that tools/make_mvobj_fs.py assembles is valid SPIR-V.
 
 Runs the generator in memory (it writes nothing), puts input locations in the Location word as
 runtime/vk/vk_exec_draw.c mo_fs() does, and passes each module to spirv-val (Vulkan 1.1, as tools/build_shaders.py
 targets the runtime's shaders). The shader once selected a vec4 with a scalar condition, which SPIR-V before 1.4 does
 not allow (VUID-VkShaderModuleCreateInfo-pCode-08737 under the validation layer, at locations 13 and 15)."""
-
-
-def tool(name):
-    if os.name == 'nt' and (MSYS_BIN / (name + '.exe')).exists():
-        return str(MSYS_BIN / (name + '.exe'))
-    return shutil.which(name) or name
 
 
 def main():

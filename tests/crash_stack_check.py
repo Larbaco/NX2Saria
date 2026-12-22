@@ -1,26 +1,15 @@
 import os
-import shutil
 import subprocess
 import sys
-from pathlib import Path
-import runtime_include
 
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
+from c_build import PLATFORM_LIBS, ROOT, compiler, environment
+import runtime_include
 
 LAYOUT = '''// A stand-in for the generated layout.h (tests/crash_stack_check.py).
 #pragma once
 #define MOD_MAIN_BASE 0x7000000000ull
 #define MOD_MAIN_SIZE 0x4ea0000ull
 '''
-
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
 
 
 def main():
@@ -31,15 +20,12 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     (work / 'layout.h').write_text(LAYOUT)
     exe = work / 'crash_stack_check.exe'
-    env = dict(os.environ)
-    if MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    env = environment()
     rt = ROOT / 'runtime'
     plat = [rt / 'platform' / 'win32.c', rt / 'platform' / 'common.c']
-    libs = ['-lbcrypt', '-lws2_32', '-lpsapi', '-lwinmm', '-ldbghelp', '-lshell32', '-lole32', '-luser32', '-ladvapi32']
     subprocess.check_call([compiler(), '-O1', '-g', '-Wall', '-Wno-unused-function', '-fno-strict-aliasing',
                            '-march=x86-64-v3', *runtime_include.flags(rt), '-I', str(work), str(ROOT / 'tests' / 'crash_stack_check.c'),
-                           *map(str, plat), '-o', str(exe), '-lm', *libs], env=env)
+                           *map(str, plat), '-o', str(exe), '-lm', *PLATFORM_LIBS], env=env)
     bad = 0
     for mode in ('thread', 'fiber'):
         note = work / f'note_{mode}.txt'

@@ -1,10 +1,11 @@
 # needs: clang
 import argparse
-import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from c_build import ROOT, compiler, cut, environment, program
 
 DESCRIPTION = """Movie conversion keeps its deband planes per decoder and drops a frame it has no memory for
 (runtime/hle/ov_movie2.c planes_for, make_picture): builds the deband, the conversions, run_stripes, planes_for and
@@ -20,8 +21,6 @@ that fails on request, and checks that
 No game files, no dav1d. Usage: python tests/movie_planes_check.py [--cc <clang>]
 """
 
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 
 HARNESS = r'''
 #include <stddef.h>
@@ -182,27 +181,18 @@ int main(int argc, char **argv) {
 '''
 
 
-def cut(text, start, end_marker):
-    a = text.index(start)
-    b = text.index(end_marker, a)
-    return text[a:b]
-
-
 def main():
     ap = argparse.ArgumentParser(description=DESCRIPTION)
     ap.add_argument('--cc', help='the C compiler (default: MSYS2 UCRT64 clang on Windows, clang elsewhere)')
     args = ap.parse_args()
-    win = os.name == 'nt'
-    cc = args.cc or (str(MSYS_BIN / 'clang.exe') if win and MSYS_BIN.exists() else 'clang')
-    env = dict(os.environ)
-    if win and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    cc = args.cc or compiler()
+    env = environment()
     src = (ROOT / 'runtime' / 'hle' / 'ov_movie2.c').read_text(encoding='utf-8')
     body = cut(src, '#define DEBAND_THRESH', '\nstatic void deliver(')
     with tempfile.TemporaryDirectory(prefix='nx2navi-movie-planes-') as tmp:
         c = Path(tmp) / 'check.c'
         c.write_text(HARNESS % body, encoding='utf-8')
-        exe = Path(tmp) / ('check.exe' if win else 'check')
+        exe = Path(tmp) / program('check')
         subprocess.check_call([cc, '-O2', '-Wall', '-Wno-unused-function', str(c), '-o', str(exe), '-lm'], env=env)
         rc = 0
         for mode in ([], ['overlay']):

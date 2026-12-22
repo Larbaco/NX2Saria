@@ -537,8 +537,8 @@ Before a commit:
 - `python tests/runtime_dirs_check.py` after adding a folder, a source or a header to `runtime/`: the build scripts'
   lists of the runtime's folders agree with the tree, no two headers on the include path share a name
   ([architecture.md](architecture.md#runtime-folders)), and on Linux and on Windows both build scripts compile every
-  runtime source once (dlssg/ aside), each INSTALL_SIDE path among them. A test that compiles runtime sources passes
-  `runtime_include.flags()` (`tests/runtime_include.py`): runtime/ and each folder, as the build does.
+  runtime source once (dlssg/ aside), each INSTALL_SIDE path among them. A test that compiles C uses `check()` or
+  `build()` of `tests/c_build.py`, which pass runtime/ and each folder as the build does.
 - `docs/code/<area>.md` of each area you changed: its notes follow the code, by file and function, since the code has no
   comments ([docs/code/README.md](code/README.md)).
 - `python tests/source_comments_check.py`: fails on a comment or docstring left in the source, and prints the count

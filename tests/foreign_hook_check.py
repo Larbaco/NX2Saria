@@ -1,12 +1,9 @@
 # needs: clang
-import os
-import shutil
 import subprocess
 import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
+from c_build import ROOT, compiler, environment, function, program
+
 source = (ROOT / 'runtime' / 'main.c').read_text(encoding='utf-8')
 
 FOREIGN = ['RTSSHooks64.dll', 'graphics-hook64.dll', 'GameOverlayRenderer64.dll', 'ReShade64.dll',
@@ -16,32 +13,12 @@ OWN = ['VkLayer_khronos_validation.dll', 'amdvlk64.dll', 'nvoglv64.dll', 'nvngx_
        'amd_fidelityfx_vk.dll', 'ntdll.dll', 'nx2navi_dlssg.dll', '']
 
 
-def compiler():
-    if len(sys.argv) > 1:
-        return sys.argv[1]
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
-
-
-def function(signature):
-    start = source.index(signature)
-    brace = source.index('{', start)
-    depth, end = 1, brace + 1
-    while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
-        end += 1
-    return source[start:end]
-
-
 def main():
     names = FOREIGN + OWN
     enum = source[source.index('enum { CRASH_NOTE_NONE'):]
     enum = enum[:enum.index('\n') + 1]
-    src = ('#include <ctype.h>\n#include <stdio.h>\n#include <string.h>\n#include "vk_layers.h"\n' + function('static int foreign_hook(') + '\n'
-           + enum + function('static int crash_module_note(')
+    src = ('#include <ctype.h>\n#include <stdio.h>\n#include <string.h>\n#include "vk_layers.h"\n' + function(source, 'static int foreign_hook(') + '\n'
+           + enum + function(source, 'static int crash_module_note(')
            + '\nint main(int argc, char **argv) {\n    for (int i = 1; i < argc; i++) printf("%d\\n", foreign_hook(argv[i]));\n'
            '    printf("%d %d %d %d\\n", crash_module_note("RTSSHooks64.dll", 1), crash_module_note("ntdll.dll", 1),\n'
            '           crash_module_note("RTSSHooks64.dll", 0), crash_module_note("amdvlk64.dll", 0));\n'
@@ -49,10 +26,8 @@ def main():
     work = ROOT / 'build' / 'test' / 'foreign_hook'
     work.mkdir(parents=True, exist_ok=True)
     (work / 'foreign_hook_check.c').write_text(src, encoding='utf-8')
-    exe = work / ('foreign_hook_check.exe' if os.name == 'nt' else 'foreign_hook_check')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    exe = work / program('foreign_hook_check')
+    env = environment()
     subprocess.check_call([compiler(), '-O1', '-Wall', '-I', str(ROOT / 'runtime' / 'vk'), str(work / 'foreign_hook_check.c'), '-o', str(exe)], env=env)
     got = subprocess.run([str(exe), *names], env=env, capture_output=True, text=True, timeout=60).stdout.split()
     bad = 0

@@ -5,9 +5,10 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+from c_build import ROOT, environment
 import runtime_include
 
-ROOT = Path(__file__).resolve().parents[1]
 MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 
 
@@ -56,9 +57,7 @@ def cpu_flags():
 def main():
     work = ROOT / 'build' / 'test' / 'sha256_paths'
     work.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    env = environment()
     ccs = compilers(env)
     if not ccs:
         print('FAIL: no clang found')

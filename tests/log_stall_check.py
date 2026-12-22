@@ -1,23 +1,10 @@
 # needs: clang
-import os
 import re
-import shutil
 import subprocess
 import sys
-from pathlib import Path
+
+from c_build import ROOT, RT, compiler, environment, program
 import runtime_include
-
-ROOT = Path(__file__).resolve().parents[1]
-RT = ROOT / 'runtime'
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
-
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
 
 
 def source(name):
@@ -119,10 +106,8 @@ def main():
     bad = static_checks()
     work = ROOT / 'build' / 'test' / 'log_stall'
     work.mkdir(parents=True, exist_ok=True)
-    exe = work / ('log_stall_check.exe' if os.name == 'nt' else 'log_stall_check')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    exe = work / program('log_stall_check')
+    env = environment()
     subprocess.check_call([compiler(), '-std=gnu11', '-O1', '-g', '-Wall', '-Wextra', '-Werror', '-pthread', *runtime_include.flags(RT),
                            str(ROOT / 'tests' / 'log_stall_check.c'), '-o', str(exe)], env=env)
     return subprocess.run([str(exe)], env=env).returncode or (1 if bad else 0)

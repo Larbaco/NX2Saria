@@ -6,8 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-RT = ROOT / 'runtime'
+from c_build import ROOT, RT, build, environment, function
+
 MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 
 
@@ -150,16 +150,6 @@ def expect(name, s):
     return bad
 
 
-def function(source, signature):
-    start = source.index(signature)
-    brace = source.index('{', start)
-    depth, end = 1, brace + 1
-    while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
-        end += 1
-    return re.sub(r'//[^\n]*', '', source[start:end])
-
-
 def static_checks():
     bad = 0
     gp = function((RT / 'gfx' / 'gfx_present.c').read_text(encoding='utf-8'), 'void rt_exit_steps(unsigned what)')
@@ -247,13 +237,9 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     for f in work.glob('*.json'):
         f.unlink()
-    exe = work / ('session_summary_check.exe' if os.name == 'nt' else 'session_summary_check')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
-    subprocess.check_call([compiler(), '-O1', '-Wall', '-Wextra', '-Werror', '-I', str(RT),
-                           str(ROOT / 'tests' / 'session_summary_check.c'), str(RT / 'session_summary_fmt.c'),
-                           '-o', str(exe), '-lm'], env=env)
+    env = environment()
+    exe = build('session_summary_check', '-O1', '-Wall', '-Wextra', '-Werror', sources=[RT / 'session_summary_fmt.c'],
+                include=['-I', str(RT)], libs=['-lm'])
     bad += subprocess.run([str(exe), str(work)], env=env).returncode != 0
     for name in ('full', 'all_null', 'hostile', 'device_lost'):
         raw = (work / f'{name}.json').read_text(encoding='utf-8')

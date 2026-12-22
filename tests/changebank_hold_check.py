@@ -1,13 +1,11 @@
 # needs: clang, py:numpy, py:lz4
-import os
 import re
-import subprocess
 import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from c_build import ROOT, build, run
+
 sys.path[:0] = [str(ROOT / 'tests'), str(ROOT), str(ROOT / 'recomp')]
-from heap_retry_check import LAYOUT, MAIN, MSYS_BIN, PAGE, PATCHES, compiler  # noqa: E402
+from heap_retry_check import LAYOUT, MAIN, PAGE, PATCHES  # noqa: E402
 import regs  # noqa: E402
 from gen import Emitter  # noqa: E402
 from lifter import Lifter  # noqa: E402
@@ -68,14 +66,9 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     (work / 'layout.h').write_text(LAYOUT)
     (work / 'patches.h').write_text(PATCHES)
-    exe = work / ('changebank_hold_check.exe' if os.name == 'nt' else 'changebank_hold_check')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
-    subprocess.check_call([compiler(), '-O1', '-Wall', '-Wno-unused-function', '-Wno-bitwise-instead-of-logical', '-fno-strict-aliasing',
-                           '-I', str(work), *runtime_include.flags(),
-                           str(ROOT / 'tests' / 'changebank_hold_check.c'), '-o', str(exe)], env=env)
-    return subprocess.run([str(exe)], env=env).returncode
+    exe = build('changebank_hold_check', '-O1', '-Wall', '-Wno-unused-function', '-Wno-bitwise-instead-of-logical',
+                '-fno-strict-aliasing', include=['-I', str(work), *runtime_include.flags()])
+    return run(exe)
 
 
 if __name__ == '__main__':

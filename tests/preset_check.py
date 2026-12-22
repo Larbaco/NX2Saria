@@ -5,10 +5,9 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-import runtime_include
 
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
+from c_build import ROOT, compiler, environment, program
+import runtime_include
 
 RX6700 = ('name=AMD Radeon RX 6700 (RADV NAVI22),vendor=0x1002,device=0x73df,driver=0x1,type=discrete,vram=10224,'
           'mesh=1,cores=8,threads=16,ram=31900')
@@ -36,14 +35,6 @@ HARDWARE_LINE = re.compile(
     r'CPU \d+ cores / \d+ threads; RAM \d+\.\d GiB; handheld [^;]+; (probe \d+\.\d ms|probe skipped: .+)$', re.M)
 
 
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
-
-
 def build_draft(work, env, deck_row):
     cc = compiler()
     cxx = os.environ.get('CXX') or (str(Path(cc).with_name(Path(cc).name.replace('clang', 'clang++')))
@@ -65,7 +56,7 @@ def build_draft(work, env, deck_row):
         subprocess.check_call([cxx if lang == 'c++' else cc, '-x', lang, *std, '-c', '-O1', '-g', '-Wall',
                                '-Wno-unused-function', deck_row, *inc, str(src), '-o', str(obj)], env=env)
         objs.append(str(obj))
-    exe = work / ('preset_draft_check.exe' if os.name == 'nt' else 'preset_draft_check')
+    exe = work / program('preset_draft_check')
     subprocess.check_call([cxx, *objs, '-o', str(exe), '-lm'], env=env)
     return exe
 
@@ -75,10 +66,8 @@ def main():
     if work.exists():
         shutil.rmtree(work)
     work.mkdir(parents=True)
-    exe = work / ('preset_check.exe' if os.name == 'nt' else 'preset_check')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    exe = work / program('preset_check')
+    env = environment()
     for k in list(env):
         if k.upper().startswith(('NX2NAVI_', 'NX2SARIA_')) or k == 'SteamDeck':
             del env[k]

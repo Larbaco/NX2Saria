@@ -5,18 +5,17 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+from c_build import ROOT, compiler, environment, program
 import runtime_include
 
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 UI = ROOT / 'runtime' / 'ui'
 
 BYPASSES = ('cheats_set', 'cfg_set', 'cfg_set_test', 'cfg_reset', 'cfg_save', 'opt_save_now', 'rt_patch_switch')
 
 
 def compilers():
-    cc = os.environ.get('CC') or (str(MSYS_BIN / 'clang.exe') if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists()
-                                  else shutil.which('clang') or 'clang')
+    cc = compiler()
     cxx = os.environ.get('CXX') or (str(Path(cc).with_name(Path(cc).name.replace('clang', 'clang++')))
                                     if 'clang' in Path(cc).name else shutil.which('clang++') or 'clang++')
     return cc, cxx
@@ -133,9 +132,7 @@ def main():
         shutil.rmtree(work)
     work.mkdir(parents=True)
     (work / 'menu_tabs_cut.h').write_text(cut, encoding='utf-8')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    env = environment()
     for k in list(env):
         if k.upper().startswith(('NX2NAVI_', 'NX2SARIA_')) or k == 'SteamDeck':
             del env[k]
@@ -158,7 +155,7 @@ def main():
         subprocess.check_call([cxx if lang == 'c++' else cc, '-x', lang, *std, '-c', '-O1', '-g', '-Wall',
                                '-Wno-unused-function', *inc, str(src), '-o', str(obj)], env=env)
         objs.append(str(obj))
-    exe = work / ('cheats_tab_check.exe' if os.name == 'nt' else 'cheats_tab_check')
+    exe = work / program('cheats_tab_check')
     subprocess.check_call([cxx, *objs, '-o', str(exe), '-lm'], env=env)
     game = work / 'game'
     game.mkdir()

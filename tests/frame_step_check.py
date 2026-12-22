@@ -5,7 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from c_build import ROOT, build, environment, run
+
 MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 sys.path[:0] = [str(ROOT), str(ROOT / 'recomp')]
 from lifter import Lifter  # noqa: E402
@@ -178,17 +179,13 @@ def main():
     work = ROOT / 'build' / 'test' / 'frame_step'
     work.mkdir(parents=True, exist_ok=True)
     (work / 'layout.h').write_text(LAYOUT)
-    exe = work / ('frame_step_check.exe' if os.name == 'nt' else 'frame_step_check')
     solver = work / 'solver_sites.c'
     solver.write_text(solver_functions() + '\n' + follow_functions() + '\n' + staff_functions() +
                       '\n' + horse_function() + '\n' + gohma_function())
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
-    subprocess.check_call([compiler(), '-O1', '-Wall', '-Wno-unused-function', '-fno-strict-aliasing',
-                           *runtime_include.flags(), '-I', str(work),
-                           str(ROOT / 'tests' / 'frame_step_check.c'), str(solver), '-o', str(exe), '-lm'], env=env)
-    rc = subprocess.run([str(exe)], env=env).returncode
+    env = environment()
+    exe = build('frame_step_check', '-O1', '-Wall', '-Wno-unused-function', '-fno-strict-aliasing', sources=[solver],
+                include=[*runtime_include.flags(), '-I', str(work)], libs=['-lm'])
+    rc = run(exe)
     return subprocess.run([str(exe), 'mean'], env=env).returncode or rc or check_sites() + check_follow() + check_staff()
 
 

@@ -1,16 +1,14 @@
 # needs: clang
 import json
 import os
-import shutil
 import socket
 import subprocess
 import sys
 import time
-from pathlib import Path
+
+from c_build import PLATFORM_SOURCES, ROOT, compiler, environment, program
 import runtime_include
 
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 LAYOUT = '''// A stand-in for the generated layout.h (tests/tracker_api_check.py).
 #pragma once
 #define MOD_MAIN_BASE 0x7000000000ull
@@ -31,14 +29,6 @@ def check(cond, what):
     if not cond:
         fails += 1
         print('FAIL:', what)
-
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
 
 
 class Client:
@@ -439,12 +429,9 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     (work / 'layout.h').write_text(LAYOUT)
     win = os.name == 'nt'
-    exe = work / ('tracker_api_check.exe' if win else 'tracker_api_check')
-    env = dict(os.environ)
-    if win and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    exe = work / program('tracker_api_check')
+    env = environment()
     rt = ROOT / 'runtime'
-    plat = [rt / 'platform' / ('win32.c' if win else 'linux.c'), rt / 'platform' / 'common.c']
     libs = ['-lbcrypt', '-lws2_32', '-lpsapi', '-lwinmm', '-ldbghelp', '-lshell32', '-lole32', '-luser32', '-ladvapi32',
             '-lpdh', '-lrstrtmgr', '-ldwmapi'] if win else ['-lpthread', '-ldl']
     subprocess.check_call([compiler(), '-O1', '-g', '-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-unused-function',
@@ -452,7 +439,7 @@ def main():
                            '-fno-strict-aliasing',
                            '-march=x86-64-v3', f'-DSEARCH_BYTES_PER_MIN=({SEARCH_MIB_PER_MIN}ull<<20)', '-DCLIENT_LOGS=100',
                            *runtime_include.flags(rt), '-I', str(work), str(ROOT / 'tests' / 'tracker_api_check.c'),
-                           *map(str, plat), '-o', str(exe), '-lm', *libs], env=env)
+                           *map(str, PLATFORM_SOURCES), '-o', str(exe), '-lm', *libs], env=env)
     env['NX2SARIA_TRACKER_API'] = '1'
     env['NX2SARIA_TRACKER_API_PORT'] = str(40000 + os.getpid() % 20000)
     srv = subprocess.Popen([str(exe)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)

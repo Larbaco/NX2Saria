@@ -6,7 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from c_build import ROOT, compiler, environment
+
 sys.path[:0] = [str(ROOT / 'tests'), str(ROOT / 'tools'), str(ROOT / 'recomp')]
 import runtime_include  # noqa: E402
 
@@ -20,8 +21,6 @@ main+0x3eefd38.
 Usage: python tests/foliage_distance_check.py [--cc <clang>] [--exefs <folder with main>]
 """
 
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
-
 
 def main():
     ap = argparse.ArgumentParser(description=DESCRIPTION)
@@ -29,10 +28,8 @@ def main():
     ap.add_argument('--exefs', help="a folder with the game's main (1.1.1): check the values at main+0x3eefd38")
     args = ap.parse_args()
     win = os.name == 'nt'
-    cc = args.cc or (str(MSYS_BIN / 'clang.exe') if win and MSYS_BIN.exists() else 'clang')
-    env = dict(os.environ)
-    if win and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    cc = args.cc or compiler()
+    env = environment()
     work = ROOT / 'build' / 'test' / 'foliage_distance'
     work.mkdir(parents=True, exist_ok=True)
     for version in (111, 110):

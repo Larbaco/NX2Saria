@@ -1,22 +1,12 @@
 # needs: clang
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from c_build import ROOT, compiler
 import runtime_include
-
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
-
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
 
 
 def build(out, *sources):

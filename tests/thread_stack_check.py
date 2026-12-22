@@ -1,16 +1,11 @@
 # needs: clang
 import os
-import shutil
 import subprocess
 import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from c_build import ROOT, compiler
+
 PRELOAD = '__attribute__((tls_model("initial-exec"))) __thread char preload_tls[16384];\nchar *preload_touch(void) { return preload_tls; }\n'
-
-
-def compiler():
-    return os.environ.get('CC') or shutil.which('clang') or 'clang'
 
 
 def main():

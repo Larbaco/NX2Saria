@@ -1,10 +1,11 @@
 # needs: clang
 import argparse
-import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from c_build import ROOT, compiler, cut, environment, program
 
 DESCRIPTION = """A gamepad axis counts only once it has been seen at rest (runtime/input/input.c pad_axis): builds pad_axis, cut from
 input.c by its text, with stand-ins for the SDL calls, the clock and the log it uses, and checks that
@@ -21,8 +22,6 @@ input.c by its text, with stand-ins for the SDL calls, the clock and the log it 
 No game files, no SDL. Usage: python tests/pad_rest_check.py [--cc <clang>]
 """
 
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 
 HARNESS = r'''
 #include <stdarg.h>
@@ -149,27 +148,18 @@ int main(void) {
 '''
 
 
-def cut(text, start, end_marker):
-    a = text.index(start)
-    b = text.index(end_marker, a)
-    return text[a:b]
-
-
 def main():
     ap = argparse.ArgumentParser(description=DESCRIPTION)
     ap.add_argument('--cc', help='the C compiler (default: MSYS2 UCRT64 clang on Windows, clang elsewhere)')
     args = ap.parse_args()
-    win = os.name == 'nt'
-    cc = args.cc or (str(MSYS_BIN / 'clang.exe') if win and MSYS_BIN.exists() else 'clang')
-    env = dict(os.environ)
-    if win and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    cc = args.cc or compiler()
+    env = environment()
     src = (ROOT / 'runtime' / 'input' / 'input.c').read_text(encoding='utf-8')
     body = cut(src, 'enum { AXIS_REST', '\nstatic int pad_pressed_logged;')
     with tempfile.TemporaryDirectory(prefix='nx2saria-pad-rest-') as tmp:
         c = Path(tmp) / 'check.c'
         c.write_text(HARNESS % body, encoding='utf-8')
-        exe = Path(tmp) / ('check.exe' if win else 'check')
+        exe = Path(tmp) / program('check')
         subprocess.check_call([cc, '-O2', '-Wall', '-Wno-unused-function', str(c), '-o', str(exe)], env=env)
         return subprocess.call([str(exe)])
 

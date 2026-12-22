@@ -4,7 +4,8 @@ import math
 import os
 import subprocess
 import sys
-from pathlib import Path
+
+from c_build import ROOT, compiler, environment, program
 import runtime_include
 
 DESCRIPTION = """HD rumble for controllers with linear actuators (runtime/input/rumble_hd.c): builds it with tests/rumble_hd_check.c and
@@ -24,8 +25,6 @@ above 100.
 No game files, no SDL, no controller. Usage: python tests/rumble_hd_check.py [--cc <clang>]
 """
 
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 
 LOW = (40.875885, 626.286133)
 HIGH = (81.75177, 1252.572266)
@@ -96,13 +95,11 @@ def main():
     ap.add_argument('--cc', help='the C compiler (default: MSYS2 UCRT64 clang on Windows, clang elsewhere)')
     args = ap.parse_args()
     win = os.name == 'nt'
-    cc = args.cc or os.environ.get('CC') or (str(MSYS_BIN / 'clang.exe') if win and MSYS_BIN.exists() else 'clang')
-    env = dict(os.environ)
-    if win and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    cc = args.cc or compiler()
+    env = environment()
     work = ROOT / 'build' / 'test' / 'rumble_hd'
     work.mkdir(parents=True, exist_ok=True)
-    exe = work / ('rumble_hd_check.exe' if win else 'rumble_hd_check')
+    exe = work / program('rumble_hd_check')
     subprocess.check_call([cc, '-O1', '-Wall', '-Wextra', '-fno-strict-aliasing', *runtime_include.flags(),
                            str(ROOT / 'tests' / 'rumble_hd_check.c'), str(ROOT / 'runtime' / 'input' / 'rumble_hd.c'),
                            '-o', str(exe)] + ([] if win else ['-lm']), env=env)

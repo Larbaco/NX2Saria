@@ -1,31 +1,10 @@
 # needs: clang
-import os
 import re
-import shutil
 import subprocess
 import sys
-from pathlib import Path
+
+from c_build import PLATFORM_LIBS, PLATFORM_SOURCES, ROOT, compiler, environment, function, program
 import runtime_include
-
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
-
-
-def function(source, signature):
-    start = source.index(signature)
-    brace = source.index('{', start)
-    depth, end = 1, brace + 1
-    while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
-        end += 1
-    return source[start:end]
 
 
 def static_checks():
@@ -44,24 +23,18 @@ def main():
     bad = static_checks()
     work = ROOT / 'build' / 'test' / 'motion_fusion'
     work.mkdir(parents=True, exist_ok=True)
-    win = os.name == 'nt'
-    exe = work / ('motion_fusion_check.exe' if win else 'motion_fusion_check')
-    env = dict(os.environ)
-    if win and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    exe = work / program('motion_fusion_check')
+    env = environment()
     rt = ROOT / 'runtime'
-    plat = [rt / 'platform' / ('win32.c' if win else 'linux.c'), rt / 'platform' / 'common.c']
-    libs = ['-lbcrypt', '-lws2_32', '-lpsapi', '-lwinmm', '-ldbghelp', '-lshell32', '-lole32', '-luser32', '-ladvapi32'] if win \
-        else ['-lpthread']
     common = [compiler(), '-O1', '-g', '-fno-strict-aliasing', *runtime_include.flags(rt), '-I', str(work)]
     objs = []
-    for src in plat:
+    for src in PLATFORM_SOURCES:
         obj = work / (src.stem + '.o')
         subprocess.check_call([*common, '-w', '-c', str(src), '-o', str(obj)], env=env)
         objs.append(obj)
     subprocess.check_call([*common, '-Wall', '-Wextra', '-Werror',
                            '-Wno-bitwise-instead-of-logical', '-Wno-unused-function',
-                           str(ROOT / 'tests' / 'motion_fusion_check.c'), *map(str, objs), '-o', str(exe), '-lm', *libs],
+                           str(ROOT / 'tests' / 'motion_fusion_check.c'), *map(str, objs), '-o', str(exe), '-lm', *PLATFORM_LIBS],
                           env=env)
     rc = subprocess.run([str(exe)], env=env, timeout=120).returncode
     if bad:

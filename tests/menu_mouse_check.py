@@ -5,6 +5,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from c_build import ROOT, compiler, environment, program
 import runtime_include
 
 DESCRIPTION = """Build and run tests/menu_mouse_check.c: the arithmetic of the mouse in Ocarina of Time 1.1.1's menus
@@ -15,21 +17,16 @@ files.
 Usage: python tests/menu_mouse_check.py [--cc <clang>]
 """
 
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
-
 
 def main():
     ap = argparse.ArgumentParser(description=DESCRIPTION)
     ap.add_argument('--cc', help='the C compiler (default: MSYS2 UCRT64 clang on Windows, clang elsewhere)')
     args = ap.parse_args()
     win = os.name == 'nt'
-    cc = args.cc or (str(MSYS_BIN / 'clang.exe') if win and MSYS_BIN.exists() else 'clang')
-    env = dict(os.environ)
-    if win and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    cc = args.cc or compiler()
+    env = environment()
     with tempfile.TemporaryDirectory(prefix='nx2saria-menu-mouse-') as tmp:
-        exe = Path(tmp) / ('check.exe' if win else 'check')
+        exe = Path(tmp) / program('check')
         subprocess.check_call([cc, '-O2', '-Wall', '-fno-strict-aliasing', *runtime_include.flags(),
                                str(ROOT / 'tests' / 'menu_mouse_check.c'),
                                *([] if win else ['-lm']), '-o', str(exe)], env=env)

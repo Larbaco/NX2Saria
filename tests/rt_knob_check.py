@@ -1,13 +1,9 @@
 # needs: clang
-import os
 import re
-import shutil
 import subprocess
 import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
+from c_build import ROOT, compiler, environment, program
 
 HARNESS = r'''
 #include <stdarg.h>
@@ -78,14 +74,6 @@ int main(void) {
 '''
 
 
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
-
-
 def cut():
     src = (ROOT / 'runtime' / 'diag' / 'perf.c').read_text(encoding='utf-8')
     m = re.search(r'#define KNOB_WARNED .*?\nint rt_knob\(const char \*name, const char \*def\) \{\n.*?\n\}\n', src, re.S)
@@ -98,10 +86,8 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     c = work / 'rt_knob_check.c'
     c.write_text('// Made by tests/rt_knob_check.py from runtime/diag/perf.c.\n' + HARNESS % cut(), encoding='utf-8')
-    exe = work / ('rt_knob_check.exe' if os.name == 'nt' else 'rt_knob_check')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    exe = work / program('rt_knob_check')
+    env = environment()
     subprocess.check_call([compiler(), '-std=gnu11', '-O1', '-Wall', '-Werror', str(c), '-o', str(exe)], env=env)
     return subprocess.run([str(exe)], env=env).returncode
 

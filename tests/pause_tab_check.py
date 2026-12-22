@@ -1,26 +1,14 @@
 # needs: clang
 import argparse
 import os
-import shutil
-import subprocess
 import sys
 from pathlib import Path
 
-import runtime_include
+from c_build import ROOT, build, run
 
 DESCRIPTION = ("Build and run tests/pause_tab_check.c: the settings tab in the game's pause menu "
                '(runtime/ui/pause_tab_core.h). With --romfs, also check the panes it reads against the game\'s '
                'PaSystemMenu_00 and PaMenuCategory_00.')
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
-
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
 
 
 def tree_of(header, name):
@@ -88,19 +76,11 @@ def main():
     ap = argparse.ArgumentParser(description=DESCRIPTION)
     ap.add_argument('--romfs', type=Path, help='a folder with romfs.bin and index.json')
     args = ap.parse_args()
-    work = ROOT / 'build' / 'test' / 'pause_tab'
-    work.mkdir(parents=True, exist_ok=True)
-    exe = work / ('pause_tab_check.exe' if os.name == 'nt' else 'pause_tab_check')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
     sanitize = ['-fsanitize=undefined', '-fsanitize-trap=all']
     if os.name != 'nt':
         sanitize.append('-fsanitize=address')
-    rt = ROOT / 'runtime'
-    subprocess.check_call([compiler(), '-O1', '-g', '-Wall', '-Wextra', '-Werror', *sanitize, *runtime_include.flags(rt),
-                           str(ROOT / 'tests' / 'pause_tab_check.c'), '-o', str(exe), '-lm'], env=env)
-    rc = subprocess.run([str(exe)], env=env, timeout=120).returncode
+    exe = build('pause_tab_check', '-O1', '-g', '-Wall', '-Wextra', '-Werror', *sanitize, libs=['-lm'])
+    rc = run(exe, timeout=120)
     if args.romfs:
         rc |= check_romfs(args.romfs) != 0
     return rc

@@ -1,12 +1,9 @@
 # needs: clang, glslc, spirv-val
-import os
-import shutil
 import subprocess
 import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
+from c_build import ROOT, compiler, program, tool
+
 DESCRIPTION = """The compute modules the mesh fallback makes from a mesh or task program declare Shader.
 
 A mesh or task shader that declares only MeshShadingEXT (glslc's, as the probe's own runtime/shaders/meshfb_probe_m.mesh
@@ -15,12 +12,6 @@ its place. Builds the two programs with glslc as tools/build_shaders.py does, ru
 them, and checks the capability and that spirv-val (Vulkan 1.2) no longer finds the memory model without it. glslc's
 modules also name the old entry function and its locals, and the converter keeps the names of what it does not remove
 (so the translator's modules stay as they were): spirv-val reports those names, which this check prints and allows."""
-
-
-def tool(name):
-    if os.name == 'nt' and (MSYS_BIN / (name + '.exe')).exists():
-        return str(MSYS_BIN / (name + '.exe'))
-    return shutil.which(name) or name
 
 
 def main():
@@ -37,8 +28,8 @@ def main():
         subprocess.check_call([tool('glslc'), *opt, '--target-env=vulkan1.2', '-fshader-stage=' + stage,
                                str(src), '-o', str(out)])
         spv[stage] = out
-    exe = work / ('mesh_cs_shader_check.exe' if os.name == 'nt' else 'mesh_cs_shader_check')
-    cc = os.environ.get('CC') or tool('clang')
+    exe = work / program('mesh_cs_shader_check')
+    cc = compiler()
     subprocess.check_call([cc, '-std=gnu11', '-O1', '-Wall', '-Werror', '-I', str(ROOT / 'runtime' / 'gfx'),
                            str(ROOT / 'tests' / 'mesh_cs_shader_check.c'), str(ROOT / 'runtime' / 'gfx' / 'mesh_fb.c'),
                            '-o', str(exe)])

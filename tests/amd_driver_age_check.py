@@ -1,14 +1,9 @@
 # needs: clang
-import os
 import re
-import shutil
-import subprocess
 import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-RT = ROOT / 'runtime'
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
+from c_build import ROOT, RT, build, run
+
 DESCRIPTION = """Check the warning for AMD's Vulkan driver older than 2.0.262 on Windows.
 
 Builds tests/amd_driver_age_check.c on runtime/vk/amd_driver_age.h alone: which driver versions count as old (2.0.233
@@ -18,14 +13,6 @@ chosen (runtime/vk/vk_device.c), that the notice is shown only from the game's o
 vk_sync_start(), not from the probes that call vk_init()), and that every language has the notice's four texts."""
 IDS = ('UI_OLD_AMD_DRIVER_TITLE', 'UI_OLD_AMD_DRIVER_TEXT', 'UI_OLD_AMD_DRIVER_OPEN', 'UI_OLD_AMD_DRIVER_CONTINUE')
 LANGS = ('text_en', 'text_ru', 'text_pt_br', 'text_zh_hans')
-
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
 
 
 def body(src, head):
@@ -80,15 +67,8 @@ def main():
     if '--help' in sys.argv:
         print(DESCRIPTION)
         return 0
-    work = ROOT / 'build' / 'test' / 'amd_driver_age'
-    work.mkdir(parents=True, exist_ok=True)
-    exe = work / ('amd_driver_age_check.exe' if os.name == 'nt' else 'amd_driver_age_check')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
-    subprocess.check_call([compiler(), '-O1', '-Wall', '-Wextra', '-Werror', '-I', str(RT / 'vk'),
-                           str(ROOT / 'tests' / 'amd_driver_age_check.c'), '-o', str(exe)], env=env)
-    bad = subprocess.run([str(exe)], env=env).returncode != 0
+    exe = build('amd_driver_age_check', '-O1', '-Wall', '-Wextra', '-Werror', include=['-I', str(RT / 'vk')])
+    bad = run(exe) != 0
     fails = static_checks()
     for f in fails:
         print('FAIL', f)

@@ -2,25 +2,16 @@
 import argparse
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+from c_build import ROOT, compiler, environment, program
 import runtime_include
 
 DESCRIPTION = ("Build and run tests/quit_menu_check.c: Quit Game in the game's own menus (runtime/ui/quit_menu_core.h, "
                'runtime/ui/quit_menu_text.c).')
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 DICTIONARIES = 'Pack/ZsDic.pack.zs'
-
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
 
 
 def game_args(folder):
@@ -43,10 +34,8 @@ def main():
     args = ap.parse_args()
     work = ROOT / 'build' / 'test' / 'quit_menu'
     work.mkdir(parents=True, exist_ok=True)
-    exe = work / ('quit_menu_check.exe' if os.name == 'nt' else 'quit_menu_check')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    exe = work / program('quit_menu_check')
+    env = environment()
     sanitize = ['-fsanitize=undefined', '-fsanitize-trap=all', '-ftrivial-auto-var-init=pattern']
     if os.name != 'nt':
         sanitize.append('-fsanitize=address')

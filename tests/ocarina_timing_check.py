@@ -9,11 +9,11 @@ import struct
 import subprocess
 import sys
 
+from c_build import ROOT, environment
 import numpy as np
 import unicorn as uc
 from unicorn import arm64_const as arm
 
-ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'recomp')]
 from lifter import Lifter  # noqa: E402
 from patches import load  # noqa: E402
@@ -142,9 +142,7 @@ def build(cc, work):
     source = work / 'orecord.c'
     library = work / ('orecord.dll' if os.name == 'nt' else 'orecord.so')
     source.write_text('\n'.join(out))
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    env = environment()
     subprocess.run([cc, '-shared', '-O2', '-fno-strict-aliasing', *runtime_include.flags(),
                     *([] if os.name == 'nt' else ['-fPIC']), str(source), '-o', str(library)], check=True, env=env)
     if os.name == 'nt' and MSYS_BIN.exists() and hasattr(os, 'add_dll_directory'):

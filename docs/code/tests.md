@@ -3,12 +3,9 @@
 One section per test, for what [building.md](../building.md#checks) does not already say: `tests/run.py` first, then
 the tests in the order of their file names.
 
-A check that is a Python file and a
-C file of the same name has one section, under the Python file: the Python file builds the C file with the header or
-source it names and runs it; the C program prints each failed check with its line and exits 1 on any. Where such a
-check has a `compiler()`, it takes `$CC`, else MSYS2 UCRT64's clang, else the clang on `PATH`, as
-`tests/diff/common.py` picks it but without needing Unicorn. "No GPU, no game files" is said once per section where it
-holds.
+A check that is a Python file and a C file of the same name has one section, under the Python file: the Python file
+builds the C file with the header or source it names and runs it (`tests/c_build.py` `check()`); the C program prints
+each failed check with its line and exits 1 on any. "No GPU, no game files" is said once per section where it holds.
 
 ## `tests/run.py`
 
@@ -422,6 +419,20 @@ The C cases use a machine with 73,154 MB of commit and 4,096 MB kept free, each 
 - No check with the setting at 0 or on a platform that reports no limit (-1); reservations are still counted, so the
   numbers a log line prints stay true. More leaves than enters never leave a negative reservation behind, which would
   admit builds for nothing.
+
+## `tests/c_build.py`
+
+Not a test: what a test needs to compile C and run it.
+
+- `compiler()` takes `$CC`, else MSYS2 UCRT64's clang, else the clang on `PATH`; `compiler('clang++', 'CXX')` the C++
+  one. `tool()` finds another program the same way, without a variable for it.
+- `environment()` puts MSYS2's folder on `PATH` for the program's DLLs, on Windows. `program()` adds the `.exe` there.
+- `build()` compiles `tests/<name>.c` into `build/test/<name without _check>/` with the runtime's include folders, or
+  those of `include`; `run()` gives the program's exit code, 1 when it does not end within `timeout` seconds; `check()`
+  does both, and is the whole body of a test that has nothing else to do.
+- `PLATFORM_SOURCES` and `PLATFORM_LIBS` are the platform layer of this system and what it links with;
+  `PLATFORM_ALONE` adds `tests/platform_stand_ins.c`, for a test that links nothing else of the runtime.
+- `function()` cuts one C function out of a source by its signature, `cut()` the text from one mark to the next.
 
 ## `tests/cache_exit_snapshot_check.py`
 
@@ -1162,7 +1173,7 @@ profile, the controller's rumble, the settings, the frame-time summary) before t
 save flush last; it runs once, and a second caller on another thread stays where it is. The frame-time summary of the
 exit (`runtime/diag/perf.c` `ft_stop()`) waits for a present thread's update under way and keeps later ones out. The
 test builds those functions into a test program against stand-ins, and checks statically that every orderly end goes
-through them. No game files; it takes the path to clang as an optional argument.
+through them. No game files.
 
 `calls_in_order()` gives the position of each name's first call in a body, comments left out, or None for a name that
 is missing. Among the static checks:
@@ -1454,8 +1465,7 @@ The crash report's test for a module another program put into the game (`runtime
 Vulkan layers, hooks and overlays of recorders, overlays and capture tools are named as theirs; the game's own
 libraries and the drivers are not, nor the validation layer the game loads itself (`NX2SARIA_VK_VALIDATION`). A fault
 on the thread that sets RivaTuner Statistics Server's limit gets the RTSS note whatever the module
-(`crash_module_note()`). It builds those functions, cut out of `main.c`, into a test program. No game files; it takes
-the path to clang as an optional argument.
+(`crash_module_note()`). It builds those functions, cut out of `main.c`, into a test program. No game files.
 
 ## `tests/fov_check.py`
 
@@ -1608,7 +1618,7 @@ guest's handle value is not handed out again before that, and a call after the c
 call with no close pending takes no exclusive lock, so it ends while another thread holds the lock shared (a Commit's
 fsync loop). The host files of the test are stand-ins that hand a closed file's value to the next one opened, as
 Windows does with a HANDLE: a read that went on through a closed handle would read the other file. It builds the file
-functions of `fs_host.c` into a test program. No game files; it takes the path to clang as an optional argument.
+functions of `fs_host.c` into a test program. No game files.
 
 ## `tests/gen_emit_gate_test.py`
 
@@ -3077,8 +3087,7 @@ stand-ins for the file and stderr, and `static_checks()` checks that every end t
 ending first, so its lines reach the file past the cap, and that `plat_exit()`'s hook (`exit_hook()`) reaches
 `log_sync_ending()`. `stuck`: without a log file, at the end, stderr's lock held
 for good: every line still reaches stderr, after one line that says the lock was given up, and the lock is tried
-`ERR_LOCK_WAIT_MS` times in all (`err_lock_final()`). No game files; it takes the path to clang as an optional
-argument.
+`ERR_LOCK_WAIT_MS` times in all (`err_lock_final()`). No game files.
 
 ## `tests/log_line_check.py`
 
@@ -4062,8 +4071,7 @@ file) with stand-ins for the patch sets, the patch page and the log, and plays i
 (+264) and `ostaff` (+776) write. A stretch of ocarina use gives one line after two quiet seconds, with its presents,
 the presents the recorder clock moved on and the notes the staff moved (rises of its signal), and nothing comes while
 neither word changes. Without the sets the log watches nothing and says so at the start. No GPU, no game files, any
-Python. `cut()` takes `frame_rate.c` from the ocarina log's first `#define` to the end of `ocarina_watch`;
-`compiler()` here takes `$CC`, else MSYS2 UCRT64's clang, else the clang on `PATH`.
+Python. `cut()` takes `frame_rate.c` from the ocarina log's first `#define` to the end of `ocarina_watch`.
 
 ## `tests/ocarina_timing_check.py`
 
@@ -5200,8 +5208,7 @@ A planted package that neither table names must fail the check; a planted Python
 ## `tests/skin_pair_check.py`
 
 Builds and runs `tests/skin_pair_check.c` on `runtime/vk/skin_pair.h`: which draw of last frame a skinned draw
-continues, for the motion vectors of skinned characters. No GPU, no game files, any Python (`compiler()` as
-`tests/fg_reset_check.py` picks it).
+continues, for the motion vectors of skinned characters. No GPU, no game files, any Python.
 
 A character of the scene (`Actor` in the C file) is its mesh and program (the key), its place in the frame's command
 stream, and the two copies of its palette block, which the game writes in turn. The frame helper draws the actors as

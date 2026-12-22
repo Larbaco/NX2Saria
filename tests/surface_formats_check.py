@@ -5,13 +5,14 @@ from pathlib import Path
 import shutil
 import subprocess
 
+from c_build import ROOT, environment, program
+
 DESCRIPTION = """Check the runtime's surface-format enumeration with mocked Vulkan queries, without game files or a GPU.
 
 Usage: python tests/surface_formats_check.py [--sanitize]
 CC selects a C compiler; otherwise use clang, or MSYS2 UCRT64 clang on Windows.
 """
 
-ROOT = Path(__file__).resolve().parents[1]
 MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 
 
@@ -27,10 +28,8 @@ def main():
     (work / 'surface_formats.inc').write_text(source[start:end])
     cc = os.environ.get('CC') or (str(MSYS_BIN / 'clang.exe') if os.name == 'nt' and
                                  (MSYS_BIN / 'clang.exe').is_file() else shutil.which('clang') or 'cc')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
-    exe = work / ('surface_formats_check.exe' if os.name == 'nt' else 'surface_formats_check')
+    env = environment()
+    exe = work / program('surface_formats_check')
     flags = ['-fsanitize=address,undefined'] if args.sanitize else []
     subprocess.run([cc, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', *flags, '-I', str(work),
                     str(ROOT / 'tests' / 'surface_formats_check.c'), '-o', str(exe)], env=env, check=True)

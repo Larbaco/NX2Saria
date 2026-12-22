@@ -1,12 +1,12 @@
 # needs: windows
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+from c_build import ROOT, compiler, environment
 import runtime_include
 
-ROOT = Path(__file__).resolve().parents[1]
 MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 
 STUBS = ['cfg_get', 'cfg_value', 'plat_mem_info', 'plat_now_ns', 'rc_vkCmdBindPipeline', 'rc_vkCmdCopyBuffer',
@@ -18,14 +18,6 @@ STUBS = ['cfg_get', 'cfg_value', 'plat_mem_info', 'plat_now_ns', 'rc_vkCmdBindPi
          'vkGetPhysicalDeviceQueueFamilyProperties', 'vkGetQueryPoolResults', 'vkResetQueryPool', 'vk_crumb', 'vk_dpa',
          'vk_staging', 'vk_vma_destroy_buffer']
 SHADERS = ['astc_decode', 'bc3_encode']
-
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
 
 
 def vma_include():
@@ -47,9 +39,7 @@ def main():
         (work / f'{name}_spv.h').write_text('// A stand-in written by tests/astc_trim_check.py.\n#pragma once\n'
                                             f'#include <stdint.h>\nstatic const uint32_t {name}_spv[] = {{0}};\n')
     exe = work / 'astc_trim_check.exe'
-    env = dict(os.environ)
-    if MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    env = environment()
     rt = ROOT / 'runtime'
     subprocess.check_call([compiler(), '-std=gnu11', '-O1', '-g', '-w', '-fno-strict-aliasing', '-march=x86-64-v3',
                            *runtime_include.flags(rt), '-I', str(work), '-I', vma_include(),
