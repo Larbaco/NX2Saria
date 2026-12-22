@@ -2625,8 +2625,6 @@ void plat_ipc_close(PlatIpc *p) {
     free(p);
 }
 
-struct PlatUdp { int fd, v6; };
-
 static void addr_from_sockaddr(PlatAddr *out, const struct sockaddr_storage *ss) {
     uint8_t ip[16] = {0};
     if (ss->ss_family == AF_INET6) {

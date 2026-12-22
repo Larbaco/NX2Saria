@@ -361,7 +361,6 @@ int plat_ipc_read(PlatIpc *p, void *buf, size_t n, uint32_t ms);
 int plat_ipc_write(PlatIpc *p, const void *buf, size_t n);
 void plat_ipc_close(PlatIpc *p);
 
-typedef struct PlatUdp PlatUdp;
 typedef struct { uint8_t b[32]; } PlatAddr;
 void plat_addr_set(PlatAddr *a, const uint8_t ip[16], uint16_t port, uint32_t scope);
 void plat_addr_get(const PlatAddr *a, uint8_t ip[16], uint32_t *scope);

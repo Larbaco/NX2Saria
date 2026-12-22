@@ -2504,8 +2504,6 @@ void plat_ipc_close(PlatIpc *p) {
 #define WSA_FLAG_NO_HANDLE_INHERIT 0x80
 #endif
 
-struct PlatUdp { SOCKET s; int v6; };
-
 static PlatOnce wsa_once = PLAT_ONCE_INIT;
 static int wsa_ok;
 
