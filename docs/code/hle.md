@@ -3619,7 +3619,8 @@ file, the write-back and the settings: [amiibo.md](../amiibo.md).
 - `AMIIBO_APP_AREA_SIZE` (0xD8) is the bytes of game data a figure holds.
 - `AmiiboDeviceState` corresponds to the DeviceState of `nn::nfp` / `nn::nfc`. `AmiiboInfo` is the figure's
   identification.
-- The declarations are grouped: tag detection and its lifecycle (`amiibo_start_detection()`); tag mounting (`amiibo_mount()`); the state query; file loading and the actions that trigger a tap (`amiibo_load_file()`); the
+- The declarations are grouped: tag detection and its lifecycle (`amiibo_start_detection()`); tag mounting
+  (`amiibo_mount()`); the state query; file loading and the actions that trigger a tap (`amiibo_load_file()`); the
   timer tick called during menu and frame updates (`amiibo_tick()`); the options (`amiibo_set_auto_remove()`); tag
   inspection (`amiibo_has_tag()`); and the extraction of the Horizon buffers, called by the nfp IPC service and the
   overrides (`amiibo_get_tag_info()`).

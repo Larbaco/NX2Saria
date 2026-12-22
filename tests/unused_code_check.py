@@ -10,7 +10,7 @@ OTHERS = ('runtime/third_party/', 'runtime/shaders/', 'runtime/nvn/nvn.h', 'tool
 LIFTED = ('runtime/cpu.h', 'runtime/simd.h', 'runtime/simd_fp.h')
 C, PY = ('.c', '.h', '.cpp', '.inc'), ('.py', '.pyw')
 READ = C + PY + ('.cs', '.sh', '.ps1', '.yml', '.toml', '.txt', '.json', '.example', '.patch', '.comp', '.frag', '.vert',
-                 '.glsl', '.mesh', '.task')
+                 '.glsl', '.mesh', '.task', '.rc')
 WORD = re.compile(r'[A-Za-z_]\w*')
 FUNCTION = re.compile(r'^(?:extern "C" )?(?!(?:return|else|typedef|goto|case)\b)[A-Za-z_][\w \t*]*?[ \t*]([A-Za-z_]\w*)\(')
 MACRO = re.compile(r'^\s*#\s*define\s+([A-Za-z_]\w*)')
@@ -29,7 +29,16 @@ KEPT = {
     'is_fp_simd_dp': 'recomp/ is the key of every lifted build and of the execution profile: goes with its next change',
     'emit_asm_batch': 'recomp/ is the key of every lifted build and of the execution profile: goes with its next change',
 }
-PASTED = re.compile(r'^PACK_')
+DEFINE = re.compile(r'^\s*#\s*define\s+\w+\(([^)]*)\)((?:[^\n]*\\\n)*[^\n]*)', re.M)
+PASTE = re.compile(r'(\w+)\s*##|##\s*(\w+)')
+
+
+def pasted(text):
+    for params, body in DEFINE.findall(text):
+        names = {p.strip() for p in params.split(',')}
+        for before, after in PASTE.findall(body):
+            if (before or after) not in names:
+                yield before, after
 
 
 def definitions(path, lines):
@@ -52,19 +61,22 @@ def definitions(path, lines):
 def main():
     listed = subprocess.run(['git', 'ls-files', '-co', '--exclude-standard'], cwd=ROOT, capture_output=True, text=True,
                             check=True).stdout.split('\n')
-    seen, named, where = collections.Counter(), collections.Counter(), {}
+    seen, named, where, parts = collections.Counter(), collections.Counter(), {}, set()
     for path in listed:
         if not path.endswith(READ) or path.startswith('docs/') or not (ROOT / path).is_file():
             continue
         text = (ROOT / path).read_text(encoding='utf-8', errors='replace')
         seen.update(WORD.findall(text))
+        if path.endswith(C) and '##' in text:
+            parts.update(pasted(text))
         if OURS.match(path) and path.endswith(C + PY) and not path.startswith(OTHERS + LIFTED):
             for kind, name, line in definitions(path, text.split('\n')):
                 named[name] += 1
                 if kind == 'definition':
                     where.setdefault(name, f'{path}:{line}')
-    unused = sorted((at, name) for name, at in where.items()
-                    if seen[name] <= named[name] and name not in KEPT and not PASTED.match(name))
+    starts, ends = tuple(b for b, _ in parts if b), tuple(a for _, a in parts if a)
+    unused = sorted((at, name) for name, at in where.items() if seen[name] <= named[name] and name not in KEPT
+                    and not name.startswith(starts) and not name.endswith(ends))
     for at, name in unused:
         print(f'FAIL {at}: {name} is defined and nothing uses it: delete it, or give KEPT its reason')
     for name in KEPT.keys() - where.keys():

@@ -1793,9 +1793,7 @@ is busy: the caller retries later. In `plat_ipc_read()` a failed peek means the 
 
 ### `net_ready()`
 
-UDP sockets. Winsock starts at the first call that needs it (`net_ready()`). `SIO_UDP_CONNRESET` and
-`WSA_FLAG_NO_HANDLE_INHERIT` (0x80) are defined here when the headers lack them.
-
+Winsock starts at the first listener. `WSA_FLAG_NO_HANDLE_INHERIT` (0x80) is defined here when the headers lack it.
 
 ### `tcp_wait()`, `plat_tcp_listen_loopback()`, `plat_tcp_accept()`, `plat_tcp_recv()`, `plat_tcp_send()`
 

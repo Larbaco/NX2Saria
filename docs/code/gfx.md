@@ -75,8 +75,8 @@ Implemented by `runtime/gfx/gfx_shader.c`.
 - `gfx_shader_await()` is `gfx_shader_get_async`, but a shader queued for translation is moved to the front of the
   queue and waited for, `wait_ms` at most (`UINT32_MAX`: until it is done). NULL when the translation failed, or with
   `*pending = 1` when it was still running at the end of the wait: it stays at the front of the queue.
-- `gfx_shader_counts()`: distinct keys in memory and translations done (`NX2SARIA_TRACE=perf`). `gfx_shader_disk_counts()`: disk cache reads on the render
-  thread (count, ns) and by the loaders (`load_budget` in `gfx_shader.c`).
+- `gfx_shader_counts()`: distinct keys in memory and translations done (`NX2SARIA_TRACE=perf`).
+  `gfx_shader_disk_counts()`: disk cache reads on the render thread (count, ns) and by the loaders (`load_budget` in `gfx_shader.c`).
 - `GfxShaderRam` and `gfx_shader_ram()`: the shader caches' host memory for the memory report (`system_log()` of
   `runtime/vk/vk_memory.c`), at report time, in bytes: the memory cache of translated shaders (`shaders` entries), the
   use masks, the cache pack's index, the play records' sets and pending appends. The memory cache's SPIR-V ("SPIR-V at
@@ -1869,8 +1869,7 @@ hand keeps its size when another setting changes.
 ### `gfx_window_text_input()`
 
 SDL sends `SDL_EVENT_TEXT_INPUT` between `SDL_StartTextInput` and `SDL_StopTextInput` only (and shows an on-screen
-keyboard there where the system has one, as Steam's on a handheld); the window thread makes the calls. SDL's clipboard
-belongs to the window thread: the text is read there and handed to the menu.
+keyboard there where the system has one, as Steam's on a handheld); the window thread makes the calls.
 
 ### `report_placement()` `handle()`
 

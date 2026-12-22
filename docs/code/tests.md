@@ -3932,8 +3932,7 @@ with a stand-in for the log (printed, and the lines kept for the checks) and no 
 program prints a PASS or FAIL line per case. `static_checks()` also checks that `motion_fusion.c` makes no log call
 between taking the instance's lock and the last unlock in the functions that log. No game files, no GPU.
 
-Build notes: `runtime/platform/linux.c`'s clipboard calls SDL3; the check never uses the clipboard, so a stand-in keeps
-it from needing SDL3's headers and library. The platform files are the runtime's, built as the runtime builds them;
+Build notes: the platform files are the runtime's, built as the runtime builds them;
 the strict warnings are for `motion_fusion.c` and the driver. `runtime/simd_fp.h` `FOK` ors two compares on purpose,
 and clang 18 warns on it.
 
@@ -5853,8 +5852,8 @@ with a preloaded library of 16 KiB of initial-exec TLS (Linux only; skipped else
 
 Builds `tests/tracker_api_check.c` (`runtime/diag/tracker_api.c` over the real platform layer, with a guest memory of
 its own at the game's addresses) and talks to it as a map tracker does: newline-delimited JSON requests, one at a
-time, each answer matched by its id. No game files and no game build: the module layout and SDL's clipboard header are
-stand-ins written to the test's build folder. `TRACKER_API_CHECK_LOG=1` prints the server's log on success too.
+time, each answer matched by its id. No game files and no game build: the module layout is a stand-in
+written to the test's build folder. `TRACKER_API_CHECK_LOG=1` prints the server's log on success too.
 
 It checks the answers a tracker relies on (status, read_memory, search_memory, the port's own `nx2saria.state` and
 `nx2saria.game_data`, over a stand-in game-data manager: every kind, keys, digests, and each way of the stand-in's to
@@ -5987,14 +5986,16 @@ No game files, no GPU.
 
 ## `tests/unused_code_check.py`
 
-Counts every word of the source (strings included, `docs/` left out) and fails on a function or macro of `runtime/`,
+Counts the words of the source (code, scripts, shaders and settings; strings included, `docs/` left out) and fails on a function or macro of `runtime/`,
 `launcher/`, `recomp/`, `tools/` or `tests/` whose name appears only where it is defined and declared. It reads text, so
 one run covers the Windows and the Linux code. It takes under a second.
 
 - It misses a function whose name also names something else, one that only calls itself, and a pair that only calls each
   other. A Python method is not looked at: a framework may call it by its name.
-- `KEPT` holds the names something outside the source uses, each with its reason; a name in it that is gone fails too.
-  `PASTED` holds the prefix of the macros a `##` builds the name of (`runtime/vk/vk_rec.c`).
+- `KEPT` holds the names that stay, each with its reason: something outside the source uses it, or its file can only
+  change with a full rebuild. A name in it that is gone fails too.
+- A macro that builds names with `##` excuses every name that starts or ends with the part it writes out
+  (`runtime/vk/vk_rec.c` `PACK_`).
 - `runtime/cpu.h`, `runtime/simd.h` and `runtime/simd_fp.h` are left out: a changed byte there makes every player's PC
   recompile the lifted code, and the lifter writes most of their callers.
 

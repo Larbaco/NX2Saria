@@ -675,7 +675,6 @@ The stack, heap and alias regions are placed at start-up (`mem_layout()`).
 - `kern_wait_report()` (`runtime/hle/kernel.c`): the guest threads' lock and thread-end waits, for a hang report.
 - `vk_sync_progress()` (`runtime/vk/vk_sync.c`): submissions issued and done, with no lock or device call.
 - `rt_trace` comes from `NX2SARIA_TRACE=svc,host,ipc,fs,gfx,perf,sched,audio,present` (or `all`).
-- `RT_RESULT(module, desc)` builds a Horizon result.
 - `rt_sha256()` is the SHA-256 of a buffer. It calls `runtime/sha256.c` `sha256()`, which cannot fail.
 
 ### The profiler and the perf trace
