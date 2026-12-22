@@ -1665,7 +1665,11 @@ int wide_hud_build_in(int archive, const void *in, size_t n, const void *zsdic, 
         changed = archive_in(archive, &a.raw, &a.n, s, &added, why, sizeof why);
     }
     size_t now = a.n;
-    int result = changed <= 0 ? changed : (*out_z = zs_archive_pack(&a, out_n)) ? 1 : -1;
+    int result = changed;
+    if (changed > 0) {
+        *out_z = zs_archive_pack(&a, out_n);
+        result = *out_z ? 1 : -1;
+    }
     zs_archive_close(&a);
     if (result > 0) {
         char grew[120] = "";

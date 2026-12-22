@@ -75,7 +75,10 @@ int quit_menu_build(const void *in, size_t n, const void *zsdic, size_t zsdic_n,
     *out = NULL;
     ZsArchive a = {.noun = "the message archive", .why = why, .why_n = why_n};
     int result = zs_archive_open(&a, in, n, zsdic, zsdic_n, MAX_RAW) ? quit_menu_archive(&a.raw, &a.n, why, why_n) : -1;
-    if (result > 0) result = (*out = zs_archive_pack(&a, out_n)) ? 1 : -1;
+    if (result > 0) {
+        *out = zs_archive_pack(&a, out_n);
+        result = *out ? 1 : -1;
+    }
     zs_archive_close(&a);
     return result;
 }

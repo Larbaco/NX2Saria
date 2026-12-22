@@ -2982,8 +2982,8 @@ gigabytes of scratch at once and allocate 256 MiB device blocks inline, about ha
 scratch replaces it; the old one is freed once the batches recorded so far completed (`vk_defer_buffer`).
 
 `wunq_data`: the unquantization tables of `runtime/gfx/astc_unquant.h`, as the shader reads them (Tables in
-`runtime/shaders/astc_decode.comp`): 12 + 16 row offsets in bytes, then the bytes. Kept in step with
-`runtime/gfx/tex_astc.c` by the oracle (`--probe-astc`), which compares every mode.
+`runtime/shaders/astc_decode.comp`): 12 + 16 row offsets in bytes, then the bytes. The oracle
+(`--probe-astc`) compares the shader's decode with `runtime/gfx/tex_astc.c`, every mode.
 
 `Push`:
 

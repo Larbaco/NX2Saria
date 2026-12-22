@@ -286,7 +286,11 @@ int action_prompt_build(const void *in, size_t n, const void *zsdic, size_t zsdi
     ZsArchive a = {.noun = "the layout archive", .why = why, .why_n = sizeof why};
     int changed = zs_archive_open(&a, in, n, zsdic, zsdic_n, MAX_RAW)
                       ? action_prompt_archive(a.raw, a.n, label, why, sizeof why) : -1;
-    int result = changed <= 0 ? changed : (*out = zs_archive_pack(&a, out_n)) ? 1 : -1;
+    int result = changed;
+    if (changed > 0) {
+        *out = zs_archive_pack(&a, out_n);
+        result = *out ? 1 : -1;
+    }
     zs_archive_close(&a);
     if (result > 0)
         rt_log("action prompt: face buttons laid out %s, %d fields (%.0f ms)", label ? "by label (A bottom)" : "by position",
