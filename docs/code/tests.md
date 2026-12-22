@@ -4,8 +4,9 @@ One section per test, for what [building.md](../building.md#checks) does not alr
 the tests in the order of their file names.
 
 A check that is a Python file and a C file of the same name has one section, under the Python file: the Python file
-builds the C file with the header or source it names and runs it (`tests/c_build.py` `check()`); the C program prints
-each failed check with its line and exits 1 on any. "No GPU, no game files" is said once per section where it holds.
+builds the C file with the header or source it names and runs it (`tests/c_build.py`: `check()`, or `build()` where it
+runs the program more than once or checks more); the C program prints each failed check with its line and exits 1 on
+any. "No GPU, no game files" is said once per section where it holds.
 
 ## `tests/run.py`
 
@@ -428,8 +429,8 @@ Not a test: what a test needs to compile C and run it.
   one. `tool()` finds another program the same way, without a variable for it.
 - `environment()` puts MSYS2's folder on `PATH` for the program's DLLs, on Windows. `program()` adds the `.exe` there.
 - `build()` compiles `tests/<name>.c` into `build/test/<name without _check>/` with the runtime's include folders, or
-  those of `include`; `run()` gives the program's exit code, 1 when it does not end within `timeout` seconds; `check()`
-  does both, and is the whole body of a test that has nothing else to do.
+  those of `include`; `run()` gives the program's exit code; `check()` does both, and fails when the
+  program does not end within `timeout` seconds: the whole body of a test that has nothing else to do.
 - `PLATFORM_SOURCES` and `PLATFORM_LIBS` are the platform layer of this system and what it links with;
   `PLATFORM_ALONE` adds `tests/platform_stand_ins.c`, for a test that links nothing else of the runtime.
 - `function()` cuts one C function out of a source by its signature, `cut()` the text from one mark to the next.

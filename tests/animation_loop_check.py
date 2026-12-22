@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from sprint_check import compiler
+from c_build import compiler
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'recomp')]

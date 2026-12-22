@@ -47,15 +47,16 @@ def build(name, *flags, sources=(), include=None, libs=()):
 
 
 def run(exe, *args, timeout=None):
-    try:
-        return subprocess.run([str(exe), *map(str, args)], env=environment(), timeout=timeout).returncode
-    except subprocess.TimeoutExpired:
-        print(f'{exe.stem}: FAIL: the check did not end within {timeout} s')
-        return 1
+    return subprocess.run([str(exe), *map(str, args)], env=environment(), timeout=timeout).returncode
 
 
 def check(name, *flags, timeout=None, **parts):
-    return run(build(name, *flags, **parts), timeout=timeout)
+    exe = build(name, *flags, **parts)
+    try:
+        return run(exe, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        print(f'{name}: FAIL: the check did not end within {timeout} s')
+        return 1
 
 
 def function(source, signature):

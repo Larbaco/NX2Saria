@@ -1,22 +1,9 @@
 # needs: clang
-import os
-import shutil
 import subprocess
 import sys
-from pathlib import Path
 
 from c_build import PLATFORM_ALONE, PLATFORM_LIBS, ROOT, build, environment, run
 import runtime_include
-
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
-
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
 
 LAYOUT = '''// A stand-in for the generated layout.h (tests/logq_check.py).
 #pragma once
