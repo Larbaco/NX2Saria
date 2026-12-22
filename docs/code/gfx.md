@@ -3056,7 +3056,7 @@ specification's LDR profile do).
 
 The file's first line is a licence notice and stays in the code. The file is also compiled outside the game build, by
 `launcher/gameart.py`, `tools/ui_textures.py`, `tools/layout_textures.py` and `tools/menu_preview.py`, so it has to keep
-compiling alone, with only the headers of `runtime/`.
+compiling alone, with the headers of `runtime/`, Vulkan and VMA.
 
 The tables:
 

@@ -119,7 +119,8 @@ def bc4(lin, wb, hb, w, h):
 def astc_library(out):
     dll = out / 'astc.dll'
     src = ROOT / 'runtime' / 'gfx' / 'tex_astc.c'
-    if not dll.is_file() or dll.stat().st_mtime < src.stat().st_mtime:
+    newest = max(p.stat().st_mtime for p in (src, src.with_name('astc_unquant.h')))
+    if not dll.is_file() or dll.stat().st_mtime < newest:
         cc = shutil.which('clang') or r'C:\msys64\ucrt64\bin\clang.exe'
         vma = Path(cc).resolve().parents[1] / 'include' / 'vma'
         import build_game
