@@ -31,24 +31,3 @@ static inline size_t utf8_to_utf16(const char *utf8, uint16_t *out, size_t cap) 
     out[n] = 0;
     return n;
 }
-
-static inline size_t utf16_to_utf8(const uint16_t *in, size_t n, char *out, size_t cap) {
-    size_t k = 0;
-    if (!cap) return 0;
-    for (size_t i = 0; i < n && in[i]; i++) {
-        uint32_t c = in[i];
-        if (c >= 0xd800 && c < 0xdc00 && i + 1 < n && in[i + 1] >= 0xdc00 && in[i + 1] < 0xe000)
-            c = 0x10000 + ((c - 0xd800) << 10) + (in[++i] - 0xdc00);
-        else if (c >= 0xd800 && c < 0xe000)
-            c = 0xfffd;
-        int len = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
-        if (k + (size_t)len >= cap) break;
-        if (len == 1) out[k++] = (char)c;
-        else {
-            out[k++] = (char)((len == 2 ? 0xc0 : len == 3 ? 0xe0 : 0xf0) | (c >> (6 * (len - 1))));
-            for (int j = len - 2; j >= 0; j--) out[k++] = (char)(0x80 | ((c >> (6 * j)) & 0x3f));
-        }
-    }
-    out[k] = 0;
-    return k;
-}

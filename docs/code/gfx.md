@@ -43,8 +43,7 @@ Implemented by `runtime/gfx/gfx_present.c`, the window back end (`runtime/gfx/gf
 - `gfx_tl_note()` and `gfx_tl_present()` belong to `NX2SARIA_GPU_TIMELINE=<frame>` (the frame timeline of
   `runtime/vk/vk_sync.c`): `gfx_tl_note` records an event of the frames the timeline records, at CPU time `t` (0: now)
   with two values; `gfx_tl_present` counts the presented frames and writes the record to the log when it is complete.
-- `gfx_vsync_bind()` takes the `nn::vi` vsync event, signalled at 60 Hz; `gfx_vsync_ticks()` counts ticks since the
-  start; `gfx_vsync_time_ns()` is the `kern_now_ns()` time of a tick (pacing).
+- `gfx_vsync_bind()` takes the `nn::vi` vsync event, signalled at 60 Hz.
 - `gfx_window_refresh_hz()`: the refresh rate of the window's monitor, 0 when unknown. `gfx_window_hosted_ns()`: the
   `kern_now_ns()` of the newest host present, 0 before one.
 - `GfxLockHolders` and `gfx_lock_holders()`: who holds the present, queue and window-start locks of `gfx_present.c`,
@@ -76,8 +75,7 @@ Implemented by `runtime/gfx/gfx_shader.c`.
 - `gfx_shader_await()` is `gfx_shader_get_async`, but a shader queued for translation is moved to the front of the
   queue and waited for, `wait_ms` at most (`UINT32_MAX`: until it is done). NULL when the translation failed, or with
   `*pending = 1` when it was still running at the end of the wait: it stays at the front of the queue.
-- `gfx_shader_async_done()`: translations finished by the background worker. `gfx_shader_counts()`: distinct keys in
-  memory and translations done (`NX2SARIA_TRACE=perf`). `gfx_shader_disk_counts()`: disk cache reads on the render
+- `gfx_shader_counts()`: distinct keys in memory and translations done (`NX2SARIA_TRACE=perf`). `gfx_shader_disk_counts()`: disk cache reads on the render
   thread (count, ns) and by the loaders (`load_budget` in `gfx_shader.c`).
 - `GfxShaderRam` and `gfx_shader_ram()`: the shader caches' host memory for the memory report (`system_log()` of
   `runtime/vk/vk_memory.c`), at report time, in bytes: the memory cache of translated shaders (`shaders` entries), the
@@ -179,7 +177,6 @@ cache. The fields of `GfxShaderRes`:
   the rule). 0: none. Else the bytes of one bone matrix (48 or 64), `*slot` the uniform bank `c[slot]` it is read from,
   or with `*storage` 1 the storage buffer index, and `*joints` the input Locations whose integer values pick the
   matrices.
-- `gfx_shader_local_size()` (compute): the LocalSize execution mode; 1, 1, 1 otherwise.
 
 ### `GfxBackend`
 
@@ -221,9 +218,9 @@ The back end (`runtime/gfx/gfx_null.c` and the `vk_*.c` files), called by the NV
 - `GfxStats` is filled by `nvn_api_*.c` and `vk_*.c`; `runtime/boot.c` prints it.
 - `rt_frame_presented()` is `boot.c`'s: `--frames N` ends the run after the Nth present (and saves `--shot` first,
   through `read_texels`).
-- The movie overlay (`runtime/hle/ov_movie2.c` to `gfx_present.c`): `gfx_movie_frame()` hands the latest decoded movie
-  frame, RGBA8, shown over the game image while frames keep coming (see `gfx_movie_frame()` under `gfx_present.c`
-  below for when the overlay is on). `gfx_movie_frame_own()` is the same but takes the malloc'd buffer, freed later.
+- The movie overlay (`runtime/hle/ov_movie2.c` to `gfx_present.c`): `gfx_movie_frame_own()` takes the malloc'd
+  buffer of the latest decoded movie frame, RGBA8, shown over the game image while frames keep coming, and freed later
+  (see `movie_overlay()` under `gfx_present.c` below for when the overlay is on).
 - `gfx_submit_queue`: the game's queue (the NVNqueue address) of the submission this thread is handing to
   `GfxBackend.submit`, 0 when none (probes). nvnQueueSubmitCommands sets it around the call; `runtime/vk/vk_exec.c`
   orders queues by their events with it.
@@ -1040,8 +1037,6 @@ program: the code (its size at control +0x38), alignment padding, then the c1 co
 constants) from the offset at +0x40 to the one at +0x44. They are hashed and sent with the code; when those two
 offsets do not fit the program, the length is the code size and c1 is empty.
 
-`gfx_shader_sm86_refused()` counts the NVN2 programs the translator refused.
-
 ### `failed_slot()`
 
 Keys whose translation failed in this process, so the synchronous path does not send the same program to the
@@ -1631,7 +1626,7 @@ takes the window's parity, which keeps the two bars equal; a picture one pixel s
 `gfx_picture_rect()`: where the last present put the picture, as fractions of the swapchain (x, y, w, h; `g_pic`), for
 the pointer of `menu_cursor.c`.
 
-### `gfx_movie_frame()` `movie_overlay()`
+### `movie_overlay()`
 
 The movie overlay (`runtime/hle/ov_movie2.c`): the latest decoded movie frame goes over the game image, fit to the
 window with black bars, while frames keep coming (`GFX_MOVIE_HOLD_NS`, 400 ms, after the last one it disappears). It
@@ -1856,7 +1851,7 @@ in the display's units (`SDL_GetWindowDisplayScale`), and SDL reports mouse posi
 the menu scale them back (`gfx_window_sdl_density()`).
 
 State: `g_ev_base` is what `SDL_RegisterEvents` gave for the user events (`EV_RUN`, `EV_SETTINGS`, `EV_CLOSE`,
-`EV_TEXT_ON`, `EV_TEXT_OFF`, `EV_PASTE`); `g_video_ready` is a manual-reset event: SDL video is up (or failed);
+`EV_TEXT_ON`, `EV_TEXT_OFF`); `g_video_ready` is a manual-reset event: SDL video is up (or failed);
 `g_window_tid` is the window thread, which runs the video calls; `g_density_milli` the pixels per window unit, times
 1000.
 
@@ -1871,7 +1866,7 @@ mode: borderless over the display.
 Window thread: the window takes the size and fullscreen state of the settings when they changed. A window resized by
 hand keeps its size when another setting changes.
 
-### `gfx_window_text_input()` `gfx_window_paste()`
+### `gfx_window_text_input()`
 
 SDL sends `SDL_EVENT_TEXT_INPUT` between `SDL_StartTextInput` and `SDL_StopTextInput` only (and shows an on-screen
 keyboard there where the system has one, as Steam's on a handheld); the window thread makes the calls. SDL's clipboard
@@ -1960,8 +1955,7 @@ State: `g_wnd_ready` is a manual-reset event: the window thread made the window 
 `NX2SARIA_FULLSCREEN` did not apply before the first show and is retried at the first activation. `g_dpi` is the
 window's DPI, set by the window thread. `g_saved_place` is the window behind fullscreen (window thread). The messages:
 `WM_APP_FULLSCREEN` (WM_APP + 2), the fullscreen setting retried at the first activation; `WM_APP_TEXT_INPUT` (WM_APP +
-3), the menu's text field takes text (wParam 1) or no longer (0); `WM_APP_PASTE` (WM_APP + 4), the menu's Paste: the
-clipboard's text, read on the window thread.
+3), the menu's text field takes text (wParam 1) or no longer (0).
 
 ### `outer_size_at()` `outer_size()` `fit_work_area()`
 

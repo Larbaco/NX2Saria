@@ -30,14 +30,8 @@ typedef struct {
     char filename[128];
 } AmiiboInfo;
 
-void amiibo_init(void);
-
-void amiibo_set_device_present(bool present);
-bool amiibo_is_device_present(void);
-
 void amiibo_start_detection(void);
 void amiibo_stop_detection(void);
-bool amiibo_is_detecting(void);
 
 bool amiibo_mount(void);
 void amiibo_unmount(void);
@@ -60,13 +54,11 @@ float amiibo_get_auto_remove_delay_s(void);
 
 bool amiibo_has_tag(void);
 const AmiiboInfo *amiibo_get_current_info(void);
-const uint8_t *amiibo_get_raw_data(void);
 
 void amiibo_get_tag_info(void *out_tag_info);
 void amiibo_get_model_info(void *out_model_info);
 void amiibo_get_common_info(void *out_common_info);
 void amiibo_get_register_info(void *out_register_info);
-int amiibo_get_application_area(void *out_buf, uint32_t max_size);
 
 typedef enum {
     AMIIBO_SOURCE_NEW = 0,

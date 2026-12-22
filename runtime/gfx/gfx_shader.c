@@ -2032,8 +2032,6 @@ typedef struct {
 
 #define NVN2_CONTROL_MAGIC 0x98761234u
 #define NVN2_CONTROL_SIZE 0xe0
-static volatile int64_t n_sm86;
-uint64_t gfx_shader_sm86_refused(void) { return (uint64_t)n_sm86; }
 
 static int is_nvn2(const uint8_t *control) {
     uint32_t magic;
@@ -2323,7 +2321,6 @@ static const GfxShader *translate_one(const Req *r, int stage, const uint8_t *co
         if (!ok) return fail("translator unavailable", hex);
         if (failed) {
             plat_file_delete(spv_path), plat_file_delete(res_path);
-            if (r->sm86) plat_inc64(&n_sm86);
             return fail(reply, hex);
         }
         if (!(s = disk_load_from(key, r->iid, 0, 1))) return fail("translator output missing or malformed", hex);
@@ -2396,7 +2393,6 @@ static struct {
     int loaders;
 } X = {PLAT_MUTEX_INIT, PLAT_COND_INIT, PLAT_COND_INIT, PLAT_COND_INIT};
 
-static volatile int64_t n_async;
 static volatile int64_t n_disk_sync, n_disk_sync_ns, n_disk_bg;
 
 #define LOAD_BURST_NS 2000000ll
@@ -2451,7 +2447,6 @@ static void xlate_worker(void *arg) {
         else if (e) e->failed = 1;
         plat_mutex_unlock(&X.lock);
         plat_cond_broadcast(&X.done);
-        if (t) plat_inc64(&n_async);
         free(j->control), free(j->code), free(j);
     }
     return;
@@ -2605,8 +2600,6 @@ const GfxShader *gfx_shader_await(int stage, const uint8_t *control, const uint8
     s = gfx_shader_get_async(stage, control, code, code_size, a, pending);
     return *pending ? NULL : s;
 }
-
-uint64_t gfx_shader_async_done(void) { return (uint64_t)n_async; }
 
 void gfx_shader_counts(uint64_t *keys, uint64_t *translated) { *keys = (uint64_t)n_keys, *translated = (uint64_t)n_xlated; }
 
@@ -2895,8 +2888,6 @@ uint32_t gfx_shader_outputs(const GfxShader *s, GfxShaderIo io[32]) {
     if (io) memcpy(io, s->out, sizeof s->out);
     return s->out_mask;
 }
-
-void gfx_shader_local_size(const GfxShader *s, uint32_t local[3]) { memcpy(local, s->local, sizeof s->local); }
 
 #define ANS_VERSION 1
 #define ANS_PACKED 147

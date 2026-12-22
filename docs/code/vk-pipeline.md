@@ -3849,10 +3849,9 @@ begins with a full barrier (the draws of the part before may still read them).
 - `vk_meshfb_batch_readmits()`: programs taken back into batches after a draw short of its part.
 - `vk_meshfb_batch_peak()`: the most of the mesh buffer (`*cap` bytes) one pre-pass's parts took.
 
-### `vk_meshfb_caps()`, `vk_meshfb_list_bytes()`, `vk_meshfb_slot_room()`
+### `vk_meshfb_caps()`, `vk_meshfb_list_bytes()`
 
 - `vk_meshfb_caps()`: the task and mesh buffers' bytes. `vk_meshfb_list_bytes()`: the list buffer's bytes.
-- `vk_meshfb_slot_room()`: the mesh slots a one-by-one draw has room for: the whole buffers' room.
 
 ### `record_check()`
 

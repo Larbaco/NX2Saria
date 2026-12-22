@@ -17,8 +17,6 @@ void gfx_window_start(void);
 void gfx_tl_note(int kind, uint64_t t, uint64_t a, uint64_t b);
 void gfx_tl_present(void);
 void gfx_vsync_bind(uint64_t system_event);
-uint64_t gfx_vsync_ticks(void);
-uint64_t gfx_vsync_time_ns(uint64_t tick);
 double gfx_window_refresh_hz(void);
 uint64_t gfx_window_hosted_ns(void);
 int gfx_window_focused(void);
@@ -48,7 +46,6 @@ const GfxShader *gfx_shader_get_async(int stage, const uint8_t *control, const u
                                       const GfxShaderAnswers *a, int *pending);
 const GfxShader *gfx_shader_await(int stage, const uint8_t *control, const uint8_t *code, uint64_t code_size,
                                   const GfxShaderAnswers *a, uint32_t wait_ms, int *pending);
-uint64_t gfx_shader_async_done(void);
 void gfx_shader_counts(uint64_t *keys, uint64_t *translated);
 void gfx_shader_disk_counts(uint64_t *sync, uint64_t *sync_ns, uint64_t *bg);
 typedef struct {
@@ -116,7 +113,6 @@ uint32_t gfx_shader_outputs(const GfxShader *s, GfxShaderIo io[32]);
 uint32_t gfx_shader_omap(const GfxShader *s);
 uint32_t gfx_shader_mvprev_banks(const GfxShader *s);
 int gfx_shader_palette(const GfxShader *s, int *slot, int *storage, uint32_t *joints);
-void gfx_shader_local_size(const GfxShader *s, uint32_t local[3]);
 
 typedef struct {
     const char *name;
@@ -154,7 +150,6 @@ typedef struct { uint64_t frames, nvn_calls, nvn_distinct, unimplemented, valida
 GfxStats gfx_stats(void);
 void rt_frame_presented(const tex_t *t, uint64_t n);
 
-void gfx_movie_frame(const uint8_t *rgba, int w, int h);
 void gfx_movie_frame_own(uint8_t *rgba, int w, int h);
 void gfx_movie_stop(void);
 

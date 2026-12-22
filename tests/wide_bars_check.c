@@ -62,7 +62,6 @@ static int watched(void) {
 }
 
 #define MARGIN 0.125
-#define TOP_MARGIN 0.05
 #define expect(want, log_has) expect_at(__LINE__, want, 0, log_has)
 static void expect_at(int line, double want_x, double want_y, const char *log_has) {
     int lines = log_lines;

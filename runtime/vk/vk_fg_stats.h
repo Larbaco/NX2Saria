@@ -58,8 +58,6 @@ typedef struct {
     FgsAge age;
 } FgStats;
 
-static inline int fgs_gameplay(FgsOutcome o) { return o <= FGS_TOO_LARGE; }
-
 static inline FgsOutcome fgs_classify(int menu, int scene, int have, int fits, int hudless, int cut) {
     if (menu) return FGS_MENU;
     if (!scene && !have) return FGS_NO_SCENE;

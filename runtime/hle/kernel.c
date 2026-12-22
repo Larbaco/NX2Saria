@@ -499,8 +499,6 @@ static void diag_init(void) {
     }
 }
 
-int kern_core_diag_on(void) { return g_diag > 0; }
-
 void kern_host_left(void *thread) {
     RtThread *t = thread;
     if (g_diag > 0 && t->dg_kick && t->dg_host_kick && !t->dg_host_end) t->dg_host_end = kern_now_ns();

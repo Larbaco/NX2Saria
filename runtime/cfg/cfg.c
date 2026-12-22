@@ -868,8 +868,6 @@ static int profile_of(void) {
     return p;
 }
 
-const char *cfg_device_profile(void) { return profile_of() ? "deck" : "desktop"; }
-
 static PresetHw preset_hw;
 static int preset_tier = -1;
 

@@ -24,7 +24,6 @@ void vk_dlssg_game_present(void);
 void vk_dlssg_submitted(uint64_t frame);
 void vk_dlssg_present_frame(uint64_t frame);
 uint64_t vk_dlssg_shown(void);
-void vk_dlssg_release(void);
 
 int vk_dlssg_multiplier_of(const char *value, int max, const char **why);
 int vk_dlssg_multiplier_max(int *old_dll);

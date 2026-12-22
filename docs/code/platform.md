@@ -2,9 +2,7 @@
 
 The platform layer: threads, time, locks, atomics, virtual memory, files, processes, sockets and the machine's load
 counters. Runtime code calls this instead of the OS, and there is one implementation per OS: `runtime/platform/win32.c`
-and `runtime/platform/linux.c`, with the parts built on the layer's own locks in `runtime/platform/common.c`. The
-floating-point control register is in the per-architecture header `runtime/platform/fp_x86.h`, inline, because lifted
-floating-point code touches it on every operation. Where the layer sits in the host: the bullet "OS calls the host
+and `runtime/platform/linux.c`, with the parts built on the layer's own locks in `runtime/platform/common.c`. Where the layer sits in the host: the bullet "OS calls the host
 makes" in [architecture.md](../architecture.md), and `tools/check_platform.py`, which fails when runtime code outside
 this folder uses the Win32 API directly. What the Linux build is and how far it is:
 [building.md](../building.md#linux-in-progress), which also explains guest memory as dma-bufs (`NX2SARIA_DMABUF`) and
@@ -16,7 +14,7 @@ and `[host] crash_filter:` notes of a crash on Windows. The checks that drive th
 ## `runtime/platform/platform.h`
 
 The interface. Its declarations are grouped as below; a note that holds for one OS only is under that OS's file.
-The header includes `runtime/platform/fp_x86.h` and `immintrin.h` on x86-64.
+The header includes `immintrin.h` on x86-64.
 
 ### `plat_stack_guarantee()`
 
@@ -55,11 +53,10 @@ thread runs on.
 thread keeps for itself alone (a decoder context). At most `PLAT_THREAD_END_HOOKS` (4), each added once. The platform
 files' thread start functions call `plat_thread_end_run()`.
 
-### `plat_thread_affinity()`, `plat_process_affinity()`
+### `plat_process_affinity()`
 
-`plat_thread_affinity()` restricts `t` (NULL: the calling thread) to the logical processors in `mask` (bit n =
-processor n of the first group) and returns the previous mask, 0 on failure. `plat_process_affinity()` does it for
-every thread of the process; 1 on success. On Linux the core `plat_cpu_reserve()` took stays out of the mask for every
+`plat_process_affinity()` restricts every thread of the process to the logical processors in `mask` (bit n = processor n
+of the first group); 1 on success. On Linux the core `plat_cpu_reserve()` took stays out of the mask for every
 thread but its holder, which keeps the processors it has.
 
 ### `plat_cpu_reserve()`, `plat_cpu_reserve_sweep()`
@@ -181,11 +178,11 @@ samples through `plat_now_ns()` and `rt_ticks`): `t * q + (t * f >> 64)` with `q
   elsewhere (a sleep with the 1 us timer slack `plat_timer_1ms()` sets, plus the scheduler's wakeup).
 - `plat_sleep_ms()` is the coarse sleep: the scheduler's granularity, no spinning.
 
-### `plat_mutex_init()`, `plat_mutex_lock()`, `plat_mutex_trylock()`, `plat_mutex_unlock()`, `plat_mutex_lock_shared()`, `plat_mutex_trylock_shared()`, `plat_mutex_unlock_shared()`
+### `plat_mutex_init()`, `plat_mutex_lock()`, `plat_mutex_trylock()`, `plat_mutex_unlock()`, `plat_mutex_lock_shared()`, `plat_mutex_unlock_shared()`
 
 A `PlatMutex` is a reader-writer lock taken exclusively (`plat_mutex_lock()`) or shared (`plat_mutex_lock_shared()`),
 not recursive, like Windows' SRW lock, which it is on Windows. Zero-initialised storage is a valid unlocked lock and an
-empty condition variable (`PLAT_MUTEX_INIT` and `PLAT_COND_INIT` spell it). The two trylocks return 1 when acquired.
+empty condition variable (`PLAT_MUTEX_INIT` and `PLAT_COND_INIT` spell it). `plat_mutex_trylock()` returns 1 when acquired.
 
 ### `plat_cond_init()`, `plat_cond_wait()`, `plat_cond_wait_ns()`, `plat_cond_wait_ms()`, `plat_cond_signal()`, `plat_cond_broadcast()`
 
@@ -210,12 +207,12 @@ locks reporting `site` as the asker.
 One-time initialisation: the first caller runs `fn(arg)`, every other caller waits until it returned.
 Zero-initialised (`PLAT_ONCE_INIT`) has not run.
 
-### `plat_event_init()`, `plat_event_set()`, `plat_event_reset()`, `plat_event_wait()`, `plat_event_wait_ns()`
+### `plat_event_init()`, `plat_event_set()`, `plat_event_wait()`, `plat_event_wait_ns()`
 
 An event: set wakes its waiters; an auto-reset event lets one waiter through and clears itself, a manual-reset one
-stays set until reset. `plat_event_wait_ns()` returns 1 when the event was set, 0 on timeout.
+stays set. `plat_event_wait_ns()` returns 1 when the event was set, 0 on timeout.
 
-### `plat_inc32()`, `plat_dec32()`, `plat_add32()`, `plat_xadd32()`, `plat_xchg32()`, `plat_cas32()`, `plat_inc64()`, `plat_dec64()`, `plat_add64()`, `plat_xadd64()`, `plat_xchg64()`, `plat_or64()`, `plat_cas64()`, `plat_xchgp()`, `plat_casp()`
+### `plat_inc32()`, `plat_dec32()`, `plat_add32()`, `plat_xadd32()`, `plat_xchg32()`, `plat_cas32()`, `plat_inc64()`, `plat_dec64()`, `plat_add64()`, `plat_xchg64()`, `plat_or64()`, `plat_cas64()`
 
 Atomics: full barriers (`PLAT_SC`, sequentially consistent), explicit widths (Windows' `Interlocked*` operate on a
 32-bit `LONG`). The value returned: the new one for inc, dec and add, the previous one for xadd, xchg, cas and or.
@@ -416,7 +413,7 @@ over `path`; without `ok`, or when one of those fails, it deletes it. 1 when `pa
 process ends: 1 held (again, when this process holds it already), 0 another process holds it, -1 the file cannot be
 made. `plat_unlock_file()` gives a lock `plat_lock_file()` took back (probes, before deleting it).
 
-### `plat_file_flush()`, `plat_file_sync()`, `plat_fseek64()`, `plat_ftell64()`, `plat_file_delete()`, `plat_file_truncate()`, `plat_file_size()`, `plat_file_set_readonly()`, `plat_file_private()`
+### `plat_file_flush()`, `plat_file_sync()`, `plat_fseek64()`, `plat_ftell64()`, `plat_file_delete()`, `plat_file_truncate()`, `plat_file_size()`, `plat_file_set_readonly()`
 
 - `plat_file_flush()` flushes a written file's data to the disk; `plat_file_sync()` is `fflush`, then the file's data
   to the disk. Both 1 on success.
@@ -424,7 +421,6 @@ made. `plat_unlock_file()` gives a lock `plat_lock_file()` took back (probes, be
   `_fseeki64` and `_ftelli64` there, `fseeko` and `ftello` elsewhere.
 - `plat_file_truncate()`: 1 on success. `plat_file_size()`: the bytes of a file, -1 when missing or unreadable.
 - `plat_file_set_readonly()` sets or clears the read-only attribute; 1 on success.
-- `plat_file_private()`: only this account may read it (0600, a folder 0700); 1 on success.
 
 ### `plat_append_open()`, `plat_append_write()`
 
@@ -532,16 +528,6 @@ process: Windows ends it about 5 s after a close in any case. A second Ctrl+C or
 the process at once, as without the handler. `plat_exit()` puts QuickEdit back as it was. 1 when stderr is a console;
 elsewhere 0, and nothing is changed.
 
-### `plat_clipboard_set()`, `plat_clipboard_get()`, `plat_open_folder()`
-
-The desktop. `plat_clipboard_set()` and `plat_open_folder()` were written for the in-game menu's "Copy system info"
-and "Open log folder" rows; the menu has neither row now, and nothing in the game calls the two. `plat_clipboard_get()`
-is the menu's paste. `plat_clipboard_set()` replaces the
-clipboard's text; 1 on success. `plat_clipboard_get()`: the clipboard's text as UTF-8 in `out` (`cap` bytes with the
-NUL; a longer text: "" on Windows, cut at a character elsewhere); 1 when it had text. With SDL only on the window
-thread, as SDL asks: the menu goes through `gfx_window_paste()` (`runtime/ui/menu.h`). `plat_open_folder()` shows the
-folder in the file manager; 1 on success.
-
 ### `plat_lib_open()`, `plat_lib_sym()`
 
 Dynamic libraries: a library some machines lack (a GPU vendor's), loaded at run time. A bare name is searched in the
@@ -643,27 +629,7 @@ Presence, `runtime/discord_rpc.c`). On Windows the named pipe `\\.\pipe\<name>`;
   loops.
 - `plat_ipc_write()`: 1 when all `n` bytes were written, 0 when the connection broke.
 
-### `plat_net_resolve()`, `plat_udp_open()`, `plat_udp_port()`, `plat_udp_send()`, `plat_udp_recv()`, `plat_udp_close()`
-
-UDP sockets. One unconnected datagram socket per `PlatUdp`; who a datagram came from is checked by the protocol, not by
-the OS. On Windows the first call of any of these starts Winsock. A `PlatAddr` (32 bytes) is an IPv6 address (an IPv4
-one as ::ffff:a.b.c.d), the port and the scope id in the same layout on every OS, so two equal addresses compare equal
-bytewise (`plat_addr_eq()`) whichever way the OS reported them.
-
-- `plat_net_resolve()`: `host` (a name, or an IPv4 or IPv6 literal without brackets) and `port` into `*out`. It blocks
-  while the resolver runs: call it on a thread that may wait, never on the game's. An IPv4 answer is preferred over an
-  IPv6 one. 1 on success.
-- `plat_udp_open()`: a non-blocking UDP socket bound to `port` (0: any free port) on every local address. `dual_stack`
-  1: IPv6 with IPv4 in the same socket (IPv4 alone where the machine has no IPv6); 0: IPv4 only. NULL on failure.
-- `plat_udp_port()`: the port it is bound to; 0 on failure.
-- `plat_udp_send()`: one datagram to `*to`; it never blocks. 1 when it was sent or the OS dropped it (a full send
-  buffer, no route, an ICMP error: a datagram may be lost anyway), 0 when it can never be sent (too long, an address the
-  socket cannot reach).
-- `plat_udp_recv()`: the next datagram into `buf`, waiting at most `ms` for it; `*from` (may be NULL) gets its sender.
-  The bytes received (a datagram longer than `cap` is cut to `cap`), 0 when none came in time, -1 when the socket is
-  unusable.
-
-### `plat_addr_set()`, `plat_addr_get()`, `plat_addr_port()`, `plat_addr_eq()`, `plat_addr_str()`
+### `plat_addr_set()`, `plat_addr_get()`, `plat_addr_port()`, `plat_addr_str()`
 
 Address helpers that need no OS (`runtime/platform/common.c`); the back ends build addresses with `plat_addr_set()`.
 `plat_addr_str()`: "1.2.3.4:5" or "[::1]:5" ("%scope" after a link-local address) into `out`; its length, 0 when it
@@ -693,8 +659,8 @@ acknowledgement. On Windows the first call starts Winsock. A port with connectio
 
 Linux: the descriptor of the error output the process started with, kept by `runtime/diag/stderr_log.c`
 `stderr_log_start()` when it puts a pipe in descriptor 2's place. The game's own echo of its log
-(`plat_stderr_write()`) goes there and not into the pipe, which would read it back into the log. The programs the game
-starts (`plat_restart()`, `plat_open_folder()`) get it back as their descriptor 2. They outlive the pipe's reader, and a
+(`plat_stderr_write()`) goes there and not into the pipe, which would read it back into the log. The game that
+starts again (`plat_restart()`) gets it back as its descriptor 2. It outlives the pipe's reader, and a
 write into a pipe nobody reads ends a process with SIGPIPE.
 
 ### `plat_restart()`, `plat_restart_wait()`
@@ -704,17 +670,6 @@ executable again with the same command line, environment and working folder, and
 started; the caller then exits. `plat_restart_wait()`, in a process `plat_restart()` started: waits, at most
 `timeout_ms`, until the process that started it has exited. 1 after the wait, -1 on timeout, 0 when there is nothing to
 wait for (not started by `plat_restart()`, or that process is gone).
-
-## `runtime/platform/fp_x86.h`
-
-Floating-point control on x86-64: MXCSR (rounding control in bits 13-14, FTZ in bit 15, DAZ in bit 6, the exception
-flags and masks). Inline on purpose: lifted floating-point code (`runtime/simd.h`) reads and writes it on every
-operation that depends on the guest FPCR.
-
-### `plat_fp_get()`, `plat_fp_set()`
-
-`_mm_getcsr` and `_mm_setcsr`. `PLAT_FP_RC_MASK` (0x6000) is the rounding control: 0 nearest, 0x2000 down, 0x4000 up,
-0x6000 toward zero. `PLAT_FP_FTZ` is 0x8000, `PLAT_FP_DAZ` 0x0040.
 
 ## `runtime/platform/commit_error.h`
 
@@ -784,9 +739,9 @@ The recursive mutex: `owner` is the holder's thread id (0 when free); only the h
 The state is 0 not run, 1 running, 2 done. Waiters for a running initialiser sleep on one process-wide condition
 variable (`once_done` under `once_lock`); initialisers are rare and short.
 
-### `plat_addr_set()`, `plat_addr_get()`, `plat_addr_port()`, `plat_addr_eq()`, `plat_addr_str()`
+### `plat_addr_set()`, `plat_addr_get()`, `plat_addr_port()`, `plat_addr_str()`
 
-Network addresses: the OS-free part of the header's UDP sockets. The layout of `PlatAddr.b`: the IPv6 address at 0 (an
+Network addresses: the OS-free part of the header's sockets. The layout of `PlatAddr.b`: the IPv6 address at 0 (an
 IPv4 one as ::ffff:a.b.c.d), the port big-endian at 16, the scope id little-endian at 18, zeros after. In
 `plat_addr_str()` the longest run of two or more zero groups of an IPv6 address becomes "::".
 
@@ -843,8 +798,7 @@ glibc puts a thread's static TLS (the TLS blocks of the executable and of every 
 So `plat_thread_new_ex()` adds the static TLS, measured once with `dl_iterate_phdr()`
 (`runtime/platform/thread_stack.h` `thread_stack_static_tls()`), and 16 KiB to any size given, and checks
 `pthread_attr_setstacksize()`. If the create still fails, it is made again at `PLAT_STACK_DEFAULT` and counted for
-`plat_thread_stack_note()`. The threads that give a size on Linux: the stderr reader and `plat_open_folder()`'s reaper
-(64 KiB each), the preset state writer (`runtime/cfg/cfg.c`, 256 KiB) and the guest threads (`HOST_STACK`, 256 MiB).
+`plat_thread_stack_note()`. The threads that give a size on Linux: the stderr reader (64 KiB), the preset state writer (`runtime/cfg/cfg.c`, 256 KiB) and the guest threads (`HOST_STACK`, 256 MiB).
 
 `cpu_rest` and `cpu_rest_set` are set in the thread that took a core in `plat_cpu_reserve()`: the processors the
 threads it starts run on (not that core). Threads inherit the mask of the thread that starts them, which for those would
@@ -1256,17 +1210,6 @@ glibc exceeds: the game's time service reports times outside it as invalid on bo
 
 The arguments come NUL-separated from `/proc/self/cmdline`.
 
-### `plat_clipboard_get()`
-
-`SDL_GetClipboardText` gives "" when there is none, never NULL but on failure. A text longer than `cap` is cut where a
-character starts, not inside one.
-
-### `plat_open_folder()`
-
-`xdg-open` picks the desktop's file manager; it runs detached (`POSIX_SPAWN_SETSID`), so a slow answer does not hold up
-the caller, and a thread of its own reaps it (`reap_main()`) so it does not stay a zombie. Its descriptor 2 is the error
-output the game started with (`plat_stderr_keep()`).
-
 ### `find_cpu_temp()`, `find_gpu()`, `plat_load_open()`, `plat_cpu_load()`
 
 The machine's load: `/proc/stat` for the machine's CPU time and the process's CPU clock (`plat_process_cpu_ns()`) for
@@ -1367,14 +1310,6 @@ Local IPC: Discord's Rich Presence Unix domain socket. When nothing listens at a
 A read of 0 bytes means the peer closed the socket. The write uses `MSG_NOSIGNAL`: a closed peer is an error, not a
 SIGPIPE.
 
-### `addr_to_sockaddr()`, `plat_net_resolve()`, `plat_udp_open()`, `plat_udp_send()`
-
-`addr_to_sockaddr()`: the socket address of `a` for a socket of family `v6` (1: `AF_INET6`, 0: `AF_INET`); 0 when an
-IPv4 socket cannot reach it. `plat_net_resolve()` takes an IPv4 answer first. `plat_udp_open()` falls back to IPv4 only,
-asked for or all the machine has. `plat_udp_send()`: a full buffer, a missing route or an ICMP error is a lost
-datagram; a datagram too long or a socket that is not ours to use can never be sent (`EMSGSIZE`, `EBADF`, `EINVAL`,
-`EAFNOSUPPORT`, `ENOTSOCK`).
-
 ### `plat_tcp_listen_loopback()`, `plat_tcp_accept()`, `plat_tcp_recv()`, `plat_tcp_send()`
 
 - `plat_tcp_listen_loopback()` sets `SO_REUSEADDR`: a restart within a minute finds the last run's closed connections
@@ -1418,8 +1353,7 @@ high-resolution waitable timers, SRW locks and condition variables. A `PlatMutex
 `CONDITION_VARIABLE` (two static asserts on their sizes).
 
 The includes that have a reason: `malloc.h` for `_get_heap_handle` (`plat_heap_info()`); `winsock2.h` before
-`windows.h`, which would otherwise pull in the old `winsock.h`; `aclapi.h` for `SetNamedSecurityInfoW`
-(`plat_file_private()`); `tlhelp32.h` for `CreateToolhelp32Snapshot` (`plat_watch_set()`).
+`windows.h`, which would otherwise pull in the old `winsock.h`; `tlhelp32.h` for `CreateToolhelp32Snapshot` (`plat_watch_set()`).
 
 The line "Contains code Copyright (c) 2026 Peiikai" above `plat_mem_written()` is the licence notice of code this file
 contains, and stays in the file.
@@ -1571,12 +1505,6 @@ pipeline cache can grow that far) would otherwise be cut to its low 32 bits and 
 The mapping object extends the new file to `n` bytes, which allocates them on the disk: a full disk fails here and not
 at a page of the view. In `plat_file_swap_end()` the mapping is closed before the file is cut: the file's size can
 change only once no mapping of it is left.
-
-### `plat_file_private()`
-
-The file or folder gets an access list of its own with one entry, full control for the account the game runs as, and
-inherits none from its folder: a game folder outside the user's own folders is often readable by every account of the
-PC. Administrators can still take ownership, as on any file.
 
 ### `plat_mem_reserve()`, `plat_mem_decommit()`, `plat_mem_written()`
 
@@ -1779,17 +1707,6 @@ the update build revision, the number after the build.
 
 The `\\?\` prefix of the final path is left out.
 
-### `plat_clipboard_set()`, `plat_clipboard_get()`
-
-A clipboard opened without a window gets no owner, and `SetClipboardData` may then fail: a message-only window of the
-calling thread owns it for the call. After a successful `SetClipboardData` the system owns the memory. Reading needs no
-owner window; a text that does not fit `cap` converts to 0 characters.
-
-### `plat_open_folder()`
-
-The shell can take a while to answer, so `ShellExecuteW` is not called on the caller's thread (the present path) but on
-a thread of its own.
-
 ### `pdh_load()`, `pdh_query()`, `pdh_items()`
 
 The machine's load: `GetSystemTimes` for the CPU, PDH (`pdh.dll`, loaded on first use) for the thermal zones and the
@@ -1874,22 +1791,11 @@ apart from the -1 of a broken pipe (the child exited), and the caller stops the 
 Local IPC: Discord's Rich Presence named pipe. `plat_ipc_connect()` returns NULL when there is no listener or the pipe
 is busy: the caller retries later. In `plat_ipc_read()` a failed peek means the writer closed the pipe.
 
-### `net_ready()`, `udp_socket()`, `plat_net_resolve()`, `plat_udp_open()`, `plat_udp_send()`, `plat_udp_recv()`
+### `net_ready()`
 
 UDP sockets. Winsock starts at the first call that needs it (`net_ready()`). `SIO_UDP_CONNRESET` and
 `WSA_FLAG_NO_HANDLE_INHERIT` (0x80) are defined here when the headers lack them.
 
-- `addr_to_sockaddr()`: the socket address of `a` for a socket of family `v6` (1: `AF_INET6`, 0: `AF_INET`); 0 when an
-  IPv4 socket cannot reach it.
-- `plat_net_resolve()` takes an IPv4 answer first.
-- `udp_socket()`: a non-blocking UDP socket of family `af` that no child process inherits, with Windows' report of an
-  ICMP port-unreachable as a failed receive (`WSAECONNRESET` on an unconnected socket) switched off: a peer that is gone
-  is not an error here.
-- `plat_udp_open()`: Windows defaults to IPv6 only, so `IPV6_V6ONLY` is cleared; the zeroed address is `in6addr_any`.
-  It falls back to IPv4 only, asked for or all the machine has.
-- `plat_udp_send()`: a full buffer, a missing route or an ICMP error is a lost datagram; a datagram too long or a
-  socket that is not ours to use can never be sent (`WSAEMSGSIZE`, `WSAENOTSOCK`, `WSAEINVAL`, `WSAEAFNOSUPPORT`).
-- `plat_udp_recv()`: for a datagram longer than `buf`, Windows reports an error (`WSAEMSGSIZE`) but has filled `buf`.
 
 ### `tcp_wait()`, `plat_tcp_listen_loopback()`, `plat_tcp_accept()`, `plat_tcp_recv()`, `plat_tcp_send()`
 

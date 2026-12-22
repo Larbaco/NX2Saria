@@ -10,15 +10,6 @@ import runtime_include
 ROOT = Path(__file__).resolve().parents[1]
 MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 
-SDL_CLIPBOARD = '''// A stand-in for SDL3's clipboard header (tests/motion_fusion_check.py): an empty clipboard.
-#pragma once
-#include <stdbool.h>
-static inline bool SDL_SetClipboardText(const char *text) { (void)text; return false; }
-static inline char *SDL_GetClipboardText(void) { return 0; }
-static inline void SDL_free(void *p) { (void)p; }
-'''
-
-
 def compiler():
     if os.environ.get('CC'):
         return os.environ['CC']
@@ -59,15 +50,10 @@ def main():
     if win and MSYS_BIN.exists():
         env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
     rt = ROOT / 'runtime'
-    stub = []
-    if not win:
-        (work / 'sdl_stub' / 'SDL3').mkdir(parents=True, exist_ok=True)
-        (work / 'sdl_stub' / 'SDL3' / 'SDL_clipboard.h').write_text(SDL_CLIPBOARD)
-        stub = ['-I', str(work / 'sdl_stub')]
     plat = [rt / 'platform' / ('win32.c' if win else 'linux.c'), rt / 'platform' / 'common.c']
     libs = ['-lbcrypt', '-lws2_32', '-lpsapi', '-lwinmm', '-ldbghelp', '-lshell32', '-lole32', '-luser32', '-ladvapi32'] if win \
         else ['-lpthread']
-    common = [compiler(), '-O1', '-g', '-fno-strict-aliasing', *runtime_include.flags(rt), '-I', str(work), *stub]
+    common = [compiler(), '-O1', '-g', '-fno-strict-aliasing', *runtime_include.flags(rt), '-I', str(work)]
     objs = []
     for src in plat:
         obj = work / (src.stem + '.o')

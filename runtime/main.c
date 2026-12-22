@@ -312,8 +312,6 @@ static uint64_t lifted_function(uintptr_t rip) {
     return lo ? fn_rev[lo - 1].guest : 0;
 }
 
-static int readable(uint64_t a, uint64_t n) { return plat_mem_readable(a, n); }
-
 static int foreign_hook(const char *module) {
     char low[160];
     size_t n = 0;

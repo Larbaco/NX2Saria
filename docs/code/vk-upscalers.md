@@ -2563,7 +2563,6 @@ Frames are numbered by the game's presents (frame n ends with the n-th). Reflex'
   start; the upscaler does not matter, `vk_dlssg_wanted()`); `DLSSG_NO_FILES` (`nx2navi_dlssg.dll`, Streamline or its
   swapchain hooks missing or failing, and every build but the Windows one); `DLSSG_UNAVAILABLE` (Streamline loaded but
   DLSS-G was unavailable, the card in use is not an NVIDIA one, or the interposer could not make the device).
-- `vk_dlssg_release()`: shuts Streamline down where it was loaded and marks frame generation as not running.
 
 - `vk_dlssg_why()`: why DLSS-G is unavailable, where known: 1 when the card in use has none (another vendor's card, or
   Streamline's support check found no adapter with it: an RTX 30 or older); else 0, with Streamline's result for another
@@ -2687,9 +2686,9 @@ is not tried again in the run. The DLL must report `NX2SL_VERSION` (3) from `nx2
 `nx2sl_submit_end`, `nx2sl_shown` and `nx2sl_reflex`, or it is "from another build" and frame generation is off. Then
 `nx2sl_init` gets the folder (without its last backslash) and the log callback; its 0 leaves frame generation off.
 
-Five entry points are optional: `nx2sl_support` (without it the reason DLSS-G is unavailable is not known),
+Four entry points are optional: `nx2sl_support` (without it the reason DLSS-G is unavailable is not known),
 `nx2sl_frames_max` (2x only without) and `nx2sl_reflex2` (the pacer keeps the limit), for an older build of the DLL, and
-`nx2sl_log_unavailable` and `nx2sl_shutdown`, which are called only where they exist.
+`nx2sl_log_unavailable`, which is called only where it exists.
 
 ### `vk_dlssg_instance_proc()`
 
@@ -2843,11 +2842,6 @@ function:
    and the frame's number (`S.cur`). While a change is settling, a frame without inputs can still ask for generated
    frames, and one with inputs for none.
 
-### `vk_dlssg_release()`
-
-Streamline is shut down where it was loaded (`nx2sl_shutdown`, when the DLL has it) and frame generation is no longer
-active. A device made again starts without a limit.
-
 ## `runtime/vk/vk_hdr.c`
 
 HDR output (`NX2SARIA_HDR=1`): an HDR10 swapchain (Rec. 2020 primaries, PQ) and a game picture tone mapped to the
@@ -2900,7 +2894,7 @@ What the start decides for the whole run (`hdr_start()`, first asked when the Vu
   itself and presents it as PQ-encoded Rec. 2020 in A2B10G10R10 (format 64), which goes to the HDR10 swapchain as it is:
   no tonemap splice, no float picture, no encode (pictures still presented in 8 bits, before the switch, are encoded as
   for `NX2SARIA_HDR=1`). The game asks once, so a change to or from native waits for a restart
-  (`vk_hdr_needs_restart()`).
+  (`vk_hdr_restart_for()`).
 
 ### `hdr_start()`
 
@@ -2913,7 +2907,7 @@ present (`runtime/gfx/gfx_present.c` `window_settings_live()` makes it again) an
 got. A run that started with the game's own HDR keeps it: the game goes on presenting its PQ picture whatever the menu
 says.
 
-### `vk_hdr_needs_restart()`, `vk_hdr_restart_for()`
+### `vk_hdr_restart_for()`
 
 The menu's HDR row: what is set takes a restart. To or from the game's own HDR, and switching HDR on in a run that
 started without the HDR path (`NX2SARIA_HDR_LIVE` = 0). `vk_hdr_restart_for()`: the same for a value not set yet (the

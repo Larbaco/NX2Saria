@@ -628,11 +628,3 @@ class Gamepad:
 
     def poll(self, active=True):
         return self.backend.poll(active)
-
-
-def is_windows():
-    return os.name == 'nt'
-
-
-def frozen_python():
-    return Path(sys.executable).parent

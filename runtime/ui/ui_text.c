@@ -21,14 +21,6 @@ typedef struct { const char *lang; const char *const *text; } Row;
     [UI_SWKBD_TITLE] = title, [UI_SWKBD_PROMPT] = prompt, [UI_SWKBD_DEFAULT_NAME] = name, [UI_SWKBD_OK] = ok, \
     [UI_SWKBD_CANCEL] = cancel, [UI_SWKBD_PAD_HINT] = hint, LANG_NAMES
 
-#ifdef _WIN32
-#define DLSS_FILE "nvngx_dlss.dll"
-#define EXE_FILE "nx2saria.exe"
-#else
-#define DLSS_FILE "libnvidia-ngx-dlss.so"
-#define EXE_FILE "nx2saria"
-#endif
-
 static const char *const text_en[UI_TEXT_COUNT] = {
     SWKBD("Text entry", "Enter a name", "Horse", "OK", "Cancel", "Controller: A = OK, B = Cancel"),
 

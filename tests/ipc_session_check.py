@@ -5,7 +5,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-from platform_stand_ins import stand_ins
 import runtime_include
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,7 +36,7 @@ def main():
         env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
     rt = ROOT / 'runtime'
     plat = [rt / 'platform' / ('win32.c' if win else 'linux.c'), rt / 'platform' / 'common.c']
-    plat += stand_ins(work)
+    plat += [ROOT / 'tests' / 'platform_stand_ins.c']
     libs = ['-lbcrypt', '-lws2_32', '-lpsapi', '-lwinmm', '-ldbghelp', '-lshell32', '-lole32', '-luser32', '-ladvapi32'] if win \
         else ['-lpthread']
     subprocess.check_call([compiler(), '-O1', '-g', '-Wall', '-Wno-unused-function', '-fno-strict-aliasing',

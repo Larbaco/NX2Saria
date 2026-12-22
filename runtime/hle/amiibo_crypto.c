@@ -123,14 +123,6 @@ bool amiibo_keys_loaded(void) {
     return have;
 }
 
-void amiibo_keys_clear(void) {
-    plat_mutex_lock(&g_keys_lock);
-    wipe(g_keys, sizeof g_keys);
-    g_have_keys = false;
-    g_keys_gen++;
-    plat_mutex_unlock(&g_keys_lock);
-}
-
 static bool keys_copy(uint8_t out[AMIIBO_KEYS_SIZE]) {
     plat_mutex_lock_shared(&g_keys_lock);
     bool have = g_have_keys;

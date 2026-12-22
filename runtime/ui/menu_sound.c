@@ -171,7 +171,3 @@ void menu_sound_mix(float *out, uint32_t frames, int channels, int rate) {
         atomic_compare_exchange_strong(&voices[v].pos, &pos, next >= (int)s->frames ? -1 : next);
     }
 }
-
-void menu_sound_preload(void) {
-    if (atomic_load_explicit(&loaded, memory_order_acquire) == 0) load_all();
-}

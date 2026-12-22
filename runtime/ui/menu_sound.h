@@ -17,7 +17,6 @@ typedef enum {
 } MenuSound;
 
 void menu_sound_play(MenuSound id);
-void menu_sound_preload(void);
 void menu_sound_mix(float *out, uint32_t frames, int channels, int rate);
 
 #ifdef __cplusplus

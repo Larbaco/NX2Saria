@@ -88,7 +88,6 @@ The sources include one another's headers by name, so the top level and each sub
 of the runtime's sources (`tools/build_game.py` `RUNTIME_DIRS`, the same list in `tools/make_game.py`;
 `tests/runtime_dirs_check.py` keeps them equal and refuses two headers of one name). The lifted C sees only the top
 level, so its compile command does not change when a folder is added. A new folder goes into both lists.
-`tools/runtime_folders.py` holds the table of the move that made the folders.
 
 The notes on how each folder's code works, and why, are in [docs/code/](code/README.md), one page per folder (and five
 for `vk/`), by file and function: the source code itself has no comments

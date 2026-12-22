@@ -1,7 +1,6 @@
 ﻿#pragma once
 #include "host.h"
 
-#define KERN_R_OUT_OF_RESOURCE 0xCE01u
 #define KERN_R_INVALID_STATE_MEM 0xD401u
 #define KERN_R_BAD_HANDLE 0xE401u
 #define KERN_R_TIMEOUT 0xEA01u

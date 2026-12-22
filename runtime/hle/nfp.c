@@ -44,9 +44,9 @@ static void nfp_user_handler(IpcSession *s, const IpcRequest *rq, IpcResponse *r
         return;
     }
     case 2: {
-        int32_t count = amiibo_is_device_present() ? 1 : 0;
+        int32_t count = 1;
         IPC_OUT(rs, count);
-        if (count > 0 && rq->nb > 0 && rq->b[0].size >= sizeof(g_device_handle)) {
+        if (rq->nb > 0 && rq->b[0].size >= sizeof(g_device_handle)) {
             void *dst = ipc_guest(rq->b[0].addr, sizeof(g_device_handle));
             memcpy(dst, g_device_handle, sizeof(g_device_handle));
         }

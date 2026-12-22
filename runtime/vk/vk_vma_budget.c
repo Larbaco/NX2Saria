@@ -55,8 +55,6 @@ static void note_moved(void) {
         rt_log("vk: video memory: %lld allocations placed outside a full heap so far", (long long)n);
 }
 
-uint64_t vk_vma_moved(void) { return (uint64_t)__atomic_load_n(&n_moved, __ATOMIC_RELAXED); }
-
 static uint32_t all_bits(VmaAllocator vma, uint32_t bits) {
     if (bits) return bits;
     const VkPhysicalDeviceMemoryProperties *mp;

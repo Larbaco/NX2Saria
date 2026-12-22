@@ -19,8 +19,6 @@ void menu_event_mouse_button(int button, int down);
 void menu_event_wheel(float dx, float dy);
 void menu_event_focus(int focused);
 void menu_event_char(unsigned c);
-void menu_event_paste(const char *utf8);
-int menu_paste_take(char *out, size_t cap);
 
 typedef struct {
     VkInstance instance;
@@ -46,7 +44,6 @@ void gfx_window_apply_settings(void);
 void gfx_window_request_close(void);
 void gfx_window_request_restart(void);
 void gfx_window_text_input(int on);
-void gfx_window_paste(void);
 int gfx_window_monitor_size(int *w, int *h);
 double gfx_window_refresh_hz(void);
 unsigned gfx_window_dpi(void);

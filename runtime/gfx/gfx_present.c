@@ -254,7 +254,6 @@ static uint64_t g_vs_ev[16];
 static int g_vs_nev;
 static volatile int32_t *g_vs_ctr[4];
 static int g_vs_nctr;
-static volatile int64_t g_ticks;
 static volatile int64_t g_vs_start_ns;
 static int g_vs_started;
 
@@ -272,7 +271,6 @@ static void vsync_main(void *arg) {
             plat_wait_ns(due - now);
         }
         n++;
-        plat_xchg64(&g_ticks, (int64_t)n);
         uint64_t ev[16];
         volatile int32_t *ctr[4];
         int ne, nc;
@@ -327,9 +325,6 @@ void gfx_vsync_bind_counter(volatile int32_t *counter) {
     plat_mutex_unlock(&g_vs_lock);
     vsync_ensure();
 }
-
-uint64_t gfx_vsync_ticks(void) { return (uint64_t)plat_cas64(&g_ticks, 0, 0); }
-uint64_t gfx_vsync_time_ns(uint64_t tick) { return (uint64_t)g_vs_start_ns + tick * VSYNC_NS / VSYNC_HZ; }
 
 int gfx_window_focused(void) { return g_focused; }
 unsigned gfx_window_focus_messages(void) { return (unsigned)g_focus_msgs; }
@@ -934,23 +929,6 @@ static uint64_t g_mv_slot_serial[FRAMES];
 static VkImage g_mvi;
 static VmaAllocation g_mvia;
 static int g_mvi_w, g_mvi_h;
-
-void gfx_movie_frame(const uint8_t *rgba, int w, int h) {
-    if (w <= 0 || h <= 0) return;
-    plat_mutex_lock(&g_mv_lock);
-    size_t need = (size_t)w * h * 4;
-    if (w != g_mv_w || h != g_mv_h || !g_mv_rgba) {
-        free(g_mv_rgba);
-        g_mv_rgba = malloc(need);
-        g_mv_w = g_mv_rgba ? w : 0, g_mv_h = g_mv_rgba ? h : 0;
-    }
-    if (g_mv_rgba) {
-        memcpy(g_mv_rgba, rgba, need);
-        g_mv_ns = plat_now_ns();
-        g_mv_serial++;
-    }
-    plat_mutex_unlock(&g_mv_lock);
-}
 
 void gfx_movie_frame_own(uint8_t *rgba, int w, int h) {
     if (w <= 0 || h <= 0 || !rgba) {

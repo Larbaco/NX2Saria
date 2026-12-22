@@ -141,10 +141,6 @@ extern "C" int menu_art_draw(ImDrawList *dl, MenuArt id, ImVec2 a, ImVec2 b, ImU
     return 1;
 }
 
-extern "C" int menu_art_draw9(ImDrawList *dl, MenuArt id, ImVec2 a, ImVec2 b, float corner, float frac, ImU32 tint, int fill) {
-    return menu_art_draw9_turned(dl, id, a, b, corner, frac, tint, fill, 0);
-}
-
 extern "C" int menu_art_draw9_turned(ImDrawList *dl, MenuArt id, ImVec2 a, ImVec2 b, float corner, float frac, ImU32 tint, int fill,
                                      int turned) {
     ImTextureID t;

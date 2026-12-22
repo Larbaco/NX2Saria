@@ -1037,8 +1037,8 @@ this header is what the two files and the probe share.
 - `romfs_list()`: the children of RomFS directory `path`: `fn(name, is_dir, size, ctx)` once per file and once per
   subdirectory, in index order; `fn` returns 0 to stop. `FS_R_PATH_NOT_FOUND` when `path` is not a directory.
 - `romfs_file_count()`: the files in the index (`fs_init()` first). `romfs_entry()`: the path, image offset and size
-  of index row i. `romfs_image_path()`: the `romfs.bin` path `fs_init()` opened. `romfs_patches_loaded()`: a
-  romfs-patches manifest gave at least one file. `romfs_overlay()`: the RomFS path of overlay k.
+  of index row i. `romfs_image_path()`: the `romfs.bin` path `fs_init()` opened. `romfs_overlay()`: the
+  RomFS path of overlay k.
 - The button prompts (`input_prompts_folder`): `romfs_prompts()` is the folder loaded at start, NULL for the game's
   own prompts; `romfs_prompts_ready()` whether a folder had a manifest at start; `romfs_prompts_off()` why the folder
   the settings asked for at start was not loaded (`ROMFS_PROMPTS_OK` for any other folder: it was not asked for).
@@ -1520,8 +1520,7 @@ ship merged in and the entries of the mods' files raised to what they need (`res
 - `handles[]` holds the file index + 1 (0 is free); `handle_ovl[]` the overlay slot + 1 of an open handle (0: the
   original); `handle_file[]` the handle's open overlay file, when `handle_ovl` is set; `overlays` is sorted by RomFS
   index after `overlay_init()`; `open_ms` and `open_n` are `open_note()`'s: per file, the last open and the opens in a
-  row; `added` the RomFS paths of the added files, sorted (`added[k]` is index file_count + k); `patches_loaded` that
-  a romfs-patches manifest gave a file (`romfs_patches_loaded()`).
+  row; `added` the RomFS paths of the added files, sorted (`added[k]` is index file_count + k).
 
 ### `rom_relative()`
 
@@ -3620,9 +3619,7 @@ file, the write-back and the settings: [amiibo.md](../amiibo.md).
 - `AMIIBO_APP_AREA_SIZE` (0xD8) is the bytes of game data a figure holds.
 - `AmiiboDeviceState` corresponds to the DeviceState of `nn::nfp` / `nn::nfc`. `AmiiboInfo` is the figure's
   identification.
-- The declarations are grouped: the subsystem's lifecycle (`amiibo_init()`); the device emulation's status
-  (`amiibo_set_device_present()`); tag detection and its lifecycle (`amiibo_start_detection()`); tag mounting
-  (`amiibo_mount()`); the state query; file loading and the actions that trigger a tap (`amiibo_load_file()`); the
+- The declarations are grouped: tag detection and its lifecycle (`amiibo_start_detection()`); tag mounting (`amiibo_mount()`); the state query; file loading and the actions that trigger a tap (`amiibo_load_file()`); the
   timer tick called during menu and frame updates (`amiibo_tick()`); the options (`amiibo_set_auto_remove()`); tag
   inspection (`amiibo_has_tag()`); and the extraction of the Horizon buffers, called by the nfp IPC service and the
   overrides (`amiibo_get_tag_info()`).

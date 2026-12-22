@@ -170,7 +170,3 @@ int mic_read(MicCapture *m, void *out, int frames) {
     SDL_UnlockAudioStream(m->stream);
     return frames;
 }
-void mic_gain(MicCapture *m, float gain) {
-    if (m)
-        SDL_SetAudioStreamGain(m->stream, gain);
-}

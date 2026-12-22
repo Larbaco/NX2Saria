@@ -16,7 +16,6 @@
 
 #define GAME_W 2560
 #define GAME_H 1440
-#define SCENE_H 1080
 #define GAME_DTA_KIB 312320.0
 #define SAVE_W 543
 #define SAVE_H 306

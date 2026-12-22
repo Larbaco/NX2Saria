@@ -7,7 +7,6 @@
 
 #define E_BADF 9
 #define E_INVAL 22
-#define E_AGAIN 35
 #define E_NETDOWN 50
 #define EAI_NONAME_ 8
 #define NIFM_R_COMMUNICATION_DISABLED_NET 0x8ae6eu

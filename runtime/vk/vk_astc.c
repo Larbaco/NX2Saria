@@ -740,8 +740,3 @@ void vk_astc_release(void) {
     G.failed = 0;
     plat_mutex_unlock(&g_lock);
 }
-
-void vk_astc_stats(uint64_t *dispatches, uint64_t *texels) {
-    *dispatches = n_dispatch;
-    *texels = n_texels;
-}

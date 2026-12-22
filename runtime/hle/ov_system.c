@@ -267,11 +267,6 @@ static void ov_nfp_list(Cpu *c) {
     void *out = arg_p(c, 0);
     int32_t *count = arg_p(c, 1);
     int32_t max = (int32_t)arg_x(c, 2);
-    if (!amiibo_is_device_present()) {
-        if (count) *count = 0;
-        ret_x(c, NFP_R_DEVICE_NOT_FOUND);
-        return;
-    }
     if (out && max > 0) memcpy(out, nfp_device, sizeof nfp_device);
     if (count) *count = 1;
     ret_x(c, 0);

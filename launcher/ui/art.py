@@ -273,13 +273,6 @@ def vgradient(h, w, stops):
     return np.broadcast_to(col[:, None, :], (h, w, 3)).copy()
 
 
-def hgradient_alpha(h, w, stops):
-    pos = np.array([p for p, _ in stops], dtype=np.float32)
-    al = np.array([a for _, a in stops], dtype=np.float32)
-    t = (np.arange(w, dtype=np.float32) + 0.5) / max(w, 1)
-    return np.broadcast_to(np.interp(t, pos, al)[None, :], (h, w)).copy()
-
-
 def hgradient_rgba(h, w, stops):
     pos = np.array([p for p, _, _ in stops], dtype=np.float32)
     cols = np.stack([rgb(c) for _, c, _ in stops])

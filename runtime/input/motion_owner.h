@@ -18,11 +18,9 @@ typedef struct {
 } MotionOwnerSnapshot;
 
 struct Cpu;
-void motion_owner_observe(struct Cpu *cpu, uint64_t address, uint64_t size);
 void motion_owner_capture(MotionOwnerSnapshot *out);
 void motion_owner_present(void);
 void motion_owner_forget(uint64_t buffer);
-void motion_owner_reset(void);
 void motion_owner_forget_range(uint64_t address, uint64_t size);
 int vk_usnap_motion_owner(uint64_t address, uint64_t size, MotionOwner *out);
 int motion_owner_enabled(void);

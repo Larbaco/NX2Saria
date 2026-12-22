@@ -48,29 +48,3 @@ static inline const pidx_ent *pidx_find(const pidx *x, uintptr_t addr, uint64_t 
         if (x->e[i].hi >= end) return &x->e[i];
     return NULL;
 }
-static inline pidx_ent *pidx_find_mut(pidx *x, uintptr_t addr, uint64_t len) { return (pidx_ent *)pidx_find(x, addr, len); }
-static inline int pidx_overlaps(const pidx *x, uintptr_t lo, uintptr_t hi) {
-    int at = pidx_upper(x, lo);
-    if (at > 0 && x->maxhi[at - 1] > lo) return 1;
-    return at < x->n && x->e[at].lo < hi;
-}
-
-#define PIDX_QUERY_SLOTS 256
-typedef struct { uintptr_t address; uint64_t length, epoch; int index; } pidx_query;
-typedef struct { pidx_query queries[PIDX_QUERY_SLOTS]; uint64_t epoch, hits, misses; } pidx_query_cache;
-static inline void pidx_query_invalidate(pidx_query_cache *cache) {
-    if (++cache->epoch == 0) { memset(cache->queries, 0, sizeof cache->queries); cache->epoch = 1; }
-}
-static inline pidx_ent *pidx_find_cached(pidx *x, pidx_query_cache *cache, uintptr_t address, uint64_t length) {
-    if (!cache->epoch) cache->epoch = 1;
-    uint64_t hash = (address >> 4) ^ (address >> 20) ^ (length * UINT64_C(0x9e3779b97f4a7c15));
-    pidx_query *q = &cache->queries[hash & (PIDX_QUERY_SLOTS - 1)];
-    if (q->epoch == cache->epoch && q->address == address && q->length == length && q->index < x->n) {
-        cache->hits++;
-        return q->index < 0 ? NULL : &x->e[q->index];
-    }
-    pidx_ent *found = pidx_find_mut(x, address, length);
-    *q = (pidx_query){address, length, cache->epoch, found ? (int)(found - x->e) : -1};
-    cache->misses++;
-    return found;
-}

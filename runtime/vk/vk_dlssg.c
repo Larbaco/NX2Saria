@@ -46,7 +46,6 @@ static struct {
     DlssgPace pace;
     int pace_said;
     uint64_t n_hold, hold_ns, n_unheld;
-    PFN_nx2sl_shutdown shutdown;
     PFN_vkCreateSwapchainKHR create_sc;
     PFN_vkDestroySwapchainKHR destroy_sc;
     PFN_vkGetSwapchainImagesKHR images;
@@ -122,7 +121,6 @@ int vk_dlssg_early(void) {
     S.sleep = (PFN_nx2sl_sleep)(void *)GetProcAddress(m, "nx2sl_sleep");
     S.submit_end = (PFN_nx2sl_submit_end)(void *)GetProcAddress(m, "nx2sl_submit_end");
     S.shown = (PFN_nx2sl_shown)(void *)GetProcAddress(m, "nx2sl_shown");
-    S.shutdown = (PFN_nx2sl_shutdown)(void *)GetProcAddress(m, "nx2sl_shutdown");
     S.reflex = (PFN_nx2sl_reflex)(void *)GetProcAddress(m, "nx2sl_reflex");
     S.frames_max = (PFN_nx2sl_frames_max)(void *)GetProcAddress(m, "nx2sl_frames_max");
     if (!S.frames_max) rt_log("dlssg: nx2navi_dlssg.dll is older than multi frame generation: 2x at most");
@@ -430,10 +428,4 @@ void vk_dlssg_frame(VkCommandBuffer cb, VkExtent2D ext) {
         k.reset = reset;
     }
     S.frame(cb, have ? &zd : NULL, have ? &zm : NULL, NULL, have ? &k : NULL, ext.width, ext.height, on ? mult - 1 : 0, S.cur);
-}
-
-void vk_dlssg_release(void) {
-    if (S.loaded > 0 && S.shutdown) S.shutdown();
-    S.active = 0;
-    __atomic_store_n(&S.limit_set, 0, __ATOMIC_RELEASE);
 }

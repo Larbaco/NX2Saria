@@ -78,13 +78,6 @@ int hd_pair_write(const uint8_t data[RUMBLE_HD_DATA]) {
     return ok;
 }
 
-int hd_pair_is_open(void) {
-    plat_mutex_lock(&dev_lock);
-    int open = dev[0] && dev[1];
-    plat_mutex_unlock(&dev_lock);
-    return open;
-}
-
 void hd_pair_close(int neutral, unsigned wait_ms) {
     if (!wait_ms) plat_mutex_lock(&dev_lock);
     else {
