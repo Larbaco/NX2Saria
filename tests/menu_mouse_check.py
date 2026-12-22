@@ -20,7 +20,7 @@ Usage: python tests/menu_mouse_check.py [--cc <clang>]
 
 def main():
     ap = argparse.ArgumentParser(description=DESCRIPTION)
-    ap.add_argument('--cc', help='the C compiler (default: MSYS2 UCRT64 clang on Windows, clang elsewhere)')
+    ap.add_argument('--cc', help='the C compiler (default: $CC, else MSYS2 UCRT64 clang on Windows, clang elsewhere)')
     args = ap.parse_args()
     win = os.name == 'nt'
     cc = args.cc or compiler()

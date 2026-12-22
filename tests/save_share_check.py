@@ -35,7 +35,7 @@ def main():
         ['-lpthread', '-ldl', '-lm']
     subprocess.check_call([compiler(), '-std=gnu11', '-O1', '-g', '-w', *runtime_include.flags(rt), str(ROOT / 'tests' /
                            'save_share_check.c'), *(str(rt / f) for f in ('hle/fs_host.c', 'hle/save_share.c', 'hle/save_zip.c',
-                                                                           *plat)), *[ROOT / 'tests' / 'platform_stand_ins.c'],
+                                                                           *plat)), str(ROOT / 'tests' / 'platform_stand_ins.c'),
                            '-o', str(exe), *libs], env=env)
     bad = 0
 

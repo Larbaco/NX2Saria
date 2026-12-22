@@ -24,7 +24,7 @@ Usage: python tests/foliage_distance_check.py [--cc <clang>] [--exefs <folder wi
 
 def main():
     ap = argparse.ArgumentParser(description=DESCRIPTION)
-    ap.add_argument('--cc', help='the C compiler (default: MSYS2 UCRT64 clang on Windows, clang elsewhere)')
+    ap.add_argument('--cc', help='the C compiler (default: $CC, else MSYS2 UCRT64 clang on Windows, clang elsewhere)')
     ap.add_argument('--exefs', help="a folder with the game's main (1.1.1): check the values at main+0x3eefd38")
     args = ap.parse_args()
     win = os.name == 'nt'

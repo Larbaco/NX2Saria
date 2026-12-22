@@ -183,7 +183,7 @@ int main(int argc, char **argv) {
 
 def main():
     ap = argparse.ArgumentParser(description=DESCRIPTION)
-    ap.add_argument('--cc', help='the C compiler (default: MSYS2 UCRT64 clang on Windows, clang elsewhere)')
+    ap.add_argument('--cc', help='the C compiler (default: $CC, else MSYS2 UCRT64 clang on Windows, clang elsewhere)')
     args = ap.parse_args()
     cc = args.cc or compiler()
     env = environment()
