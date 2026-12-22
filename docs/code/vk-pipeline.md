@@ -3224,16 +3224,11 @@ entry keyed by a layout pointer could be found again after a new init. The cache
 
 ### Self-test
 
-Census shaders (`probe_census_dir`, `tools/shader_census.py`) through `gfx_shader_get` into pipelines.
+Census shaders (`runtime/gfx/shader_census.c`) through `gfx_shader_get` into pipelines.
 
 Graphics pairs are a fragment shader and a vertex shader of the same source file, spread over the census; compute
 shaders are spread the same way. Every pipeline is built twice (the second call must hit the cache) and the dynamic
 state of the first graphics pipeline is recorded into a throwaway command buffer.
-
-### `census_shader()`
-
-The program the game would hand NVN for a census entry, translated with default answers (as
-`runtime/gfx/gfx_shader_probe.c`).
 
 ### `selftest_state()`
 

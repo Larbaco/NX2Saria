@@ -2,7 +2,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <zstd.h>
 
 #include "quit_menu_text.h"
 #include "quit_menu_core.h"
@@ -74,60 +73,9 @@ done:
 int quit_menu_build(const void *in, size_t n, const void *zsdic, size_t zsdic_n, void **out, size_t *out_n, char *why,
                     size_t why_n) {
     *out = NULL;
-    int result = -1;
-    uint8_t *dics = NULL, *raw = NULL;
-    void *z = NULL;
-    ZSTD_DDict *dd = NULL;
-    ZSTD_CDict *cd = NULL;
-    unsigned id = ZSTD_getDictID_fromFrame(in, n);
-    size_t dn = 0, dic_at = 0, dic_n = 0;
-    if (id && (!(dics = zsdic_unpack(zsdic, zsdic_n, MAX_RAW, &dn)) || !zsdic_find(dics, dn, id, &dic_at, &dic_n))) {
-        snprintf(why, why_n, "no dictionary %u in Pack/ZsDic.pack.zs", id);
-        goto done;
-    }
-    if (id && (!(dd = ZSTD_createDDict(dics + dic_at, dic_n)) || !(cd = ZSTD_createCDict(dics + dic_at, dic_n, 3)))) {
-        snprintf(why, why_n, "dictionary %u of Pack/ZsDic.pack.zs cannot be loaded", id);
-        goto done;
-    }
-    unsigned long long rn = ZSTD_getFrameContentSize(in, n);
-    if (rn == ZSTD_CONTENTSIZE_UNKNOWN || rn == ZSTD_CONTENTSIZE_ERROR || !rn || rn > MAX_RAW) {
-        snprintf(why, why_n, "the message archive is not a zstd frame with a size");
-        goto done;
-    }
-    if (!(raw = malloc((size_t)rn))) {
-        snprintf(why, why_n, "out of memory");
-        goto done;
-    }
-    ZSTD_DCtx *dctx = ZSTD_createDCtx();
-    size_t got = !dctx ? 0 : dd ? ZSTD_decompress_usingDDict(dctx, raw, (size_t)rn, in, n, dd)
-                                : ZSTD_decompressDCtx(dctx, raw, (size_t)rn, in, n);
-    ZSTD_freeDCtx(dctx);
-    if (ZSTD_isError(got) || got != rn) {
-        snprintf(why, why_n, "the message archive does not decompress");
-        goto done;
-    }
-    size_t raw_n = (size_t)rn;
-    int changed = quit_menu_archive(&raw, &raw_n, why, why_n);
-    if (changed <= 0) {
-        result = changed;
-        goto done;
-    }
-    size_t cap = ZSTD_compressBound(raw_n), zn = 0;
-    ZSTD_CCtx *cctx = ZSTD_createCCtx();
-    if (cctx && (z = malloc(cap)))
-        zn = cd ? ZSTD_compress_usingCDict(cctx, z, cap, raw, raw_n, cd) : ZSTD_compressCCtx(cctx, z, cap, raw, raw_n, 3);
-    ZSTD_freeCCtx(cctx);
-    if (!z || !zn || ZSTD_isError(zn)) {
-        snprintf(why, why_n, "the message archive cannot be compressed again");
-        goto done;
-    }
-    *out = z, *out_n = zn, z = NULL;
-    result = 1;
-done:
-    free(z);
-    free(raw);
-    free(dics);
-    ZSTD_freeDDict(dd);
-    ZSTD_freeCDict(cd);
+    ZsArchive a = {.noun = "the message archive", .why = why, .why_n = why_n};
+    int result = zs_archive_open(&a, in, n, zsdic, zsdic_n, MAX_RAW) ? quit_menu_archive(&a.raw, &a.n, why, why_n) : -1;
+    if (result > 0) result = (*out = zs_archive_pack(&a, out_n)) ? 1 : -1;
+    zs_archive_close(&a);
     return result;
 }

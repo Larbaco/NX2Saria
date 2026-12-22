@@ -1581,16 +1581,22 @@ void plat_crash_hook(void (*fn)(const PlatCrash *c)) {
     fault_install();
 }
 
-void plat_reexec(void) {
+#define OWN_ARGS_MAX 256
+static int own_args(char *argv[OWN_ARGS_MAX]) {
     static char args[16384];
-    char *argv[256];
     int argc = 0;
     FILE *f = fopen("/proc/self/cmdline", "rb");
     size_t n = f ? fread(args, 1, sizeof args - 1, f) : 0;
     if (f) fclose(f);
     args[n] = 0;
-    for (size_t i = 0; i < n && argc < 255; i += strlen(args + i) + 1) argv[argc++] = args + i;
+    for (size_t i = 0; i < n && argc < OWN_ARGS_MAX - 1; i += strlen(args + i) + 1) argv[argc++] = args + i;
     argv[argc] = NULL;
+    return argc;
+}
+
+void plat_reexec(void) {
+    char *argv[OWN_ARGS_MAX];
+    own_args(argv);
     fflush(stdout);
     fflush(stderr);
     execv("/proc/self/exe", argv);
@@ -2010,15 +2016,8 @@ long plat_tz_west(void) {
 }
 
 int plat_run_self(const char *env_name, const char *env_value, char *out, size_t cap, uint32_t timeout_ms) {
-    static char args[16384];
-    char *argv[256];
-    int argc = 0;
-    FILE *f = fopen("/proc/self/cmdline", "rb");
-    size_t n = f ? fread(args, 1, sizeof args - 1, f) : 0;
-    if (f) fclose(f);
-    args[n] = 0;
-    for (size_t i = 0; i < n && argc < 255; i += strlen(args + i) + 1) argv[argc++] = args + i;
-    argv[argc] = NULL;
+    char *argv[OWN_ARGS_MAX];
+    int argc = own_args(argv);
     char exe[PATH_MAX];
     if (!argc || !plat_exe_path(exe, sizeof exe)) return -1;
     int p[2];
@@ -2765,15 +2764,8 @@ static int spawn_mask_whole(cpu_set_t *saved) {
 }
 
 int plat_restart(void) {
-    static char args[16384];
-    char *argv[256];
-    int argc = 0;
-    FILE *f = fopen("/proc/self/cmdline", "rb");
-    size_t n = f ? fread(args, 1, sizeof args - 1, f) : 0;
-    if (f) fclose(f);
-    args[n] = 0;
-    for (size_t i = 0; i < n && argc < 255; i += strlen(args + i) + 1) argv[argc++] = args + i;
-    argv[argc] = NULL;
+    char *argv[OWN_ARGS_MAX];
+    int argc = own_args(argv);
     char exe[PATH_MAX], wait[64];
     if (!argc || !plat_exe_path(exe, sizeof exe)) return 0;
     snprintf(wait, sizeof wait, "%d.%llu", (int)getpid(), process_start((int)getpid()));

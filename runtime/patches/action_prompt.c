@@ -2,7 +2,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <zstd.h>
 
 #include "action_prompt.h"
 #include "host.h"
@@ -283,66 +282,17 @@ int action_prompt_build(const void *in, size_t n, const void *zsdic, size_t zsdi
     uint64_t t0 = plat_now_ns();
     label = !!label;
     *out = NULL;
-    int result = -1;
-    uint8_t *dics = NULL, *raw = NULL;
-    void *z = NULL;
-    ZSTD_DDict *dd = NULL;
-    ZSTD_CDict *cd = NULL;
     char why[200] = "";
-    unsigned id = ZSTD_getDictID_fromFrame(in, n);
-    size_t dn = 0, dic_at = 0, dic_n = 0;
-    if (id && (!(dics = zsdic_unpack(zsdic, zsdic_n, MAX_RAW, &dn)) || !zsdic_find(dics, dn, id, &dic_at, &dic_n))) {
-        snprintf(why, sizeof why, "no dictionary %u in Pack/ZsDic.pack.zs", id);
-        goto done;
-    }
-    if (id && (!(dd = ZSTD_createDDict(dics + dic_at, dic_n)) || !(cd = ZSTD_createCDict(dics + dic_at, dic_n, 3)))) {
-        snprintf(why, sizeof why, "dictionary %u of Pack/ZsDic.pack.zs cannot be loaded", id);
-        goto done;
-    }
-    unsigned long long rn = ZSTD_getFrameContentSize(in, n);
-    if (rn == ZSTD_CONTENTSIZE_UNKNOWN || rn == ZSTD_CONTENTSIZE_ERROR || !rn || rn > MAX_RAW) {
-        snprintf(why, sizeof why, "the layout archive is not a zstd frame with a size");
-        goto done;
-    }
-    if (!(raw = malloc((size_t)rn))) {
-        snprintf(why, sizeof why, "out of memory");
-        goto done;
-    }
-    ZSTD_DCtx *dctx = ZSTD_createDCtx();
-    size_t got = !dctx ? 0 : dd ? ZSTD_decompress_usingDDict(dctx, raw, (size_t)rn, in, n, dd)
-                                : ZSTD_decompressDCtx(dctx, raw, (size_t)rn, in, n);
-    ZSTD_freeDCtx(dctx);
-    if (ZSTD_isError(got) || got != rn) {
-        snprintf(why, sizeof why, "the layout archive does not decompress");
-        goto done;
-    }
-    int changed = action_prompt_archive(raw, (size_t)rn, label, why, sizeof why);
-    if (changed <= 0) {
-        result = changed;
-        goto done;
-    }
-    size_t cap = ZSTD_compressBound((size_t)rn), zn = 0;
-    ZSTD_CCtx *cctx = ZSTD_createCCtx();
-    if (cctx && (z = malloc(cap)))
-        zn = cd ? ZSTD_compress_usingCDict(cctx, z, cap, raw, (size_t)rn, cd)
-                : ZSTD_compressCCtx(cctx, z, cap, raw, (size_t)rn, 3);
-    ZSTD_freeCCtx(cctx);
-    if (!z || !zn || ZSTD_isError(zn)) {
-        snprintf(why, sizeof why, "the layout archive cannot be compressed again");
-        goto done;
-    }
-    *out = z, *out_n = zn, z = NULL;
-    result = 1;
-    rt_log("action prompt: face buttons laid out %s, %d fields (%.0f ms)", label ? "by label (A bottom)" : "by position",
-           changed, (double)(plat_now_ns() - t0) / 1e6);
-done:
+    ZsArchive a = {.noun = "the layout archive", .why = why, .why_n = sizeof why};
+    int changed = zs_archive_open(&a, in, n, zsdic, zsdic_n, MAX_RAW)
+                      ? action_prompt_archive(a.raw, a.n, label, why, sizeof why) : -1;
+    int result = changed <= 0 ? changed : (*out = zs_archive_pack(&a, out_n)) ? 1 : -1;
+    zs_archive_close(&a);
+    if (result > 0)
+        rt_log("action prompt: face buttons laid out %s, %d fields (%.0f ms)", label ? "by label (A bottom)" : "by position",
+               changed, (double)(plat_now_ns() - t0) / 1e6);
     if (result == 0)
         rt_log("action prompt: the layout archive has the face buttons %s already", label ? "by label" : "by position");
     if (result < 0) rt_log("action prompt: %s; the diamond keeps the Switch places", why);
-    free(z);
-    free(raw);
-    free(dics);
-    ZSTD_freeDDict(dd);
-    ZSTD_freeCDict(cd);
     return result;
 }

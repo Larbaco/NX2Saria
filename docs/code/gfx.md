@@ -375,15 +375,27 @@ differs.
 
 `--probe-shader`: the shader service client (`runtime/gfx/gfx_shader.c`) against 32 census shaders. It needs
 `build/xlate/nx2navi_xlate.exe` and a census, `build/<version>/shaders/` (`tools/shader_census.py`,
-`probe_census_dir()`); it uses a throwaway cache directory.
+`runtime/gfx/shader_census.c`); it uses a throwaway cache directory.
 
 1. Translate 32 shaders (mixed stages) through `gfx_shader_get`; each SPIR-V starts with the magic 0x07230203.
 2. Drop the memory cache and ask again: 32 hits from disk, 0 service requests. A third pass returns the same pointers.
 3. Send a malformed line straight to the service: it answers with an error line and still serves a valid request.
 
-### `str_field()`
+### `pick_entries()`
 
-The value of `"name": "` inside [from, to), NULL when absent; `*len` is the value's length.
+11 vertex, 11 fragment and 10 compute shaders, spread evenly over each stage's list.
+
+### `probe_shader()`
+
+Pass 1 translates through the service. Pass 2 runs with the memory cache dropped, so every answer comes from the disk
+cache. Pass 3: memory hits return the same pointer. Last, the service survives a malformed line and still translates a
+valid one.
+
+## `runtime/gfx/shader_census.h`, `runtime/gfx/shader_census.c`
+
+The shader census (`tools/shader_census.py --version <ver>`) as the probes and the pipeline self-test read it: its
+`jobs.json` and the programs beside it. A `CensusShader` points into the text `census_jobs()` returned, which has to
+stay; its `key` is 64 characters with no end (`%.64s`).
 
 ### `probe_census_dir()`
 
@@ -391,19 +403,16 @@ The shader census the probes translate (`tools/shader_census.py --version <ver>`
 parent of `nx2saria.exe` that has one with a `jobs.json`, the running game version's first, then the others' (any
 census serves a probe). 1 with that folder in `dir`. The three names it tries are `v110`, `v121` and `v143`.
 
-### `pick_entries()`
+### `census_parse()`, `census_by_source()`
 
-11 vertex, 11 fragment and 10 compute shaders, spread evenly over each stage's list.
+Up to `max` entries of `jobs.json` (`CENSUS_MAX` is more than any census has); one without a key, stage, c1 or source is
+left out. `census_by_source()` sorts them by source file, then by stage, vertex shaders first.
 
-### `translate()`
+### `census_code()`, `census_shader()`
 
-Builds the program the game would hand NVN for a census entry and translates it. `root` is the census folder.
-
-### `probe_shader()`
-
-Pass 1 translates through the service. Pass 2 runs with the memory cache dropped, so every answer comes from the disk
-cache. Pass 3: memory hits return the same pointer. Last, the service survives a malformed line and still translates a
-valid one.
+`census_code()`: the program as the game hands it to NVN: the code, with the 0x30-byte header a graphics stage has, and
+in `control` where its c1 constants start (+0x700) and its length (+0x704). `census_shader()` translates it with default
+answers through `gfx_shader_get()`.
 
 ## `runtime/gfx/gfx_shader_guess.c`
 
@@ -3047,13 +3056,14 @@ specification's LDR profile do).
 
 The file's first line is a licence notice and stays in the code. The file is also compiled outside the game build, by
 `launcher/gameart.py`, `tools/ui_textures.py`, `tools/layout_textures.py` and `tools/menu_preview.py`, so it has to keep
-compiling alone.
+compiling alone, with only the headers of `runtime/`.
 
 The tables:
 
 - `q_bits`, `q_trits` and `q_quints`: the quantization levels QUANT_2 .. QUANT_256 (index 0..20): bits, trits and
   quints per level.
-- `wunq_data` and `cunq_data`: the unquantization tables indexed by the raw ISE value (trit or quint << bits | bits),
+- `wunq_data` and `cunq_data` (`runtime/gfx/astc_unquant.h`, which `runtime/vk/vk_astc.c` uploads for its shader): the
+  unquantization tables indexed by the raw ISE value (trit or quint << bits | bits),
   generated from the specification's formulas. Weights: QUANT_2..QUANT_32 give 0..64. Colours: QUANT_6..QUANT_256 give
   0..255. The rows of `cunq_data` are, in order, those of 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96, 128, 160 and
   192 levels (`cunq_off`: 0, 6, 14, 24, 36, 52, 72, 96, 128, 168, 216, 280, 360, 456, 584, 744); QUANT_256 is the

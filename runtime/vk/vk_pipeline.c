@@ -15,6 +15,7 @@
 #include "platform/platform.h"
 #include "prp_file.h"
 #include "session_summary.h"
+#include "shader_census.h"
 #include "spirv_water.h"
 #include "stutter_map.h"
 #include "tex.h"
@@ -8508,97 +8509,6 @@ void vk_pipeline_shutdown(void) {
     plat_mutex_unlock(&P.lock);
 }
 
-typedef struct { const char *key, *c1, *src; size_t c1_len, src_len; int stage; uint32_t local[3]; } CensusEntry;
-
-static const char *st_field(const char *from, const char *to, const char *name, size_t *len) {
-    char pat[32];
-    snprintf(pat, sizeof pat, "\"%s\": \"", name);
-    const char *p = strstr(from, pat);
-    if (!p || p >= to) return NULL;
-    p += strlen(pat);
-    const char *e = memchr(p, '"', (size_t)(to - p));
-    if (!e) return NULL;
-    *len = (size_t)(e - p);
-    return p;
-}
-
-static int census_cmp(const void *x, const void *y) {
-    const CensusEntry *a = x, *b = y;
-    size_t n = a->src_len < b->src_len ? a->src_len : b->src_len;
-    int c = memcmp(a->src, b->src, n);
-    if (c) return c;
-    if (a->src_len != b->src_len) return a->src_len < b->src_len ? -1 : 1;
-    return a->stage - b->stage;
-}
-
-static char *census_read(const char *root, size_t *size) {
-    char path[PLAT_PATH_MAX * 2 + 64];
-    snprintf(path, sizeof path, "%s/jobs.json", root);
-    FILE *f = fopen(path, "rb");
-    if (!f) return NULL;
-    fseek(f, 0, SEEK_END);
-    long n = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    char *b = malloc((size_t)n + 1);
-    if (b && fread(b, 1, (size_t)n, f) != (size_t)n) free(b), b = NULL;
-    fclose(f);
-    if (b) b[n] = 0, *size = (size_t)n;
-    return b;
-}
-
-static int census_parse(const char *jobs, CensusEntry *out, int max) {
-    int n = 0;
-    for (const char *p = jobs; n < max && (p = strstr(p, "\"job\": {")); p += 8) {
-        const char *end = strstr(p, "\"origin\": ");
-        if (!end) break;
-        size_t kl, sl, cl, rl;
-        const char *k = st_field(p, end, "key", &kl), *s = st_field(p, end, "stage", &sl), *c = st_field(p, end, "c1", &cl),
-                   *r = st_field(p, end, "source", &rl);
-        if (!k || !s || !c || !r || kl != 64) continue;
-        CensusEntry *e = &out[n++];
-        e->key = k, e->c1 = c, e->c1_len = cl / 2, e->src = r, e->src_len = rl;
-        e->stage = !strncmp(s, "vs", sl) ? GFX_STAGE_VS : !strncmp(s, "ps", sl) ? GFX_STAGE_FS : GFX_STAGE_CS;
-        e->local[0] = e->local[1] = e->local[2] = 1;
-        const char *l = strstr(p, "\"local\": [");
-        if (l && l < end) {
-            l += 10;
-            for (int i = 0; i < 3; i++) {
-                while (*l == ' ' || *l == '\n' || *l == '\r' || *l == ',') l++;
-                e->local[i] = (uint32_t)strtoul(l, (char **)&l, 10);
-            }
-        }
-    }
-    return n;
-}
-
-static int hexv(char c) { return c <= '9' ? c - '0' : (c | 32) - 'a' + 10; }
-
-static const GfxShader *census_shader(const char *root, const CensusEntry *e) {
-    char path[PLAT_PATH_MAX * 2 + 128];
-    static uint8_t c1[8192];
-    uint8_t control[0x880] = {0};
-    if (e->c1_len > sizeof c1) return NULL;
-    for (size_t b = 0; b < e->c1_len; b++) c1[b] = (uint8_t)(hexv(e->c1[b * 2]) << 4 | hexv(e->c1[b * 2 + 1]));
-    snprintf(path, sizeof path, "%s/code/%.64s.code", root, e->key);
-    FILE *f = fopen(path, "rb");
-    if (!f) return NULL;
-    fseek(f, 0, SEEK_END);
-    long body = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    size_t skip = e->stage == GFX_STAGE_CS ? 0 : 0x30, total = skip + (size_t)body;
-    uint8_t *code = calloc(1, total);
-    int ok = code && fread(code + skip, 1, (size_t)body, f) == (size_t)body;
-    fclose(f);
-    if (!ok) return free(code), NULL;
-    uint32_t c1_off = (uint32_t)(total - e->c1_len), length = (uint32_t)total;
-    memcpy(control + 0x700, &c1_off, 4), memcpy(control + 0x704, &length, 4);
-    GfxShaderAnswers a = {0};
-    if (e->stage == GFX_STAGE_CS) for (int k = 0; k < 3; k++) a.local[k] = (uint16_t)e->local[k];
-    const GfxShader *s = gfx_shader_get(e->stage, control, code, total, c1, &a);
-    free(code);
-    return s;
-}
-
 static void selftest_state(VkPipeState *s, const GfxShader *vs, const GfxShader *fs) {
     vk_pipe_state_defaults(s);
     s->vs = vs, s->fs = fs;
@@ -8647,19 +8557,18 @@ static int selftest_record(const VkPipeState *s, VkPipeline pipe) {
 }
 
 int vk_pipeline_selftest(void) {
-    enum { MAXN = 20000, WANT_PAIRS = 64, WANT_CS = 16 };
+    enum { WANT_PAIRS = 64, WANT_CS = 16 };
     char root[PLAT_PATH_MAX * 2];
     if (!vk_init() || !ensure_init()) { printf("vk_pipeline selftest: FAILED: no Vulkan device\n"); return 1; }
     if (!probe_census_dir(root, sizeof root)) {
         printf("vk_pipeline selftest: FAILED: no build/v%d/shaders/jobs.json above the exe\n", rt_game_version);
         return 1;
     }
-    size_t size;
-    char *jobs = census_read(root, &size);
-    CensusEntry *e = malloc(sizeof *e * MAXN);
-    int n = jobs && e ? census_parse(jobs, e, MAXN) : 0;
+    char *jobs = census_jobs(root);
+    CensusShader *e = malloc(sizeof *e * CENSUS_MAX);
+    int n = jobs && e ? census_parse(jobs, e, CENSUS_MAX) : 0;
     if (!n) { printf("vk_pipeline selftest: FAILED: no census entries\n"); free(jobs), free(e); return 1; }
-    qsort(e, (size_t)n, sizeof *e, census_cmp);
+    qsort(e, (size_t)n, sizeof *e, census_by_source);
     long err0 = vk_validation_errors_total();
     VkPipeStats st0;
     vk_pipeline_stats(&st0);
@@ -8696,7 +8605,7 @@ int vk_pipeline_selftest(void) {
         if (!recorded) recorded = selftest_record(&s, p);
     }
     for (int t = 0; t < WANT_CS && t < nc; t++) {
-        const CensusEntry *c = &e[cs[(long long)t * nc / (nc < WANT_CS ? nc : WANT_CS)]];
+        const CensusShader *c = &e[cs[(long long)t * nc / (nc < WANT_CS ? nc : WANT_CS)]];
         ctried++;
         const GfxShader *s = census_shader(root, c);
         if (!s) { shader_fail++; continue; }

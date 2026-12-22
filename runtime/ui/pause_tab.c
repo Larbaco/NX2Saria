@@ -5,6 +5,7 @@
 
 #include "cfg.h"
 #include "cpu.h"
+#include "game_pane.h"
 #include "gfx.h"
 #include "host.h"
 #include "input.h"
@@ -25,9 +26,6 @@ enum { ENT_BUTTON = 0x18, ENT_SCREEN = 0x20 };
 enum { SCR_LAYOUT = 0x28, SCR_CONTROLLER = 0x38, SCR_HIDDEN = 0x1a5, SCR_STATE = 0x1a6, SCR_BLOCK0 = 0x1aa,
        SCR_BLOCK1 = 0x1ab, SCR_PROJ = 0x1c0, SCR_OPEN = 2 };
 enum { BTN_ROOT = 0x58 };
-enum { PANE_LAYOUT = 0x18, PANE_MTX = 0x28, PANE_SIZE = 0x58, PANE_ALPHA = 0x74, PANE_EXTRA = 0x80, PANE_FLAGS = 0xa8,
-       PANE_STRIDE = 0xb0, PANE_SHOWN = 1 };
-enum { LYT_NAME = 0xf8, LYT_PANES = 0x100, LYT_HOST = 0x108, LYT_TREE = 0x110 };
 enum { HDR_COUNT = 0x328, HDR_CATS = 0x330, CAT_LAYOUT = 0x20, HDR_CATEGORIES = 4 };
 enum { TREE_READ = 16 };
 #define ARMED_MS 250
@@ -38,11 +36,6 @@ static uint64_t main_lo, main_hi;
 static int ok_at(uint64_t p, uint64_t n) {
     return p >= 0x10000 && p < (1ull << 47) && (mem_table_readable(p, n) || mem_host_readable(p, n));
 }
-static uint64_t rd64(uint64_t a) { uint64_t v; memcpy(&v, (const void *)(uintptr_t)a, 8); return v; }
-static uint32_t rd32(uint64_t a) { uint32_t v; memcpy(&v, (const void *)(uintptr_t)a, 4); return v; }
-static uint16_t rd16(uint64_t a) { uint16_t v; memcpy(&v, (const void *)(uintptr_t)a, 2); return v; }
-static uint8_t rd8(uint64_t a) { return *(const volatile uint8_t *)(uintptr_t)a; }
-static float rdf(uint64_t a) { float v; memcpy(&v, (const void *)(uintptr_t)a, 4); return v; }
 static void wr32(uint64_t a, uint32_t v) { memcpy((void *)(uintptr_t)a, &v, 4); }
 static int game_object(uint64_t p, uint64_t n) {
     if ((p & 7) || !ok_at(p, n)) return 0;
@@ -134,24 +127,6 @@ static int tree_ok(uint64_t lyt, const PtLink *want, int wn) {
     for (int i = 0; i < wn; i++)
         if (!pane_at(lyt, want[i].index)) return 0;
     return pt_tree_ok(parents, TREE_READ, want, wn);
-}
-
-static int pane_alpha(uint64_t p) {
-    float a = rdf(p + PANE_ALPHA) * 255.0f;
-    return a >= 1.0f && a < 1e6f;
-}
-
-static uint64_t pane_parent(uint64_t p) {
-    uint64_t lyt = rd64(p + PANE_LAYOUT);
-    if (!ok_at(lyt, LYT_TREE + 8)) return 0;
-    uint64_t arr = rd64(lyt + LYT_PANES);
-    if (p < arr || (p - arr) % PANE_STRIDE) return 0;
-    uint64_t idx = (p - arr) / PANE_STRIDE;
-    if (!idx) return rd64(lyt + LYT_HOST);
-    uint64_t tree = rd64(lyt + LYT_TREE);
-    if (!ok_at(tree + idx * 8, 8)) return 0;
-    uint16_t up = rd16(tree + idx * 8 + 2);
-    return up == 0xffff ? 0 : arr + up * (uint64_t)PANE_STRIDE;
 }
 
 static int pane_shown(uint64_t p) {

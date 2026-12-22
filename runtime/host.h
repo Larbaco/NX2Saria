@@ -391,7 +391,6 @@ int vk_sync_probe_devlost(void);
 int probe_nvn(void), probe_nvn_tex(void);
 int probe_window(void);
 int probe_shader(void);
-int probe_census_dir(char *dir, size_t n);
 int probe_vkmem(void), probe_vkexec(void), probe_astc(void);
 int probe_meshfb(void);
 int probe_fsr3(void);

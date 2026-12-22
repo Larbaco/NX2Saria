@@ -3,7 +3,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <zstd.h>
 
 #include "host.h"
 #include "platform/platform.h"
@@ -1657,75 +1656,30 @@ int wide_hud_build_in(int archive, const void *in, size_t n, const void *zsdic, 
     shift_words(&own, what, sizeof what);
     if (!what[0]) return 0;
     const char *noun = archive == WIDE_HUD_TITLE ? "the title layout archive" : "the layout archive";
-    int result = -1;
-    uint8_t *dics = NULL, *raw = NULL;
-    void *z = NULL;
-    ZSTD_DDict *dd = NULL;
-    ZSTD_CDict *cd = NULL;
     char why[240] = "";
-    unsigned id = ZSTD_getDictID_fromFrame(in, n);
-    size_t dn = 0, dic_at = 0, dic_n = 0;
-    if (id && (!(dics = zsdic_unpack(zsdic, zsdic_n, MAX_RAW, &dn)) || !zsdic_find(dics, dn, id, &dic_at, &dic_n))) {
-        snprintf(why, sizeof why, "no dictionary %u in Pack/ZsDic.pack.zs", id);
-        goto done;
+    ZsArchive a = {.noun = "the layout archive", .why = why, .why_n = sizeof why};
+    int added = 0, changed = -1;
+    size_t had = 0;
+    if (zs_archive_open(&a, in, n, zsdic, zsdic_n, MAX_RAW)) {
+        had = a.n;
+        changed = archive_in(archive, &a.raw, &a.n, s, &added, why, sizeof why);
     }
-    if (id && (!(dd = ZSTD_createDDict(dics + dic_at, dic_n)) || !(cd = ZSTD_createCDict(dics + dic_at, dic_n, 3)))) {
-        snprintf(why, sizeof why, "dictionary %u of Pack/ZsDic.pack.zs cannot be loaded", id);
-        goto done;
+    size_t now = a.n;
+    int result = changed <= 0 ? changed : (*out_z = zs_archive_pack(&a, out_n)) ? 1 : -1;
+    zs_archive_close(&a);
+    if (result > 0) {
+        char grew[120] = "";
+        if (added)
+            snprintf(grew, sizeof grew, " and %d new panes, the archive %zu -> %zu bytes", added, had, now);
+        rt_log("wide hud: %s edited (%s), %d fields%s (%.0f ms)", noun, what, changed - added, grew,
+               (double)(plat_now_ns() - t0) / 1e6);
     }
-    unsigned long long rn = ZSTD_getFrameContentSize(in, n);
-    if (rn == ZSTD_CONTENTSIZE_UNKNOWN || rn == ZSTD_CONTENTSIZE_ERROR || !rn || rn > MAX_RAW) {
-        snprintf(why, sizeof why, "the layout archive is not a zstd frame with a size");
-        goto done;
-    }
-    if (!(raw = malloc((size_t)rn))) {
-        snprintf(why, sizeof why, "out of memory");
-        goto done;
-    }
-    ZSTD_DCtx *dctx = ZSTD_createDCtx();
-    size_t got = !dctx ? 0 : dd ? ZSTD_decompress_usingDDict(dctx, raw, (size_t)rn, in, n, dd)
-                                : ZSTD_decompressDCtx(dctx, raw, (size_t)rn, in, n);
-    ZSTD_freeDCtx(dctx);
-    if (ZSTD_isError(got) || got != rn) {
-        snprintf(why, sizeof why, "the layout archive does not decompress");
-        goto done;
-    }
-    size_t raw_n = (size_t)rn;
-    int added = 0, changed = archive_in(archive, &raw, &raw_n, s, &added, why, sizeof why);
-    if (changed <= 0) {
-        result = changed;
-        goto done;
-    }
-    size_t cap = ZSTD_compressBound(raw_n), zn = 0;
-    ZSTD_CCtx *cctx = ZSTD_createCCtx();
-    if (cctx && (z = malloc(cap)))
-        zn = cd ? ZSTD_compress_usingCDict(cctx, z, cap, raw, raw_n, cd)
-                : ZSTD_compressCCtx(cctx, z, cap, raw, raw_n, 3);
-    ZSTD_freeCCtx(cctx);
-    if (!z || !zn || ZSTD_isError(zn)) {
-        snprintf(why, sizeof why, "the layout archive cannot be compressed again");
-        goto done;
-    }
-    *out_z = z, *out_n = zn, z = NULL;
-    result = 1;
-    char grew[120] = "";
-    if (added)
-        snprintf(grew, sizeof grew, " and %d new panes, the archive %llu -> %zu bytes", added, (unsigned long long)rn,
-                 raw_n);
-    rt_log("wide hud: %s edited (%s), %d fields%s (%.0f ms)", noun, what, changed - added, grew,
-           (double)(plat_now_ns() - t0) / 1e6);
-done:
     if (result == 0) rt_log("wide hud: %s has these edits already (%s)", noun, what);
     if (result < 0)
         rt_log("wide hud: %s; %s is served as it is (%s)", why, noun,
                archive == WIDE_HUD_TITLE ? "the game's own keeps the title menu's backdrop in the middle 16:9"
                                          : "the game's own keeps the HUD and the loading icon where the game lays "
                                            "them out");
-    free(z);
-    free(raw);
-    free(dics);
-    ZSTD_freeDDict(dd);
-    ZSTD_freeCDict(cd);
     return result;
 }
 

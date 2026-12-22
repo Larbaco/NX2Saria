@@ -2981,7 +2981,7 @@ texture, each kept until its batch completed, made a scene load (2641 textures i
 gigabytes of scratch at once and allocate 256 MiB device blocks inline, about half a second of the load frame. A larger
 scratch replaces it; the old one is freed once the batches recorded so far completed (`vk_defer_buffer`).
 
-`wunq_data`: the unquantization tables, of `runtime/gfx/tex_astc.c`, as the shader reads them (Tables in
+`wunq_data`: the unquantization tables of `runtime/gfx/astc_unquant.h`, as the shader reads them (Tables in
 `runtime/shaders/astc_decode.comp`): 12 + 16 row offsets in bytes, then the bytes. Kept in step with
 `runtime/gfx/tex_astc.c` by the oracle (`--probe-astc`), which compares every mode.
 

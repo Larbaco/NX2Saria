@@ -5,6 +5,8 @@
 #include "nvn_api.h"
 #include "vk.h"
 
+void vk_warn_once(volatile int32_t *warned, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+
 enum {
     VK_EXEC_DIRTY_VIEWPORT = 1 << 0,
     VK_EXEC_DIRTY_SCISSOR = 1 << 1,

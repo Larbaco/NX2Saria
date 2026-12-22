@@ -1106,8 +1106,7 @@ start line, and the listener when it is on) and `tracker_api_on()` there (`NX2SA
 reads it); `runtime/gfx/gfx_abi_probe.c` `probe_gfx_abi()`; `runtime/vk/vk_device.c` `probe_vkdevice()`;
 `runtime/vk/vk_sync.c` `vk_sync_probe_devlost()` (`--probe-devlost`); `runtime/nvn/nvn_probe.c` `probe_nvn()` and
 `runtime/nvn/nvn_tex_probe.c` `probe_nvn_tex()`; `runtime/gfx/gfx_window_probe.c` `probe_window()`;
-`runtime/gfx/gfx_shader_probe.c` `probe_shader()`; `runtime/gfx/gfx_shader_probe.c` `probe_census_dir()`
-(`build/<version>/shaders` for the probes); `runtime/gfx/tex_probe.c` `probe_vkmem()`, `runtime/vk/vk_exec_probe.c`
+`runtime/gfx/gfx_shader_probe.c` `probe_shader()`; `runtime/gfx/tex_probe.c` `probe_vkmem()`, `runtime/vk/vk_exec_probe.c`
 `probe_vkexec()` and `runtime/gfx/astc_probe.c` `probe_astc()`; `runtime/gfx/mesh_fb_probe.c` `probe_meshfb()`;
 `runtime/vk/fsr3_probe.c` `probe_fsr3()`; `runtime/vk/fsr3fg_probe.c` `probe_fsr3fg()`; `runtime/hle/ov_zstd.c`
 `probe_zstd()`; `runtime/input/input.c` `probe_gamepad()`; `runtime/hle/movie_probe.c` `probe_movie()` (the host movie

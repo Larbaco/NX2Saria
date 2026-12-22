@@ -65,16 +65,8 @@ static int oneshot_budget_on(void) {
 enum { W_PROGRAM, W_SHADER, W_PIPELINE, W_NO_VS, W_INDEX, W_UB, W_BIND, W_SSBO_ALIGN, W_SSBO_SLOT, W_RESTART, W_INDIRECT, W_MESH, W_QUAD,
        W_COUNT };
 
-static void warn_once(int key, const char *fmt, ...) {
-    static volatile int32_t seen[W_COUNT];
-    if (__atomic_exchange_n(&seen[key], 1, __ATOMIC_RELAXED)) return;
-    char msg[256];
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(msg, sizeof msg, fmt, ap);
-    va_end(ap);
-    rt_log("vk: %s (logged once)", msg);
-}
+static volatile int32_t warned[W_COUNT];
+#define warn_once(key, ...) vk_warn_once(&warned[key], __VA_ARGS__)
 
 static void *grow(void *p, int *cap, size_t elem) {
     *cap = *cap ? *cap * 2 : 8;
