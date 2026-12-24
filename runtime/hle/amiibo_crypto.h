@@ -12,7 +12,6 @@ extern "C" {
 
 bool amiibo_keys_load(const char *path);
 bool amiibo_keys_loaded(void);
-void amiibo_keys_clear(void);
 
 typedef struct {
     uint8_t b[AMIIBO_DUMP_SIZE];

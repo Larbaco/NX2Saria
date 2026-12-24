@@ -5,7 +5,6 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
-#include <aclapi.h>
 #include <bcrypt.h>
 #include <pdh.h>
 #include <pdhmsg.h>
@@ -443,10 +442,6 @@ int plat_thread_spawn(PlatThreadFn fn, void *arg, const char *name, size_t stack
     return t != NULL;
 }
 
-uint64_t plat_thread_affinity(PlatThread *t, uint64_t mask) {
-    return (uint64_t)SetThreadAffinityMask(t ? t->h : GetCurrentThread(), (DWORD_PTR)mask);
-}
-
 int plat_cpu_reserve(char *which, size_t size) {
     typedef BOOL(WINAPI * GetInfoFn)(PSYSTEM_CPU_SET_INFORMATION, ULONG, PULONG, HANDLE, ULONG);
     typedef BOOL(WINAPI * SetProcFn)(HANDLE, const ULONG *, ULONG);
@@ -636,7 +631,6 @@ void plat_mutex_lock_shared(PlatMutex *m) {
     AcquireSRWLockShared((PSRWLOCK)m);
     lock_note(__builtin_return_address(0), plat_now_ns() - t0);
 }
-int plat_mutex_trylock_shared(PlatMutex *m) { return TryAcquireSRWLockShared((PSRWLOCK)m) != 0; }
 void plat_mutex_unlock_shared(PlatMutex *m) { ReleaseSRWLockShared((PSRWLOCK)m); }
 
 void plat_cond_init(PlatCond *c) { InitializeConditionVariable((PCONDITION_VARIABLE)c); }
@@ -904,24 +898,6 @@ int plat_file_set_readonly(const char *path, int on) {
     DWORD a = GetFileAttributesW(w);
     if (a == INVALID_FILE_ATTRIBUTES) return 0;
     return SetFileAttributesW(w, on ? a | FILE_ATTRIBUTE_READONLY : a & ~(DWORD)FILE_ATTRIBUTE_READONLY) != 0;
-}
-
-int plat_file_private(const char *path) {
-    wchar_t w[WPATH];
-    if (!widen(path, w, WPATH) || GetFileAttributesW(w) == INVALID_FILE_ATTRIBUTES) return 0;
-    HANDLE tok = NULL;
-    union { TOKEN_USER u; BYTE raw[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE]; } user;
-    DWORD got = 0;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) return 0;
-    BOOL have = GetTokenInformation(tok, TokenUser, &user, sizeof user, &got);
-    CloseHandle(tok);
-    if (!have) return 0;
-    union { ACL acl; BYTE raw[sizeof(ACL) + sizeof(ACCESS_ALLOWED_ACE) + SECURITY_MAX_SID_SIZE]; } list;
-    if (!InitializeAcl(&list.acl, sizeof list, ACL_REVISION) ||
-        !AddAccessAllowedAceEx(&list.acl, ACL_REVISION, OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE, GENERIC_ALL, user.u.User.Sid))
-        return 0;
-    return SetNamedSecurityInfoW(w, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, NULL,
-                                 NULL, &list.acl, NULL) == ERROR_SUCCESS;
 }
 
 int plat_file_list(const char *dir, const char *ext, int (*cb)(const char *name, void *ctx), void *ctx) {
@@ -2034,55 +2010,6 @@ int plat_stderr_path(char *out, size_t cap) {
     return WideCharToMultiByte(CP_UTF8, 0, p, -1, out, (int)cap, NULL, NULL) != 0;
 }
 
-int plat_clipboard_set(const char *utf8) {
-    int n = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, NULL, 0);
-    if (n <= 0) return 0;
-    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (SIZE_T)n * sizeof(wchar_t));
-    if (!mem) return 0;
-    wchar_t *w = GlobalLock(mem);
-    MultiByteToWideChar(CP_UTF8, 0, utf8, -1, w, n);
-    GlobalUnlock(mem);
-    HWND owner = CreateWindowExW(0, L"STATIC", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
-    int ok = 0;
-    if (OpenClipboard(owner)) {
-        ok = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, mem) != NULL;
-        CloseClipboard();
-    }
-    if (owner) DestroyWindow(owner);
-    if (!ok) GlobalFree(mem);
-    return ok;
-}
-
-int plat_clipboard_get(char *out, size_t cap) {
-    if (!cap) return 0;
-    out[0] = 0;
-    if (!OpenClipboard(NULL)) return 0;
-    HANDLE h = GetClipboardData(CF_UNICODETEXT);
-    const wchar_t *w = h ? GlobalLock(h) : NULL;
-    int n = w ? WideCharToMultiByte(CP_UTF8, 0, w, -1, out, (int)cap, NULL, NULL) : 0;
-    if (w) GlobalUnlock(h);
-    CloseClipboard();
-    if (n <= 0) out[0] = 0;
-    return out[0] != 0;
-}
-
-static DWORD WINAPI open_folder_main(void *arg) {
-    ShellExecuteW(NULL, L"open", arg, NULL, NULL, SW_SHOWNORMAL);
-    free(arg);
-    return 0;
-}
-
-int plat_open_folder(const char *path) {
-    wchar_t *w = malloc(WPATH * sizeof *w);
-    if (!w || !widen(path, w, WPATH)) return free(w), 0;
-    DWORD a = GetFileAttributesW(w);
-    if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY)) return free(w), 0;
-    HANDLE t = CreateThread(NULL, 0, open_folder_main, w, 0, NULL);
-    if (!t) return free(w), 0;
-    CloseHandle(t);
-    return 1;
-}
-
 void *plat_lib_open(const char *name) {
     wchar_t w[WPATH];
     if (!widen(name, w, WPATH)) return NULL;
@@ -2573,14 +2500,9 @@ void plat_ipc_close(PlatIpc *p) {
     free(p);
 }
 
-#ifndef SIO_UDP_CONNRESET
-#define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
-#endif
 #ifndef WSA_FLAG_NO_HANDLE_INHERIT
 #define WSA_FLAG_NO_HANDLE_INHERIT 0x80
 #endif
-
-struct PlatUdp { SOCKET s; int v6; };
 
 static PlatOnce wsa_once = PLAT_ONCE_INIT;
 static int wsa_ok;
@@ -2608,151 +2530,6 @@ static void addr_from_sockaddr(PlatAddr *out, const SOCKADDR_STORAGE *ss) {
         memcpy(ip + 12, &a->sin_addr, 4);
         plat_addr_set(out, ip, ntohs(a->sin_port), 0);
     }
-}
-
-static int addr_to_sockaddr(const PlatAddr *a, int v6, SOCKADDR_STORAGE *ss, int *len) {
-    uint8_t ip[16];
-    uint32_t scope;
-    plat_addr_get(a, ip, &scope);
-    memset(ss, 0, sizeof *ss);
-    if (v6) {
-        SOCKADDR_IN6 *s = (SOCKADDR_IN6 *)ss;
-        s->sin6_family = AF_INET6;
-        s->sin6_port = htons(plat_addr_port(a));
-        s->sin6_scope_id = scope;
-        memcpy(&s->sin6_addr, ip, 16);
-        *len = (int)sizeof *s;
-        return 1;
-    }
-    static const uint8_t mapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
-    if (memcmp(ip, mapped, sizeof mapped)) return 0;
-    SOCKADDR_IN *s = (SOCKADDR_IN *)ss;
-    s->sin_family = AF_INET;
-    s->sin_port = htons(plat_addr_port(a));
-    memcpy(&s->sin_addr, ip + 12, 4);
-    *len = (int)sizeof *s;
-    return 1;
-}
-
-int plat_net_resolve(const char *host, uint16_t port, PlatAddr *out) {
-    wchar_t whost[256];
-    if (!host || !*host || !net_ready() || !widen(host, whost, 256)) return 0;
-    ADDRINFOW hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_DGRAM}, *res = NULL, *pick = NULL;
-    if (GetAddrInfoW(whost, NULL, &hints, &res) != 0) return 0;
-    for (ADDRINFOW *r = res; r; r = r->ai_next) {
-        if (r->ai_addrlen > sizeof(SOCKADDR_STORAGE) || (r->ai_family != AF_INET && r->ai_family != AF_INET6)) continue;
-        if (!pick || (r->ai_family == AF_INET && pick->ai_family != AF_INET)) pick = r;
-    }
-    int ok = pick != NULL;
-    if (ok) {
-        SOCKADDR_STORAGE ss;
-        memset(&ss, 0, sizeof ss);
-        memcpy(&ss, pick->ai_addr, pick->ai_addrlen);
-        addr_from_sockaddr(out, &ss);
-        uint8_t ip[16];
-        uint32_t scope;
-        plat_addr_get(out, ip, &scope);
-        plat_addr_set(out, ip, port, scope);
-    }
-    FreeAddrInfoW(res);
-    return ok;
-}
-
-static SOCKET udp_socket(int af) {
-    SOCKET s = WSASocketW(af, SOCK_DGRAM, IPPROTO_UDP, NULL, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
-    if (s == INVALID_SOCKET) return s;
-    u_long nonblocking = 1;
-    BOOL report = FALSE;
-    DWORD got = 0;
-    if (ioctlsocket(s, FIONBIO, &nonblocking) != 0) {
-        closesocket(s);
-        return INVALID_SOCKET;
-    }
-    WSAIoctl(s, SIO_UDP_CONNRESET, &report, sizeof report, NULL, 0, &got, NULL, NULL);
-    return s;
-}
-
-PlatUdp *plat_udp_open(uint16_t port, int dual_stack) {
-    if (!net_ready()) return NULL;
-    int v6 = dual_stack;
-    SOCKET s = v6 ? udp_socket(AF_INET6) : INVALID_SOCKET;
-    if (s != INVALID_SOCKET) {
-        DWORD only_v6 = 0;
-        setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, (const char *)&only_v6, sizeof only_v6);
-        SOCKADDR_IN6 a;
-        memset(&a, 0, sizeof a);
-        a.sin6_family = AF_INET6;
-        a.sin6_port = htons(port);
-        if (bind(s, (SOCKADDR *)&a, sizeof a) != 0) closesocket(s), s = INVALID_SOCKET;
-    }
-    if (s == INVALID_SOCKET) {
-        v6 = 0;
-        s = udp_socket(AF_INET);
-        if (s == INVALID_SOCKET) return NULL;
-        SOCKADDR_IN a;
-        memset(&a, 0, sizeof a);
-        a.sin_family = AF_INET;
-        a.sin_port = htons(port);
-        a.sin_addr.s_addr = htonl(INADDR_ANY);
-        if (bind(s, (SOCKADDR *)&a, sizeof a) != 0) {
-            closesocket(s);
-            return NULL;
-        }
-    }
-    PlatUdp *u = malloc(sizeof *u);
-    if (!u) {
-        closesocket(s);
-        return NULL;
-    }
-    u->s = s, u->v6 = v6;
-    return u;
-}
-
-uint16_t plat_udp_port(const PlatUdp *u) {
-    SOCKADDR_STORAGE ss;
-    int len = (int)sizeof ss;
-    if (!u || getsockname(u->s, (SOCKADDR *)&ss, &len) != 0) return 0;
-    PlatAddr a;
-    addr_from_sockaddr(&a, &ss);
-    return plat_addr_port(&a);
-}
-
-int plat_udp_send(PlatUdp *u, const PlatAddr *to, const void *p, size_t n) {
-    SOCKADDR_STORAGE ss;
-    int len;
-    if (!u || n > 65507 || !addr_to_sockaddr(to, u->v6, &ss, &len)) return 0;
-    if (sendto(u->s, (const char *)p, (int)n, 0, (SOCKADDR *)&ss, len) != SOCKET_ERROR) return 1;
-    int e = WSAGetLastError();
-    return e != WSAEMSGSIZE && e != WSAENOTSOCK && e != WSAEINVAL && e != WSAEAFNOSUPPORT;
-}
-
-int plat_udp_recv(PlatUdp *u, void *buf, size_t cap, PlatAddr *from, uint32_t ms) {
-    if (!u) return -1;
-    WSAPOLLFD pf = {.fd = u->s, .events = POLLRDNORM};
-    int r = WSAPoll(&pf, 1, ms > (uint32_t)INT_MAX ? INT_MAX : (int)ms);
-    if (r == SOCKET_ERROR) return WSAGetLastError() == WSAEINTR ? 0 : -1;
-    if (r == 0) return 0;
-    SOCKADDR_STORAGE ss;
-    int len = (int)sizeof ss;
-    int k = recvfrom(u->s, (char *)buf, cap > (size_t)INT_MAX ? INT_MAX : (int)cap, 0, (SOCKADDR *)&ss, &len);
-    if (k == SOCKET_ERROR) {
-        int e = WSAGetLastError();
-        if (e == WSAEMSGSIZE) {
-            k = cap > (size_t)INT_MAX ? INT_MAX : (int)cap;
-        } else {
-            return e == WSAEWOULDBLOCK || e == WSAEINTR || e == WSAECONNRESET || e == WSAENETRESET || e == WSAEHOSTUNREACH ||
-                           e == WSAENETUNREACH
-                       ? 0 : -1;
-        }
-    }
-    if (from) addr_from_sockaddr(from, &ss);
-    return k;
-}
-
-void plat_udp_close(PlatUdp *u) {
-    if (!u) return;
-    closesocket(u->s);
-    free(u);
 }
 
 struct PlatTcp { SOCKET s; };

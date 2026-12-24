@@ -23,7 +23,6 @@ uint64_t vk_meshfb_batch_readmits(void);
 uint64_t vk_meshfb_list_bytes(void);
 void vk_meshfb_caps(uint64_t *task, uint64_t *mesh);
 uint64_t vk_meshfb_batch_peak(uint64_t *cap);
-uint64_t vk_meshfb_slot_room(uint32_t slot_words, int has_task);
 void vk_meshfb_clamp(VkCommandBuffer cb, VkDeviceSize at, uint32_t task_words);
 void vk_meshfb_scan(VkCommandBuffer cb, VkDeviceSize at, uint32_t task_words, uint32_t fan, uint32_t slot_words, uint32_t verts,
                     int clamped);

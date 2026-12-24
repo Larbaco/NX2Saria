@@ -25,7 +25,6 @@ int cfg_test_keep(void);
 int cfg_from_env(const char *name);
 int cfg_is_set(const char *name);
 const char *cfg_unknown_keys(int *count);
-const char *cfg_device_profile(void);
 int cfg_save(void);
 int cfg_save_to(const char *path);
 

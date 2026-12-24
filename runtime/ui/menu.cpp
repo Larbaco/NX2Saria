@@ -98,7 +98,6 @@ int vk_texture_detail_auto(void);
 int vk_card_usable(VkPhysicalDevice pd);
 int vk_exec_replay_workers_auto(const char **why);
 double frame_step_limit_hz(void);
-int frame_limit_adjustable(void);
 int rtss_limit_state(void);
 int frame_free_running(void);
 extern const int rt_game_version;
@@ -209,26 +208,6 @@ extern "C" void menu_event_mouse_button(int button, int down) { push({EV_BUTTON,
 extern "C" void menu_event_wheel(float dx, float dy) { push({EV_WHEEL, 0, 0, dx, dy}); }
 extern "C" void menu_event_focus(int focused) { push({EV_FOCUS, focused, 0, 0, 0}); }
 extern "C" void menu_event_char(unsigned c) { push({EV_CHAR, (int)c, 0, 0, 0}); }
-
-static PlatMutex paste_lock = PLAT_MUTEX_INIT;
-static char paste_text[256];
-static int paste_ready;
-
-extern "C" void menu_event_paste(const char *utf8) {
-    plat_mutex_lock(&paste_lock);
-    snprintf(paste_text, sizeof paste_text, "%s", utf8 ? utf8 : "");
-    paste_ready = 1;
-    plat_mutex_unlock(&paste_lock);
-}
-
-extern "C" int menu_paste_take(char *out, size_t cap) {
-    plat_mutex_lock(&paste_lock);
-    int ready = paste_ready;
-    if (ready && cap) snprintf(out, cap, "%s", paste_text);
-    paste_ready = 0;
-    plat_mutex_unlock(&paste_lock);
-    return ready;
-}
 
 static void drain_events(ImGuiIO &io) {
     Ev q[EV_MAX];

@@ -12,7 +12,6 @@
 #include "vk_exec.h"
 #include "flight.h"
 #include "input.h"
-uint64_t vk_exec_cs_storage_addr(const VkExec *ex, const GfxShaderRes *r);
 uint64_t vk_exec_storage_addr(const VkExec *ex, int st, const GfxShaderRes *r);
 int vk_exec_raw_9e5(VkImage img, VkFormat f);
 #include "platform/platform.h"

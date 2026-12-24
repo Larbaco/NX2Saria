@@ -16,7 +16,7 @@
 
 static SDL_Window *g_win;
 static uint32_t g_ev_base;
-enum { EV_RUN, EV_SETTINGS, EV_CLOSE, EV_TEXT_ON, EV_TEXT_OFF, EV_PASTE, EV_COUNT };
+enum { EV_RUN, EV_SETTINGS, EV_CLOSE, EV_TEXT_ON, EV_TEXT_OFF, EV_COUNT };
 static PlatEvent g_video_ready;
 static int g_video_ok;
 static PlatOnce g_thread_once = PLAT_ONCE_INIT;
@@ -106,10 +106,6 @@ void gfx_window_text_input(int on) {
     if (g_win) post(on ? EV_TEXT_ON : EV_TEXT_OFF);
 }
 
-void gfx_window_paste(void) {
-    if (g_win) post(EV_PASTE);
-}
-
 static void refresh_rate_update(void) {
     const SDL_DisplayMode *m = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(g_win));
     double hz = 0;
@@ -146,12 +142,6 @@ static void handle(const SDL_Event *e) {
     if (e->type == g_ev_base + EV_TEXT_ON || e->type == g_ev_base + EV_TEXT_OFF) {
         if (g_win && e->type == g_ev_base + EV_TEXT_ON) SDL_StartTextInput(g_win);
         else if (g_win) SDL_StopTextInput(g_win);
-        return;
-    }
-    if (e->type == g_ev_base + EV_PASTE) {
-        char text[256];
-        plat_clipboard_get(text, sizeof text);
-        menu_event_paste(text);
         return;
     }
     if (e->type == g_ev_base + EV_CLOSE) gfx_window_closed();

@@ -34,7 +34,6 @@ Vulkan-internal header of the graphics layer. Host code only; the guest never se
   (`runtime/vk/vk_vma_budget.c`): a heap within the reserve of its budget takes nothing new while another heap can. Each
   allocation is also counted under its owner, by the source file that made it, until it is freed through the wrappers
   below (`vk_vma_owner_bytes`, for the memory report: `runtime/vk/vk_memory.c` `owner_log()`).
-- `vk_vma_moved()`: allocations placed outside a full heap so far.
 - `enum { VK_OWN_TEXTURES, ... }`: The owners of VMA allocations (`runtime/vk/vk_vma_budget.c` `owner_of()` says which
   files make each one's).
 - `vk_vma_owner_bytes()`: The bytes of an owner's live allocations on the device-local heaps (local 1) or on the others
@@ -256,7 +255,6 @@ Calls serialise on an internal lock.
   (`vk_hdr_active`). `vk_hdr_encode`: like `vk_color_record`, src's crop as PQ code values (RGBA16F, crop {0, 0, w, h}).
   `vk_hdr_ui_target` / `vk_hdr_ui_compose`: the in-game menu's RGBA8 target, then blended onto the swapchain image.
   `vk_hdr_to_srgb8`: 10-bit PQ pixels to sRGB bytes.
-- `vk_hdr_needs_restart()`: the menu's HDR row: the value set takes effect at the next start.
 - `vk_hdr_restart_for()`: the same for a value the menu's draft holds.
 - `vk_hdr_off()`: probes that read back 8-bit swapchain pixels: SDR whatever the setting.
 - `vk_hdr_native_picture()`: `vk_hdr_native`, and f is the format of the game's PQ picture.
@@ -434,7 +432,6 @@ Guest or host threads; every call needs `vk_init()`. The first nine have the `Gf
   pools will be; any refusal turns the dma-buf imports off for the run (shadow storage then). bda: buffers get device
   addresses.
 - `vk_mem_class_log()`: once.
-- `vk_mem_class_of()`: `VK_MCLS_*` of the pool at addr (NONE when unbacked).
 - `vk_mem_census()`: at each present: pool census and traffic, logged at frame 1800 and, with `NX2SARIA_TRACE=perf`,
   every 1800 frames.
 - `vk_mem_lost_report()`: lines with the video memory in use and its budget, the GTT's and the pools without a GPU
@@ -524,7 +521,6 @@ Guest or host threads; every call needs `vk_init()`. The first nine have the `Gf
   mode from here on (`tex_split_fill`: 0, 1 or 2), and how many entries started with a copy of the released entry they
   replaced and how many were filled from their storage.
 - `vk_astc_region_bytes()`: source bytes the region reads.
-- `vk_astc_stats()`: since start.
 - `vk_astc_scratch_bytes()`: the decoder's shared scratch now.
 - `vk_astc_scratch_trim()`: each present: a grown scratch idle for 5 s goes.
 - `vk_astc_time_enable()`: `NX2SARIA_ASTC_TIME=1`: GPU timestamps around each `vk_astc_record`'s dispatches (logged per
@@ -589,8 +585,6 @@ Guest or host threads; every call needs `vk_init()`. The first nine have the `Gf
   already.
 - `vk_exec_stream_pos()`: Where the calling thread records in the order of the stream as the replay workers cut it
   (later records larger).
-- `vk_exec_epoch()`: The epoch of a uniform snapshot drop the calling thread makes (write) or of the drops it sees
-  (`runtime/vk/vk_usnap.c`).
 - `vk_sampler_point_by_id_locked()`: The slot's sampler with nearest filtering and no anisotropy: a depth texture read
   without a compare lands on one texel on the Switch although the game binds a linear sampler. `VK_NULL_HANDLE` for an
   empty slot.
@@ -2727,8 +2721,8 @@ submitting thread waits for the groups (`group_wait`), and puts their command bu
 - When a lookup would make a texture entry or take back a retired one: the op returns early and goes again once the
   groups are done (`op_again`), as a chunk's does in turn (`runtime/vk/vk_texture.c` `lookup_quiet()`: what changes
   nothing, or takes back a released render target that kept its image, needs no turn);
-- Uniform snapshot drops count from where they are in the stream (`vk_exec_epoch`: a group's chunks do not see the drops
-  of ops after the group), the texture pool set syncs under the lock the chunks take, a chunk reads only the inline
+- Uniform snapshot drops count from where they are in the stream (a group's chunks do not see the drops of ops after
+  the group), the texture pool set syncs under the lock the chunks take, a chunk reads only the inline
   uniform updates before its group (`vk_exec_upd_top`), the HDR present's source goes by stream position
   (`vk_exec_stream_pos`), and the queries after a group's last report go into the next segment made after its front pass
   (`runtime/vk/vk_exec_xfer.c` GS).
@@ -2809,11 +2803,6 @@ Every chunk before c in the stream is done: those of earlier groups, and its gro
 
 A chunk of a group comes after the ops before the group and after its group's earlier chunks; the submitting thread
 after every chunk of the groups it handed out.
-
-### `vk_exec_epoch()`
-
-Uniform snapshot drops (`runtime/vk/vk_usnap.c`): a chunk's are its group's; the submitting thread's come after every
-group it handed out. A chunk sees the drops of epochs up to its group's, the submitting thread every one.
 
 ### `vk_exec_upd_top()`
 
@@ -2910,7 +2899,7 @@ Before the front pass of a new group: its slot holds a group put in its part (th
 The ops the submitting thread replays past a group it handed out; before any other it waits for the group. The ops a
 chunk records, the game's barriers, dispatches, and events (a wait reads memory, a signal's value goes there from the
 completion thread): their lookups go again once the group is done (`op_again`), and they leave what the chunks read as
-it was (`vk_exec_shared`, `vk_exec_epoch`, `vk_exec_upd_top`).
+it was (`vk_exec_shared`, `vk_exec_upd_top`).
 
 ### `op_again()`
 

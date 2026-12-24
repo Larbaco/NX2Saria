@@ -14,17 +14,6 @@ def compiler():
     return os.environ.get('CC') or shutil.which('clang') or 'clang'
 
 
-def sdl3_include(cc):
-    probe = subprocess.run([cc, '-E', '-x', 'c', '-', '-o', os.devnull], input='#include <SDL3/SDL_clipboard.h>\n',
-                           capture_output=True, text=True)
-    if probe.returncode == 0:
-        return []
-    for folder in (os.environ.get('SDL3_INCLUDE'), ROOT / 'toolchain' / 'sdl3' / 'include'):
-        if folder and (Path(folder) / 'SDL3' / 'SDL_clipboard.h').is_file():
-            return ['-I', str(folder)]
-    return None
-
-
 def run(exe, *args, cwd=None, env=None):
     p = subprocess.run([str(exe), *args], capture_output=True, text=True, cwd=cwd, env=env, timeout=60)
     fields = dict(line.split('=', 1) for line in p.stdout.splitlines() if '=' in line)
@@ -36,11 +25,6 @@ def main():
         print('skipped: plat_library_path is checked on Linux (runtime/platform/linux.c)')
         return 0
     cc = compiler()
-    inc = sdl3_include(cc)
-    if inc is None:
-        print('skipped: no SDL3 headers (runtime/platform/linux.c includes SDL3/SDL_clipboard.h); set SDL3_INCLUDE or '
-              'run tools/sdl3_pin.py')
-        return 0
     work = ROOT / 'build' / 'test' / 'library_path'
     shutil.rmtree(work, ignore_errors=True)
     game, other, link = work / 'game', work / 'other', work / 'link'
@@ -54,7 +38,7 @@ def main():
     shutil.copy2(other / SONAME, full_name)
     rt = ROOT / 'runtime'
     obj = work / 'linux.o'
-    subprocess.check_call([cc, '-std=gnu11', '-O1', '-w', '-ffunction-sections', '-fdata-sections', *runtime_include.flags(rt), *inc,
+    subprocess.check_call([cc, '-std=gnu11', '-O1', '-w', '-ffunction-sections', '-fdata-sections', *runtime_include.flags(rt),
                            '-c', str(rt / 'platform' / 'linux.c'), '-o', str(obj)])
     exe = game / 'library_path_check'
     lld = ['-fuse-ld=lld'] if shutil.which('ld.lld') else []

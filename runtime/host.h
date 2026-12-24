@@ -111,7 +111,6 @@ int perf_gpu_timing(void);
 void perf_gpu_timing_want(int on);
 void perf_gpu_busy(uint64_t ns);
 uint64_t perf_gpu_busy_total(void);
-#define RT_RESULT(module, desc) ((uint32_t)(module) | ((uint32_t)(desc) << 9))
 void rt_sha256(const void *p, size_t n, uint8_t out[32]);
 
 #define RT_ADDRESS_LIMIT (1ull << 39)
@@ -123,10 +122,8 @@ void rt_sha256(const void *p, size_t n, uint8_t out[32]);
 static inline uint64_t arg_x(const Cpu *c, int i) { return i < 8 ? c->x[i] : LD64(c->sp + 8 * (uint64_t)(i - 8)); }
 static inline void *arg_p(const Cpu *c, int i) { return (void *)(uintptr_t)arg_x(c, i); }
 static inline float arg_s(const Cpu *c, int i) { uint32_t b = (uint32_t)c->v[i]; float f; memcpy(&f, &b, 4); return f; }
-static inline double arg_d(const Cpu *c, int i) { uint64_t b = (uint64_t)c->v[i]; double d; memcpy(&d, &b, 8); return d; }
 static inline void ret_x(Cpu *c, uint64_t v) { c->x[0] = v; }
 static inline void ret_s(Cpu *c, float f) { uint32_t b; memcpy(&b, &f, 4); c->v[0] = b; }
-static inline void ret_d(Cpu *c, double d) { uint64_t b; memcpy(&b, &d, 8); c->v[0] = b; }
 
 typedef struct { const char *name; GuestFn fn; } RtHostEntry;
 #define RT_CAT2(a, b) a##b
@@ -252,7 +249,6 @@ static inline int kern_preempt_pending(const void *thread) { return __atomic_loa
 extern int kern_host_track;
 static inline int *kern_host_depth(void *thread) { return (int *)thread + 1; }
 void kern_host_left(void *thread);
-int kern_core_diag_on(void);
 void kern_core_diag_frame(uint64_t frame, uint64_t interval_ns);
 void kern_sched_report(uint64_t frame);
 uint32_t kern_handle_new(int kind, void *obj);
@@ -344,7 +340,6 @@ uint64_t frame_step_cap_ns(void);
 int frame_step_movie_hz(void);
 uint64_t frame_step_ceiling_ns(void);
 int ov_movie_live(void);
-int frame_limit_adjustable(void);
 int frame_free_running(void);
 double frame_step_limit_hz(void);
 double frame_step_game_hz(void);

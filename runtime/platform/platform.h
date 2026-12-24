@@ -5,7 +5,6 @@
 #include <time.h>
 
 #if defined(__x86_64__) || defined(_M_X64)
-#include "fp_x86.h"
 #include <immintrin.h>
 #endif
 
@@ -25,7 +24,6 @@ void plat_thread_detach(PlatThread *t);
 #define PLAT_THREAD_END_HOOKS 4
 void plat_thread_end_hook(void (*fn)(void));
 void plat_thread_end_run(void);
-uint64_t plat_thread_affinity(PlatThread *t, uint64_t mask);
 int plat_cpu_reserve(char *which, size_t size);
 int plat_cpu_reserve_sweep(void);
 uint32_t plat_cpu_count(void);
@@ -110,7 +108,6 @@ void plat_mutex_lock(PlatMutex *m);
 int plat_mutex_trylock(PlatMutex *m);
 void plat_mutex_unlock(PlatMutex *m);
 void plat_mutex_lock_shared(PlatMutex *m);
-int plat_mutex_trylock_shared(PlatMutex *m);
 void plat_mutex_unlock_shared(PlatMutex *m);
 void plat_cond_init(PlatCond *c);
 void plat_cond_wait(PlatCond *c, PlatMutex *m);
@@ -139,7 +136,6 @@ void plat_once(PlatOnce *o, void (*fn)(void *arg), void *arg);
 typedef struct { PlatMutex m; PlatCond c; int set, manual; } PlatEvent;
 void plat_event_init(PlatEvent *e, int manual, int initially_set);
 void plat_event_set(PlatEvent *e);
-void plat_event_reset(PlatEvent *e);
 void plat_event_wait(PlatEvent *e);
 int plat_event_wait_ns(PlatEvent *e, uint64_t ns);
 
@@ -156,15 +152,9 @@ static inline int32_t plat_cas32(volatile int32_t *p, int32_t xchg, int32_t cmp)
 static inline int64_t plat_inc64(volatile int64_t *p) { return __atomic_add_fetch(p, 1, PLAT_SC); }
 static inline int64_t plat_dec64(volatile int64_t *p) { return __atomic_sub_fetch(p, 1, PLAT_SC); }
 static inline int64_t plat_add64(volatile int64_t *p, int64_t v) { return __atomic_add_fetch(p, v, PLAT_SC); }
-static inline int64_t plat_xadd64(volatile int64_t *p, int64_t v) { return __atomic_fetch_add(p, v, PLAT_SC); }
 static inline int64_t plat_xchg64(volatile int64_t *p, int64_t v) { return __atomic_exchange_n(p, v, PLAT_SC); }
 static inline int64_t plat_or64(volatile int64_t *p, int64_t v) { return __atomic_fetch_or(p, v, PLAT_SC); }
 static inline int64_t plat_cas64(volatile int64_t *p, int64_t xchg, int64_t cmp) {
-    __atomic_compare_exchange_n(p, &cmp, xchg, 0, PLAT_SC, PLAT_SC);
-    return cmp;
-}
-static inline void *plat_xchgp(void *volatile *p, void *v) { return __atomic_exchange_n(p, v, PLAT_SC); }
-static inline void *plat_casp(void *volatile *p, void *xchg, void *cmp) {
     __atomic_compare_exchange_n(p, &cmp, xchg, 0, PLAT_SC, PLAT_SC);
     return cmp;
 }
@@ -257,7 +247,6 @@ void plat_file_delete(const char *path);
 int plat_file_truncate(const char *path, uint64_t size);
 int64_t plat_file_size(const char *path);
 int plat_file_set_readonly(const char *path, int on);
-int plat_file_private(const char *path);
 typedef struct PlatAppend PlatAppend;
 PlatAppend *plat_append_open(const char *path);
 int plat_append_write(PlatAppend *f, const void *data, size_t n);
@@ -321,10 +310,6 @@ int plat_stderr_write(const void *p, size_t n);
 void plat_stderr_keep(int fd);
 int plat_console_setup(void (*on_close)(const char *what));
 
-int plat_clipboard_set(const char *utf8);
-int plat_clipboard_get(char *out, size_t cap);
-int plat_open_folder(const char *path);
-
 void *plat_lib_open(const char *name);
 void *plat_lib_sym(void *lib, const char *name);
 
@@ -376,18 +361,10 @@ int plat_ipc_read(PlatIpc *p, void *buf, size_t n, uint32_t ms);
 int plat_ipc_write(PlatIpc *p, const void *buf, size_t n);
 void plat_ipc_close(PlatIpc *p);
 
-typedef struct PlatUdp PlatUdp;
 typedef struct { uint8_t b[32]; } PlatAddr;
-int plat_net_resolve(const char *host, uint16_t port, PlatAddr *out);
-PlatUdp *plat_udp_open(uint16_t port, int dual_stack);
-uint16_t plat_udp_port(const PlatUdp *u);
-int plat_udp_send(PlatUdp *u, const PlatAddr *to, const void *p, size_t n);
-int plat_udp_recv(PlatUdp *u, void *buf, size_t cap, PlatAddr *from, uint32_t ms);
-void plat_udp_close(PlatUdp *u);
 void plat_addr_set(PlatAddr *a, const uint8_t ip[16], uint16_t port, uint32_t scope);
 void plat_addr_get(const PlatAddr *a, uint8_t ip[16], uint32_t *scope);
 uint16_t plat_addr_port(const PlatAddr *a);
-int plat_addr_eq(const PlatAddr *a, const PlatAddr *b);
 int plat_addr_str(const PlatAddr *a, char *out, size_t cap);
 
 typedef struct PlatTcp PlatTcp;

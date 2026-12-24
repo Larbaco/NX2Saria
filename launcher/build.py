@@ -41,13 +41,6 @@ def rebuild_args(layout, game_dir, retune=False):
             *winsys.make_game_toolchain_args(layout)]
 
 
-def check_args(dump):
-    dump = str(dump)
-    if os.path.isdir(dump):
-        return ['--exefs', os.path.join(dump, 'exefs'), '--romfs', os.path.join(dump, 'romfs'), '--check']
-    return ['--nup', dump, '--check']
-
-
 class BuildError(Exception):
     pass
 

@@ -856,7 +856,7 @@ submission in Kokiri Forest. `runtime/vk/vk_exec_draw.c` `pool_fill()` notes a s
 only entries whose content the CPU provides are listed (the check does nothing for the others; one the GPU took over,
 `gpu_owned`, never uploads again and leaves), and an entry stays listed until it is destroyed: the list holds every
 entry a slot resolves to, and some that no slot does any more. Each keeps its storage range and the page generation of
-its last check here, so that the check of an entry whose 2 MiB regions took no write since (`vk_mem_unchanged_locked`,
+its last check here, so that the check of an entry whose 2 MiB regions took no write since (`vk_mem_unchanged_why_locked`,
 one shared lock for the whole list) touches neither the entry nor the lock: 5,600 entries took 0.77 ms a submission one
 by one. Texture lock held. rel is the entry's released state (`mark_released()`, `entry_of()`'s take-back): the check
 does nothing for a released entry, and with the state here it does not touch the entry to find that out. On a card with

@@ -297,8 +297,6 @@ static char *dr_read(const char *path, long *size) {
     return b;
 }
 
-static int dr_hex(char c) { return c <= '9' ? c - '0' : (c | 32) - 'a' + 10; }
-
 static prog_t *dr_prog(const char *root, const DrawEnt *e[], int n) {
     static uint64_t serial = 0x7000;
     prog_t *p = calloc(1, sizeof *p);

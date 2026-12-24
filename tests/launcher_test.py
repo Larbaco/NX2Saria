@@ -5430,19 +5430,6 @@ class LookTest(Tmp):
         self.assertEqual((u['theme'], u['animations'], u['background_dim']), ('forest', True, 40))
 
 
-def have_display():
-    if os.name == 'nt':
-        return True
-    if not os.environ.get('DISPLAY'):
-        return False
-    try:
-        import tkinter  # noqa: F401
-        import numpy  # noqa: F401
-        return True
-    except ImportError:
-        return False
-
-
 class SteamTest(Tmp):
     def other(self):
         from launcher import steam

@@ -23,7 +23,7 @@ static struct {
     MotionOwnerBinding bindings[MOTION_OWNER_BINDINGS];
     MotionOwnerBinding retired[MOTION_OWNER_BINDINGS];
     unsigned nbindings, nretired;
-    uint64_t captures, owned_queries, unknown_queries, conflicts, capacity_misses;
+    uint64_t captures, capacity_misses;
     unsigned model_bind_failures;
 } O;
 static PlatMutex owner_lock = PLAT_MUTEX_INIT;
@@ -169,62 +169,6 @@ static void refresh(uint64_t frame, int force) {
         if (!m->lifetime) m->lifetime = ++O.serial;
     }
 }
-static int same_owner(const MotionOwner *a, const MotionOwner *b) {
-    return a->player == b->player && a->actor == b->actor && a->link == b->link &&
-           a->generation == b->generation && a->model == b->model && a->lifetime == b->lifetime;
-}
-void motion_owner_observe(Cpu *c, uint64_t address, uint64_t size) {
-    if (!motion_owner_enabled() || !address || !size || address > UINT64_MAX - size) return;
-    uint64_t lr = c->x[30] - MOD_MAIN_BASE;
-    uint64_t draw = 0, model;
-    int shape_query = 0;
-    switch (lr) {
-    case 0x35e4950: case 0x35e4b34: case 0x35e4cec:
-        if (c->x[29] < 16) return;
-        draw = ptr(c->x[29] - 16); shape_query = lr == 0x35e4cec; break;
-    case 0x5e088c: case 0x5e0c38:
-        draw = ptr(c->sp + 0xb8); shape_query = lr == 0x5e0c38; break;
-    case 0x187b40: case 0x188184:
-        if (c->x[29] < 24) return;
-        draw = ptr(c->x[29] - 24); shape_query = lr == 0x188184; break;
-    default: return;
-    }
-    unsigned char header[0x20];
-    if (!read_at(draw, header, sizeof header)) return;
-    memcpy(&model, header + 8, sizeof model);
-    if (!model) return;
-    uint16_t shape = 0;
-    memcpy(&shape, header + 0x18, sizeof shape);
-    if (shape_query && size < 256) return;
-    plat_mutex_lock(&owner_lock);
-    uint64_t frame = O.producer_frame;
-    refresh(frame, !O.count);
-    const MotionOwner *owner = NULL;
-    for (unsigned i = 0; i < O.count; ++i) if (O.models[i].model == model) { owner = &O.models[i]; break; }
-    if (owner) ++O.owned_queries;
-    else ++O.unknown_queries;
-    uint64_t part = shape_query ? (uint64_t)shape + 1 : 0;
-    MotionOwnerBinding *existing = NULL;
-    for (unsigned i = 0; i < O.nbindings; ++i) {
-        MotionOwnerBinding *b = &O.bindings[i];
-        if (address >= b->address + b->size || b->address >= address + size) continue;
-        if (b->address == address && b->size == size) existing = b;
-        if (!owner || !same_owner(&b->owner, owner) || b->owner.part != part || b->buffer != c->x[0]) {
-            O.conflicts += !b->ambiguous;
-            b->ambiguous = 1;
-        }
-    }
-    if (owner && !existing && O.nbindings < MOTION_OWNER_BINDINGS) {
-        MotionOwnerBinding *b = &O.bindings[O.nbindings++];
-        *b = (MotionOwnerBinding){.address = address, .size = size, .observed = frame,
-                                 .buffer = c->x[0], .owner = *owner};
-        b->owner.part = part;
-        for (unsigned i = 0; i + 1 < O.nbindings; ++i)
-            if (O.bindings[i].address < address + size && address < O.bindings[i].address + O.bindings[i].size)
-                b->ambiguous = 1;
-    } else if (owner && !existing) ++O.capacity_misses;
-    plat_mutex_unlock(&owner_lock);
-}
 static int binding_address_order(const void *a, const void *b) {
     uint64_t x = ((const MotionOwnerBinding *)a)->address, y = ((const MotionOwnerBinding *)b)->address;
     return x < y ? -1 : x > y;
@@ -285,11 +229,8 @@ void motion_owner_present(void) {
     plat_mutex_lock(&owner_lock);
     ++O.producer_frame;
     if (O.producer_frame % 7200 == 0)
-        rt_log("motion ownership: %u models, %llu captures, %llu owned/%llu other queries, "
-               "%llu conflicts, %llu capacity misses, %u attachment rejections",
-               O.count, (unsigned long long)O.captures, (unsigned long long)O.owned_queries,
-               (unsigned long long)O.unknown_queries, (unsigned long long)O.conflicts,
-               (unsigned long long)O.capacity_misses, O.model_bind_failures);
+        rt_log("motion ownership: %u models, %llu captures, %llu capacity misses, %u attachment rejections", O.count,
+               (unsigned long long)O.captures, (unsigned long long)O.capacity_misses, O.model_bind_failures);
     memcpy(O.retired, O.bindings, O.nbindings * sizeof *O.bindings);
     O.nretired = O.nbindings;
     O.nbindings = 0;
@@ -311,15 +252,6 @@ void motion_owner_forget(uint64_t buffer) {
                 if (O.models[j].model == b->owner.model) O.models[j].lifetime = ++O.serial;
         }
     }
-    plat_mutex_unlock(&owner_lock);
-}
-
-void motion_owner_reset(void) {
-    if (!motion_owner_enabled()) return;
-    plat_mutex_lock(&owner_lock);
-    O.nbindings = O.nretired = O.count = 0;
-    O.valid = 0;
-    ++O.serial;
     plat_mutex_unlock(&owner_lock);
 }
 

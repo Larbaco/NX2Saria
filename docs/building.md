@@ -544,6 +544,7 @@ Before a commit:
 - `python tests/source_comments_check.py`: fails on a comment or docstring left in the source, and prints the count
   per area; with an area or a path as argument it looks only there.
 - `python tests/code_docs_check.py`: fails when `docs/code/` cites a file or function that does not exist.
+- `python tests/unused_code_check.py` after removing a caller: fails on a function or macro nothing uses any more.
 
 The rest of this section is the reference: which test covers which change, how to run it on its own, and what it
 checks. `tests/run.py` runs all of them; a filter runs one (`tests/run.py sprint`).

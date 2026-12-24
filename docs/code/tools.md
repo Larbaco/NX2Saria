@@ -1649,10 +1649,6 @@ verified, so the RomFS is extracted again instead of failing the setup.
 (tickets, `[(source, record, header)]` of the base and the update Program NCA). Raises `ValueError` for a file that is
 no base game or update of this game, or keys that cannot open it.
 
-### `merge_space()`
-
-Bytes `merge_update_romfs()` needs free next to its output, beyond the merged image itself: the two Program NCAs.
-
 ### `run_hactool()`
 
 (exit code, stdout and stderr with long hex strings removed). hactool prints UTF-8 (its manifest).
@@ -5680,44 +5676,6 @@ asked for (`runtime/patches/boot_map.c` `boot_map_tick()` writes the line).
 ### `main()`
 
 Without `--show` on Windows the game gets `NX2SARIA_BACKGROUND_WINDOW=1`: SDL windows open in front either way.
-
-## `tools/runtime_folders.py`
-
-The runtime's files by subsystem folder: which file of `runtime/` moved from the top level into which folder, and the
-script that made the move and rewrote the paths that name the files ([architecture.md](../architecture.md)).
-
-```
-python tools/runtime_folders.py move              # git mv every file of FOLDERS from runtime/ into its folder
-python tools/runtime_folders.py rewrite [FILE...]  # runtime/<name> -> runtime/<folder>/<name> in those files
-python tools/runtime_folders.py where NAME...      # the path below runtime/ a file has now
-python tools/runtime_folders.py table              # the table as Markdown
-```
-
-`rewrite` without files takes every tracked file outside `runtime/`, `tools/xlate/` and `tools/vendor/` that names one
-(git grep) and changes `runtime/<name>` and `runtime\<name>` in any text, and in Python a path joined from a runtime
-folder, such as `ROOT / 'runtime' / '<name>'` or `rt / '<name>'`. A branch made before the move takes a rebase as
-usual (git follows the renames); a file it adds that names a moved one is brought up to date with `rewrite <file>`,
-and a C file it adds at the top of `runtime/` still builds there, as the top level is compiled as before.
-
-The files that stay at the top of `runtime/`: the entry point, the guest's core (`cpu.h`, `simd.h`, `simd_fp.h`,
-`dispatch.h`, `host.h`: the lifted C includes them, and its compile has only `runtime/` on its path), the loader,
-guest memory, the log, `cfg.h` (`runtime/platform/win32.c` includes it as `../cfg.h`), the small shared helpers and
-the Windows resource files.
-
-- `VK_EXTRA`: the rest of `vk_*`, and the headers of the Vulkan back end that carry another name. `FOLDERS['vk']` is
-  `vk/` as it was on the day of the move (the `vk_*` files then); a `vk_*` file added later stays where it is put.
-- `TEXT` matches `runtime/<name>` and `runtime\<name>` as a whole name (not `vk_fsr.c` inside `vk_fsr.cpp`; a full
-  stop after it may end a sentence). `JOIN` matches a Python path join that ends in a
-  moved name, from a runtime folder: `... / 'runtime' / 'name'`, `rt / 'name'`.
-
-### `move()`
-
-git mv of each file of `FOLDERS` from the top of `runtime/` into its folder.
-
-### `rewrite()`
-
-The translator's sources are left as they are (`tools/build_xlate.py` hashes them into the translator's identity), as
-is the vendored code.
 
 ## `tools/sdl3_pin.py`
 

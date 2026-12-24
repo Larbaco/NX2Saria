@@ -3433,7 +3433,6 @@ with one colour for the whole layer, without making the layer.
 ### The drawing primitives
 
 - `vgradient()`: HxWx3 colours down the height through `(position 0..1, colour)` stops.
-- `hgradient_alpha()`: HxW alphas across the width through `(position, alpha)` stops.
 - `hgradient_rgba()`: an RGBA layer whose colour and alpha run across the width through `(position, colour, alpha)`
   stops.
 - `value_noise()`: smooth noise in 0..1 with features about `period` pixels apart.

@@ -42,9 +42,6 @@ int cfg_int(const char *name) {
     const char *v = getenv(name);
     return v ? atoi(v) : TEST_PORT_DEFAULT;
 }
-int SDL_SetClipboardText(const char *t) { (void)t; return 0; }
-char *SDL_GetClipboardText(void) { return NULL; }
-void SDL_free(void *p) { (void)p; }
 
 uint64_t frame_step_presents(void) { return 1234; }
 const char *fs_save_dir(void) { return "C:\\Users\\Jo\xc3\xa3o \"x\"\\profile\\save\\0123"; }

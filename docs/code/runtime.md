@@ -675,7 +675,6 @@ The stack, heap and alias regions are placed at start-up (`mem_layout()`).
 - `kern_wait_report()` (`runtime/hle/kernel.c`): the guest threads' lock and thread-end waits, for a hang report.
 - `vk_sync_progress()` (`runtime/vk/vk_sync.c`): submissions issued and done, with no lock or device call.
 - `rt_trace` comes from `NX2SARIA_TRACE=svc,host,ipc,fs,gfx,perf,sched,audio,present` (or `all`).
-- `RT_RESULT(module, desc)` builds a Horizon result.
 - `rt_sha256()` is the SHA-256 of a buffer. It calls `runtime/sha256.c` `sha256()`, which cannot fail.
 
 ### The profiler and the perf trace
@@ -950,8 +949,7 @@ Defined in `runtime/hle/kernel.c`; its notes are in [hle.md](hle.md).
   (`runtime/hostfn.c`) and SVCs (`runtime/hle/svc.c`) count their depth in the thread's second int
   (`kern_host_depth()`), so the kernel knows whether a core owner runs game code at the top level. `kern_host_left()`:
   back at depth 0 with a preempt request pending.
-- `kern_core_diag_on()`: `NX2SARIA_CORE_DIAG`. `kern_core_diag_frame()`: called by `perf_present()`, every present (it
-  also logs the asynchronous preemption counters).
+- `kern_core_diag_frame()` (`NX2SARIA_CORE_DIAG`): called by `perf_present()`, every present (it also logs the asynchronous preemption counters).
 - `kern_sched_report()`: `NX2SARIA_TRACE=sched`: the per-thread time split, on present.
 - `kern_handle_new()`: `kind` is `KERN_SESSION` or `KERN_TMEM` (`runtime/hle/ipc.c`). `kern_handle_hold()`:
   `kern_handle_get()` with `hold(obj)` run under the kernel lock (a reference the caller drops). `kern_handle_copy()`: a
@@ -1046,7 +1044,7 @@ Defined in `runtime/hle/kernel.c`; its notes are in [hle.md](hle.md).
   in ns. `frame_step_movie_hz()`: the movie rate `frame_step_cap_ns()` paces at; 0 means no movie.
   `frame_step_ceiling_ns()`: the shortest frame the game survives, whoever holds the limit.
 - `ov_movie_live()` (`runtime/hle/ov_movie2.c`): a movie plays (`runtime/pacing/frame_rate.c` `movie_cap_hz()`).
-- `frame_limit_adjustable()`: the frame limit setting changes the rate (always). `frame_free_running()`: no
+- `frame_free_running()`: no
   `fps60`/`realtime` patch set: the game steps by the clock.
 - `frame_step_limit_hz()`: the frame rate the limit gives (overlay); 0 unknown. `frame_step_game_hz()`: the rate the
   game draws at under the limit; 0 unknown.
@@ -2424,8 +2422,6 @@ behind it and its notes: `runtime/cfg/cfg.c` and [cfg.md](cfg.md).
   them ("" when there are none; a list too long to keep ends early), and how many there are. Such a line does nothing:
   the log says so at start and the settings menu shows it (`runtime/ui/menu.cpp`), so that nobody takes one for the
   cause of what they see.
-- `cfg_device_profile()`: the device profile in use, "deck" or "desktop" (`NX2SARIA_DEVICE_PROFILE`, else what the
-  machine is).
 - `cfg_save()`: writes the keys `cfg_set()` changed since the last save into the selected settings file beside the game
   executable (`cfg_save_to()`: the file at `path`). Only those lines change: the last line of a changed key gets the new
   value, a missing key goes under its section (after the commented example line of the key when the section has one; the
@@ -3616,11 +3612,6 @@ no OS calls; malformed UTF-8 bytes and unpaired surrogates become U+FFFD.
 ### `utf8_to_utf16()`
 
 `utf8` into `out` as NUL-terminated UTF-16, at most `cap` units with the NUL; returns the units written before the NUL.
-
-### `utf16_to_utf8()`
-
-NUL-terminated (or `n` units, whichever comes first) UTF-16 into `out` as NUL-terminated UTF-8, at most `cap` bytes with
-the NUL; returns the bytes written before the NUL.
 
 ## `runtime/nx2saria.rc`
 

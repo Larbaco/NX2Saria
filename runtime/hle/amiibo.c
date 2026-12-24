@@ -18,7 +18,6 @@ static uint8_t g_dump[AMIIBO_DUMP_SIZE];
 static bool g_has_dump = false;
 static AmiiboInfo g_info;
 
-static bool g_device_present = true;
 static bool g_detecting = false;
 static bool g_tag_present = false;
 static bool g_mounted = false;
@@ -300,37 +299,6 @@ static void commit_write_io(const AmiiboCommit *cm) {
         rt_log("amiibo: cannot write the game's changes back into %s", cm->dump_path);
 }
 
-void amiibo_init(void) {
-    plat_mutex_lock(&g_amiibo_io_lock);
-    plat_mutex_lock(&g_amiibo_lock);
-    g_device_present = true;
-    g_detecting = false;
-    g_tag_present = false;
-    g_mounted = false;
-    g_has_dump = false;
-    g_timer_active = false;
-    memset(g_dump, 0, sizeof(g_dump));
-    memset(&g_info, 0, sizeof(g_info));
-    memset(&g_fig, 0, sizeof g_fig);
-    g_title_id = 0;
-    g_app_write_counter = 0;
-    plat_mutex_unlock(&g_amiibo_lock);
-    plat_mutex_unlock(&g_amiibo_io_lock);
-}
-
-void amiibo_set_device_present(bool present) {
-    plat_mutex_lock(&g_amiibo_lock);
-    g_device_present = present;
-    plat_mutex_unlock(&g_amiibo_lock);
-}
-
-bool amiibo_is_device_present(void) {
-    plat_mutex_lock(&g_amiibo_lock);
-    bool res = g_device_present;
-    plat_mutex_unlock(&g_amiibo_lock);
-    return res;
-}
-
 static uint64_t g_detect_starts, g_detect_stops;
 static uint64_t g_detect_stop_ns;
 
@@ -354,16 +322,9 @@ void amiibo_stop_detection(void) {
     plat_mutex_unlock(&g_amiibo_lock);
 }
 
-bool amiibo_is_detecting(void) {
-    plat_mutex_lock(&g_amiibo_lock);
-    bool res = g_detecting;
-    plat_mutex_unlock(&g_amiibo_lock);
-    return res;
-}
-
 bool amiibo_mount(void) {
     plat_mutex_lock(&g_amiibo_lock);
-    if (!g_device_present || !g_tag_present) {
+    if (!g_tag_present) {
         plat_mutex_unlock(&g_amiibo_lock);
         return false;
     }
@@ -389,11 +350,10 @@ bool amiibo_is_mounted(void) {
 
 AmiiboDeviceState amiibo_get_device_state(void) {
     plat_mutex_lock(&g_amiibo_lock);
-    AmiiboDeviceState s = !g_device_present ? AMIIBO_DEV_STATE_UNAVAILABLE
-                          : !g_detecting    ? AMIIBO_DEV_STATE_INITIALIZED
-                          : g_mounted       ? AMIIBO_DEV_STATE_TAG_MOUNTED
-                          : g_tag_present   ? AMIIBO_DEV_STATE_TAG_FOUND
-                                            : AMIIBO_DEV_STATE_SEARCHING;
+    AmiiboDeviceState s = !g_detecting  ? AMIIBO_DEV_STATE_INITIALIZED
+                          : g_mounted     ? AMIIBO_DEV_STATE_TAG_MOUNTED
+                          : g_tag_present ? AMIIBO_DEV_STATE_TAG_FOUND
+                                          : AMIIBO_DEV_STATE_SEARCHING;
     plat_mutex_unlock(&g_amiibo_lock);
     return s;
 }
@@ -554,10 +514,6 @@ const AmiiboInfo *amiibo_get_current_info(void) {
     return &g_info;
 }
 
-const uint8_t *amiibo_get_raw_data(void) {
-    return g_dump;
-}
-
 void amiibo_get_tag_info(void *out_tag_info) {
     plat_mutex_lock(&g_amiibo_lock);
     uint8_t *out = (uint8_t *)out_tag_info;
@@ -610,18 +566,6 @@ void amiibo_get_register_info(void *out_register_info) {
     else default_nickname(nick, g_info.filename[0] ? g_info.filename : "Amiibo");
     snprintf((char *)(out + 0x5C), 0x29, "%s", nick);
     plat_mutex_unlock(&g_amiibo_lock);
-}
-
-int amiibo_get_application_area(void *out_buf, uint32_t max_size) {
-    plat_mutex_lock(&g_amiibo_lock);
-    if (!g_has_dump || !out_buf || !g_fig.has_app_area) {
-        plat_mutex_unlock(&g_amiibo_lock);
-        return 0;
-    }
-    uint32_t to_copy = max_size < AMIIBO_APP_AREA_SIZE ? max_size : AMIIBO_APP_AREA_SIZE;
-    memcpy(out_buf, g_fig.app_area, to_copy);
-    plat_mutex_unlock(&g_amiibo_lock);
-    return (int)to_copy;
 }
 
 bool amiibo_get_figure_data(AmiiboFigureData *out) {

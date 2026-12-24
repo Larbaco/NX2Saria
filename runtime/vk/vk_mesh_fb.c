@@ -161,11 +161,6 @@ uint64_t vk_meshfb_batch_readmits(void) { return M.readmits; }
 void vk_meshfb_caps(uint64_t *task, uint64_t *mesh) { *task = M.task_bytes, *mesh = M.mesh_bytes; }
 uint64_t vk_meshfb_list_bytes(void) { return M.list_bytes; }
 uint64_t vk_meshfb_batch_peak(uint64_t *cap) { return *cap = M.mesh_bytes, M.peak_mesh; }
-uint64_t vk_meshfb_slot_room(uint32_t slot_words, int has_task) {
-    uint64_t r = M.mesh_bytes / 4 / (slot_words ? slot_words : 1);
-    if (has_task && r > M.list_bytes / 4) r = M.list_bytes / 4;
-    return r;
-}
 
 uint64_t vk_meshfb_mesh_words(void) { return M.mesh_bytes / 4; }
 

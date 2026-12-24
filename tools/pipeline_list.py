@@ -7,7 +7,6 @@ DESCRIPTION = 'The shared pipeline list: graphics pipelines players met, for an 
 MAGIC = b'NX2NPLST'
 VERSION = 1
 ANS_MAGIC, ANS_REC = b'NX2NSANS', 4 + 32 + 32 + 147 + 1
-KEYS_MAGIC = b'NX2NPKEY'
 ID = 32
 STAGE_NAMES = {0: 'vertex', 4: 'fragment', 5: 'compute', 6: 'task', 7: 'mesh'}
 STAGE_COMPUTE, STAGE_MESH = 5, 7

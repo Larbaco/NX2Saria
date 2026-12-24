@@ -48,20 +48,15 @@ State, callable from any thread. `menu_toggle()`: F1 / Esc on the keyboard, Minu
 game's first frame. `menu_cfg_reload()`: Ctrl+F5, the settings file is read again on the present thread, with a short
 notice. `menu_perf_cycle()`: F10, the performance overlay off, fps, full.
 
-### `menu_event_key()`, `menu_event_mouse_button()`, `menu_event_char()`, `menu_event_paste()`
+### `menu_event_key()`, `menu_event_mouse_button()`, `menu_event_char()`
 
 Events from the window adapter, used only while the menu is open. `key` is an `ImGuiKey`; coordinates are in pixels of
 the window's client area, which is the swapchain image. Mouse buttons: 0 left, 1 right, 2 middle.
-`menu_event_char()`: a character typed, a Unicode code point (a text field takes it). `menu_event_paste()`: the
-clipboard's text `gfx_window_paste()` read (`""` for none), on the window thread.
+`menu_event_char()`: a character typed, a Unicode code point (a text field takes it).
 
 ### `menu_debug_enabled()`, `menu_debug_toggle()`
 
 `NX2SARIA_DEBUG_MENU`: F9 belongs to the debug menu (`runtime/ui/debug_menu.cpp`), and `menu_debug_toggle()` is F9.
-
-### `menu_paste_take()`
-
-The text the last `gfx_window_paste()` brought, once: 1 and the text in `out` (`cap` bytes), 0 while none has arrived.
 
 ### `menu_overlay_frame()`
 
@@ -100,7 +95,7 @@ The window's text input follows the menu's text fields (`runtime/ui/menu_text_in
 calls this on each of its frames, those of a closed menu too, with whether the open menu has a field taking typing,
 and it calls `gfx_window_text_input()` when that changes.
 
-### `gfx_window_apply_settings()`, `gfx_window_request_close()`, `gfx_window_request_restart()`, `gfx_window_text_input()`, `gfx_window_paste()`, `gfx_window_monitor_size()`, `gfx_window_refresh_hz()`, `gfx_window_dpi()`, `gfx_window_present_mode()`, `gfx_output_fps()`
+### `gfx_window_apply_settings()`, `gfx_window_request_close()`, `gfx_window_request_restart()`, `gfx_window_text_input()`, `gfx_window_monitor_size()`, `gfx_window_refresh_hz()`, `gfx_window_dpi()`, `gfx_window_present_mode()`, `gfx_output_fps()`
 
 What the menu asks of the platform side (`runtime/gfx/gfx_window_win.c`, `runtime/gfx/gfx_window_sdl.c`):
 
@@ -109,7 +104,6 @@ What the menu asks of the platform side (`runtime/gfx/gfx_window_win.c`, `runtim
 - `gfx_window_request_restart()`: the same, then the game's executable starts again with the same command line.
 - `gfx_window_text_input()`: a menu text field is active (on) or no longer. The window delivers typed characters to
   `menu_event_char()` meanwhile, and a handheld shows its keyboard.
-- `gfx_window_paste()`: reads the clipboard on the window thread and hands it to `menu_event_paste()`.
 - `gfx_window_monitor_size()`: pixels of the monitor the window is on; 0 when unknown.
 - `gfx_window_refresh_hz()`: its refresh rate (`NX2SARIA_FPS_LIMIT=display`); 0 when unknown.
 - `gfx_window_dpi()`: the window's DPI (96 at 100% display scale); any thread.
@@ -206,11 +200,6 @@ is kept.
 ### `menu_event_char()`
 
 A typed character, for the text fields of the debug menu.
-
-### `menu_event_paste()`, `menu_paste_take()`
-
-The clipboard's text a page asked for (`gfx_window_paste()`): the window thread reads it, the page takes it a frame
-later.
 
 ### `drain_events()`
 
@@ -2136,7 +2125,7 @@ Results other than `VK_SUCCESS` that Dear ImGui's Vulkan back end reported so fa
 
 Draws an art stretched over [a, b] with a tint; 0 (nothing drawn) while it is not there.
 
-### `menu_art_draw9()`, `menu_art_draw9_turned()`
+### `menu_art_draw9_turned()`
 
 Draws an art as nine pieces: corners `corner` pixels on screen from the outer `frac` of the texture, edges stretched,
 the middle too when `fill`. `menu_art_draw9_turned()` is the same with the texture turned half a turn (`turned` 1): a
@@ -2318,10 +2307,6 @@ The settings menu's sounds, from the game's own interface sounds (`runtime/ui/me
 ### `menu_sound_play()`
 
 Menu thread.
-
-### `menu_sound_preload()`
-
-Decodes the sounds now; the first play does it otherwise.
 
 ### `menu_sound_mix()`
 
@@ -3911,8 +3896,6 @@ Simplified Chinese.
 - `LANG_NAMES`: the language names are the same in every row.
 - `SWKBD(title, prompt, name, ok, cancel, hint)`: `UI_SWKBD_TITLE`, `UI_SWKBD_PROMPT`, `UI_SWKBD_DEFAULT_NAME` (at
   most 9 UTF-16 units, no `@`, `%` or `\`), `UI_SWKBD_OK`, `UI_SWKBD_CANCEL`, `UI_SWKBD_PAD_HINT`.
-- `DLSS_FILE` and `EXE_FILE`: the DLSS model file and the executable, as the player sees them on this platform
-  (`nvngx_dlss.dll` and `nx2saria.exe` on Windows, `libnvidia-ngx-dlss.so` and `nx2saria` elsewhere).
 - `text_zh_hans`: the Simplified Chinese row covers the software keyboard and the whole menu, so the menu and the
   overlay read Chinese when the menu language is `zh-Hans` (`menu_text()`). The rows are fixed width, so the strings
   stay close to the English length. Every id has a Chinese entry (`tests/ui_text_ids_check.py`); the fallback to

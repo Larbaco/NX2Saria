@@ -10,5 +10,4 @@ void mic_purge(MicCapture *m);
 int mic_available(MicCapture *m);
 int mic_read(MicCapture *m, void *out, int frames);
 int mic_capacity(MicCapture *m);
-void mic_gain(MicCapture *m, float gain);
 const char *mic_error(void);

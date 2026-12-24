@@ -25,6 +25,5 @@ extern "C" void menu_art_release(void);
 extern "C" int menu_font_upload(const unsigned char *rgba, int w, int h, ImTextureID *tex);
 extern "C" int menu_vk_errors(void);
 extern "C" int menu_art_draw(ImDrawList *dl, MenuArt id, ImVec2 a, ImVec2 b, ImU32 tint);
-extern "C" int menu_art_draw9(ImDrawList *dl, MenuArt id, ImVec2 a, ImVec2 b, float corner, float frac, ImU32 tint, int fill);
 extern "C" int menu_art_draw9_turned(ImDrawList *dl, MenuArt id, ImVec2 a, ImVec2 b, float corner, float frac, ImU32 tint, int fill,
                                      int turned);

@@ -65,7 +65,6 @@ static uint16_t *open_n;
 static size_t noverlay, overlay_cap;
 static char **added;
 static size_t nadded;
-static int patches_loaded;
 
 static void need(int c, const char *m) {
     if (!c) rt_fatal("RomFS: %s", m);
@@ -261,7 +260,6 @@ static int overlay_load(const char *dir, int optional, int prio) {
         char *copy = strdup(file), *rel = strdup(name);
         need(copy && rel, "overlay path copy");
         overlays[noverlay++] = (Overlay){i, size, copy, rel, id, prio, 0};
-        if (!prio) patches_loaded = 1;
         if (noverlay - first <= 16)
             rt_log("RomFS overlay: %s (%llu bytes) %s", name, size, add ? "is added" : "replaces the original");
     }
@@ -1168,8 +1166,6 @@ uint8_t *romfs_load(const char *rel, uint64_t *size_out) {
 
 
 size_t romfs_overlay_count(void) { return noverlay; }
-
-int romfs_patches_loaded(void) { return patches_loaded; }
 
 const char *romfs_overlay(size_t k, const char **file, uint64_t *size, int *is_added) {
     if (k >= noverlay) return NULL;

@@ -38,7 +38,6 @@ GITHUB_API = 'https://api.github.com'
 DOWNLOAD = f'https://github.com/{REPO}/releases/download'
 LINUX_MANIFEST = 'NX2Saria-update-linux.json'
 STAGES = ('install', 'cli', 'build', 'run', 'window', 'crash', 'update', 'window-update', 'privacy')
-ONLY_ASKED = ('kept-update',)
 ORDER = ('install', 'cli', 'build', 'run', 'window', 'crash', 'update', 'window-update', 'kept-update', 'privacy')
 ROOTS = ('clean', 'update', 'winupd')
 KEEP_RECORD = 'keep.json'

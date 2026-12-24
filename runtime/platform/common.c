@@ -66,12 +66,6 @@ void plat_event_set(PlatEvent *e) {
     plat_mutex_unlock(&e->m);
 }
 
-void plat_event_reset(PlatEvent *e) {
-    plat_mutex_lock(&e->m);
-    e->set = 0;
-    plat_mutex_unlock(&e->m);
-}
-
 void plat_event_wait(PlatEvent *e) {
     plat_mutex_lock(&e->m);
     while (!e->set) plat_cond_wait(&e->c, &e->m);
@@ -106,8 +100,6 @@ void plat_addr_get(const PlatAddr *a, uint8_t ip[16], uint32_t *scope) {
 }
 
 uint16_t plat_addr_port(const PlatAddr *a) { return (uint16_t)(a->b[16] << 8 | a->b[17]); }
-
-int plat_addr_eq(const PlatAddr *a, const PlatAddr *b) { return !memcmp(a, b, sizeof *a); }
 
 static int addr_is_v4(const uint8_t *ip) {
     static const uint8_t mapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};

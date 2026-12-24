@@ -172,11 +172,6 @@ def program_ncas(base, update, keys_path):
     return tickets, inputs
 
 
-def merge_space(base, update, keys_path):
-    _, inputs = program_ncas(base, update, keys_path)
-    return inputs[0][1]['size'] + inputs[1][1]['size']
-
-
 MERGE_PHASES = {'copy': '  copying the base and update Program NCAs', 'merge': '  merging with hactool',
                 'diagnose': '  a hash check failed: checking the base Program NCA alone',
                 'index': '  hashing and indexing the merged image'}

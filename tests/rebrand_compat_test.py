@@ -22,7 +22,6 @@ keep_off_the_desktop()
 from launcher import feed, paths, saves, steam, winsys
 import make_launcher
 import capture_run
-import platform_stand_ins
 import runtime_include
 
 
@@ -170,13 +169,11 @@ int main(void) {
         cc = shutil.which('clang')
         if not cc or sys.platform != 'linux':
             self.skipTest('Linux clang preprocessing required')
-        with tempfile.TemporaryDirectory() as tmp:
-            sdl = platform_stand_ins.include(tmp)
-            for macro in ('NX2SARIA_PGO_GEN', 'NX2NAVI_PGO_GEN'):
-                result = subprocess.run([cc, '-E', '-P', '-D' + macro, *runtime_include.flags(), *sdl,
-                                         '-I', str(ROOT / 'runtime/platform'), str(ROOT / 'runtime/platform/linux.c')],
-                                        check=True, capture_output=True, text=True)
-                self.assertIn('__llvm_profile_dump', result.stdout, macro)
+        for macro in ('NX2SARIA_PGO_GEN', 'NX2NAVI_PGO_GEN'):
+            result = subprocess.run([cc, '-E', '-P', '-D' + macro, *runtime_include.flags(),
+                                     '-I', str(ROOT / 'runtime/platform'), str(ROOT / 'runtime/platform/linux.c')],
+                                    check=True, capture_output=True, text=True)
+            self.assertIn('__llvm_profile_dump', result.stdout, macro)
 
 
 if __name__ == '__main__':

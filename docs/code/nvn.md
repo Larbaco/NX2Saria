@@ -1050,21 +1050,13 @@ is still found. Not thread-safe: the caller holds the pool mutex for every call.
 
 In `pidx_ent`, `buf` and `res` are back-end data. In `pidx`, `maxhi[i]` is the largest `hi` among `e[0..i]`.
 
-### `pidx_upper()`, `pidx_insert()`, `pidx_remove()`, `pidx_find()`, `pidx_find_mut()`, `pidx_overlaps()`
+### `pidx_upper()`, `pidx_insert()`, `pidx_remove()`, `pidx_find()`
 
 - `pidx_upper()`: the number of entries whose range starts at or below `addr` (the index of the first start above it).
 - `pidx_insert()` returns 0 when memory runs out (the index is left unchanged).
 - `pidx_remove()` removes the entry registered for `key`; it returns 0 when there is none.
 - `pidx_find()`: a pool whose range [lo, hi] contains [addr, addr + len], or NULL (the same containment test as the
   linear scan it replaced).
-- `pidx_find_mut()`: the same lookup for callers that update the entry they find (they hold the pool mutex as well).
-- `pidx_overlaps()`: 1 when [lo, hi) overlaps a registered range (diagnostic: real NVN pools do not normally overlap).
-
-### `pidx_query_invalidate()`, `pidx_find_cached()`
-
-Exact-query memoization (`PIDX_QUERY_SLOTS` 256), protected by the same mutex as the index. The caller must invalidate
-after every successful insertion or removal, including while the experiment is disabled. It stores indices, not
-retained resource pointers. Overlapping ranges retain `pidx_find()`'s exact selection and zero-length semantics.
 
 ## `runtime/nvn/nvn_submit_guard.h`
 

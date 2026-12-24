@@ -33,7 +33,6 @@ uint64_t romfs_file_count(void);
 const char *romfs_entry(uint64_t i, uint64_t *offset, uint64_t *size);
 const char *romfs_image_path(void);
 size_t romfs_overlay_count(void);
-int romfs_patches_loaded(void);
 enum { ROMFS_PROMPTS_OK, ROMFS_PROMPTS_MISSING, ROMFS_PROMPTS_FAILED, ROMFS_PROMPTS_SHAPE, ROMFS_PROMPTS_MODS,
        ROMFS_PROMPTS_PATCHES };
 const char *romfs_prompts(void);

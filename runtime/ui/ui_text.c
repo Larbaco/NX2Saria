@@ -21,14 +21,6 @@ typedef struct { const char *lang; const char *const *text; } Row;
     [UI_SWKBD_TITLE] = title, [UI_SWKBD_PROMPT] = prompt, [UI_SWKBD_DEFAULT_NAME] = name, [UI_SWKBD_OK] = ok, \
     [UI_SWKBD_CANCEL] = cancel, [UI_SWKBD_PAD_HINT] = hint, LANG_NAMES
 
-#ifdef _WIN32
-#define DLSS_FILE "nvngx_dlss.dll"
-#define EXE_FILE "nx2saria.exe"
-#else
-#define DLSS_FILE "libnvidia-ngx-dlss.so"
-#define EXE_FILE "nx2saria"
-#endif
-
 static const char *const text_en[UI_TEXT_COUNT] = {
     SWKBD("Text entry", "Enter a name", "Horse", "OK", "Cancel", "Controller: A = OK, B = Cancel"),
 
@@ -377,7 +369,6 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_AMIIBO_STATE_SEARCHING] = "the game is waiting for an amiibo",
     [UI_MENU_AMIIBO_STATE_FOUND] = "amiibo on the reader",
     [UI_MENU_AMIIBO_STATE_MOUNTED] = "the game is reading the amiibo",
-    [UI_MENU_AMIIBO_STATE_OFF] = "off",
     [UI_MENU_AMIIBO_REMOVE] = "Lift the amiibo",
     [UI_MENU_AMIIBO_AUTO_REMOVE] = "Lift the amiibo by itself after a tap",
     [UI_MENU_AMIIBO_HOLD] = "Time on the reader",
@@ -1046,7 +1037,6 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_AMIIBO_STATE_SEARCHING] = "игра ждёт amiibo",
     [UI_MENU_AMIIBO_STATE_FOUND] = "amiibo на считывателе",
     [UI_MENU_AMIIBO_STATE_MOUNTED] = "игра читает amiibo",
-    [UI_MENU_AMIIBO_STATE_OFF] = "выключен",
     [UI_MENU_AMIIBO_REMOVE] = "Убрать amiibo",
     [UI_MENU_AMIIBO_AUTO_REMOVE] = "Убирать amiibo само после касания",
     [UI_MENU_AMIIBO_HOLD] = "Время на считывателе",
@@ -1555,7 +1545,6 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_AMIIBO_STATE_SEARCHING] = "o jogo está esperando um amiibo",
     [UI_MENU_AMIIBO_STATE_FOUND] = "amiibo no leitor",
     [UI_MENU_AMIIBO_STATE_MOUNTED] = "o jogo está lendo o amiibo",
-    [UI_MENU_AMIIBO_STATE_OFF] = "desligado",
     [UI_MENU_AMIIBO_REMOVE] = "Afastar o amiibo",
     [UI_MENU_AMIIBO_AUTO_REMOVE] = "Afastar o amiibo sozinho depois de encostar",
     [UI_MENU_AMIIBO_HOLD] = "Tempo no leitor",
@@ -2268,7 +2257,6 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_AMIIBO_STATE_SEARCHING] = "游戏正在等待 amiibo",
     [UI_MENU_AMIIBO_STATE_FOUND] = "amiibo 已放在读取器上",
     [UI_MENU_AMIIBO_STATE_MOUNTED] = "游戏正在读取 amiibo",
-    [UI_MENU_AMIIBO_STATE_OFF] = "已关闭",
     [UI_MENU_AMIIBO_REMOVE] = "拿开 amiibo",
     [UI_MENU_AMIIBO_AUTO_REMOVE] = "放上后自动拿开 amiibo",
     [UI_MENU_AMIIBO_HOLD] = "停留时间",

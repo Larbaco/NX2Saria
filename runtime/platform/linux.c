@@ -9,7 +9,6 @@
 #include <linux/fs.h>
 #include <linux/futex.h>
 #include <linux/userfaultfd.h>
-#include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
@@ -40,8 +39,6 @@
 
 #include "cfg.h"
 #include "thread_stack.h"
-
-#include <SDL3/SDL_clipboard.h>
 
 #include "platform.h"
 #include "proc_pressure.h"
@@ -643,20 +640,6 @@ int plat_cpu_reserve_sweep(void) {
     return ended ? -1 : moved;
 }
 
-uint64_t plat_thread_affinity(PlatThread *t, uint64_t mask) {
-    pthread_t th = t ? t->t : pthread_self();
-    cpu_set_t old, set;
-    if (pthread_getaffinity_np(th, sizeof old, &old)) return 0;
-    CPU_ZERO(&set);
-    for (int i = 0; i < 64; i++)
-        if (mask >> i & 1) CPU_SET(i, &set);
-    if (pthread_setaffinity_np(th, sizeof set, &set)) return 0;
-    uint64_t prev = 0;
-    for (int i = 0; i < 64; i++)
-        if (CPU_ISSET(i, &old)) prev |= 1ull << i;
-    return prev;
-}
-
 uint32_t plat_cpu_count(void) {
     long n = sysconf(_SC_NPROCESSORS_ONLN);
     return n > 0 ? (uint32_t)n : 1;
@@ -797,14 +780,6 @@ void plat_mutex_unlock(PlatMutex *m) {
     volatile uint32_t *w = lk(m);
     uint32_t s = __atomic_fetch_and(w, ~LK_W, __ATOMIC_RELEASE);
     if (s & LK_S) lk_wake(w);
-}
-
-int plat_mutex_trylock_shared(PlatMutex *m) {
-    volatile uint32_t *w = lk(m);
-    uint32_t s = __atomic_load_n(w, __ATOMIC_RELAXED);
-    while (!(s & (LK_W | LK_S)))
-        if (__atomic_compare_exchange_n(w, &s, s + 1, 1, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return 1;
-    return 0;
 }
 
 void plat_mutex_lock_shared(PlatMutex *m) {
@@ -1100,12 +1075,6 @@ int plat_file_set_readonly(const char *path, int on) {
     if (stat(path, &st)) return 0;
     mode_t m = on ? st.st_mode & ~(mode_t)0222 : st.st_mode | S_IWUSR;
     return chmod(path, m & 07777) == 0;
-}
-
-int plat_file_private(const char *path) {
-    struct stat st;
-    if (stat(path, &st)) return 0;
-    return chmod(path, S_ISDIR(st.st_mode) ? 0700 : 0600) == 0;
 }
 
 int plat_file_list(const char *dir, const char *ext, int (*cb)(const char *name, void *ctx), void *ctx) {
@@ -2101,48 +2070,6 @@ int plat_random(void *out, size_t n) {
     return 1;
 }
 
-int plat_clipboard_set(const char *utf8) { return SDL_SetClipboardText(utf8); }
-
-int plat_clipboard_get(char *out, size_t cap) {
-    if (!cap) return 0;
-    out[0] = 0;
-    char *t = SDL_GetClipboardText();
-    if (!t) return 0;
-    size_t n = strlen(t);
-    if (n >= cap) {
-        n = cap - 1;
-        while (n && ((unsigned char)t[n] & 0xc0) == 0x80) n--;
-    }
-    memcpy(out, t, n);
-    out[n] = 0;
-    SDL_free(t);
-    return n != 0;
-}
-
-static void reap_main(void *arg) {
-    waitpid((pid_t)(intptr_t)arg, NULL, 0);
-}
-
-int plat_open_folder(const char *path) {
-    struct stat st;
-    if (stat(path, &st) || !S_ISDIR(st.st_mode)) return 0;
-    posix_spawnattr_t a;
-    posix_spawnattr_init(&a);
-    posix_spawnattr_setflags(&a, POSIX_SPAWN_SETSID);
-    posix_spawn_file_actions_t fa;
-    posix_spawn_file_actions_init(&fa);
-    int err = __atomic_load_n(&err_out, __ATOMIC_ACQUIRE);
-    if (err != 2) posix_spawn_file_actions_adddup2(&fa, err, 2);
-    char *argv[] = {"xdg-open", (char *)path, NULL};
-    pid_t pid;
-    int e = posix_spawnp(&pid, "xdg-open", &fa, &a, argv, environ);
-    posix_spawn_file_actions_destroy(&fa);
-    posix_spawnattr_destroy(&a);
-    if (e) return 0;
-    plat_thread_spawn(reap_main, (void *)(intptr_t)pid, "reap", 64 << 10);
-    return 1;
-}
-
 void *plat_lib_open(const char *name) { return dlopen(name, RTLD_NOW | RTLD_LOCAL); }
 void *plat_lib_sym(void *lib, const char *name) { return lib ? dlsym(lib, name) : NULL; }
 
@@ -2698,8 +2625,6 @@ void plat_ipc_close(PlatIpc *p) {
     free(p);
 }
 
-struct PlatUdp { int fd, v6; };
-
 static void addr_from_sockaddr(PlatAddr *out, const struct sockaddr_storage *ss) {
     uint8_t ip[16] = {0};
     if (ss->ss_family == AF_INET6) {
@@ -2712,122 +2637,6 @@ static void addr_from_sockaddr(PlatAddr *out, const struct sockaddr_storage *ss)
         memcpy(ip + 12, &a->sin_addr, 4);
         plat_addr_set(out, ip, ntohs(a->sin_port), 0);
     }
-}
-
-static int addr_to_sockaddr(const PlatAddr *a, int v6, struct sockaddr_storage *ss, socklen_t *len) {
-    uint8_t ip[16];
-    uint32_t scope;
-    plat_addr_get(a, ip, &scope);
-    memset(ss, 0, sizeof *ss);
-    if (v6) {
-        struct sockaddr_in6 *s = (struct sockaddr_in6 *)ss;
-        s->sin6_family = AF_INET6;
-        s->sin6_port = htons(plat_addr_port(a));
-        s->sin6_scope_id = scope;
-        memcpy(&s->sin6_addr, ip, 16);
-        *len = sizeof *s;
-        return 1;
-    }
-    static const uint8_t mapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
-    if (memcmp(ip, mapped, sizeof mapped)) return 0;
-    struct sockaddr_in *s = (struct sockaddr_in *)ss;
-    s->sin_family = AF_INET;
-    s->sin_port = htons(plat_addr_port(a));
-    memcpy(&s->sin_addr, ip + 12, 4);
-    *len = sizeof *s;
-    return 1;
-}
-
-int plat_net_resolve(const char *host, uint16_t port, PlatAddr *out) {
-    struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_DGRAM}, *res = NULL, *pick = NULL;
-    if (!host || !*host || getaddrinfo(host, NULL, &hints, &res) != 0) return 0;
-    for (struct addrinfo *r = res; r; r = r->ai_next) {
-        if (r->ai_addrlen > sizeof(struct sockaddr_storage) || (r->ai_family != AF_INET && r->ai_family != AF_INET6)) continue;
-        if (!pick || (r->ai_family == AF_INET && pick->ai_family != AF_INET)) pick = r;
-    }
-    int ok = pick != NULL;
-    if (ok) {
-        struct sockaddr_storage ss;
-        memset(&ss, 0, sizeof ss);
-        memcpy(&ss, pick->ai_addr, pick->ai_addrlen);
-        addr_from_sockaddr(out, &ss);
-        uint8_t ip[16];
-        uint32_t scope;
-        plat_addr_get(out, ip, &scope);
-        plat_addr_set(out, ip, port, scope);
-    }
-    freeaddrinfo(res);
-    return ok;
-}
-
-PlatUdp *plat_udp_open(uint16_t port, int dual_stack) {
-    int v6 = dual_stack;
-    int fd = v6 ? socket(AF_INET6, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0) : -1;
-    if (fd >= 0) {
-        int off = 0;
-        setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof off);
-        struct sockaddr_in6 a = {.sin6_family = AF_INET6, .sin6_addr = in6addr_any, .sin6_port = htons(port)};
-        if (bind(fd, (struct sockaddr *)&a, sizeof a) != 0) close(fd), fd = -1;
-    }
-    if (fd < 0) {
-        v6 = 0;
-        fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-        if (fd < 0) return NULL;
-        struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(port)};
-        a.sin_addr.s_addr = htonl(INADDR_ANY);
-        if (bind(fd, (struct sockaddr *)&a, sizeof a) != 0) {
-            close(fd);
-            return NULL;
-        }
-    }
-    PlatUdp *u = malloc(sizeof *u);
-    if (!u) {
-        close(fd);
-        return NULL;
-    }
-    u->fd = fd, u->v6 = v6;
-    return u;
-}
-
-uint16_t plat_udp_port(const PlatUdp *u) {
-    struct sockaddr_storage ss;
-    socklen_t len = sizeof ss;
-    if (!u || getsockname(u->fd, (struct sockaddr *)&ss, &len) != 0) return 0;
-    PlatAddr a;
-    addr_from_sockaddr(&a, &ss);
-    return plat_addr_port(&a);
-}
-
-int plat_udp_send(PlatUdp *u, const PlatAddr *to, const void *p, size_t n) {
-    struct sockaddr_storage ss;
-    socklen_t len;
-    if (!u || !addr_to_sockaddr(to, u->v6, &ss, &len)) return 0;
-    for (;;) {
-        ssize_t k = sendto(u->fd, p, n, MSG_NOSIGNAL, (struct sockaddr *)&ss, len);
-        if (k >= 0) return 1;
-        if (errno == EINTR) continue;
-        return errno != EMSGSIZE && errno != EBADF && errno != EINVAL && errno != EAFNOSUPPORT && errno != ENOTSOCK;
-    }
-}
-
-int plat_udp_recv(PlatUdp *u, void *buf, size_t cap, PlatAddr *from, uint32_t ms) {
-    if (!u) return -1;
-    struct pollfd pf = {.fd = u->fd, .events = POLLIN};
-    int r = poll(&pf, 1, ms > (uint32_t)INT32_MAX ? INT32_MAX : (int)ms);
-    if (r < 0) return errno == EINTR ? 0 : -1;
-    if (r == 0) return 0;
-    struct sockaddr_storage ss;
-    socklen_t len = sizeof ss;
-    ssize_t k = recvfrom(u->fd, buf, cap, MSG_DONTWAIT, (struct sockaddr *)&ss, &len);
-    if (k < 0) return errno == EAGAIN || errno == EINTR || errno == ECONNREFUSED || errno == EHOSTUNREACH ? 0 : -1;
-    if (from) addr_from_sockaddr(from, &ss);
-    return (int)k;
-}
-
-void plat_udp_close(PlatUdp *u) {
-    if (!u) return;
-    close(u->fd);
-    free(u);
 }
 
 struct PlatTcp { int fd; };

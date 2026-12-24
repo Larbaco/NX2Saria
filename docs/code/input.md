@@ -1313,9 +1313,9 @@ first call after `hd_pair_find()` opens the two devices. 0 when a device could n
 then, and SDL's error text says why), and after `hd_pair_end()`. It blocks for as long as the writes take: the HD rumble
 thread only.
 
-### `hd_pair_is_open()`, `hd_pair_close()`, `hd_pair_end()`
+### `hd_pair_close()`, `hd_pair_end()`
 
-`hd_pair_is_open()`: 1 while the two devices are open. `hd_pair_close()`: writes the neutral value to both Joy-Con, when
+`hd_pair_close()`: writes the neutral value to both Joy-Con, when
 `neutral` is set, and closes them; `wait_ms` is how long to wait for a write still running on another thread before
 giving up (the process is ending), 0 waits for it. `hd_pair_end()`: the process is ending (`input.c`
 `input_rumble_hd_stop()`): `hd_pair_close(1, wait_ms)`, and `hd_pair_write()` writes nothing from here on, so a report the
@@ -1508,9 +1508,8 @@ more says that further changes are not logged.
 
 The player's model ownership for selective motion vectors (`runtime/input/motion_owner.c`).
 
-### `motion_owner_observe()`, `motion_owner_capture()`
+### `motion_owner_capture()`
 
-`motion_owner_observe()` records the model responsible for an address query at a recognised model-binding call site.
 `motion_owner_capture()` captures the identities next to the submission's uniform bytes, before the asynchronous
 replay.
 
@@ -1565,12 +1564,6 @@ main+0x735430).
 ### `refresh()`
 
 The equipment has eight static and thirteen dynamic slots, each a 24-byte actor link.
-
-### `motion_owner_observe()`
-
-Both inline binding paths keep the shape object in their stack frame: the saved pointer is read rather than temporary
-registers reused during binding. An entry is never evicted during this producer frame: a collision must not erase an
-ambiguity.
 
 ### `motion_owner_capture()`
 

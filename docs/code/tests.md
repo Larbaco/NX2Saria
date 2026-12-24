@@ -1466,7 +1466,7 @@ Checks the 1.1.1 lens patch through the normal lifter and code emitter.
 Builds and runs `tests/frame_owed_check.c` on `runtime/vk/vk_frame_owed.h`: a frame's bookkeeping at its present, in
 replay order (`runtime/vk/vk_sync.c` `submit()`, and the present path of `runtime/vk/vk_backend.c`). No GPU, no game
 files, any Python. The platform layer is linked with what it calls outside itself as stand-ins
-(`tests/platform_stand_ins.py`).
+(`tests/platform_stand_ins.c`).
 
 The program has one presenting thread, three replaying threads that hold the lock for their replays, a few of them
 for 40 ms (`HOLD_MS`), and a present thread that takes each presented frame from the presenting thread (one in waiting
@@ -1877,7 +1877,7 @@ reads and calls. No game files, no GPU.
   after it released the kernel lock, in the wait report's walk and its two callers: a log call can wait for room in
   the log queue, and a stalled log thread would then hold every guest thread.
 
-The platform layer is linked with what it calls outside itself as stand-ins (`tests/platform_stand_ins.py`).
+The platform layer is linked with what it calls outside itself as stand-ins (`tests/platform_stand_ins.c`).
 
 ## `tests/heap_lazy_copy_check.py`
 
@@ -1991,7 +1991,7 @@ Python.
 ## `tests/ipc_session_check.py`
 
 Builds and runs `tests/ipc_session_check.c`: `runtime/hle/ipc.c` with `runtime/hle/kernel.c` linked, the platform
-layer linked (with what it calls outside itself as stand-ins, `tests/platform_stand_ins.py`) and the rest of the
+layer linked (with what it calls outside itself as stand-ins, `tests/platform_stand_ins.c`) and the rest of the
 runtime stubbed. No game files: the module layout the runtime includes is a stand-in written to the test's build
 folder. The stub of `mem_commit_checked()` stands for that of `runtime/memory.c`, with which `kernel.c` commits the
 main thread's stack, which these tests never start.
@@ -3051,10 +3051,6 @@ found the library, and "not beside the game" for a copy an `LD_LIBRARY_PATH` fol
 under its full file name (`libprobe.so.0.9`, as a distribution installs it) still answers for its soname, and a name
 nothing loaded gives nothing.
 
-`linux.c` includes SDL3's headers: `sdl3_include()` gives nothing when the compiler finds them itself, else `-I` and
-the first folder that has them: the folder of the headers of `tools/sdl3_pin.py` (`toolchain/sdl3/include`) or
-`SDL3_INCLUDE`.
-
 ## `tests/lift_compare_test.py`
 
 `tools/lift_compare.py` on made-up lift trees: the same functions grouped into other chunks compare equal; one changed
@@ -3234,7 +3230,7 @@ events give. No game files, no GPU (Vulkan headers only; the pinned ones of `too
 ## `tests/logq_check.py`
 
 Builds and runs `tests/logq_check.c`: the queue that hands log lines to the log thread (`runtime/logq.c`), with the
-platform layer linked (what it calls outside itself as stand-ins, `tests/platform_stand_ins.py`) and a destination of
+platform layer linked (what it calls outside itself as stand-ins, `tests/platform_stand_ins.c`) and a destination of
 the test's own. No game files: the module layout the runtime includes is a stand-in written to the test's build
 folder.
 
@@ -3936,8 +3932,7 @@ with a stand-in for the log (printed, and the lines kept for the checks) and no 
 program prints a PASS or FAIL line per case. `static_checks()` also checks that `motion_fusion.c` makes no log call
 between taking the instance's lock and the last unlock in the functions that log. No game files, no GPU.
 
-Build notes: `runtime/platform/linux.c`'s clipboard calls SDL3; the check never uses the clipboard, so a stand-in keeps
-it from needing SDL3's headers and library. The platform files are the runtime's, built as the runtime builds them;
+Build notes: the platform files are the runtime's, built as the runtime builds them;
 the strict warnings are for `motion_fusion.c` and the driver. `runtime/simd_fp.h` `FOK` ors two compares on purpose,
 and clang 18 warns on it.
 
@@ -4133,7 +4128,7 @@ detached threads write their files through (the flight recorder's dump). A file 
 only when it is complete, so a game that closes under the writing thread leaves the older file or none, never one cut
 short. The C side checks the helper itself; the Python side then kills a process in the middle of a write, as the
 window's close ends the dump thread, and looks at what it left: the older file whole under its name, the half in the
-`.part` file. The build adds `stand_ins()` of `tests/platform_stand_ins.py` for what the platform layer calls outside
+`.part` file. The build adds `tests/platform_stand_ins.c` for what the platform layer calls outside
 it. No game files, no GPU. `part_file_check <folder>` runs the checks in that folder;
 `part_file_check <folder> hang` writes half of `<folder>/killed.tsv`, prints "writing" and sleeps: the Python side
 kills it there, as a closed game ends the thread that writes a dump. `rt_log()` in the C file takes the platform
@@ -4345,18 +4340,11 @@ has no core `plat_cpu_reserve` would take. The test starts itself again through 
 wrote (-1 when it never came). The restart is asked for from a thread that existed before the core was taken, as the
 game's main thread does, and from the thread that holds the core.
 
-## `tests/platform_stand_ins.py`
+## `tests/platform_stand_ins.c`
 
-Not a test: the stand-ins the tests that link the platform layer alone build with (`tests/platform_stand_ins.c`), so
-they need neither the rest of the runtime nor SDL3's development files: the platform layer's own calls out are
-answered there. `stand_ins()` gives the compiler arguments that add the stand-ins to a build in the folder `work`: its
-include folder and source; `include()` those for the stand-in SDL3 header, written under `work`, the one SDL3 header
-`runtime/platform/linux.c` includes, with the calls it makes.
-
-`tests/platform_stand_ins.c` stands in for what the platform layer (`runtime/platform/linux.c`,
-`runtime/platform/win32.c`) calls outside it: the settings' environment read (`runtime/cfg/cfg.c` `cfg_env()`), as
-`cfg.c` has it for a name outside the settings' prefixes (the environment's own value), and, on Linux, SDL's clipboard
-(`plat_clipboard_set` / `plat_clipboard_get`): no clipboard, so a set fails and a get finds nothing.
+Not a test: what the platform layer (`runtime/platform/linux.c`, `runtime/platform/win32.c`) calls outside itself, for the
+tests that link that layer alone and so need nothing else of the runtime: the settings' environment read
+(`runtime/cfg/cfg.c` `cfg_env()`), as `cfg.c` has it for a name outside the settings' prefixes.
 
 ## `tests/play_gate_check.py`
 
@@ -4394,7 +4382,7 @@ back as texture storage comes back on either. No GPU, no game files, any Python.
 
 ## `tests/present_held_check.py`
 
-Builds and runs `tests/present_held_check.c`, with `stand_ins()` of `tests/platform_stand_ins.py` for what the
+Builds and runs `tests/present_held_check.c`, with `tests/platform_stand_ins.c` for what the
 platform layer calls outside it: `runtime/pacing/vk_present_held.h`, the present that waits for held work, with one
 presenting thread and three submitting threads over 200,000 frames, in which each reason a held present goes out must
 occur. No GPU, no game files, any Python. Every frame must reach the present callback exactly once and in
@@ -4637,8 +4625,7 @@ Branding transitions preserve update discovery, private reports, shortcuts and e
   it is; a fresh folder gets `nx2saria.ini`, nothing renamed.
 - Both update manifest names discover current payloads: the test uses the Windows manifest's two names, so the feed
   looks as on Windows; Linux has a manifest of its own.
-- Both PGO build flags keep the runtime flush; `runtime/platform/linux.c` includes SDL3's clipboard header, for which
-  the stand-in `tests/platform_stand_ins.py` writes will do.
+- Both PGO build flags keep the runtime flush of `runtime/platform/linux.c`.
 
 ## `tests/release_files_test.py`
 
@@ -5322,8 +5309,8 @@ change and every sprint ends.
 
 ## `tests/spv_store_check.py`
 
-Builds and runs `tests/spv_store_check.c` against the platform layer (with `stand_ins()` of
-`tests/platform_stand_ins.py`) and libzstd: `runtime/gfx/spv_store.h`, which keeps a shader's SPIR-V zstd-compressed
+Builds and runs `tests/spv_store_check.c` against the platform layer (with
+`tests/platform_stand_ins.c`) and libzstd: `runtime/gfx/spv_store.h`, which keeps a shader's SPIR-V zstd-compressed
 while nobody reads it (`runtime/gfx/gfx_shader.c`, "SPIR-V at rest"). No GPU, no game files, any Python.
 
 - The single-thread checks walk one store through its states: plain, pinned, packed (the frame made, checked and the
@@ -5398,7 +5385,7 @@ a hyphen in its name.
 
 ## `tests/submit_clone_check.py`
 
-Builds and runs `tests/submit_clone_check.c` (with `stand_ins()` of `tests/platform_stand_ins.py`):
+Builds and runs `tests/submit_clone_check.c` (with `tests/platform_stand_ins.c`):
 `runtime/nvn/nvn_submit_guard.h`, a synchronous submission's deferred binds when another guest thread may be replaying
 the same recording copy (`runtime/nvn/nvn_api_cmd.c` `nvn_submit_prepare()`, `nvn_submit_done()`). No GPU, no game
 files, any Python.
@@ -5464,7 +5451,7 @@ the timelines' values"). No GPU, no game files, any Python.
 
 Builds and runs `tests/sync_wake_check.c`: which WaitSynchronization waits a signalled event or an ended thread wakes
 (`runtime/hle/kernel.c` `wake_sync_waiters()`), on guest threads whose entries are host functions, with the platform
-layer linked (and `stand_ins()` of `tests/platform_stand_ins.py`) and the rest of the runtime stubbed. No game files:
+layer linked (and `tests/platform_stand_ins.c`) and the rest of the runtime stubbed. No game files:
 the module layout the runtime includes is a stand-in written to the test's build folder. With the argument `all` the
 program runs with `NX2SARIA_SYNC_WAKE_ALL=1` and checks that every wait is woken and blocks again.
 
@@ -5492,7 +5479,7 @@ of waits blocked now tells that those woken for nothing are back in their wait.
 
 Builds and runs `tests/system_event_check.c`: the system-event table of `runtime/hle/kernel.c`
 (`kern_bind_system_event`, `kern_signal_system_event`, `kern_clear_system_event`, `kern_unbind_system_event`), with
-the platform layer linked (and `stand_ins()` of `tests/platform_stand_ins.py`) and the rest of the runtime stubbed. No
+the platform layer linked (and `tests/platform_stand_ins.c`) and the rest of the runtime stubbed. No
 game files: the module layout the runtime includes is a stand-in written to the test's build folder.
 
 Without an argument the program checks:
@@ -5724,7 +5711,7 @@ empties. No GPU, no game files, any Python.
 ## `tests/tex_copy_mt_check.py`
 
 Builds `tests/tex_copy_mt_check.c` with `runtime/gfx/tex_deswizzle.c`, `runtime/par_jobs.c` and the platform layer
-(with `stand_ins()` of `tests/platform_stand_ins.py`): the split texture copy `tex_bl_copy_mt` and `par_memcpy` write
+(with `tests/platform_stand_ins.c`): the split texture copy `tex_bl_copy_mt` and `par_memcpy` write
 exactly the bytes `tex_bl_copy` and `memcpy` do, in both directions, for levels under and over the split size, with
 partial GOBs, block heights and depths, and slices. No GPU, no game files, any Python. `vma_include()` is needed
 because `tex.h` includes `vk.h`, which needs `vk_mem_alloc.h` (found as `tests/gpa_check.py` finds it). The C file's
@@ -5838,7 +5825,7 @@ speed it loads into s1, and checks that only x27, s1, s2 and s8 changed.
 
 ## `tests/thread_end_check.py`
 
-Builds and runs `tests/thread_end_check.c` (with `stand_ins()` of `tests/platform_stand_ins.py`): what a thread keeps
+Builds and runs `tests/thread_end_check.c` (with `tests/platform_stand_ins.c`): what a thread keeps
 for itself is given back when its function returns (`runtime/platform/win32.c` `thread_main()`,
 `runtime/platform/platform.h` `plat_thread_end_hook`). 416 threads sleep through `plat_wait_ns` (1.2 ms, over a
 millisecond: the thread's own timer), read a file and end, half joined and half detached; the end hook must run once
@@ -5865,8 +5852,8 @@ with a preloaded library of 16 KiB of initial-exec TLS (Linux only; skipped else
 
 Builds `tests/tracker_api_check.c` (`runtime/diag/tracker_api.c` over the real platform layer, with a guest memory of
 its own at the game's addresses) and talks to it as a map tracker does: newline-delimited JSON requests, one at a
-time, each answer matched by its id. No game files and no game build: the module layout and SDL's clipboard header are
-stand-ins written to the test's build folder. `TRACKER_API_CHECK_LOG=1` prints the server's log on success too.
+time, each answer matched by its id. No game files and no game build: the module layout is a stand-in
+written to the test's build folder. `TRACKER_API_CHECK_LOG=1` prints the server's log on success too.
 
 It checks the answers a tracker relies on (status, read_memory, search_memory, the port's own `nx2saria.state` and
 `nx2saria.game_data`, over a stand-in game-data manager: every kind, keys, digests, and each way of the stand-in's to
@@ -5996,6 +5983,22 @@ Builds and runs `tests/uma_budget_check.c` on `runtime/vk/vk_uma_budget.h`, the 
   any reading, the driver's budget.
 
 No game files, no GPU.
+
+## `tests/unused_code_check.py`
+
+Counts the words of the source (code, scripts, shaders and settings; strings included, `docs/` left out) and fails on a function or macro of `runtime/`,
+`launcher/`, `recomp/`, `tools/` or `tests/` whose name appears only where it is defined and declared. It reads text, so
+one run covers the Windows and the Linux code. It takes under a second.
+
+- It misses a function whose name also names something else, one that only calls itself, and a pair that only calls each
+  other. A Python method is not looked at: a framework may call it by its name.
+- `KEPT` holds the names that stay, each with its reason: something outside the source uses it, or its file can only
+  change with a full rebuild. A name in it that is gone fails too.
+- A macro that builds names with `##` excuses the names of its shape: `PACK_##cmd` (`runtime/vk/vk_rec.c`) those that
+  start with `PACK_`, `adc##N##f` those that start with `adc` and end with `f`. One that writes out fewer than three
+  characters excuses none.
+- `runtime/cpu.h`, `runtime/simd.h` and `runtime/simd_fp.h` are left out: a changed byte there makes every player's PC
+  recompile the lifted code, and the lifter writes most of their callers.
 
 ## `tests/up_defer_check.py`
 

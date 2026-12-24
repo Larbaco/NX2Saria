@@ -16,12 +16,6 @@ LAYOUT = '''// A stand-in for the generated layout.h (tests/tracker_api_check.py
 #define MOD_MAIN_BASE 0x7000000000ull
 #define MOD_MAIN_SIZE 0x4ea0000ull
 '''
-SDL_CLIPBOARD = '''// A stand-in for SDL's clipboard header (tests/tracker_api_check.py): the platform layer's clipboard calls.
-#pragma once
-int SDL_SetClipboardText(const char *t);
-char *SDL_GetClipboardText(void);
-void SDL_free(void *p);
-'''
 MAIN = 0x7000000000
 MOD0 = MAIN + 0x3c4705c
 HEAP = 0x1030000000
@@ -442,9 +436,8 @@ def check_log(log):
 
 def main():
     work = ROOT / 'build' / 'test' / 'tracker_api'
-    (work / 'SDL3').mkdir(parents=True, exist_ok=True)
+    work.mkdir(parents=True, exist_ok=True)
     (work / 'layout.h').write_text(LAYOUT)
-    (work / 'SDL3' / 'SDL_clipboard.h').write_text(SDL_CLIPBOARD)
     win = os.name == 'nt'
     exe = work / ('tracker_api_check.exe' if win else 'tracker_api_check')
     env = dict(os.environ)

@@ -1351,8 +1351,6 @@ uint64_t vk_exec_storage_addr(const VkExec *ex, int st, const GfxShaderRes *r) {
     return b ? b->addr : 0;
 }
 
-uint64_t vk_exec_cs_storage_addr(const VkExec *ex, const GfxShaderRes *r) { return vk_exec_storage_addr(ex, NVN_STAGE_CS, r); }
-
 static VkDescriptorBufferInfo ssbo_info(VkExec *ex, int st, const GfxShaderRes *r, int written) {
     if (r->cbuf_slot == VK_GPA_CB_SLOT) {
         vk_mem_shadow_table_read();

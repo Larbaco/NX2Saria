@@ -959,11 +959,6 @@ uint64_t vk_mem_gen(void) {
     return __atomic_load_n(&pool_gen, __ATOMIC_ACQUIRE) + __atomic_load_n(&mirror_gen, __ATOMIC_ACQUIRE);
 }
 
-int vk_mem_class_of(uint64_t addr) {
-    VkMemSpan m;
-    return vk_mem_lookup(addr, 1, &m) ? m.cls : VK_MCLS_NONE;
-}
-
 static volatile int64_t traffic[VK_MCLS_N][VK_MUSE_N];
 
 void vk_mem_count(int cls, int use, uint64_t bytes) {
@@ -1592,10 +1587,6 @@ int vk_mem_unchanged_why_locked(uint64_t addr, uint64_t size, uint64_t since, ui
         if (reg_max[r] > since) return 3;
     }
     return 0;
-}
-
-int vk_mem_unchanged_locked(uint64_t addr, uint64_t size, uint64_t since, uint32_t epoch) {
-    return !vk_mem_unchanged_why_locked(addr, size, since, epoch);
 }
 
 uint64_t vk_mem_snap_range_locked(uint64_t addr, uint64_t size, uint32_t epoch) {

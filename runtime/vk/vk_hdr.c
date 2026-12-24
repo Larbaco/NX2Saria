@@ -51,7 +51,6 @@ int vk_hdr_restart_for(const char *value) {
     int native = !strcmp(value, "native"), on = native || !strcmp(value, "1");
     return native != g_native || (!g_armed && on);
 }
-int vk_hdr_needs_restart(void) { return vk_hdr_restart_for(cfg_value("NX2SARIA_HDR")); }
 
 void vk_hdr_off(void) { g_native = 0, g_armed = 0; }
 

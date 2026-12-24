@@ -69,8 +69,6 @@ static inline const char *preset_handheld(const char *vendor, const char *produc
     return NULL;
 }
 
-static inline int preset_cap(int tier, int most) { return tier > most ? most : tier; }
-
 static inline int preset_pick(const PresetHw *hw, char *why, size_t cap) {
     char buf[160];
     int tier;
