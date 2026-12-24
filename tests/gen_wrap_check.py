@@ -7,7 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from c_build import ROOT, environment, program
+
 MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 BEGIN = '#define GEN_CHUNK_SHIFT 28'
 END = '#define DIRTY_UNSYNCED UINT64_MAX'
@@ -83,10 +84,8 @@ def main():
     work = ROOT / 'build' / 'test' / 'gen_wrap'
     work.mkdir(parents=True, exist_ok=True)
     (work / 'gen_section.inc').write_text(inc, encoding='utf-8')
-    exe = work / ('gen_wrap_check.exe' if os.name == 'nt' else 'gen_wrap_check')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    exe = work / program('gen_wrap_check')
+    env = environment()
     subprocess.check_call([compiler(args.cc), '-std=gnu11', '-O1', '-Wall', '-Wno-unused-function',
                            '-Wno-unused-variable', '-I', str(work), str(ROOT / 'tests' / 'gen_wrap_check.c'), '-o',
                            str(exe)], env=env)

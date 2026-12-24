@@ -2,26 +2,17 @@
 import argparse
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+from c_build import ROOT, compiler, environment, program
 import runtime_include
 
 DESCRIPTION = ("Build and run tests/action_prompt_check.c: runtime/patches/action_prompt.c, the action prompt's "
                'diamond of face buttons laid')
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 ARCHIVE = 'UI/Layout2Archive/Common.Product.100.Nin_Ounce_NVN2.blarc.zs'
 DICTIONARIES = 'Pack/ZsDic.pack.zs'
-
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
 
 
 def game_args(folder):
@@ -39,10 +30,8 @@ def main():
     args = ap.parse_args()
     work = ROOT / 'build' / 'test' / 'action_prompt'
     work.mkdir(parents=True, exist_ok=True)
-    exe = work / ('action_prompt_check.exe' if os.name == 'nt' else 'action_prompt_check')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    exe = work / program('action_prompt_check')
+    env = environment()
     sanitize = ['-fsanitize=undefined', '-fsanitize-trap=all', '-ftrivial-auto-var-init=pattern']
     if os.name != 'nt':
         sanitize.append('-fsanitize=address')

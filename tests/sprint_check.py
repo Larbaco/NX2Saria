@@ -1,22 +1,9 @@
 # needs: clang
-import os
-import shutil
 import subprocess
 import sys
-from pathlib import Path
+
+from c_build import ROOT, build, environment, run
 import runtime_include
-
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
-
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
-
 
 LAYOUT = '''// A stand-in for the generated layout.h (tests/sprint_check.py): main's image is a buffer of the test.
 #pragma once
@@ -35,14 +22,10 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     (work / 'layout.h').write_text(LAYOUT)
     (work / 'patches.h').write_text(PATCHES)
-    exe = work / ('sprint_check.exe' if os.name == 'nt' else 'sprint_check')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
-    subprocess.check_call([compiler(), '-O1', '-Wall', '-Wno-unused-function', '-fno-strict-aliasing',
-                           '-I', str(work), *runtime_include.flags(),
-                           str(ROOT / 'tests' / 'sprint_check.c'), '-o', str(exe)], env=env)
-    rc = subprocess.run([str(exe)], env=env).returncode
+    env = environment()
+    exe = build('sprint_check', '-O1', '-Wall', '-Wno-unused-function', '-fno-strict-aliasing',
+                include=['-I', str(work), *runtime_include.flags()])
+    rc = run(exe)
     return subprocess.run([str(exe), 'kept-off'], env=env).returncode or rc
 
 

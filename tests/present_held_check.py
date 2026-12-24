@@ -1,42 +1,16 @@
 # needs: clang
-import os
-import shutil
 import subprocess
 import sys
-from pathlib import Path
 
-import runtime_include
-
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
-
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
+from c_build import PLATFORM_ALONE, PLATFORM_LIBS, build, environment, run
 
 
 def main():
-    work = ROOT / 'build' / 'test' / 'present_held'
-    work.mkdir(parents=True, exist_ok=True)
-    win = os.name == 'nt'
-    exe = work / ('present_held_check.exe' if win else 'present_held_check')
-    env = dict(os.environ)
-    if win and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
-    rt = ROOT / 'runtime'
-    plat = [rt / 'platform' / ('win32.c' if win else 'linux.c'), rt / 'platform' / 'common.c']
-    plat += [ROOT / 'tests' / 'platform_stand_ins.c']
-    libs = ['-lbcrypt', '-lws2_32', '-lpsapi', '-lwinmm', '-ldbghelp', '-lshell32', '-lole32', '-luser32', '-ladvapi32'] if win \
-        else ['-lpthread']
-    subprocess.check_call([compiler(), '-std=gnu11', '-O1', '-g', '-Wall', '-Wno-unused-function', '-fno-strict-aliasing',
-                           '-march=x86-64-v3', *runtime_include.flags(rt), str(ROOT / 'tests' / 'present_held_check.c'),
-                           *map(str, plat), '-o', str(exe), '-lm', *libs], env=env)
+    env = environment()
+    exe = build('present_held_check', '-std=gnu11', '-O1', '-g', '-Wall', '-Wno-unused-function',
+                '-fno-strict-aliasing', '-march=x86-64-v3', sources=PLATFORM_ALONE, libs=['-lm', *PLATFORM_LIBS])
     try:
-        rc = subprocess.run([str(exe)], env=env, timeout=300).returncode
+        rc = run(exe, timeout=300)
         if rc == 0:
             subprocess.run([str(exe), 'old'], env=env, timeout=300)
         return rc

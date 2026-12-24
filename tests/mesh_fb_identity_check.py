@@ -8,8 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
+from c_build import ROOT, compiler
+
 BENCH_HOST = 'TKHO f64=1 sbuf=0 sg=64,64,32 gather=8 zero_locals bda'
 DESCRIPTION = """The mesh fallback's compute modules of the translator's mesh and task programs are the same, bit for bit, as
 a reference version of runtime/gfx/mesh_fb.c makes them (default v0.30.0-rc.1): a change to the converter that should
@@ -20,12 +20,6 @@ pairs under build/test/mesh_fb_identity, builds a small converter twice (the ref
 working tree's), converts every pair with each and compares the modules. The pack names a translation by
 sha256("TKSK", KEY_VERSION, the translator identity mixed with the host options, the input id), so --host gives the host
 options the pack was made with (runtime/gfx/gfx_shader.c host_text; the default is a RADV bench's)."""
-
-
-def tool(name):
-    if os.name == 'nt' and (MSYS_BIN / (name + '.exe')).exists():
-        return str(MSYS_BIN / (name + '.exe'))
-    return shutil.which(name) or name
 
 
 def pairs(pack, host, out):
@@ -82,7 +76,7 @@ def main():
     for f in ('mesh_fb.c', 'mesh_fb.h'):
         (work / 'ref' / f).write_bytes(subprocess.check_output(['git', '-C', str(ROOT), 'show',
                                                                 '%s:runtime/gfx/%s' % (args.ref, f)]))
-    cc = os.environ.get('CC') or tool('clang')
+    cc = compiler()
     ext = '.exe' if os.name == 'nt' else ''
     build(cc, work / 'ref', work / ('conv_ref' + ext))
     build(cc, ROOT / 'runtime' / 'gfx', work / ('conv_now' + ext))

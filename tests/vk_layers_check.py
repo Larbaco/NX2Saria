@@ -6,9 +6,10 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from c_build import ROOT, compiler, program
 import runtime_include
 
-ROOT = Path(__file__).resolve().parents[1]
 DESCRIPTION = """Build and run tests/vk_layers_check.c: runtime/vk/vk_layers.h's recording layers, vk_layers_off's words and
 filters. On Linux with a Vulkan loader, runtime/vk/vk_layers.c runs too against an implicit test layer written into a
 temporary XDG_DATA_HOME (a manifest whose library does not exist; the loader lists it all the same): with
@@ -18,10 +19,6 @@ from the loader's list afterwards.
 Usage: python tests/vk_layers_check.py
 """
 LAYER = 'VK_LAYER_bandicam_helper_check'
-
-
-def compiler():
-    return os.environ.get('CC') or shutil.which('clang') or 'clang'
 
 
 def run_live(exe, xdg, word):
@@ -38,7 +35,7 @@ def main():
         return 0
     work = Path(tempfile.mkdtemp(prefix='nx2saria-vk-layers-'))
     try:
-        exe = work / ('vk_layers_check.exe' if os.name == 'nt' else 'vk_layers_check')
+        exe = work / program('vk_layers_check')
         inc = [*runtime_include.flags()]
         subprocess.check_call([compiler(), '-O1', '-Wall', '-Werror', *inc, str(ROOT / 'tests' / 'vk_layers_check.c'),
                                '-o', str(exe)])

@@ -71,14 +71,6 @@ def per_lane(reg, values):
     return {l: {reg: int(v) & 0xFFFFFFFF} for l, v in enumerate(values)}
 
 
-def merge(*specs):
-    out: dict = {}
-    for s in specs:
-        for k, v in s.items():
-            out.setdefault(k, {}).update(v)
-    return out
-
-
 def part1():
     r = emu.run([mov32i(1, 0x7FFFFFFF), iadd32i(2, 0, 5), iadd32i(3, 1, 1), iadd32i(4, 0, -3),
                  iadd3(5, 0, 2, 1, neg_b=True), iscadd(6, 0, 2, 4), EXIT], per_lane("R0", lane * 3))

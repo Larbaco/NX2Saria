@@ -1,21 +1,11 @@
 # needs: clang, vma
-import os
-import shutil
-import subprocess
 import sys
 from pathlib import Path
+
+from c_build import ROOT, build, run
 import runtime_include
 
-ROOT = Path(__file__).resolve().parents[1]
 MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
-
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
 
 
 def vma_include():
@@ -26,16 +16,10 @@ def vma_include():
 
 
 def main():
-    work = ROOT / 'build' / 'test' / 'gpa'
-    work.mkdir(parents=True, exist_ok=True)
-    exe = work / ('gpa_check.exe' if os.name == 'nt' else 'gpa_check')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
-    subprocess.check_call([compiler(), '-std=gnu11', '-O1', '-Wall', '-fno-strict-aliasing', *runtime_include.flags(),
-                           '-I', str(vma_include()), str(ROOT / 'tests' / 'gpa_check.c'),
-                           str(ROOT / 'runtime' / 'vk' / 'vk_gpa.c'), '-o', str(exe)], env=env)
-    return subprocess.run([str(exe)], env=env).returncode
+    exe = build('gpa_check', '-std=gnu11', '-O1', '-Wall', '-fno-strict-aliasing',
+                sources=[ROOT / 'runtime' / 'vk' / 'vk_gpa.c'],
+                include=[*runtime_include.flags(), '-I', str(vma_include())])
+    return run(exe)
 
 
 if __name__ == '__main__':

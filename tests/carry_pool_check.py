@@ -1,23 +1,10 @@
 # needs: clang
-import os
 import re
-import shutil
 import subprocess
 import sys
-from pathlib import Path
+
+from c_build import ROOT, compiler, cut, environment, program
 import runtime_include
-
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
-
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
-
 
 HARNESS = r'''
 #include <stdint.h>
@@ -199,11 +186,6 @@ int main(void) {
 '''
 
 
-def cut(source, start, end):
-    i = source.index(start)
-    return source[i:source.index(end, i)]
-
-
 def define(source, name):
     m = re.search(r'^#define ' + name + r' (\d+)\b', source, re.M)
     if not m:
@@ -223,10 +205,8 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     c = work / 'check.c'
     c.write_text(HARNESS + production + MAIN, encoding='utf-8')
-    exe = work / ('check.exe' if os.name == 'nt' else 'check')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    exe = work / program('check')
+    env = environment()
     subprocess.check_call([compiler(), '-O1', '-g', '-Wall', '-Wno-unused-function', *runtime_include.flags(),
                            str(c), '-o', str(exe)], env=env)
     return subprocess.run([str(exe)], env=env, timeout=60).returncode

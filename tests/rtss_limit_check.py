@@ -1,37 +1,15 @@
 # needs: clang
 import os
-import re
-import shutil
 import subprocess
 import sys
-from pathlib import Path
+
+from c_build import ROOT, compiler, environment, function, program
 import runtime_include
-
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
-
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
 
 
 def build(src, exe, env):
     subprocess.check_call([compiler(), '-std=gnu11', '-O1', '-Wall', '-Werror', *runtime_include.flags(),
                            str(ROOT / 'tests' / src), '-o', str(exe)], env=env)
-
-
-def function(source, signature):
-    start = source.index(signature)
-    brace = source.index('{', start)
-    depth, end = 1, brace + 1
-    while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
-        end += 1
-    return re.sub(r'//[^\n]*', '', source[start:end])
 
 
 def static_checks():
@@ -59,10 +37,8 @@ def main():
     failed = ['static checks'] if static_checks() else []
     work = ROOT / 'build' / 'test' / 'rtss_limit'
     work.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
-    pure = work / ('rtss_limit_check.exe' if os.name == 'nt' else 'rtss_limit_check')
+    env = environment()
+    pure = work / program('rtss_limit_check')
     build('rtss_limit_check.c', pure, env)
     if subprocess.run([str(pure)], env=env).returncode != 0:
         failed.append('rtss_limit_check')

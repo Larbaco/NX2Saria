@@ -1,10 +1,11 @@
 # needs: clang
 import argparse
-import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from c_build import ROOT, compiler, cut, environment, program
 import runtime_include
 
 DESCRIPTION = """The count of recording copies whose control memory the game reused (runtime/nvn/nvn_api_cmd.c, NX2SARIA_COPY_RETIRE):
@@ -27,8 +28,6 @@ table of live copies and stub guest memory, and checks that
 No game files. Usage: python tests/copy_sweep_check.py [--cc <clang>]
 """
 
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 
 HARNESS = r'''
 #include <stddef.h>
@@ -151,21 +150,12 @@ int main(void) {
 '''
 
 
-def cut(text, start, end_marker):
-    a = text.index(start)
-    b = text.index(end_marker, a)
-    return text[a:b]
-
-
 def main():
     ap = argparse.ArgumentParser(description=DESCRIPTION)
-    ap.add_argument('--cc', help='the C compiler (default: MSYS2 UCRT64 clang on Windows, clang elsewhere)')
+    ap.add_argument('--cc', help='the C compiler (default: $CC, else MSYS2 UCRT64 clang on Windows, clang elsewhere)')
     args = ap.parse_args()
-    win = os.name == 'nt'
-    cc = args.cc or (str(MSYS_BIN / 'clang.exe') if win and MSYS_BIN.exists() else 'clang')
-    env = dict(os.environ)
-    if win and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    cc = args.cc or compiler()
+    env = environment()
     src = (ROOT / 'runtime' / 'nvn' / 'nvn_api_cmd.c').read_text(encoding='utf-8')
     body = cut(src, '#define RETIRE_PERIOD_MS', '\nstatic void retire_main(')
     sweep = cut(src, '\nstatic void retire_main(', '\n}\n')
@@ -177,7 +167,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='nx2navi-copy-sweep-') as tmp:
         c = Path(tmp) / 'check.c'
         c.write_text(HARNESS % body, encoding='utf-8')
-        exe = Path(tmp) / ('check.exe' if win else 'check')
+        exe = Path(tmp) / program('check')
         subprocess.check_call([cc, '-O2', '-Wall', '-Wno-unused-function', *runtime_include.flags(), str(c), '-o',
                                str(exe)], env=env)
         return subprocess.call([str(exe)])

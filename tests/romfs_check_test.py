@@ -1,6 +1,5 @@
 # needs: py:zstandard
 import json
-import struct
 import subprocess
 import sys
 import tempfile
@@ -10,19 +9,6 @@ from pathlib import Path
 import zstandard
 
 TOOL = Path(__file__).resolve().parent.parent / 'tools' / 'romfs_check.py'
-
-
-def sarc(files):
-    names, data, nodes = b'', b'', b''
-    for name, body in files.items():
-        nodes += struct.pack('<IIII', 0, 0x01000000 | len(names) // 4, len(data), len(data) + len(body))
-        names += (name.encode() + b'\0').ljust((len(name) + 4) & ~3, b'\0')
-        data += body
-    sfat = b'SFAT' + struct.pack('<HHI', 12, len(files), 101) + nodes
-    sfnt = b'SFNT' + struct.pack('<HH', 8, 0) + names
-    offset = 0x14 + len(sfat) + len(sfnt)
-    head = b'SARC' + struct.pack('<HHIIHH', 0x14, 0xFEFF, offset + len(data), offset, 0x100, 0)
-    return head + sfat + sfnt + data
 
 
 def texture(name):

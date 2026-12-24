@@ -1,10 +1,11 @@
 # needs: clang
 import argparse
-import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from c_build import ROOT, compiler, cut, environment, program
 
 DESCRIPTION = """The camera-speed search leaves lazily armed memory alone (runtime/input/camera_speed.c rewrite): builds factor and rewrite,
 cut from camera_speed.c by their text, over a 40 MiB stand-in for the guest's heap with stand-ins for the memory calls,
@@ -19,8 +20,6 @@ and checks that
 No game files. Usage: python tests/camera_search_check.py [--cc <clang>]
 """
 
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 
 HARNESS = r'''
 #include <stdint.h>
@@ -86,27 +85,18 @@ int main(void) {
 '''
 
 
-def cut(text, start, end_marker):
-    a = text.index(start)
-    b = text.index(end_marker, a)
-    return text[a:b]
-
-
 def main():
     ap = argparse.ArgumentParser(description=DESCRIPTION)
-    ap.add_argument('--cc', help='the C compiler (default: MSYS2 UCRT64 clang on Windows, clang elsewhere)')
+    ap.add_argument('--cc', help='the C compiler (default: $CC, else MSYS2 UCRT64 clang on Windows, clang elsewhere)')
     args = ap.parse_args()
-    win = os.name == 'nt'
-    cc = args.cc or (str(MSYS_BIN / 'clang.exe') if win and MSYS_BIN.exists() else 'clang')
-    env = dict(os.environ)
-    if win and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    cc = args.cc or compiler()
+    env = environment()
     src = (ROOT / 'runtime' / 'input' / 'camera_speed.c').read_text(encoding='utf-8')
     body = cut(src, '#define COPIES 16', '\nstatic int rewrite_known(')
     with tempfile.TemporaryDirectory(prefix='nx2navi-camera-search-') as tmp:
         c = Path(tmp) / 'check.c'
         c.write_text(HARNESS % body, encoding='utf-8')
-        exe = Path(tmp) / ('check.exe' if win else 'check')
+        exe = Path(tmp) / program('check')
         subprocess.check_call([cc, '-O2', '-Wall', '-Wno-unused-function', str(c), '-o', str(exe)], env=env)
         return subprocess.call([str(exe)])
 

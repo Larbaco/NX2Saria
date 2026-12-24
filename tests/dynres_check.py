@@ -6,6 +6,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from c_build import ROOT, compiler, environment, program
+
 DESCRIPTION = """Dynamic resolution's target and step hold (runtime/pacing/dynres.c): builds dynres.c, cut by its text, with stand-ins for
 the settings, the GPU's busy time, the clock and the game's rate under the limit (frame_rate.c frame_step_game_hz),
 and checks that
@@ -37,8 +39,6 @@ and checks that
 No game files, no GPU. Usage: python tests/dynres_check.py [--cc <clang>]
 """
 
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 
 HARNESS = r'''
 #include <math.h>
@@ -422,19 +422,17 @@ int main(void) {
 
 def main():
     ap = argparse.ArgumentParser(description=DESCRIPTION, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--cc', help='the C compiler (default: MSYS2 UCRT64 clang on Windows, clang elsewhere)')
+    ap.add_argument('--cc', help='the C compiler (default: $CC, else MSYS2 UCRT64 clang on Windows, clang elsewhere)')
     args = ap.parse_args()
     win = os.name == 'nt'
-    cc = args.cc or (str(MSYS_BIN / 'clang.exe') if win and MSYS_BIN.exists() else 'clang')
-    env = dict(os.environ)
-    if win and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    cc = args.cc or compiler()
+    env = environment()
     src = (ROOT / 'runtime' / 'pacing' / 'dynres.c').read_text(encoding='utf-8')
     body = src[src.index('#define DYN_LEVELS'):]
     with tempfile.TemporaryDirectory(prefix='nx2navi-dynres-') as tmp:
         c = Path(tmp) / 'check.c'
         c.write_text(HARNESS % body, encoding='utf-8')
-        exe = Path(tmp) / ('check.exe' if win else 'check')
+        exe = Path(tmp) / program('check')
         subprocess.check_call([cc, '-O2', '-Wall', '-Wextra', '-Wno-unused-function', str(c), '-o', str(exe),
                                *([] if win else ['-lm'])], env=env)
         return subprocess.call([str(exe)])

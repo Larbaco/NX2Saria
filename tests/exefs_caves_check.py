@@ -1,5 +1,4 @@
 # needs: clang, py:capstone, py:unicorn, py:numpy
-import os
 import random
 import subprocess
 import sys
@@ -7,14 +6,14 @@ import tempfile
 import zlib
 from pathlib import Path
 
+from c_build import ROOT, compiler, environment, program
 import numpy as np
 from unicorn import arm64_const as A
 
-ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests' / 'diff'))
 sys.path.insert(0, str(ROOT / 'recomp'))
 sys.path.insert(0, str(ROOT / 'tools'))
-from common import BUF, BUF_SIZE, MSYS_BIN, Emu, compiler, run_harness  # noqa: E402
+from common import BUF, BUF_SIZE, Emu, run_harness  # noqa: E402
 import cheats  # noqa: E402
 import exefs_patches  # noqa: E402
 import gen  # noqa: E402
@@ -170,9 +169,7 @@ def emulate(image, entry, x, sp):
 
 def compile_harness(work, chunk, entries, nsets):
     cc = compiler()
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    env = environment()
     table = work / 'table.c'
     tests = [(e, on) for e in entries for on in (0, 1)]
     table.write_text('#include "cpu.h"\n' + f'uint8_t rt_patch_on[{nsets}];\n'
@@ -188,7 +185,7 @@ def compile_harness(work, chunk, entries, nsets):
         subprocess.check_call([cc, '-O1', '-fno-strict-aliasing', '-w', '-I', str(ROOT / 'runtime'), '-c', str(s),
                                '-o', str(o)], env=env)
         objs.append(str(o))
-    exe = work / ('caves.exe' if os.name == 'nt' else 'caves')
+    exe = work / program('caves')
     subprocess.check_call([cc, '-o', str(exe)] + objs, env=env)
     return exe, tests
 

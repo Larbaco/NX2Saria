@@ -1,22 +1,16 @@
-# needs: clang, py:capstone, py:unicorn
-import os
+# needs: clang
 import subprocess
 import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'tests' / 'diff'))
-from common import MSYS_BIN, compiler  # noqa: E402
-import runtime_include  # noqa: E402
+from c_build import ROOT, compiler, environment, program
+import runtime_include
 
 
 def main():
     work = ROOT / 'build' / 'test' / 'flags'
     work.mkdir(parents=True, exist_ok=True)
-    exe = work / ('flags_check.exe' if os.name == 'nt' else 'flags_check')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    exe = work / program('flags_check')
+    env = environment()
     for opt in ('-O0', '-O1'):
         subprocess.check_call([compiler(), opt, '-fno-strict-aliasing', *runtime_include.flags(),
                                str(ROOT / 'tests' / 'flags_check.c'), '-o', str(exe)], env=env)

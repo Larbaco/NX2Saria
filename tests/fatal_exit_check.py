@@ -1,39 +1,17 @@
 import os
 import re
-import shutil
 import subprocess
 import sys
 import time
-from pathlib import Path
-import runtime_include
 
-ROOT = Path(__file__).resolve().parents[1]
-RT = ROOT / 'runtime'
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
+from c_build import PLATFORM_LIBS, ROOT, RT, compiler, environment, function
+import runtime_include
 
 LAYOUT = '''// A stand-in for the generated layout.h (tests/fatal_exit_check.py).
 #pragma once
 #define MOD_MAIN_BASE 0x7000000000ull
 #define MOD_MAIN_SIZE 0x4ea0000ull
 '''
-
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
-
-
-def function(source, signature):
-    start = source.index(signature)
-    brace = source.index('{', start)
-    depth, end = 1, brace + 1
-    while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
-        end += 1
-    return source[start:end]
 
 
 def static_checks():
@@ -112,14 +90,11 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     (work / 'layout.h').write_text(LAYOUT)
     exe = work / 'fatal_exit_check.exe'
-    env = dict(os.environ)
-    if MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    env = environment()
     plat = [RT / 'platform' / 'win32.c', RT / 'platform' / 'common.c']
-    libs = ['-lbcrypt', '-lws2_32', '-lpsapi', '-lwinmm', '-ldbghelp', '-lshell32', '-lole32', '-luser32', '-ladvapi32']
     subprocess.check_call([compiler(), '-O1', '-g', '-Wall', '-Wno-unused-function', '-fno-strict-aliasing',
                            '-march=x86-64-v3', *runtime_include.flags(RT), '-I', str(work), str(ROOT / 'tests' / 'fatal_exit_check.c'),
-                           str(RT / 'dispatch.c'), *map(str, plat), '-o', str(exe), '-lm', *libs], env=env)
+                           str(RT / 'dispatch.c'), *map(str, plat), '-o', str(exe), '-lm', *PLATFORM_LIBS], env=env)
     for mode, code, want, unwanted in CASES:
         t0 = time.monotonic()
         p = subprocess.run([str(exe), mode], env=env, capture_output=True, text=True, errors='replace', timeout=120)

@@ -8,22 +8,13 @@ import sys
 import zipfile
 from pathlib import Path
 
+from c_build import ROOT, compiler, environment, program
 
-ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 ACCOUNT = '5555666677778888' + '1111222233334444'
 
 from launcher import saves  # noqa: E402
 import runtime_include  # noqa: E402
-
-
-def compiler():
-    if os.environ.get('CC'):
-        return os.environ['CC']
-    if os.name == 'nt' and (MSYS_BIN / 'clang.exe').exists():
-        return str(MSYS_BIN / 'clang.exe')
-    return shutil.which('clang') or 'clang'
 
 
 def tree(folder):
@@ -36,17 +27,15 @@ def main():
     work = ROOT / 'build' / 'test' / 'save_share'
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
-    exe = work / ('save_share_check.exe' if os.name == 'nt' else 'save_share_check')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    exe = work / program('save_share_check')
+    env = environment()
     rt = ROOT / 'runtime'
     plat = ['platform/win32.c', 'platform/common.c'] if os.name == 'nt' else ['platform/linux.c', 'platform/common.c']
     libs = ['-lbcrypt', '-lws2_32', '-lwinmm', '-lpsapi', '-lshell32', '-lole32', '-luser32'] if os.name == 'nt' else \
         ['-lpthread', '-ldl', '-lm']
     subprocess.check_call([compiler(), '-std=gnu11', '-O1', '-g', '-w', *runtime_include.flags(rt), str(ROOT / 'tests' /
                            'save_share_check.c'), *(str(rt / f) for f in ('hle/fs_host.c', 'hle/save_share.c', 'hle/save_zip.c',
-                                                                           *plat)), *[ROOT / 'tests' / 'platform_stand_ins.c'],
+                                                                           *plat)), str(ROOT / 'tests' / 'platform_stand_ins.c'),
                            '-o', str(exe), *libs], env=env)
     bad = 0
 

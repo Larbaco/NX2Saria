@@ -8,6 +8,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from c_build import ROOT, compiler, environment, program
+
 DESCRIPTION = """Mesh positions made Invariant (runtime/vk/vk_pipeline.c spirv_mesh_invariant): builds the function, cut from
 vk_pipeline.c by its text, and runs it on modules made here:
 
@@ -22,7 +24,6 @@ the already-invariant mesh shader and the vertex shader are left alone. No game 
 Usage: python tests/mesh_invariant_check.py [--cc <clang>]
 """
 
-ROOT = Path(__file__).resolve().parents[1]
 MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 
 MESH_BLOCK = '''#version 460
@@ -136,15 +137,13 @@ def invariants(spv):
 
 def main():
     ap = argparse.ArgumentParser(description=DESCRIPTION)
-    ap.add_argument('--cc', help='the C compiler (default: MSYS2 UCRT64 clang on Windows, clang elsewhere)')
+    ap.add_argument('--cc', help='the C compiler (default: $CC, else MSYS2 UCRT64 clang on Windows, clang elsewhere)')
     args = ap.parse_args()
     win = os.name == 'nt'
     tool = lambda name: str(MSYS_BIN / f'{name}.exe') if win and MSYS_BIN.exists() else shutil.which(name)
-    cc = args.cc or (str(MSYS_BIN / 'clang.exe') if win and MSYS_BIN.exists() else 'clang')
+    cc = args.cc or compiler()
     glslang, val, asm = tool('glslangValidator'), tool('spirv-val'), tool('spirv-as')
-    env = dict(os.environ)
-    if win and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    env = environment()
     src = (ROOT / 'runtime' / 'vk' / 'vk_pipeline.c').read_text(encoding='utf-8')
     body = src[src.index('static uint32_t *spirv_mesh_invariant('):src.index('static uint32_t *spirv_nan_preserve(')]
     fails = 0
@@ -158,7 +157,7 @@ def main():
         subprocess.check_call([asm, '--target-env', 'spv1.4', '-o', str(t / 'variable.spv'), str(t / 'variable.spvasm')],
                               env=env)
         (t / 'check.c').write_text(HARNESS.replace('@BODY@', body), encoding='utf-8')
-        exe = t / ('check.exe' if win else 'check')
+        exe = t / program('check')
         subprocess.check_call([cc, '-O2', '-Wall', '-Wextra', '-Werror', str(t / 'check.c'), '-o', str(exe)], env=env)
         cases = {'block': (1, (0, 1)), 'variable': (1, (1, 0)), 'invariant': (0, None), 'vert': (0, None)}
         for name, (want_changed, want_inv) in cases.items():

@@ -8,6 +8,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from c_build import ROOT, compiler, environment, program
+
 DESCRIPTION = """Fragment inputs that no mesh output feeds (runtime/vk/vk_pipeline.c spirv_mesh_outputs, spirv_fs_fill_inputs): builds
 the two functions, cut from vk_pipeline.c by their text, and runs them on modules glslang makes here:
 
@@ -21,7 +23,6 @@ location 1 as an Input; and that every rewritten module passes spirv-val. No gam
 Usage: python tests/fs_fill_inputs_check.py [--cc <clang>]
 """
 
-ROOT = Path(__file__).resolve().parents[1]
 MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
 
 MESH_POINTS = '''#version 460
@@ -113,15 +114,13 @@ def inputs_and_builtins(spv):
 
 def main():
     ap = argparse.ArgumentParser(description=DESCRIPTION)
-    ap.add_argument('--cc', help='the C compiler (default: MSYS2 UCRT64 clang on Windows, clang elsewhere)')
+    ap.add_argument('--cc', help='the C compiler (default: $CC, else MSYS2 UCRT64 clang on Windows, clang elsewhere)')
     args = ap.parse_args()
     win = os.name == 'nt'
-    cc = args.cc or (str(MSYS_BIN / 'clang.exe') if win and MSYS_BIN.exists() else 'clang')
+    cc = args.cc or compiler()
     glslang = str(MSYS_BIN / 'glslangValidator.exe') if win and MSYS_BIN.exists() else shutil.which('glslangValidator')
     val = str(MSYS_BIN / 'spirv-val.exe') if win and MSYS_BIN.exists() else shutil.which('spirv-val')
-    env = dict(os.environ)
-    if win and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
+    env = environment()
     src = (ROOT / 'runtime' / 'vk' / 'vk_pipeline.c').read_text(encoding='utf-8')
     body = src[src.index('static uint32_t spirv_mesh_outputs('):src.index('static uint32_t *spirv_fixup(')]
     fails = 0
@@ -132,7 +131,7 @@ def main():
             subprocess.check_call([glslang, '-V', '--target-env', 'vulkan1.3', '-o', str(t / f'{name}.spv'),
                                    str(t / f'{name}.{stage}')], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         (t / 'check.c').write_text(HARNESS.replace('@BODY@', body), encoding='utf-8')
-        exe = t / ('check.exe' if win else 'check')
+        exe = t / program('check')
         subprocess.check_call([cc, '-O2', '-w', str(t / 'check.c'), '-o', str(exe)], env=env)
         for mesh, want_mask, want_points in (('points', 0, 1), ('triangles', 1 << 1, 0)):
             r = subprocess.run([str(exe), str(t / f'{mesh}.spv'), str(t / 'frag.spv'), str(t / f'out_{mesh}.spv')],

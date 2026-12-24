@@ -1,13 +1,9 @@
 # needs: clang
-import os
 import re
-import shutil
 import subprocess
 import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-MSYS_BIN = Path(r'C:\msys64\ucrt64\bin')
+from c_build import ROOT, compiler, environment, program
 
 HARNESS = r'''
 #include <cctype>
@@ -42,14 +38,6 @@ CALL = re.compile(r'\b(?:strncmp|strncasecmp|_strnicmp|memcmp)\s*\([^;"]*?"((?i:
 COMPARE = re.compile(r'\.compare\s*\(\s*0\s*,\s*(\d+)\s*,\s*"((?i:nx2)[^"\\]*)"\s*\)')
 
 
-def compiler():
-    if os.environ.get('CXX'):
-        return os.environ['CXX']
-    if os.name == 'nt' and (MSYS_BIN / 'clang++.exe').exists():
-        return str(MSYS_BIN / 'clang++.exe')
-    return shutil.which('clang++') or 'clang++'
-
-
 def cut(src):
     prefix = re.search(r'^constexpr size_t KEY_PREFIX = .*\n', src, re.M)
     fn = re.search(r'^std::string norm_key\(const char \*key\) \{\n.*?\n\}\n', src, re.M | re.S)
@@ -82,11 +70,9 @@ def main():
     cpp = work / 'draft_key_check.cpp'
     cpp.write_text('// Made by tests/draft_key_check.py from runtime/ui/option_rows.cpp.\n' + HARNESS % cut(src),
                    encoding='utf-8')
-    exe = work / ('draft_key_check.exe' if os.name == 'nt' else 'draft_key_check')
-    env = dict(os.environ)
-    if os.name == 'nt' and MSYS_BIN.exists():
-        env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
-    subprocess.check_call([compiler(), '-std=c++17', '-O1', '-Wall', '-Werror', str(cpp), '-o', str(exe)], env=env)
+    exe = work / program('draft_key_check')
+    env = environment()
+    subprocess.check_call([compiler('clang++', 'CXX'), '-std=c++17', '-O1', '-Wall', '-Werror', str(cpp), '-o', str(exe)], env=env)
     rc = subprocess.run([str(exe)], env=env).returncode
     if bad or rc:
         return 1
