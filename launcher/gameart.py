@@ -91,7 +91,8 @@ def astc_library(layout):
     inc = [a for d in (rt, *(rt / n for n in RUNTIME_DIRS)) for a in ('-I', str(d))]
     if not src.is_file():
         raise ArtError(f'{src} is missing')
-    tag = hashlib.sha256(src.read_bytes() + (layout.app / 'runtime' / 'gfx' / 'tex.h').read_bytes()).hexdigest()[:12]
+    sources = b''.join(p.read_bytes() for p in (src, src.with_name('tex.h'), src.with_name('astc_unquant.h')))
+    tag = hashlib.sha256(sources).hexdigest()[:12]
     import sys
     if sys.platform.startswith('linux'):
         library = layout.cache / f'astc-{tag}.so'

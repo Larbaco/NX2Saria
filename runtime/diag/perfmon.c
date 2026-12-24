@@ -59,20 +59,7 @@ void perfmon_frame(uint64_t now, uint64_t interval_ns, const uint64_t *wait_ns, 
                    int64_t tex_uploads) {
     plat_mutex_lock(&g_lock);
     if (g_shown_report && now - g_shown_report < 1000000000ull) interval_ns = 0;
-    if (interval_ns) {
-        g_ring[g_ring_pos] = (float)(interval_ns / 1e6);
-        g_ring_at[g_ring_pos] = now;
-        g_ring_pos = (g_ring_pos + 1) % PERF_HISTORY;
-        if (g_ring_n < PERF_HISTORY) g_ring_n++;
-        if (now - g_low_t0 >= 1000000000ull) {
-            g_low_cur = (g_low_cur + 1) % LOW_SLICES;
-            memset(g_low_hist[g_low_cur], 0, sizeof g_low_hist[0]);
-            g_low_t0 = now;
-        }
-        uint64_t bin = interval_ns / 250000ull;
-        uint16_t *h = &g_low_hist[g_low_cur][bin < LOW_BINS ? bin : LOW_BINS - 1];
-        if (*h < 65535) (*h)++;
-    }
+    if (interval_ns) interval_add(now, interval_ns);
     g_win.frames++;
     g_win.replay += replay_ns / 1e6;
     g_win.pipe += wait_ns[PERF_PIPE] / 1e6;

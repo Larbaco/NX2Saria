@@ -1846,6 +1846,11 @@ SARC archives and the zstd dictionaries of `Pack/ZsDic.pack.zs` (`runtime/hle/sa
   malloc'd, `*n` its size; NULL when it is not a zstd frame that says its size, or that size is over `max`.
 - `zsdic_find()`: the dictionary with id `id` among the members of that archive (`dics[0..n)`): 1 with its start and
   size; 0 when none has it (and always for id 0, the id of a frame without a dictionary).
+- `ZsArchive`: one of the game's archives, unpacked to be edited and packed again. `zs_archive_open()` unpacks the frame
+  `in[0..n)` with the dictionary of `Pack/ZsDic.pack.zs` it names, up to `max` bytes, into `raw` and `n`, which the caller
+  may change or replace; `zs_archive_pack()` gives the new frame, malloc'd, at level 3 with the same dictionary;
+  `zs_archive_close()` frees the rest, also after a failure. On a failure the first two give 0 and NULL and say why in
+  `why`, with `noun` for the archive's name.
 
 ## `runtime/hle/sarc.c`
 

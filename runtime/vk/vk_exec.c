@@ -249,9 +249,8 @@ WEAK void vk_exec_op_xfer(VkExec *ex, uint32_t op, const void *payload) {
 
 enum { W_UNRENDERABLE, W_LEVEL, W_LAYER, W_VIEW_FORMAT, W_BLOCK_VIEW, W_BLOCK_LAYERS, W_CLEAR_TARGET, W_CLEAR_MASK, W_STENCIL_MASK, W_COUNT };
 
-static void warn_once(int key, const char *fmt, ...) {
-    static volatile int32_t seen[W_COUNT];
-    if (__atomic_exchange_n(&seen[key], 1, __ATOMIC_RELAXED)) return;
+void vk_warn_once(volatile int32_t *warned, const char *fmt, ...) {
+    if (__atomic_exchange_n(warned, 1, __ATOMIC_RELAXED)) return;
     char msg[256];
     va_list ap;
     va_start(ap, fmt);
@@ -259,6 +258,9 @@ static void warn_once(int key, const char *fmt, ...) {
     va_end(ap);
     rt_log("vk: %s (logged once)", msg);
 }
+
+static volatile int32_t warned[W_COUNT];
+#define warn_once(key, ...) vk_warn_once(&warned[key], __VA_ARGS__)
 
 static void state_reset(VkExec *ex) {
     memset(ex, 0, sizeof *ex);

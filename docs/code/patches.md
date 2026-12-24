@@ -1161,8 +1161,8 @@ steps.
 `shift_words()`: what the shift edits, for the log: "the HUD's edge elements 660 units out, the loading icon at 0.744
 of its width". Only what the archive's layouts take is said: the title archive has the menus' redesign alone.
 
-In `wide_hud_build_in()` the zstd frame names its dictionary by id (0: none); `Pack/ZsDic.pack.zs` holds them. The
-archive is compressed at level 3, as the action prompt's edit of the same archive: about 15 ms for its 10 MB.
+`wide_hud_build_in()` unpacks and packs the archive with `runtime/hle/sarc.c` `zs_archive_open()` and
+`zs_archive_pack()`, at level 3, as the action prompt's edit of the same archive: about 15 ms for its 10 MB.
 
 ## `runtime/patches/action_prompt.h`
 
@@ -1269,8 +1269,8 @@ checked first on a copy of its own, so either all of them change or none. Copies
 once; copies that share only some of them cannot be laid out alone. A failure after a trial of the same bytes cannot
 happen; the check is kept so that a change here cannot hide one.
 
-`action_prompt_build()`: the frame names its dictionary by id (0: none); `Pack/ZsDic.pack.zs` holds them. Level 3: the
-archive unpacks to about 10 MB and is packed again at every start (about 15 ms).
+`action_prompt_build()` uses `runtime/hle/sarc.c` `zs_archive_open()` and `zs_archive_pack()`. Level 3: the archive
+unpacks to about 10 MB and is packed again at every start (about 15 ms).
 
 ## `runtime/patches/heap_retry.h`
 

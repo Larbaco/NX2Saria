@@ -4728,11 +4728,8 @@ uint64_t vk_texture_dirty_fence(uint64_t addr, uint64_t size) {
     return f;
 }
 
-void vk_texture_write_back(uint64_t addr, uint64_t size) {
-    lock();
-    Tex **hit = malloc(sizeof *hit * (size_t)(nowned + 1));
-    if (!hit) rt_fatal("vk: out of memory for a texture write-back");
-    int n = owned_dirty(addr, size, hit), k = 0;
+static void write_back_hits(Tex **hit, int n) {
+    int k = 0;
     for (int i = 0; i < n; i++) {
         uint64_t now;
         if (storage_rewritten(hit[i], hit[i]->gpu_gen, &now) == 1) hit[i]->gpu_dirty = 0;
@@ -4746,6 +4743,13 @@ void vk_texture_write_back(uint64_t addr, uint64_t size) {
     write_back_n(hit, k);
     for (int i = 0; i < k; i++) perf_count(PERF_CNT_WB);
     for (int i = k; i < n; i++) perf_count(PERF_CNT_WB_SKIP);
+}
+
+void vk_texture_write_back(uint64_t addr, uint64_t size) {
+    lock();
+    Tex **hit = malloc(sizeof *hit * (size_t)(nowned + 1));
+    if (!hit) rt_fatal("vk: out of memory for a texture write-back");
+    write_back_hits(hit, owned_dirty(addr, size, hit));
     free(hit);
     unlock();
 }
@@ -4796,20 +4800,7 @@ void vk_texture_write_back_small(uint64_t fence) {
     }
     plat_mutex_unlock_shared(&owned_lock);
     if (later) __atomic_store_n(&small_pending, 1, __ATOMIC_RELEASE);
-    int k = 0;
-    for (int i = 0; i < n; i++) {
-        uint64_t now;
-        if (storage_rewritten(hit[i], hit[i]->gpu_gen, &now) == 1) hit[i]->gpu_dirty = 0;
-        else hit[k++] = hit[i];
-    }
-    for (int i = 1; i < k; i++)
-        for (int j = i; j > 0 && hit[j - 1]->gpu_seq > hit[j]->gpu_seq; j--) {
-            Tex *x = hit[j];
-            hit[j] = hit[j - 1], hit[j - 1] = x;
-        }
-    write_back_n(hit, k);
-    for (int i = 0; i < k; i++) perf_count(PERF_CNT_WB);
-    for (int i = k; i < n; i++) perf_count(PERF_CNT_WB_SKIP);
+    write_back_hits(hit, n);
     free(hit);
     unlock();
 }

@@ -584,8 +584,8 @@ the rings, 7 `dB` below the pan of (1, 0.5).
 The scene is in render pixels of the run's render size (the same picture at 960x540 and at 1280x720, so the larger
 render shows more of it); `s` in `rings_mask()` and `reference()` is how many render pixels make one output pixel (0.5
 at 960x540). The depth is flat (0.9 everywhere). The sharpened runs use a sharpness of 0.5. The timing run is 40 frames
-for each of the two, the first 8 not timed. The image, buffer and upload helpers (`make_img()`, `make_buf()`,
-`general()`, `full()`, `copy_in()`, `submit_wait()`) carry no notes: each frame is one submission of its own
+for each of the two, the first 8 not timed. The image, buffer and upload helpers (`runtime/vk/fsr3_probe_image.h`, shared with
+`runtime/vk/fsr3fg_probe.c`, and `submit_wait()`) carry no notes: each frame is one submission of its own
 (`runtime/vk/vk_sync.c` `vk_sync_submit_own()`), waited for up to 10 s.
 
 ### `scene()`

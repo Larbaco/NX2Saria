@@ -2472,6 +2472,22 @@ Once per pad read on the game thread: the pointer's hover and clicks, as pad but
 - A click on an item that does not have the focus asks for the focus first (`pending_a`); A is pressed once the focus
   is there.
 
+## `runtime/ui/game_pane.h`
+
+The panes of the game's menus as `runtime/ui/menu_mouse.c`, `runtime/ui/pause_tab.c` and `runtime/ui/quit_menu.c` read
+them: the offsets, the reads (`rd64()` to `rdf()`), a pane's alpha and its parent. Each file that includes it defines
+`ok_at()`, its own check that guest memory can be read: the mouse counts its checks, the others do not.
+`runtime/ui/menu_cursor.c` reads another kind of pane and does not use it.
+
+### `pane_alpha()`
+
+Not transparent when the alpha times 255 is at least 1 (and below 1e6): `(int)a != 0`, as the game truncates. A NaN is
+transparent.
+
+### `pane_parent()`
+
+The pane's parent: in its layout's tree, or for the layout's first pane the pane that holds the layout (a part).
+
 ## `runtime/ui/menu_mouse.c`
 
 The mouse in the game's own menus in game version 1.1.1 (the title and its save files, the pause menu and its pages,
@@ -2559,15 +2575,6 @@ reads a byte a page and does not meet the write-watch queries, so the Linux benc
 ### `game_object()`
 
 An object of the game: readable, aligned to 8, and its vtable in main's image.
-
-### `pane_alpha()`
-
-Not transparent when the alpha times 255 is at least 1 (and below 1e6): `(int)a != 0`, as the game truncates. A NaN is
-transparent.
-
-### `pane_parent()`
-
-The pane's parent: in its layout's tree, or for the layout's first pane the pane that holds the layout (a part).
 
 ### `pane_shown()`
 
@@ -2814,9 +2821,8 @@ confirmation the pause menu's Title Screen opens. What the game has, why the ent
 the log: [quit-menu.md](../quit-menu.md).
 
 The runtime calls no game code. The set `quit_menu` (`recomp/patches-v111.txt`) has seven sites; three call host
-functions, four make the game call its own text helper once more in each screen. The readers of the game's objects
-(`ok_at()`, `game_object()`, `pane_parent()`, the offsets) are the ones of `runtime/ui/menu_mouse.c`, whose notes name
-each field; they are repeated here so that neither file needs the other. `ok_at()` asks the runtime's page table first,
+functions, four make the game call its own text helper once more in each screen. The game's panes are read
+with `runtime/ui/game_pane.h`; the notes of `runtime/ui/menu_mouse.c` name each field. `ok_at()` asks the runtime's page table first,
 as `runtime/ui/menu_mouse.c` `ok_at()` does, and for the same reason.
 
 The title screen's own fields: +0x2c8 the number of its buttons, +0x2d0 their array, +0x2e8 its menu shown
@@ -3042,9 +3048,8 @@ The settings tab in the game's pause menu, 1.1.1: what the game has, why the tab
 taken and the log: [pause-settings-tab.md](../pause-settings-tab.md). The menu side is `runtime/ui/menu.cpp`
 `layout_pause_tab()`.
 
-The runtime calls no game code and changes no file. The readers of the game's objects (`ok_at()`, `game_object()`,
-`pane_parent()`, `pane_shown()`, the offsets) are those of `runtime/ui/menu_mouse.c` and `runtime/ui/quit_menu.c`, whose
-notes name each field; they are repeated here so that no file needs another. Its own: the header's +0x328, the number of
+The runtime calls no game code and changes no file. The game's panes are read with
+`runtime/ui/game_pane.h`; the notes of `runtime/ui/menu_mouse.c` and `runtime/ui/quit_menu.c` name each field. Its own: the header's +0x328, the number of
 categories, and +0x330, their objects (`HDR_COUNT`, `HDR_CATS`), each with its layout's holder at +0x20 (`CAT_LAYOUT`);
 a layout's name at +0xf8 (`LYT_NAME`). `ok_at()` asks the runtime's page table first, as `runtime/ui/menu_mouse.c`
 `ok_at()` does, and for the same reason.

@@ -747,7 +747,7 @@ static int read_back(const tex_t *t, unsigned lv, uint8_t *const *lin, int gpu, 
     return 0;
 }
 
-static int image_is_color(VkImage image, uint32_t w, uint32_t h, const uint8_t want[4]) {
+static void image_bytes(VkImage image, uint32_t w, uint32_t h, uint8_t *out) {
     VkCtx *c = vk_ctx();
     VkBuffer rb;
     VmaAllocation ra;
@@ -768,9 +768,17 @@ static int image_is_color(VkImage image, uint32_t w, uint32_t h, const uint8_t w
     vk_upload_end();
     vk_upload_flush(1);
     vmaInvalidateAllocation(c->vma, ra, 0, VK_WHOLE_SIZE);
-    int same = 1;
-    for (size_t i = 0; i < n; i += 4) same &= !memcmp(r + i, want, 4);
+    memcpy(out, r, n);
     vmaDestroyBuffer(c->vma, rb, ra);
+}
+
+static int image_is_color(VkImage image, uint32_t w, uint32_t h, const uint8_t want[4]) {
+    size_t n = (size_t)w * h * 4;
+    uint8_t *got = malloc(n);
+    int same = got != NULL;
+    if (got) image_bytes(image, w, h, got);
+    for (size_t i = 0; same && i < n; i += 4) same = !memcmp(got + i, want, 4);
+    free(got);
     return same;
 }
 
@@ -1075,31 +1083,6 @@ static int test_textures(pool_t *tpool, pool_t *phys) {
            "redirect, samplers (%llu images, %llu uploads, "
            "%llu re-uploads)\n", (unsigned long long)images, (unsigned long long)ups, (unsigned long long)reups);
     return 0;
-}
-
-static void image_bytes(VkImage image, uint32_t w, uint32_t h, uint8_t *out) {
-    VkCtx *c = vk_ctx();
-    VkBuffer rb;
-    VmaAllocation ra;
-    size_t n = (size_t)w * h * 4;
-    uint8_t *r = vk_staging(n, &rb, &ra);
-    VkCommandBuffer cb = vk_upload_begin();
-    VkMemoryBarrier2 mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                           .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT, .dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
-                           .dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT};
-    VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &mb};
-    vkCmdPipelineBarrier2(cb, &di);
-    VkBufferImageCopy rg = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {w, h, 1}};
-    vkCmdCopyImageToBuffer(cb, image, VK_IMAGE_LAYOUT_GENERAL, rb, 1, &rg);
-    mb = (VkMemoryBarrier2){.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, .srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
-                            .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT, .dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT,
-                            .dstAccessMask = VK_ACCESS_2_HOST_READ_BIT};
-    vkCmdPipelineBarrier2(cb, &di);
-    vk_upload_end();
-    vk_upload_flush(1);
-    vmaInvalidateAllocation(c->vma, ra, 0, VK_WHOLE_SIZE);
-    memcpy(out, r, n);
-    vmaDestroyBuffer(c->vma, rb, ra);
 }
 
 static int test_stale_kept(pool_t *tpool) {

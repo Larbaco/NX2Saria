@@ -44,7 +44,8 @@ def decoder():
 def astc_library(cache):
     src = ld.ROOT / 'runtime' / 'gfx' / 'tex_astc.c'
     library = cache / ('astc.dll' if os.name == 'nt' else 'astc.so')
-    if not library.is_file() or library.stat().st_mtime < src.stat().st_mtime:
+    newest = max(p.stat().st_mtime for p in (src, src.with_name('astc_unquant.h')))
+    if not library.is_file() or library.stat().st_mtime < newest:
         cc = shutil.which('clang') or shutil.which('cc')
         if not cc:
             raise ld.FormatError('decoding ASTC textures needs clang or a C compiler')

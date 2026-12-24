@@ -3023,6 +3023,8 @@ render targets, passes, clears and fixed-function state; draws, binds and dispat
 copies, counters, events and conditional rendering (`runtime/vk/vk_exec_xfer.c`) plug in through the two hooks at the
 bottom. Runs on the submitting thread under `vk_sync_submit`'s lock: no locking inside.
 
+- `vk_warn_once()`: a log line said once a run. Each file has its own list of them (`W_*`, `warned`) and calls it through
+  `warn_once()`.
 - `enum { VK_EXEC_DIRTY_VIEWPORT, ... }`: Dynamic state the next draw must record (`VkExec.dirty`). `vk_exec_record`
   sets them all at the start of each command buffer; the state ops set theirs; `runtime/vk/vk_exec_draw.c` clears what
   it recorded.

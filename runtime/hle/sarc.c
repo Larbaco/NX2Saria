@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <zstd.h>
@@ -150,4 +151,59 @@ int zsdic_find(const uint8_t *dics, size_t n, unsigned id, size_t *at, size_t *s
     while (sarc_next(dics, n, NULL, &next, at, size) == 1)
         if (ZSTD_getDictID_fromDict(dics + *at, *size) == id) return 1;
     return 0;
+}
+
+int zs_archive_open(ZsArchive *a, const void *in, size_t n, const void *zsdic, size_t zsdic_n, size_t max) {
+    unsigned id = ZSTD_getDictID_fromFrame(in, n);
+    uint8_t *dics = NULL;
+    ZSTD_DDict *dd = NULL;
+    size_t dn = 0, dic_at = 0, dic_n = 0;
+    int ok = 0;
+    if (id && (!(dics = zsdic_unpack(zsdic, zsdic_n, max, &dn)) || !zsdic_find(dics, dn, id, &dic_at, &dic_n))) {
+        snprintf(a->why, a->why_n, "no dictionary %u in Pack/ZsDic.pack.zs", id);
+        goto done;
+    }
+    if (id && (!(dd = ZSTD_createDDict(dics + dic_at, dic_n)) || !(a->cd = ZSTD_createCDict(dics + dic_at, dic_n, 3)))) {
+        snprintf(a->why, a->why_n, "dictionary %u of Pack/ZsDic.pack.zs cannot be loaded", id);
+        goto done;
+    }
+    unsigned long long rn = ZSTD_getFrameContentSize(in, n);
+    if (rn == ZSTD_CONTENTSIZE_UNKNOWN || rn == ZSTD_CONTENTSIZE_ERROR || !rn || rn > max) {
+        snprintf(a->why, a->why_n, "%s is not a zstd frame with a size", a->noun);
+        goto done;
+    }
+    a->n = (size_t)rn;
+    if (!(a->raw = malloc(a->n))) {
+        snprintf(a->why, a->why_n, "out of memory");
+        goto done;
+    }
+    ZSTD_DCtx *dctx = ZSTD_createDCtx();
+    size_t got = !dctx ? 0 : dd ? ZSTD_decompress_usingDDict(dctx, a->raw, a->n, in, n, dd)
+                                : ZSTD_decompressDCtx(dctx, a->raw, a->n, in, n);
+    ZSTD_freeDCtx(dctx);
+    ok = !ZSTD_isError(got) && got == a->n;
+    if (!ok) snprintf(a->why, a->why_n, "%s does not decompress", a->noun);
+done:
+    ZSTD_freeDDict(dd);
+    free(dics);
+    return ok;
+}
+
+void *zs_archive_pack(ZsArchive *a, size_t *out_n) {
+    size_t cap = ZSTD_compressBound(a->n), zn = 0;
+    void *z = NULL;
+    ZSTD_CCtx *cctx = ZSTD_createCCtx();
+    if (cctx && (z = malloc(cap)))
+        zn = a->cd ? ZSTD_compress_usingCDict(cctx, z, cap, a->raw, a->n, a->cd)
+                   : ZSTD_compressCCtx(cctx, z, cap, a->raw, a->n, 3);
+    ZSTD_freeCCtx(cctx);
+    if (z && zn && !ZSTD_isError(zn)) return *out_n = zn, z;
+    snprintf(a->why, a->why_n, "%s cannot be compressed again", a->noun);
+    free(z);
+    return NULL;
+}
+
+void zs_archive_close(ZsArchive *a) {
+    free(a->raw);
+    ZSTD_freeCDict(a->cd);
 }

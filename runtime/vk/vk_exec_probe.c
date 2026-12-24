@@ -7,6 +7,7 @@
 #include "host.h"
 #include "nvn_api.h"
 #include "nvn_tex.h"
+#include "shader_census.h"
 #include "vk.h"
 #include "vk_exec.h"
 #include "platform/platform.h"
@@ -236,84 +237,16 @@ static int test_clear(const GfxBackend *b, uint8_t *guest, int *n_inside) {
 void vk_exec_draw_shutdown(void);
 void vk_exec_xfer_shutdown(void);
 
-typedef struct { const char *key, *c1, *src; size_t c1_len, src_len; int stage; uint32_t local[3]; } DrawEnt;
-
-static const char *dr_field(const char *from, const char *to, const char *name, size_t *len) {
-    char pat[32];
-    snprintf(pat, sizeof pat, "\"%s\": \"", name);
-    const char *p = strstr(from, pat);
-    if (!p || p >= to) return NULL;
-    p += strlen(pat);
-    const char *e = memchr(p, '"', (size_t)(to - p));
-    if (!e) return NULL;
-    *len = (size_t)(e - p);
-    return p;
-}
-
-static int dr_cmp(const void *x, const void *y) {
-    const DrawEnt *a = x, *b = y;
-    size_t n = a->src_len < b->src_len ? a->src_len : b->src_len;
-    int c = memcmp(a->src, b->src, n);
-    if (c) return c;
-    if (a->src_len != b->src_len) return a->src_len < b->src_len ? -1 : 1;
-    return a->stage - b->stage;
-}
-
-static int dr_parse(const char *jobs, DrawEnt *out, int max) {
-    int n = 0;
-    for (const char *p = jobs; n < max && (p = strstr(p, "\"job\": {")); p += 8) {
-        const char *end = strstr(p, "\"origin\": ");
-        if (!end) break;
-        size_t kl, sl, cl, rl;
-        const char *k = dr_field(p, end, "key", &kl), *s = dr_field(p, end, "stage", &sl), *c = dr_field(p, end, "c1", &cl),
-                   *r = dr_field(p, end, "source", &rl);
-        if (!k || !s || !c || !r || kl != 64) continue;
-        DrawEnt *e = &out[n++];
-        e->key = k, e->c1 = c, e->c1_len = cl / 2, e->src = r, e->src_len = rl;
-        e->stage = !strncmp(s, "vs", sl) ? GFX_STAGE_VS : !strncmp(s, "ps", sl) ? GFX_STAGE_FS : GFX_STAGE_CS;
-        e->local[0] = e->local[1] = e->local[2] = 1;
-        const char *l = strstr(p, "\"local\": [");
-        if (l && l < end) {
-            l += 10;
-            for (int i = 0; i < 3; i++) {
-                while (*l == ' ' || *l == '\n' || *l == '\r' || *l == ',') l++;
-                e->local[i] = (uint32_t)strtoul(l, (char **)&l, 10);
-            }
-        }
-    }
-    return n;
-}
-
-static char *dr_read(const char *path, long *size) {
-    FILE *f = fopen(path, "rb");
-    if (!f) return NULL;
-    fseek(f, 0, SEEK_END);
-    long n = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    char *b = malloc((size_t)n + 1);
-    if (b && fread(b, 1, (size_t)n, f) != (size_t)n) free(b), b = NULL;
-    fclose(f);
-    if (b) b[n] = 0, *size = n;
-    return b;
-}
-
-static prog_t *dr_prog(const char *root, const DrawEnt *e[], int n) {
+static prog_t *dr_prog(const char *root, const CensusShader *e[], int n) {
     static uint64_t serial = 0x7000;
     prog_t *p = calloc(1, sizeof *p);
     p->magic = NVN_PROG_MAGIC, p->serial = ++serial;
     for (int i = 0; i < n; i++) {
-        char path[PLAT_PATH_MAX * 2 + 128];
-        snprintf(path, sizeof path, "%s/code/%.64s.code", root, e[i]->key);
-        long body;
-        char *raw = dr_read(path, &body);
-        if (!raw) return free(p), NULL;
-        size_t skip = e[i]->stage == GFX_STAGE_CS ? 0 : 0x30, total = skip + (size_t)body;
-        uint8_t *code = calloc(1, total), *ctl = calloc(1, 0x880);
-        memcpy(code + skip, raw, (size_t)body);
-        free(raw);
-        uint32_t c1_off = (uint32_t)(total - e[i]->c1_len), length = (uint32_t)total;
+        size_t total;
+        uint8_t *ctl = calloc(1, 0x880), *code = census_code(root, e[i], ctl, &total);
+        if (!code) return free(ctl), free(p), NULL;
         uint32_t nvn_stage = e[i]->stage == GFX_STAGE_VS ? 0 : e[i]->stage == GFX_STAGE_FS ? 1 : 5;
-        memcpy(ctl + 0x700, &c1_off, 4), memcpy(ctl + 0x704, &length, 4), memcpy(ctl + 0x714, &nvn_stage, 4);
+        memcpy(ctl + 0x714, &nvn_stage, 4);
         if (nvn_stage == 5) memcpy(ctl + 0x748, e[i]->local, 12);
         p->sd[i].data = (uint64_t)(uintptr_t)code, p->sd[i].control = ctl;
         p->nstage++;
@@ -429,16 +362,14 @@ static int test_marks(const GfxBackend *b, pool_t *pool, tex_t *color, prog_t *g
 }
 
 static int test_draw(const GfxBackend *b, uint8_t *guest, int *n_drawn, int *n_tries, int *n_cs) {
-    char root[PLAT_PATH_MAX * 2], path[PLAT_PATH_MAX * 2 + 64];
+    char root[PLAT_PATH_MAX * 2];
     CHECK(probe_census_dir(root, sizeof root), "no build/v%d/shaders/jobs.json above the exe (run tools/shader_census.py)",
           rt_game_version);
-    snprintf(path, sizeof path, "%s/jobs.json", root);
-    long size;
-    char *jobs = dr_read(path, &size);
-    DrawEnt *e = malloc(sizeof *e * 20000);
-    int n = jobs && e ? dr_parse(jobs, e, 20000) : 0;
+    char *jobs = census_jobs(root);
+    CensusShader *e = malloc(sizeof *e * CENSUS_MAX);
+    int n = jobs && e ? census_parse(jobs, e, CENSUS_MAX) : 0;
     CHECK(n > 0, "no census entries");
-    qsort(e, (size_t)n, sizeof *e, dr_cmp);
+    qsort(e, (size_t)n, sizeof *e, census_by_source);
     int (*pairs)[2] = malloc(sizeof *pairs * (size_t)n), np = 0, *cs = malloc(sizeof *cs * (size_t)n), nc = 0;
     for (int i = 0; i < n;) {
         int j = i, v0 = -1, nv = 0, nf = 0;
@@ -478,7 +409,7 @@ static int test_draw(const GfxBackend *b, uint8_t *guest, int *n_drawn, int *n_t
     for (int t = 0; t < 150 && !drawn; t++) {
         const int *pr = pairs[(long long)t * np / (np < 150 ? np : 150)];
         if (t && pr == pairs[(long long)(t - 1) * np / (np < 150 ? np : 150)]) continue;
-        const DrawEnt *both[2] = {&e[pr[0]], &e[pr[1]]};
+        const CensusShader *both[2] = {&e[pr[0]], &e[pr[1]]};
         prog_t *prog = dr_prog(root, both, 2);
         CHECK(prog, "census code file of %.16s is missing", both[0]->key);
         tries++;
@@ -541,7 +472,7 @@ static int test_draw(const GfxBackend *b, uint8_t *guest, int *n_drawn, int *n_t
     int dispatched = 0;
     prog_t *cs_prog = NULL;
     for (int t = 0; t < 4 && t < nc; t++) {
-        const DrawEnt *one[1] = {&e[cs[(long long)t * nc / (nc < 4 ? nc : 4)]]};
+        const CensusShader *one[1] = {&e[cs[(long long)t * nc / (nc < 4 ? nc : 4)]]};
         prog_t *prog = dr_prog(root, one, 1);
         CHECK(prog, "census code file of %.16s is missing", one[0]->key);
         cs_prog = prog;
